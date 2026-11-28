@@ -200,26 +200,33 @@ ChainView.prototype._bindDecisionDetailGuard = function() {
 
 ChainView.prototype.buildGreeksMoneynessHtml = function(d) {
   return `
-    <div id="sec-greeks-moneyness" class="section-card sc-violet greeks-moneyness-card">
-      <div class="section-header"><span class="section-title"><span class="section-icon">Δ</span>Greeks by Moneyness</span></div>
-      <div class="greeks-moneyness-legend">
-        <span><i style="background:#2a78d6;"></i>Delta (call)</span>
-        <span><i style="background:#1baf7a;"></i>Gamma</span>
-        <span><i style="background:#e34948;"></i>|Theta| decay</span>
-        <span><i style="background:#eda100;"></i>Vega</span>
+    <details id="sec-greeks-moneyness" class="section-card sc-violet greeks-moneyness-card"
+      ontoggle="if(this.open&&window.resizeGreeksMoneynessChart)requestAnimationFrame(()=>window.resizeGreeksMoneynessChart('greeksChart'))">
+      <summary class="greeks-moneyness-summary">
+        <span class="section-title"><span class="section-icon">Δ</span>Greeks by Moneyness</span>
+        <span class="greeks-moneyness-atm">ATM ${fmtI(d.atm)} · Δ ${fmtN(d.atmDelta,3)} · Γ ${fmtN(d.atmGamma,4)} · Θ ${fmtN(d.atmTheta,2)} · Vega ${fmtN(d.atmVega,2)}</span>
+        <span class="greeks-moneyness-details-link">Chart details <span aria-hidden="true">⌄</span></span>
+      </summary>
+      <div class="greeks-moneyness-body">
+        <div class="greeks-moneyness-legend">
+          <span><i style="background:#2a78d6;"></i>Delta (call)</span>
+          <span><i style="background:#1baf7a;"></i>Gamma</span>
+          <span><i style="background:#e34948;"></i>|Theta| decay</span>
+          <span><i style="background:#eda100;"></i>Vega</span>
+        </div>
+        <div class="chart-expand-wrap greeks-moneyness-chart" role="button" tabindex="0" aria-label="Expand Greeks by Moneyness chart" onclick="openGreeksChartModal()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openGreeksChartModal();}" title="Click to expand">
+          <span class="chart-expand-icon" title="Expand">⤢</span>
+          <canvas id="greeksChart" role="img" aria-label="Line chart showing how delta, gamma, theta, and vega change shape from deep OTM through ATM to deep ITM for a call option, updated live from the option chain.">Delta rises steadily from OTM to ITM. Gamma, theta decay, and vega all peak at the at-the-money strike and fall off toward both deep ITM and deep OTM.</canvas>
+        </div>
+        <div class="atm-greeks-summary" aria-label="ATM Greeks at ${fmtI(d.atm)}">
+          <div class="atm-greeks-heading" id="atm-greeks-heading">ATM ${fmtI(d.atm)}</div>
+          <div><span>Delta</span><strong id="atm-greek-delta">${fmtN(d.atmDelta,4)}</strong></div>
+          <div title="Gamma scaled ×10,000 for readability"><span>Gamma ×10⁴</span><strong id="atm-greek-gamma">${fmtN(d.atmGamma,4)}</strong></div>
+          <div><span>Theta/day</span><strong id="atm-greek-theta" class="bear">${fmtN(d.atmTheta,2)}</strong></div>
+          <div><span>Vega</span><strong id="atm-greek-vega">${fmtN(d.atmVega,2)}</strong></div>
+        </div>
       </div>
-      <div class="chart-expand-wrap greeks-moneyness-chart" role="button" tabindex="0" aria-label="Expand Greeks by Moneyness chart" onclick="openGreeksChartModal()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openGreeksChartModal();}" title="Click to expand">
-        <span class="chart-expand-icon" title="Expand">⤢</span>
-        <canvas id="greeksChart" role="img" aria-label="Line chart showing how delta, gamma, theta, and vega change shape from deep OTM through ATM to deep ITM for a call option, updated live from the option chain.">Delta rises steadily from OTM to ITM. Gamma, theta decay, and vega all peak at the at-the-money strike and fall off toward both deep ITM and deep OTM.</canvas>
-      </div>
-      <div class="atm-greeks-summary" aria-label="ATM Greeks at ${fmtI(d.atm)}">
-        <div class="atm-greeks-heading" id="atm-greeks-heading">ATM ${fmtI(d.atm)}</div>
-        <div><span>Delta</span><strong id="atm-greek-delta">${fmtN(d.atmDelta,4)}</strong></div>
-        <div title="Gamma scaled ×10,000 for readability"><span>Gamma ×10⁴</span><strong id="atm-greek-gamma">${fmtN(d.atmGamma,4)}</strong></div>
-        <div><span>Theta/day</span><strong id="atm-greek-theta" class="bear">${fmtN(d.atmTheta,2)}</strong></div>
-        <div><span>Vega</span><strong id="atm-greek-vega">${fmtN(d.atmVega,2)}</strong></div>
-      </div>
-    </div>`;
+    </details>`;
 };
 
 ChainView.prototype.renderDashboard = function(d) {
@@ -691,7 +698,7 @@ ChainView.prototype.renderDashboard = function(d) {
       <div class="card-head"><span class="ic">🏦</span>Institutional Positioning Detail<span class="fill"></span></div>
       <span class="chev">▶</span>
     </summary>
-    <div class="detail-body">${app.exec.renderInstitutionalGrid(d)}</div>
+    <div class="detail-body" id="institutional-positioning-detail-content">${app.exec.renderInstitutionalGrid(d)}</div>
   </details>`;
   h += '</section>';
 

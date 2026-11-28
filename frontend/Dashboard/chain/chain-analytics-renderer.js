@@ -357,6 +357,16 @@ ChainView.prototype._rerenderChainPanels = function() {
     guardKey: 'instActivity', bindGuard: true
   });
 
+  // Institutional Positioning Detail can initially render before the
+  // capital rollup is available. Refresh only its inner content so new
+  // capital concentration data appears without replacing the parent
+  // <details> element or collapsing it while the user is reading.
+  patchOuterHtmlIfChanged(
+    'institutional-positioning-detail-content',
+    () => app.exec.renderInstitutionalGrid(_data),
+    { guardKey: 'institutionalPositioning', bindGuard: true },
+  );
+
   // NOTE: the old "6. IV Surface" refresh block (targeting the now-removed
   // #sec-iv .section-card) is gone — its content had merged into the
   // iv-hv-skew-detail-card, which is itself now removed (2026-08-01) as a

@@ -170,7 +170,7 @@ class ModalManager {
   host.appendChild(table);
   var card = document.getElementById('chain-summary-card');
   if(card){
-    var openLink = card.querySelector('.oi-snap-open-link');
+    var openLink = card.querySelector('.oi-snap-header-link');
     if(openLink) openLink.setAttribute('aria-expanded', 'true');
   }
   if(typeof app !== 'undefined' && app.chain) app.chain.chainTableOpen = true;
@@ -276,7 +276,7 @@ class ModalManager {
   }
   if(typeof app !== 'undefined' && app.chain) app.chain.chainTableOpen = false;
   if(card){
-    var openLink = card.querySelector('.oi-snap-open-link');
+    var openLink = card.querySelector('.oi-snap-header-link');
     if(openLink) openLink.setAttribute('aria-expanded', 'false');
   }
   if(modal) this._closeModal(modal);

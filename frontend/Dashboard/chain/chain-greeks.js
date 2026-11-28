@@ -236,12 +236,19 @@ ChainView.prototype.buildGreeksAlertsHtml = function(greeks, atm, d) {
     }).join('')
     : `<div class="dd-empty">No Greek alerts right now — γ regime stable, theta normal.</div>`;
 
+  const gammaSummary = totalGEX < 0 ? 'Short gamma' : 'Long gamma';
+  const thetaSummary = thetaMetric.available
+    ? `${fmtN(thetaMetric.thetaPct,1)}%/day theta`
+    : 'Theta unavailable';
+  const exposureSummary = `${gammaSummary} · Net GEX ${fmtN(totalGEX,3)}B · ${thetaSummary}`;
+
   return `<div class="section-card sc-violet" id="greeks-alerts-card" style="min-width:0;">
     <button class="section-header nav-card-header" onclick="openGreeksModal()"
        aria-label="Open Greeks &amp; GEX — view full table" title="Open full Greeks &amp; GEX table">
       <span class="section-title nav-card-header-label"><span class="section-icon">Δ</span>Greeks / Net GEX <span class="section-sub">Θ WATCH · Live, Visible Range</span></span>
       <span class="nav-card-header-arrow" aria-hidden="true">↗</span>
     </button>
+    <div class="greeks-watch-summary" title="${escapeHtml(exposureSummary)}">${escapeHtml(exposureSummary)}</div>
     <div class="greeks-hover-content" style="display:flex;flex-direction:column;padding:2px 0;">
       ${rows}
     </div>

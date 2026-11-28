@@ -25,18 +25,23 @@ class ExecView {
   <!-- ── CARD 1: MARKET CONTEXT & RANGE ── -->
   <!-- Only context not already owned by the hero/top bar lives here. -->
   <div class="exec-card c-blue">
-    <div class="exec-title" tabindex="0" aria-label="Market Context &amp; Range. Focus or hover to reveal details">📊 Market Context &amp; Range</div>
+    <div class="exec-title" tabindex="0" aria-label="Market Context &amp; Range. Hover or focus for more; open chart details">
+      <span>📊 Market Context &amp; Range</span>
+      <button type="button" class="market-detail-link" onclick="openPriceChartModal()" title="Open price chart and market details">Details ↗</button>
+    </div>
     ${(() => {
       const atmStraddlePrem = (d.callPremium||0) + (d.putPremium||0);
       const stratName = dec.autoStrategy?.name || null;
       return `
+        <div class="exec-market-summary" title="Expected move is estimated from the selected expiry ATM straddle; theta shows estimated daily time decay.">
+          <span>Expected move</span><strong>±${Math.round(atmStraddlePrem)}</strong>
+          <span class="exec-market-summary-divider">·</span><span>ATM Θ/day</span><strong>${fmtN(d.atmTheta,2)}</strong>
+        </div>
         <div class="exec-card-hover-content">
         <div style="font-size:12px;line-height:1.55;color:var(--txt2);padding:2px 0 10px;">Expected range and premium context for the selected expiry.</div>
         <div class="kv-grid">
-          <div class="kv"><span class="k">Expected Move</span><span class="v">±${Math.round(atmStraddlePrem)}</span></div>
           <div class="kv"><span class="k">Call Premium</span><span class="v">₹${fmtN(d.callPremium||0,1)}</span></div>
           <div class="kv"><span class="k">Put Premium</span><span class="v">₹${fmtN(d.putPremium||0,1)}</span></div>
-          <div class="kv"><span class="k">ATM Θ / day</span><span class="v">${fmtN(d.atmTheta,2)}</span></div>
         </div>
         ${stratName ? `<div class="story" style="margin-top:9px;padding-top:8px;border-top:1px solid var(--border);">Engine Pick <strong style="color:var(--amber);">${stratName}</strong></div>` : ''}
         </div>`;
@@ -111,14 +116,12 @@ class ExecView {
   if(!chain.length || !atm){
     return `
   <div class="oic-card" id="inst-activity-summary-card">
-    <button class="oic-head nav-card-header" disabled
-       aria-label="Open Institutional Activity Crux — view Strike Detail report" title="Open Strike Detail report">
+    <div class="oic-head">
       <div class="oic-head-left">
         <span class="oic-icon icon-amber">🏛️</span>
-        <span class="oic-title nav-card-header-label">Institutional Activity Crux</span>
+        <span class="oic-title">Institutional Activity Crux</span>
       </div>
-      <span class="nav-card-header-arrow" aria-hidden="true">↗</span>
-    </button>
+    </div>
     <div class="oic-empty">Awaiting chain data…</div>
   </div>`;
   }
@@ -154,6 +157,11 @@ class ExecView {
   let biasLabel = 'Balanced';
   if(ceCount > peCount) biasLabel = 'CE-heavy (bearish tilt)';
   else if(peCount > ceCount) biasLabel = 'PE-heavy (bullish tilt)';
+  const biasTip = ceCount > peCount
+    ? 'More ranked strikes are call-dominant, which can indicate a bearish positioning tilt.'
+    : peCount > ceCount
+      ? 'More ranked strikes are put-dominant, which can indicate a bullish positioning tilt.'
+      : 'Call- and put-dominant ranked strikes are balanced.';
 
   const top = flagged.slice().sort((a,b) => b.strength - a.strength)[0];
   const nearLedger = flagged.filter(f => f.band === 'near').sort((a,b) => b.strength - a.strength).slice(0,5);
@@ -166,21 +174,21 @@ class ExecView {
 
   return `
   <div class="oic-card" id="inst-activity-summary-card">
-    <button class="oic-head nav-card-header" onclick="openInstitutionalStrikeReportModal()"
-       aria-label="Open full multi-strike Institutional Activity report" title="Open full Strike Detail Report">
+    <div class="oic-head">
       <div class="oic-head-left">
         <span class="oic-icon icon-amber">🏛️</span>
-        <span class="oic-title nav-card-header-label">Institutional Activity Crux <span class="oic-sub">Canonical Footprint • Near-ATM Ledger</span></span>
+        <span class="oic-title">Institutional Activity Crux <span class="oic-sub">Canonical Footprint • Near-ATM Ledger</span></span>
       </div>
-      <span class="nav-card-header-arrow" aria-hidden="true">↗</span>
-    </button>
+      <button type="button" class="oic-action" onclick="openInstitutionalStrikeReportModal()"
+        aria-label="Open full multi-strike Institutional Activity report" title="Open full Strike Detail Report">Full report <span aria-hidden="true">↗</span></button>
+    </div>
     ${flagged.length===0 ? `
     <div class="oic-empty">No canonical footprint strikes available.</div>
     ` : `
     <div class="oic-badges">
-      <span class="oic-badge b-blue"><span class="lbl">NEAR</span><span class="val">${nearCount} ranked</span></span>
-      <span class="oic-badge b-amber"><span class="lbl">FAR</span><span class="val">${farCount} ranked</span></span>
-      <span class="oic-badge ${biasBadgeClass}"><span class="lbl">BIAS</span><span class="val">${biasLabel}</span></span>
+      <span class="oic-badge b-blue" data-tip="Ranked strikes inside the near-ATM band around the current ATM strike." tabindex="0"><span class="lbl">NEAR</span><span class="val">${nearCount} ranked</span></span>
+      <span class="oic-badge b-amber" data-tip="Ranked strikes outside the near-ATM band, showing broader positioning." tabindex="0"><span class="lbl">FAR</span><span class="val">${farCount} ranked</span></span>
+      <span class="oic-badge ${biasBadgeClass}" data-tip="${biasTip}" tabindex="0"><span class="lbl">BIAS</span><span class="val">${biasLabel}</span></span>
     </div>
     ${top ? `<div class="oic-signal"><span class="lbl">Strongest</span><button class="strike-link ${top.oiDominant==='CE'?'ce':'pe'}" onclick="event.stopPropagation();openOptionChainAtStrike(${top.strike})">${fmtI(top.strike)} ${top.oiDominant}</button><span style="color:${signalClr};font-family:var(--mono);font-weight:700;">${fmtN(top.strength,0)}</span></div>` : ''}
     ${nearLedger.length ? `

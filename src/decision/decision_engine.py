@@ -31,6 +31,8 @@ this one.
 
 from __future__ import annotations
 
+import logging
+
 from core.domain import ActiveSignal, DecisionResult
 from decision.types import T
 from decision.signal_builder import (
@@ -47,12 +49,15 @@ from decision.evidence import (
     aggregate_evidence,
 )
 from decision.short_horizon import detect_short_horizon
+from oi.oi_analysis import get_oi_velocity
 from decision.strategy_selection import derive_action, suggest_strategy
 from analytics.oversold_oi_support import (
     evaluate_oversold_oi_support,
     recent_momentum_pct,
     update_spot_rsi,
 )
+
+logger = logging.getLogger(__name__)
 
 
 # ── Main engine ───────────────────────────────────────────────────────────────
@@ -143,14 +148,58 @@ class DecisionEngine:
         score_walls(ce_wall, pe_wall, spot, atm, strike_step, out)
 
         # ── Short-horizon move observation ────────────────────────────────────
-        # Reuse the existing OI and futures scores. This is observation-only:
-        # it must not alter composite, confidence, action, strategy, or execution.
+        # Use the same provider- and expiry-scoped history as OI velocity, but
+        # request a distinct 3-minute window. This remains observation-only.
+        oi_chain = getattr(er, "master", None)
+        try:
+            short_oi_df = get_oi_velocity(
+                oi_chain, symbol, expiry, windows=(3,), lot_size=lot_size,
+                provider=str(getattr(oi_chain, "attrs", {}).get("data_provider", "")),
+            ) if oi_chain is not None else None
+        except Exception as exc:
+            # Short-horizon OI is optional evidence. A history-store/schema
+            # issue must not degrade the entire DecisionResult or drop the
+            # visible 2–3 minute panel.
+            logger.warning("Short-horizon OI history unavailable (%s)", exc)
+            short_oi_df = None
+        short_oi_score = 0.0
+        short_oi_available = short_oi_df is not None and not short_oi_df.empty
+        short_oi_age = None
+        short_oi_legs = 0
+        if short_oi_available:
+            short_oi_age = round(float(short_oi_df["actual_age_min"].median()) * 60)
+            matched = short_oi_df[
+                (short_oi_df["strike"] - spot).abs() <= max(strike_step * 3, spot * 0.01)
+            ]
+            short_oi_legs = int(
+                matched["ceNow"].gt(0).sum() + matched["peNow"].gt(0).sum()
+            )
+            if short_oi_legs >= 4:
+                call_build = float(matched["ceDOI"].sum())
+                put_build = float(matched["peDOI"].sum())
+                total_oi = float(matched["ceNow"].sum() + matched["peNow"].sum())
+                if total_oi > 0:
+                    short_oi_score = max(-1.0, min(1.0, (call_build - put_build) / total_oi / 0.01))
+            else:
+                short_oi_available = False
+
         out.short_horizon = detect_short_horizon(
             symbol,
-            oi_score=oi_score,
+            oi_score=short_oi_score if short_oi_available else 0.0,
             fut_score=fut_score,
             fut_ltp=getattr(er, "fut_ltp", 0.0),
         )
+        out.short_horizon["oi"].update({
+            "available": short_oi_available,
+            "windowSeconds": short_oi_age,
+            "matchedLegs": short_oi_legs,
+            "source": "matched near-ATM equity chain snapshots",
+        })
+        if not short_oi_available:
+            out.short_horizon["evidence"] = [
+                item for item in out.short_horizon["evidence"]
+                if not item.startswith("5m OI velocity")
+            ]
 
         # ── Conflict detection ────────────────────────────────────────────────
         # A conflict exists when directional sub-scores point opposite ways strongly

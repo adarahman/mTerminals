@@ -66,7 +66,16 @@ body{font-family:var(--font-sans);background:var(--bg-0);color:var(--text-primar
 .exec-grid--context{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:0;}
 
 .institutional-crux-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:18px;align-items:stretch;}
-.greeks-moneyness-card{min-width:0;min-height:0;overflow:hidden;display:flex;flex-direction:column;}
+.greeks-moneyness-card{min-width:0;min-height:0;overflow:hidden;}
+.greeks-moneyness-summary{display:flex;align-items:center;gap:12px;min-width:0;list-style:none;cursor:pointer;}
+.greeks-moneyness-summary::-webkit-details-marker{display:none;}
+.greeks-moneyness-summary::marker{content:"";}
+.greeks-moneyness-summary:focus-visible{outline:2px solid var(--info);outline-offset:3px;border-radius:var(--radius-sm);}
+.greeks-moneyness-atm{min-width:0;margin-left:auto;color:var(--text-secondary);font:600 var(--fs-xs) var(--font-mono);white-space:nowrap;}
+.greeks-moneyness-details-link{display:inline-flex;align-items:center;gap:5px;padding:5px 8px;border:1px solid var(--border-2);border-radius:var(--radius-sm);color:var(--info);font-size:var(--fs-xs);font-weight:700;white-space:nowrap;}
+.greeks-moneyness-details-link span{font-size:var(--fs-md);transition:transform .15s ease;}
+.greeks-moneyness-card[open] .greeks-moneyness-details-link span{transform:rotate(180deg);}
+.greeks-moneyness-body{padding-top:12px;}
 .greeks-moneyness-legend{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:8px;color:var(--text-tertiary);font-size:var(--fs-xs);flex-shrink:0;}
 .greeks-moneyness-legend span{display:flex;align-items:center;gap:4px;}
 .greeks-moneyness-legend i{display:inline-block;width:10px;height:5px;border-radius:2px;}

@@ -1241,7 +1241,8 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
             ? 'Expanding'
             : 'Inactive';
 
-    const shHasData = !!dec.shortHorizon;
+    const shHasData = !!dec.shortHorizon || window.dashboardInstrumentMode === 'equity';
+    const shAvailable = !!dec.shortHorizon;
 
     return `
 <!-- Single root wrapper is required here: chain-renderer.js's live-tick
@@ -1317,14 +1318,17 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
           <div class="short-horizon-label">
             Short Horizon · ${escapeHtml(String(sh.horizon || '2–3m'))}
           </div>
+          ${shAvailable ? `
           <div class="short-horizon-call">
             <span style="color:${shDirectionColor};">${escapeHtml(shDirection)}</span>
             <span class="short-horizon-state" style="color:${shStateColor};">
               ${escapeHtml(shStateLabel)}
             </span>
           </div>
+          ` : '<div class="short-horizon-pending">Collecting live inputs for the 2–3 minute read</div>'}
         </div>
 
+        ${shAvailable ? `
         <div class="short-horizon-probability info-tip" data-tip="${sh.probabilityCalibrated === true
           ? 'Calibrated'
           : 'Experimental · uncalibrated'}">
@@ -1333,8 +1337,10 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
             ${shProbability}%
           </div>
         </div>
+        ` : ''}
       </div>
 
+      ${shAvailable ? `
       <div class="short-horizon-grid">
         <div class="short-horizon-metric">
           <span>Score</span>
@@ -1370,14 +1376,19 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
           <strong>${escapeHtml(shCompressionText)}</strong>
         </div>
       </div>
+      ` : ''}
     </section>
     ` : ''}
 
   </div>
 
   <!-- ── Supporting signals and levels; mounted at the dashboard end ── -->
-  <section class="card" id="decision-detail-card" style="margin-bottom:10px;">
-    <div class="card-head"><span class="ic">🧭</span>Active Signals</div>
+  <details class="card decision-detail-card" id="decision-detail-card" style="margin-bottom:10px;">
+    <summary class="decision-detail-summary">
+      <span class="card-head"><span class="ic">🧭</span>Active Signals</span>
+      <span class="decision-detail-crux">${sigs.length} observations · ${escapeHtml(activeSignalRead)}</span>
+      <span class="chev" aria-hidden="true">⌄</span>
+    </summary>
     <div class="detail-body">
 
       <!-- Key levels are shown in the top decision grid. -->
@@ -1416,7 +1427,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
       </div>
 
     </div>
-  </section>
+  </details>
 </div>`;
 };
 
@@ -1425,6 +1436,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
   // the canonical Option Chain surface. It deliberately uses only red for
   // CE and green for PE; strike links open the dashboard-native detail view.
 ChainView.prototype.buildChainSummaryHtml = function(d) {
+  const disclosureState = window._marketDisclosureState || (window._marketDisclosureState = {});
   const chain = getFilteredChain(d);
   const isCommodity = window.dashboardInstrumentMode === 'commodity';
   const tableOpen = this.chainTableOpen === true;
@@ -1452,7 +1464,9 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
         <span class="oi-snap-open-link" aria-hidden="true">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13.25V2.75M2 13.25h12M4.25 10l2.5-2.5 2 1.5 3.5-4M10.75 5h1.5v1.5"/></svg>
         </span>
+        <span class="oi-snap-open-label" aria-hidden="true">Option Chain</span>
       </button>
+      ${isCommodity?'':`<button type="button" class="oi-snap-flow-link" onclick="openOIDashboardModal()" aria-label="Open OI Flow" title="Open OI Flow"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13.25V2.75M2 13.25h12M4.25 10l2.5-2.5 2 1.5 3.5-4M10.75 5h1.5v1.5"/></svg><span>OI Flow</span></button>`}
       <div class="oi-snap-header-actions">
         <label class="oi-snap-range"><span>Range</span><select data-chain-range-select onchange="switchChainRange(Number(this.value),this)" aria-label="Option chain strike range">${typeof buildRangeSelectOptionsHtml === 'function' ? buildRangeSelectOptionsHtml(_chainRange) : ''}</select></label>
       </div>
@@ -1498,7 +1512,8 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
   // concentrated across the currently visible strike range?
   const {totalCe, totalPe, pcr} = computeRangeChainTotals(chain);
 
-  const hasOiChangeData = !isCommodity || chain.some(r=>r.ceChgOI!=null||r.peChgOI!=null);
+  const hasOiSummaryData = chain.some(r=>r.ceOI!=null||r.peOI!=null);
+  const hasOiChangeData = chain.some(r=>r.ceChgOI!=null||r.peChgOI!=null);
   const totalCeChg = hasOiChangeData ? chain.reduce((s,r)=>s+(r.ceChgOI||0),0) : null;
   const totalPeChg = hasOiChangeData ? chain.reduce((s,r)=>s+(r.peChgOI||0),0) : null;
   const netOi = totalPe-totalCe;
@@ -1536,6 +1551,7 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
   const oiChangePeriods = [5,15,30].map(windowMin => ({
     label:`${windowMin}m`, value:netOiVelocityFor(windowMin),
   }));
+  const hasOiChangeDetails = hasOiChangeData || oiChangePeriods.some(({value}) => value != null);
   const fmtNetOiVelocity = (v) => v==null || !Number.isFinite(v) ? '—' : `${v>0?'+':''}${fmtK(v)}`;
 
   return `
@@ -1549,7 +1565,9 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
         <span class="oi-snap-open-link" aria-hidden="true">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13.25V2.75M2 13.25h12M4.25 10l2.5-2.5 2 1.5 3.5-4M10.75 5h1.5v1.5"/></svg>
         </span>
+        <span class="oi-snap-open-label" aria-hidden="true">Option Chain</span>
       </button>
+      ${isCommodity?'':`<button type="button" class="oi-snap-flow-link" onclick="openOIDashboardModal()" aria-label="Open OI Flow" title="Open OI Flow"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13.25V2.75M2 13.25h12M4.25 10l2.5-2.5 2 1.5 3.5-4M10.75 5h1.5v1.5"/></svg><span>OI Flow</span></button>`}
       <div class="oi-snap-header-actions">
         <div class="oi-snap-pcr-inline" aria-label="Range PCR ${fmtN(pcr,2)}, ${positioningLabel}, PCR change ${signedPcrDelta(pcrShift)}">
           <span>Range PCR</span><strong>${fmtN(pcr,2)}</strong>
@@ -1565,57 +1583,64 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
 
     <div class="oi-snap-grid">
 
-      <div class="oi-snap-card pos">
-        <div class="oi-snap-card-top">
+      <${hasOiSummaryData?'details':'div'} class="oi-snap-card pos${hasOiSummaryData?'':' oi-snap-card--empty'}" ${hasOiSummaryData?`${disclosureState.oiSummary?'open':''} ontoggle="window._marketDisclosureState.oiSummary=this.open;document.querySelectorAll('#chain-summary-card details.oi-snap-card:not(.oi-snap-card--empty)').forEach(card=>{if(card!==this&&card.open!==this.open)card.open=this.open})"`:''}>
+        <${hasOiSummaryData?'summary':'div'} class="oi-snap-card-top" ${hasOiSummaryData?'aria-label="Toggle OI Summary details"':''}>
           <div class="oi-snap-icon pos">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--pos)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
           </div>
           <div class="oi-snap-title">OI Summary</div>
-          <span class="oi-snap-head-net"><small>Net OI · PE−CE</small><strong style="color:${signColor(netOi)}">${signedFmt(netOi)}</strong></span>
-        </div>
-        <div class="oi-snap-sides" aria-label="Call and put open interest totals">
-          <span class="ce"><small>CE OI</small><strong>${fmtCrLK(totalCe)}</strong></span>
-          <span class="pe"><small>PE OI</small><strong>${fmtCrLK(totalPe)}</strong></span>
-        </div>
-        <div class="oi-snap-balance" aria-label="CE ${fmtN(ceOiPct,0)} percent, PE ${fmtN(peOiPct,0)} percent">
-          <div class="oi-snap-balance-labels"><span class="ce">CE ${fmtN(ceOiPct,0)}%</span><span class="pe">PE ${fmtN(peOiPct,0)}%</span></div>
-          <div class="oi-snap-balance-track"><i class="ce" style="width:${ceOiPct}%"></i><i class="pe" style="width:${peOiPct}%"></i></div>
-        </div>
-        <div class="oi-snap-inline-metrics" aria-label="Volume to open interest ratios">
-          <div class="oi-snap-inline-heading"><strong>Vol/OI</strong><small>Visible range</small></div>
-          <div class="oi-snap-inline-grid two">
-            <span><small>CE Vol/OI</small><strong class="ce">${fmtN(ceVolOi,2)}x</strong></span>
-            <span><small>PE Vol/OI</small><strong class="pe">${fmtN(peVolOi,2)}x</strong></span>
+          <span class="oi-snap-head-net"><small>Net OI · PE−CE</small><strong style="color:${hasOiSummaryData?signColor(netOi):'var(--text-tertiary)'}">${hasOiSummaryData?signedFmt(netOi):'—'}</strong></span>
+          ${hasOiSummaryData?'<span class="oi-snap-expand-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></span>':''}
+        </${hasOiSummaryData?'summary':'div'}>
+        ${hasOiSummaryData?`<div class="oi-snap-details-body">
+          <div class="oi-snap-sides" aria-label="Call and put open interest totals">
+            <span class="ce"><small>CE OI</small><strong>${fmtCrLK(totalCe)}</strong></span>
+            <span class="pe"><small>PE OI</small><strong>${fmtCrLK(totalPe)}</strong></span>
           </div>
-        </div>
-      </div>
+          <div class="oi-snap-balance" aria-label="CE ${fmtN(ceOiPct,0)} percent, PE ${fmtN(peOiPct,0)} percent">
+            <div class="oi-snap-balance-labels"><span class="ce">CE ${fmtN(ceOiPct,0)}%</span><span class="pe">PE ${fmtN(peOiPct,0)}%</span></div>
+            <div class="oi-snap-balance-track"><i class="ce" style="width:${ceOiPct}%"></i><i class="pe" style="width:${peOiPct}%"></i></div>
+          </div>
+          <div class="oi-snap-inline-metrics" aria-label="Volume to open interest ratios">
+            <div class="oi-snap-inline-heading"><strong>Vol/OI</strong></div>
+            <div class="oi-snap-inline-grid two">
+              <span><small>CE Vol/OI</small><strong class="ce">${fmtN(ceVolOi,2)}x</strong></span>
+              <span><small>PE Vol/OI</small><strong class="pe">${fmtN(peVolOi,2)}x</strong></span>
+            </div>
+          </div>
+        </div>`:'<div class="oi-snap-empty-note">Waiting for open interest data</div>'}
+      </${hasOiSummaryData?'details':'div'}>
 
-      <div class="oi-snap-card info">
-        <div class="oi-snap-card-top">
+      <${hasOiChangeDetails?'details':'div'} class="oi-snap-card info oi-snap-card--change${hasOiChangeDetails?'':' oi-snap-card--empty'}" ${hasOiChangeDetails?`${disclosureState.oiSummary?'open':''} ontoggle="window._marketDisclosureState.oiSummary=this.open;document.querySelectorAll('#chain-summary-card details.oi-snap-card:not(.oi-snap-card--empty)').forEach(card=>{if(card!==this&&card.open!==this.open)card.open=this.open})"`:''}>
+        <${hasOiChangeDetails?'summary':'div'} class="oi-snap-card-top" ${hasOiChangeDetails?'aria-label="Toggle Chg OI Summary details"':''}>
           <div class="oi-snap-icon info">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--info)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 15 21 5"/><polyline points="15 5 21 5 21 11"/></svg>
           </div>
           <div class="oi-snap-title">Chg OI Summary</div>
-          ${isCommodity?'':`<button type="button" class="oi-snap-chart-link" onclick="event.stopPropagation();openOIDashboardModal()" aria-label="Open OI Flow chart" title="Open OI Flow chart">
-            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13.25V2.75M2 13.25h12M4.25 10l2.5-2.5 2 1.5 3.5-4M10.75 5h1.5v1.5"/></svg>
-          </button>`}
           <span class="oi-snap-head-net"><small>Net ΔOI · PE−CE</small><strong style="color:${hasOiChangeData?signColor(netChgOi):'var(--text-tertiary)'}">${hasOiChangeData?signedFmt(netChgOi):'Unavailable'}</strong></span>
-        </div>
-        <div class="oi-snap-sides" aria-label="Call and put change in open interest totals">
-          <span class="ce"><small>CE ΔOI</small><strong>${hasOiChangeData?signedFmt(totalCeChg):'Unavailable'}</strong></span>
-          <span class="pe"><small>PE ΔOI</small><strong>${hasOiChangeData?signedFmt(totalPeChg):'Unavailable'}</strong></span>
-        </div>
-        <div class="oi-snap-balance" aria-label="${hasOiChangeData?`Absolute change split: CE ${fmtN(ceChgPct,0)} percent, PE ${fmtN(peChgPct,0)} percent`:'Open-interest change data unavailable'}">
-          <div class="oi-snap-balance-labels">${hasOiChangeData?`<span class="ce">CE share ${fmtN(ceChgPct,0)}%</span><span class="pe">PE share ${fmtN(peChgPct,0)}%</span>`:'<span>Change split unavailable</span>'}</div>
-          <div class="oi-snap-balance-track"><i class="ce" style="width:${hasOiChangeData?ceChgPct:0}%"></i><i class="pe" style="width:${hasOiChangeData?peChgPct:0}%"></i></div>
-        </div>
-        <div class="oi-snap-inline-metrics" aria-label="Net OI flow and velocity">
-          <div class="oi-snap-inline-heading"><strong>Options OI Flow / Velocity</strong><small>Visible strikes · PE−CE ΔOI</small></div>
-          <div class="oi-snap-inline-grid three">
-            ${oiChangePeriods.map(({label,value}) => `<span><small>${label}</small><strong style="color:${value==null?'var(--text-tertiary)':signColor(value)}">${fmtNetOiVelocity(value)}</strong></span>`).join('')}
+          ${hasOiChangeDetails?'<span class="oi-snap-expand-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></span>':''}
+        </${hasOiChangeDetails?'summary':'div'}>
+        ${hasOiChangeDetails?`<div class="oi-snap-details-body">
+          ${hasOiChangeData?`
+          <div class="oi-snap-sides" aria-label="Call and put change in open interest totals">
+            <span class="ce"><small>CE ΔOI</small><strong>${hasOiChangeData?signedFmt(totalCeChg):'Unavailable'}</strong></span>
+            <span class="pe"><small>PE ΔOI</small><strong>${hasOiChangeData?signedFmt(totalPeChg):'Unavailable'}</strong></span>
           </div>
-        </div>
-      </div>
+          <div class="oi-snap-balance" aria-label="${hasOiChangeData?`Absolute change split: CE ${fmtN(ceChgPct,0)} percent, PE ${fmtN(peChgPct,0)} percent`:'Open-interest change data unavailable'}">
+            <div class="oi-snap-balance-labels">${hasOiChangeData?`<span class="ce">CE share ${fmtN(ceChgPct,0)}%</span><span class="pe">PE share ${fmtN(peChgPct,0)}%</span>`:'<span>Change split unavailable</span>'}</div>
+            <div class="oi-snap-balance-track"><i class="ce" style="width:${hasOiChangeData?ceChgPct:0}%"></i><i class="pe" style="width:${hasOiChangeData?peChgPct:0}%"></i></div>
+          </div>
+          `:''}
+          ${oiChangePeriods.some(({value})=>value!=null)?`
+          <div class="oi-snap-inline-metrics" aria-label="Net OI flow and velocity">
+            <div class="oi-snap-inline-heading"><strong>Net OI change</strong></div>
+            <div class="oi-snap-inline-grid three">
+              ${oiChangePeriods.map(({label,value}) => `<span><small>${label}</small><strong style="color:${value==null?'var(--text-tertiary)':signColor(value)}">${fmtNetOiVelocity(value)}</strong></span>`).join('')}
+            </div>
+          </div>
+          `:''}
+        </div>`:'<div class="oi-snap-empty-note">Waiting for OI change data</div>'}
+      </${hasOiChangeDetails?'details':'div'}>
 
     </div>
 
@@ -1640,7 +1665,7 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
               <th class="strike">Strike <small>PCR</small></th>
               <th class="oc-metric positioning">Open Int <small>PE / CE</small></th>
               <th class="oc-metric positioning">Chg OI <small>PE / CE</small></th>
-             <th class="oc-metric positioning">Capital Flow <small>${isCommodity?'Day ΔOI × LTP':'PE / CE'}</small></th>
+             <th class="oc-metric positioning">Capital Flow <small>${isCommodity?'Day ΔOI × LTP':window.dashboardInstrumentMode==='currency'?'unavailable':'PE / CE'}</small></th>
               <th class="oc-metric greeks">Delta <small>PE / CE</small></th>
               <th class="oc-metric greeks">Gamma <small>PE / CE</small></th>
               <th class="oc-metric greeks">Theta <small>PE / CE</small></th>

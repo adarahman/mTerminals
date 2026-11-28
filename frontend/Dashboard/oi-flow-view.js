@@ -210,6 +210,7 @@ class OiFlowView {
 }
 
   buildOiFlowSummaryHtml(chain, atm, velByStrike, oiVelocity, dashboardData){
+  const disclosureState = window._marketDisclosureState || (window._marketDisclosureState = {});
   if(!chain || !chain.length){
     return `
   <div class="oic-card" id="oi-flow-summary-card">
@@ -266,7 +267,10 @@ class OiFlowView {
   const totalPremiumTurnover = nullablePair('cePremiumTurnover', 'pePremiumTurnover');
   const totalNotionalExposure = nullablePair('ceNotionalExposure', 'peNotionalExposure');
   const isCommodity = dashboardData?.instrument === 'MCX_FUT';
-  const flowScope = 'Day-session ΔOI × LTP · visible range';
+  const isCurrency = dashboardData?.instrument === 'CDS_FUT';
+  const flowScope = isCurrency
+    ? 'Currency session flow requires a previous-close OI baseline'
+    : 'Day-session ΔOI × LTP · visible range';
   const verdictLabel = isCommodity
     ? 'Day-session capital-weighted flow verdict'
     : 'Capital-weighted session verdict';
@@ -275,10 +279,13 @@ class OiFlowView {
     loading: 'loading previous-close baseline',
     pending: 'previous-close baseline pending',
     partial: 'partial previous-close baseline',
-    unsupported: 'historical OI unavailable',
+    unsupported: 'provider does not supply previous-close option OI',
     unavailable: 'previous-close baseline unavailable',
   }[baselineStatus];
-  const baselineQualifier = isCommodity && baselineMessage
+  const flowSummaryScope = isCurrency
+    ? (baselineStatus === 'ready' ? 'Session · visible strikes' : 'Previous-close baseline required')
+    : isCommodity ? 'Day session · visible strikes' : 'Session · visible strikes';
+  const baselineQualifier = (isCommodity || isCurrency) && baselineMessage
     ? ` · ${baselineMessage}`
     : '';
   const capitalByStrike = chain.map((r) => ({
@@ -306,7 +313,9 @@ class OiFlowView {
     ? ''
     : `<div title="Exact: ₹${Math.round(Math.abs(value)).toLocaleString('en-IN')}"><span>${label}</span><strong>${fmtCapital(value,false)}</strong>${qualifier?`<small>${qualifier}</small>`:''}</div>`;
   const flowAction = (v) => v==null ? 'unavailable' : v>0 ? 'premium OI added' : v<0 ? 'premium OI unwound' : 'no net change';
-  const netFlowRead = netCapitalFlow==null ? 'Net flow is unavailable.'
+  const netFlowRead = netCapitalFlow==null && isCurrency
+    ? 'Currency quotes include current option OI but no previous-close OI baseline; session capital flow is unavailable.'
+    : netCapitalFlow==null ? 'Net flow is unavailable.'
     : netCapitalFlow>0 ? 'Put-side flow leads call-side flow; a bullish positioning tilt, not proof of fresh buying.'
     : netCapitalFlow<0 ? 'Call-side flow leads put-side flow; a bearish positioning tilt, not proof of fresh writing.'
     : 'Call- and put-side day-session flow are balanced.';
@@ -357,14 +366,18 @@ class OiFlowView {
   // Detection)" so the tile's icon+label were pure duplication anyway.
   return `
   <div class="oic-card" id="oi-flow-summary-card">
-    <div class="capital-flow-section oi-flow-frame" aria-label="Capital Flow">
-      <div class="oi-flow-frame-heading" tabindex="0" title="Where is options capital moving?">
-        <div>
-          <span class="oi-flow-eyebrow">Capital Flow</span>
+    <details class="capital-flow-section oi-flow-frame ${sessionTone}" ${disclosureState.capitalFlow ? 'open' : ''} ontoggle="window._marketDisclosureState.capitalFlow=this.open">
+      <summary class="oi-flow-frame-heading" aria-label="Toggle Capital Flow details">
+        <div class="oi-flow-title-block">
+          <span class="oi-flow-title">Capital Flow</span>
+          <span class="oi-flow-subtitle">${escapeHtml(flowSummaryScope)}</span>
         </div>
-        <span class="oi-flow-header-tilt ${sessionTone}" title="${escapeHtml(netFlowRead)}">${netCapitalFlow==null ? 'Unavailable' : netCapitalFlow>0 ? 'Bullish Tilt' : netCapitalFlow<0 ? 'Bearish Tilt' : 'Neutral'}</span>
-        <span class="oi-flow-header-net" tabindex="0" title="${escapeHtml(`${flowScope}${baselineQualifier}. ${netFlowRead}`)}"><span>Net PE−CE</span><strong>${fmtCapital(netCapitalFlow)}</strong></span>
-      </div>
+        <div class="oi-flow-summary-right">
+          <span class="oi-flow-header-tilt ${sessionTone}" title="${escapeHtml(netFlowRead)}">${netCapitalFlow==null ? 'Baseline needed' : netCapitalFlow>0 ? 'Bullish tilt' : netCapitalFlow<0 ? 'Bearish tilt' : 'Balanced'}</span>
+          <span class="oi-flow-header-net" title="${escapeHtml(`${flowScope}${baselineQualifier}. ${netFlowRead}`)}"><span>Net PE−CE</span><strong>${fmtCapital(netCapitalFlow)}</strong></span>
+          <span class="oi-flow-expand-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></span>
+        </div>
+      </summary>
 
       <div class="oi-flow-content-grid">
         <section class="oi-flow-context" aria-labelledby="oi-flow-context-title">
@@ -392,7 +405,7 @@ class OiFlowView {
 
       </div>
 
-    </div>
+    </details>
   </div>`;
 }
 }

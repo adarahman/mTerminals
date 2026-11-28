@@ -906,6 +906,8 @@ class CommodityPricesApi:
                     previous_rows=previous_rows,
                     elapsed_seconds=elapsed,
                     price_closes=price_closes,
+                    short_horizon_snapshots=list(self._chain_history.get((symbol, expiry), ())),
+                    short_horizon_now=time.monotonic(),
                 ),
             }
         )

@@ -843,6 +843,31 @@ class DataService {
     // Net effect was the whole dashboard silently staying display:none
     // forever on the live-WS path even once real data was flowing.
     const notYetBuilt = !dashEl || !dashEl.innerHTML.trim() || dashEl.style.display === 'none';
+    // The equity WebSocket remains the transport while currency mode uses
+    // the separate CDS quote/chain endpoints. Always project that transport
+    // snapshot before updating any shared dashboard panel; otherwise the
+    // top bar stays on CDS while chain and Capital Flow fall back to NIFTY.
+    if (window.dashboardInstrumentMode === 'currency') {
+      const source = AppState.wsState;
+      const currencyData = window.currencyRates?.projectPayload(source);
+      if (!currencyData) return;
+      const sourceSymbolChanged = source.symbol && this.lastRenderedSymbol
+        && source.symbol !== this.lastRenderedSymbol;
+      this.lastRenderedSymbol = source.symbol || this.lastRenderedSymbol;
+      if (notYetBuilt || sourceSymbolChanged) {
+        renderDashboard(currencyData);
+        if (dashEl) dashEl.style.display = 'block';
+        const loader = $i('loader');
+        if (loader) loader.style.display = 'none';
+      } else {
+        _data = currencyData;
+        if (window._afterRenderStratPayoff) _afterRenderStratPayoff();
+        if (window._rerenderChainPanels) app.chain._rerenderChainPanels();
+        if (window.patchTopBarAndDecision) patchTopBarAndDecision(currencyData);
+        if (window.updateGreeksMoneynessChart) window.updateGreeksMoneynessChart(currencyData);
+      }
+      return;
+    }
     // ── SCRIP-SWITCH FIX ──
     // Symptom: switching symbol (NIFTY -> BANKNIFTY etc, e.g. reconnecting
     // to a different --symbol backend) updated the expiry dropdown and

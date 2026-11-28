@@ -11,6 +11,7 @@ class CurrencyRatesView {
     this.latestChain = null;
     this.quoteError = '';
     this.chainError = '';
+    this._renderedTopBarKey = '';
   }
 
   open(symbol = this.symbol) {
@@ -32,6 +33,7 @@ class CurrencyRatesView {
 
   select(symbol) {
     this.symbol = String(symbol || 'USDINR').toUpperCase();
+    this._renderedTopBarKey = '';
     this.expiry = '';
     this.latestQuote = null;
     this.latestChain = null;
@@ -52,6 +54,7 @@ class CurrencyRatesView {
     const next = String(which || 'NEAR').toUpperCase();
     if (!['NEAR', 'NEXT', 'FAR'].includes(next) || next === this.futuresExpiry) return;
     this.futuresExpiry = next;
+    this._renderedTopBarKey = '';
     this.latestQuote = null;
     this.latestChain = null;
     this.quoteError = '';
@@ -171,14 +174,34 @@ class CurrencyRatesView {
       optionsUnavailable: !rows.length,
       quoteAvailable: Boolean(quote.LTP),
       quoteError: this.quoteError || this.chainError,
+      // The current CDS quote adapter exposes live OI but not a prior-close
+      // OI baseline, so session capital flow cannot be calculated safely.
+      capitalFlowBaselineStatus: 'unsupported',
       _currencyPayload: true,
     };
   }
 
-  refreshDashboard() {
+  refreshDashboard({ full = false } = {}) {
     if (window.dashboardInstrumentMode !== 'currency' || typeof app === 'undefined' || !app.chain) return;
     const current = window.AppState?.wsState;
-    if (current) app.chain.renderDashboard(current);
+    if (!current) return;
+    const projected = this.projectPayload(current);
+    const topBar = document.getElementById('sec-topbar');
+    const key = `${this.symbol}|${this.futuresExpiry}`;
+    if (!full && topBar && topBar.classList.contains('currency-topbar') && this._renderedTopBarKey === key) {
+      // Currency quote polling is faster than the equity websocket. Patch the
+      // existing price node instead of rebuilding the entire dashboard twice
+      // per second (which caused alternating prices and visible flashing).
+      if (typeof app.chain.patchTopBarAndDecision === 'function') {
+        app.chain.patchTopBarAndDecision(projected);
+      }
+      if (typeof app.chain.patchCurrencyOptionChain === 'function') {
+        app.chain.patchCurrencyOptionChain(projected);
+      }
+      return;
+    }
+    app.chain.renderDashboard(current);
+    this._renderedTopBarKey = key;
   }
 
   async refresh() {
@@ -237,7 +260,10 @@ class CurrencyRatesView {
       this.latestChain = payload;
       this.expiry = payload.chain?.expiry || this.expiry;
       this.chainError = '';
-      this.refreshDashboard();
+      // Chain values update at a slower cadence than the live futures quote.
+      // Rebuild the chain once per chain response; quote ticks patch the price
+      // nodes in place and do not repeatedly replace the snapshot table.
+      this.refreshDashboard({ full: true });
     } catch (error) {
       console.warn('[currency] option-chain refresh failed:', error?.message || error);
       if (requestSymbol === this.symbol && requestExpiry === this.expiry

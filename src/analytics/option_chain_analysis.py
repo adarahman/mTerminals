@@ -20,6 +20,7 @@ from decision.short_horizon import detect_short_horizon
 from decision.signal_builder import score_capital_flow, score_max_pain, score_oi_velocity
 
 _HISTORY_WINDOW_SECONDS = 300
+_SHORT_HORIZON_WINDOW_SECONDS = 180
 
 
 def _number(value, *, allow_negative=False):
@@ -119,8 +120,55 @@ def _history_scores(chain, previous_rows, elapsed_seconds):
             flow_available and locked > 0)
 
 
+def _short_horizon_oi_score(chain, snapshots, now_monotonic):
+    """Measure matched near-ATM OI changes over a 2–3 minute interval."""
+    if not snapshots:
+        return 0.0, False, None, 0
+    candidates = [(ts, rows) for ts, rows in snapshots
+                  if 120 <= now_monotonic - ts <= 240]
+    if not candidates:
+        return 0.0, False, None, 0
+    baseline_ts, baseline_rows = min(
+        candidates, key=lambda item: abs(now_monotonic - item[0] - _SHORT_HORIZON_WINDOW_SECONDS)
+    )
+    age = round(now_monotonic - baseline_ts)
+    spot = _number(chain.get("spot"))
+    if spot is None or spot <= 0:
+        return 0.0, False, age, 0
+
+    baseline = {}
+    for row in baseline_rows:
+        side = str(row.get("type") or "").upper()
+        strike, oi = _number(row.get("strike")), _number(row.get("oi"))
+        if side in {"CE", "PE"} and strike is not None and oi is not None:
+            baseline[(side, strike)] = oi
+
+    rows = chain.get("rows") or []
+    strikes = sorted({_number(r.get("strike")) for r in rows} - {None})
+    spacing = min((b-a for a, b in zip(strikes, strikes[1:]) if b > a), default=0.0)
+    band = max(spacing * 3, spot * 0.01)
+    changes = {"CE": [], "PE": []}
+    for row in rows:
+        side = str(row.get("type") or "").upper()
+        strike, oi = _number(row.get("strike")), _number(row.get("oi"))
+        old = baseline.get((side, strike))
+        if (side not in changes or strike is None or oi is None or old is None
+                or old <= 0 or abs(strike - spot) > band):
+            continue
+        changes[side].append((oi - old) / old)
+
+    matched = sum(map(len, changes.values()))
+    if matched < 4 or not changes["CE"] or not changes["PE"]:
+        return 0.0, False, age, matched
+    # Put build relative to call build is treated as a bearish pressure proxy;
+    # this remains a confirmation and does not classify participant intent.
+    imbalance = (sum(changes["CE"]) / len(changes["CE"])) - (sum(changes["PE"]) / len(changes["PE"]))
+    return max(-1.0, min(1.0, imbalance / 0.01)), True, age, matched
+
+
 def analyze_option_chain(chain: dict, *, previous_rows=None, elapsed_seconds=None,
-                         price_closes=None, required_evidence=None, evidence_labels=None):
+                         price_closes=None, required_evidence=None, evidence_labels=None,
+                         short_horizon_snapshots=None, short_horizon_now=None):
     """Analyze normalized CE/PE rows plus any available tick or polling context."""
     rows = chain.get("rows") or []
     calls = [r for r in rows if r.get("type") == "CE"]
@@ -173,10 +221,21 @@ def analyze_option_chain(chain: dict, *, previous_rows=None, elapsed_seconds=Non
         "BULLISH" if c["score"] > .15 else "BEARISH" if c["score"] < -.15 else "NEUTRAL"}
         for c in evidence["contributors"]]
     short = None
+    short_oi, short_oi_ok, short_oi_age, short_oi_legs = (
+        _short_horizon_oi_score(chain, short_horizon_snapshots, short_horizon_now)
+        if short_horizon_now is not None else (0.0, False, None, 0)
+    )
     if price_closes is not None:
         short = detect_short_horizon(str(chain.get("symbol") or "MARKET"),
-            oi_score=vel if vel_ok else 0.0, fut_score=fut_score if fut_change is not None else 0.0,
+            oi_score=short_oi if short_oi_ok else 0.0,
+            fut_score=fut_score if fut_change is not None else 0.0,
             fut_ltp=spot or 0.0, price_closes=price_closes)
+        short["oi"].update({"available": short_oi_ok, "windowSeconds": short_oi_age,
+                            "matchedLegs": short_oi_legs,
+                            "source": "matched near-ATM chain snapshots"})
+        if not short_oi_ok:
+            short["evidence"] = [e for e in short["evidence"]
+                                 if not e.startswith("5m OI velocity")]
     price_move_5m = None
     if price_closes and len(price_closes) >= 2:
         latest_minute, latest_price = price_closes[-1]

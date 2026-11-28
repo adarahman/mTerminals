@@ -549,7 +549,7 @@ test('Option Chain Snapshot header opens and closes the native chain table', asy
   // The snapshot card lives in the Market destination's positioning
   // workspace; its disclosure opens the table inside #option-chain-modal.
   await page.locator('button[data-primary-nav="market"]').click();
-  const openLink = page.locator('#chain-summary-card .oi-snap-open-link');
+  const openLink = page.locator('#chain-summary-card .oi-snap-header-link');
   const table = page.locator('#option-chain-table');
   const modal = page.locator('#option-chain-modal');
   await expect(openLink).toHaveAttribute('aria-expanded', 'false');
@@ -574,6 +574,63 @@ test('Option Chain Snapshot header opens and closes the native chain table', asy
   await page.keyboard.press('Escape');
   await expect(modal).not.toHaveClass(/open/);
   await expect(table).toBeHidden();
+});
+
+test('Currency Market snapshot shows live chain and marks session capital flow unavailable', async ({ page }) => {
+  await page.routeWebSocket('**/ws', () => {});
+  await page.route('**/api/currency/quote?**', route => route.fulfill({
+    json: { provider: 'TEST', symbol: 'USDINR', quote: {
+      LTP: 83.421, Change: 0.036, PctChange: 0.04, LotSize: 1000,
+    } },
+  }));
+  await page.route('**/api/currency/option-chain?**', route => route.fulfill({
+    json: { provider: 'TEST', symbol: 'USDINR', chain: {
+      spot: 83.421, expiry: '31-Dec-2099', expiries: ['31-Dec-2099'],
+      rows: [83.25, 83.5, 83.75].map(strike => ({
+        strike,
+        call: { ltp: 0.35, change: 0.01, oi: 1000, volume: 120 },
+        put: { ltp: 0.4, change: -0.01, oi: 900, volume: 100 },
+      })),
+    } },
+  }));
+  await openDashboard(page);
+  await page.evaluate(() => window.parseAndRender(JSON.stringify({
+    symbol:'NIFTY', expiry:'31-DEC-2099', spot:24800, atm:24800,
+    chain:[{strike:24800, ceLTP:10, peLTP:20}],
+    greeks:[], lastUpdated:new Date().toISOString(),
+  })));
+  await page.evaluate(() => { window.AppState.wsState = window._data; });
+  await page.evaluate(() => window.setDashboardInstrumentMode('currency'));
+  await expect(page.locator('#topbar-spot')).toContainText('83.42');
+  await page.locator('button[data-primary-nav="market"]').click();
+  await expect(page.locator('#chain-summary-card')).toContainText('Option Chain Snapshot');
+  await expect(page.locator('#oi-flow-summary-card')).toContainText('Capital Flow');
+  await expect(page.locator('#oi-flow-summary-card')).toContainText('Unavailable');
+  await expect(page.locator('#oi-flow-summary-card .oi-flow-header-net'))
+    .toHaveAttribute('title', /provider does not supply previous-close option OI/);
+
+  // Equity ticks continue arriving on the shared transport while CDS data
+  // is polled separately. They must not repaint currency chain or flow cards.
+  await page.evaluate(() => {
+    window.AppState.wsState = {
+      symbol:'NIFTY', expiry:'31-DEC-2099', spot:24800, atm:24800,
+      chain:[{strike:24800, ceOI:999999, peOI:888888, ceLTP:123, peLTP:456}],
+      greeks:[], oiVelocity:[],
+    };
+    app.data.lastRenderedSymbol = 'NIFTY';
+    app.data.scheduleRender();
+  });
+  await expect(page.locator('#topbar-spot')).toContainText('83.42');
+  await expect(page.locator('#oi-flow-summary-card .oi-flow-header-net'))
+    .toHaveAttribute('title', /Currency session flow requires a previous-close OI baseline/);
+
+  await page.locator('#chain-summary-card .oi-snap-header-link').click();
+  const ledger = page.locator('#option-chain-table');
+  await expect(ledger).toBeVisible();
+  await expect(ledger.getByRole('columnheader', { name: /Capital Flow.*unavailable/ })).toBeVisible();
+  await expect(ledger.locator('.oc-ledger-row').first().locator('td').nth(9)).toContainText('—');
+  await expect(ledger.locator('[data-strike="83.5"]')).toBeVisible();
+  await expect(ledger.locator('[data-strike="24800"]')).toHaveCount(0);
 });
 
 test('Simulator GEX switches between live baseline and scenario-adjusted modes', async ({ page }) => {
