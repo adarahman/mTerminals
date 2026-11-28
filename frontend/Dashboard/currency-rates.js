@@ -1,3 +1,19 @@
+const CURRENCY_CONTRACT_UNITS = Object.freeze({
+  USDINR: 1000,
+  EURINR: 1000,
+  GBPINR: 1000,
+  JPYINR: 100000,
+});
+
+function currencyExpiryDte(expiry) {
+  const match = String(expiry || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return null;
+  const expiryDay = Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+  const today = new Date();
+  const todayDay = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
+  return Math.max(0, Math.floor((expiryDay - todayDay) / 86400000));
+}
+
 class CurrencyRatesView {
   constructor() {
     this.symbol = 'USDINR';
@@ -118,10 +134,12 @@ class CurrencyRatesView {
       futureChgPct: pct,
       futuresExpiry: this.futuresExpiry,
       basis: 0,
-      lotSize: finite(quote.LotSize),
+      // Use the exchange contract unit size. Some running backends/broker
+      // masters still send lotsize=1, which is an order-lot count, not units.
+      lotSize: CURRENCY_CONTRACT_UNITS[this.symbol] || finite(quote.LotSize ?? chainData.lot_size),
       expiry,
       expiryDates: chainData.expiries || (expiry ? [expiry] : []),
-      dte: null,
+      dte: currencyExpiryDte(expiry),
       chain: projectedChain,
       chains: {},
       atm: atm ? Number(atm.strike) : null,

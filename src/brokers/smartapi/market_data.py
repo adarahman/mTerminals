@@ -188,7 +188,10 @@ class SmartApiMarketData:
         }
 
     def get_currency_futures_quote(self, underlying, which="NEAR"):
-        from brokers.smartapi.instruments import get_currency_futures_contract
+        from brokers.smartapi.instruments import (
+            CURRENCY_CONTRACT_UNITS,
+            get_currency_futures_contract,
+        )
 
         future = get_currency_futures_contract(underlying, which=which)
         if not future:
@@ -211,7 +214,7 @@ class SmartApiMarketData:
             "Underlying": underlying,
             "Exchange": "CDS",
             "Expiry": datetime.strptime(future["expiry"], "%d%b%Y").strftime("%d-%b-%Y"),
-            "LotSize": _safe_positive_int(future.get("lotsize")),
+            "LotSize": CURRENCY_CONTRACT_UNITS.get(str(underlying).upper()),
             "LTP": ltp,
             "Change": change,
             "PctChange": percent_change,
@@ -222,7 +225,10 @@ class SmartApiMarketData:
     def get_currency_option_chain(
         self, underlying, expiry=None, strikes_around=8, which="NEAR"
     ):
-        from brokers.smartapi.instruments import get_currency_option_contracts
+        from brokers.smartapi.instruments import (
+            CURRENCY_CONTRACT_UNITS,
+            get_currency_option_contracts,
+        )
 
         future_quote = self.get_currency_futures_quote(underlying, which)
         reference = future_quote.get("LTP") if future_quote else None
@@ -252,6 +258,7 @@ class SmartApiMarketData:
             "expiry": resolved.get("expiry"),
             "expiries": resolved.get("expiries") or [],
             "spot": reference,
+            "lot_size": CURRENCY_CONTRACT_UNITS.get(str(underlying).upper()),
             "rows": [by_strike[key] for key in sorted(by_strike)],
         }
 

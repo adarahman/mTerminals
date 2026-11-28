@@ -106,6 +106,15 @@ _COMMODITY_UNDERLYINGS = frozenset(
     }
 )
 _COMMODITY_OPTION_TYPES = frozenset({"OPTFUT", "OPTCOM"})
+# NSE CDS defines one contract unit in underlying currency units. The broker
+# master `lotsize` field reports the number of order lots per contract (often
+# 1), which is not the unit size shown or used by dashboard calculations.
+CURRENCY_CONTRACT_UNITS = {
+    "USDINR": 1_000,
+    "EURINR": 1_000,
+    "GBPINR": 1_000,
+    "JPYINR": 100_000,
+}
 # AngelOne master mixes dummy/test underlyings (e.g. "011NSETEST") into the
 # FUT segment — drop them so they never surface in /api/lot-sizes.
 _TEST_SYMBOL_RE = re.compile(r"NSETEST", re.IGNORECASE)
@@ -428,7 +437,7 @@ class InstrumentResolver:
                 "symbol": row.get("symbol"), "token": str(row.get("token") or ""),
                 "strike": strike, "type": option_type,
                 "expiry": parsed.strftime("%d-%b-%Y"),
-                "lotsize": int(float(row.get("lotsize") or 1)),
+                "lotsize": CURRENCY_CONTRACT_UNITS[requested],
             })
         expiries = sorted(grouped)
         selected = None
