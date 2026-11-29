@@ -183,7 +183,7 @@ window.bindIvTermChartToggle = function() {
 ChainView.prototype.buildVolatilityHtml = function(d) {
   return `
   <details class="card" id="volatility-card">
-    <summary>
+    <summary onclick="if(!this.parentElement.open)requestAnimationFrame(()=>app.ui.scrollExpandedCardIntoView(this.parentElement))">
       <div class="card-head"><span class="ic">📉</span>Volatility<span class="fill"></span></div>
       <span class="chev">▶</span>
     </summary>

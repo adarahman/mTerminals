@@ -29,7 +29,7 @@ const checks = [
   ['strike handoff evidence exists', sync.includes('openOptionChainAtStrike') && sync.includes('openStrikeDetailReportModal(n)')],
   ['compact breakpoint evidence exists', responsive.includes('@media (max-width:1279px)') && responsive.includes('.exec-grid{grid-template-columns:1fr;}')],
   ['modal accessibility evidence exists', modal.includes('aria-modal') && modal.includes('invoker.focus()') && modal.includes("e.key !== 'Tab'")],
-  ['metric ownership evidence exists', template.includes('<span>Max Pain</span>') && execView.includes('capital-wall-owner') && execView.includes('FII / DII Cash Flow')],
+  ['metric ownership evidence exists', template.includes('<span>Max Pain</span>') && execView.includes('capital-concentration-wall-label') && execView.includes('FII / DII Cash Flow')],
   ['D-12 ledger evidence exists', execView.includes('oic-ledger-row') && execView.includes('footprintRanked')],
   ['unchanged Greeks skip redraw', chart.includes('lastGreeksSignature') && chart.includes('if(!force && signature === lastGreeksSignature && !canvasChanged) return;')],
   ['residual performance risks have triggers', current.includes('R-01 — Hot-card patch granularity') && current.includes('R-02 — Deferred heavy rendering') && current.includes('Trigger:')],

@@ -65,7 +65,7 @@ body{font-family:var(--font-sans);background:var(--bg-0);color:var(--text-primar
 
 .exec-grid--context{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:0;}
 
-.institutional-crux-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin-bottom:18px;align-items:stretch;}
+.institutional-research-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:18px;align-items:start;}
 .greeks-moneyness-card{min-width:0;min-height:0;overflow:hidden;}
 .greeks-moneyness-summary{display:flex;align-items:center;gap:12px;min-width:0;list-style:none;cursor:pointer;}
 .greeks-moneyness-summary::-webkit-details-marker{display:none;}
@@ -119,12 +119,13 @@ body{font-family:var(--font-sans);background:var(--bg-0);color:var(--text-primar
 .capital-flow-story{display:grid;gap:16px;margin-bottom:18px;}
 .capital-flow-support-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;align-items:stretch;}
 .capital-flow-support-grid>*{min-width:0;height:100%;}
+.market-capital-view-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;align-items:start;max-width:900px;}
 
 .two-col{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:18px;}
 
 .three-col{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:18px;align-items:stretch;}
 
-.exec-grid>*,.capital-flow-grid>*,.institutional-crux-grid>*,.two-col>*,.three-col>*{min-width:0;}
+.exec-grid>*,.capital-flow-grid>*,.institutional-research-grid>*,.two-col>*,.three-col>*{min-width:0;}
 
 /* OI Flow (4 data cols) + merged Greeks/GEX (6 data cols: Strike, IV%,
    CE, PE, Net GEX, Regime) — the merged card gets extra width instead of

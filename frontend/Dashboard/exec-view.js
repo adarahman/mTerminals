@@ -64,7 +64,7 @@ class ExecView {
   <!-- Cards 4-6 (Market Regime & Smart Money / Institutional Footprint
        Score / Capital Concentration) moved out of this grid — IA redesign
        step 1 (Zone reorg, see dashboard-redesign-proposal.md §2.1/§5).
-       Capital Concentration remains in the separate Institutional Positioning accordion;
+       Capital Concentration now belongs to the Market Research Capital Flow view;
        Market Regime now sits in Advanced Analytics beside its confirmation
        vote. The separate Footprint Score list is omitted because the
        Institutional Activity Crux already summarizes ranked strikes. -->
@@ -76,24 +76,10 @@ class ExecView {
      grouped with OI Flow — see renderDashboard() and layout.css's
      .row2. -->
 <!-- Institutional Activity Crux used to render here too, full-width
-     below FII/DII. It now renders from renderInstitutionalGrid() below,
-     alongside the other Institutional-zone cards, instead of pairing
-     with Greeks by Moneyness in the old #sec-tier2 row. -->
+     below FII/DII. It now renders alongside the Institutional-zone cards,
+     instead of pairing with Greeks by Moneyness in the old #sec-tier2 row. -->
 </div>
 `;}
-
-  // ── INSTITUTIONAL ZONE GRID (Zone E) ──
-  // Capital Concentration stays in its own Institutional Positioning accordion. Market
-  // Regime moved into Advanced Analytics beside its confirmation vote;
-  // Footprint Score is omitted because Crux already summarizes the ranked
-  // strikes and links to the full multi-strike report.
-  renderInstitutionalGrid(d){
-    return `
-<div class="exec-grid" style="grid-template-columns:1fr;">
-  ${this.buildCapitalConcentrationCard(d)}
-</div>
-`;
-  }
 
   // ── INSTITUTIONAL ACTIVITY CRUX (main dashboard card) ──
   // Same "always-visible read, full detail lives elsewhere" pattern as
@@ -166,6 +152,19 @@ class ExecView {
   const biasBadgeClass = ceCount > peCount ? 'b-red' : peCount > ceCount ? 'b-green' : 'b-blue';
   const top = flagged.slice().sort((a,b) => b.strength - a.strength)[0];
   const nearLedger = flagged.filter(f => f.band === 'near').sort((a,b) => b.strength - a.strength).slice(0,5);
+  const nearLeader = nearLedger[0] || null;
+  const concentrationTop = (d.capitalConcentration?.topStrikes || [])[0];
+  const totalCapital = Number(d.capitalConcentration?.totalCapital) || 0;
+  const concentrationShare = concentrationTop && totalCapital > 0
+    ? fmtN(Number(concentrationTop.capitalLocked) / totalCapital * 100, 1)
+    : null;
+  const concentrationInNearLedger = concentrationTop && nearLedger.some(row => row.strike === Number(concentrationTop.strike));
+  const nearLeaderRead = nearLeader
+    ? `Near-ATM leader ${fmtI(nearLeader.strike)} ${nearLeader.oiDominant}, ΔOI ${nearLeader.dominantDOI>0?'+':nearLeader.dominantDOI<0?'−':''}${fmtK(Math.abs(nearLeader.dominantDOI))}.`
+    : 'No near-ATM footprint strike is flagged.';
+  const combinedRead = flagged.length
+    ? `${nearLeaderRead} Smart Money read: ${biasLabel} across ${flagged.length} footprint-ranked strikes, with ${nearCount} near ATM. ${top ? `Strongest overall footprint is ${fmtI(top.strike)} ${top.oiDominant} (score ${fmtN(top.strength,0)}).` : ''} ${concentrationTop ? `Premium concentration leads at ${fmtI(concentrationTop.strike)}${concentrationShare ? ` (${concentrationShare}% of visible premium)` : ''}; ${concentrationInNearLedger ? 'it appears in the near-ATM ledger.' : 'it is outside the top near-ATM ledger.'}` : 'Capital concentration data is unavailable.'}`
+    : `No canonical institutional footprint is flagged in the visible range. ${concentrationTop ? `Premium concentration leads at ${fmtI(concentrationTop.strike)}${concentrationShare ? ` (${concentrationShare}% of visible premium)` : ''}.` : 'Capital concentration data is unavailable.'}`;
   const signalClr = top && top.oiDominant==='CE' ? 'var(--neg)' : 'var(--pos)';
   const fmtSignedCompact = (value) => {
     const n = Number(value) || 0;
@@ -180,23 +179,24 @@ class ExecView {
         <span class="oic-title">Institutional Activity Crux <span class="oic-sub">Canonical Footprint</span></span>
       </div>
       ${top ? `<div class="oic-strongest-header"><span class="lbl">Strongest</span><button class="strike-link ${top.oiDominant==='CE'?'ce':'pe'}" onclick="event.stopPropagation();openOptionChainAtStrike(${top.strike})">${fmtI(top.strike)} ${top.oiDominant}</button><strong style="color:${signalClr};">${fmtN(top.strength,0)}</strong></div>` : ''}
-      <button type="button" class="oic-action" onclick="openInstitutionalStrikeReportModal()"
-        aria-label="Open full multi-strike Institutional Activity report" title="Open full Strike Detail Report">Full report <span aria-hidden="true">↗</span></button>
     </div>
     ${flagged.length===0 ? `
     <div class="oic-empty">No canonical footprint strikes available.</div>
+    <div class="oic-combined-read"><strong>Combined read</strong><p>${combinedRead}</p></div>
+    <div class="oic-ledger-layout"><div class="oic-ledger-empty-label info-tip" data-tip="The highest-ranked institutional strikes inside the near-ATM band around the current ATM strike."><span class="info-tip-label">Near-ATM Ledger</span><span>· 0 strikes</span></div><button type="button" class="oic-action oic-ledger-report" onclick="openInstitutionalStrikeReportModal()" aria-label="Open full multi-strike Institutional Activity report" title="Open full Strike Detail Report">Full report <span aria-hidden="true">↗</span></button></div>
     ` : `
     <div class="oic-badges">
       <span class="oic-badge b-blue" data-tip="Ranked strikes inside the near-ATM band around the current ATM strike." tabindex="0"><span class="lbl">NEAR</span><span class="val">${nearCount} ranked</span></span>
       <span class="oic-badge b-amber" data-tip="Ranked strikes outside the near-ATM band, showing broader positioning." tabindex="0"><span class="lbl">FAR</span><span class="val">${farCount} ranked</span></span>
       <span class="oic-badge ${biasBadgeClass}" data-tip="${biasTip}" tabindex="0"><span class="lbl">BIAS</span><span class="val">${biasLabel}</span></span>
     </div>
+    <div class="oic-combined-read"><strong>Combined read</strong><p>${combinedRead}</p></div>
     <div class="oic-crux-readline">
       ${nearLedger.length ? `<details class="oic-ledger-wrap">
-        <summary class="oic-ledger-disclosure">Near-ATM ledger · ${nearLedger.length} strikes</summary>
+        <summary class="oic-ledger-heading info-tip" data-tip="The highest-ranked institutional strikes inside the near-ATM band around the current ATM strike."><span class="oic-ledger-title"><span class="info-tip-label">Near-ATM Ledger</span><span>· ${nearLedger.length} strikes</span></span><button type="button" class="oic-action oic-ledger-report" onclick="event.preventDefault();event.stopPropagation();openInstitutionalStrikeReportModal()" aria-label="Open full multi-strike Institutional Activity report" title="Open full Strike Detail Report">Full report <span aria-hidden="true">↗</span></button></summary>
         <div class="oic-ledger-head"><span>Strike</span><span>Side</span><span>OI</span><span>ΔOI</span><span>Vol/OI</span></div>
         ${nearLedger.map(r => `<button type="button" class="oic-ledger-row" onclick="event.stopPropagation();openOptionChainAtStrike(${r.strike})" title="Open Option Chain at ${fmtI(r.strike)} · Exact ΔOI ${Number(r.dominantDOI).toLocaleString('en-IN')}"><span>${fmtI(r.strike)}</span><span class="${r.oiDominant==='CE'?'ce':'pe'}">${r.oiDominant}</span><span>${fmtK(r.totalOI)}</span><span style="color:${signColor(r.dominantDOI,'var(--txt3)')};">${fmtSignedCompact(r.dominantDOI)}</span><span>${fmtN(r.volRatio,2)}</span></button>`).join('')}
-      </details>` : `<div class="oic-empty">No ranked footprint strike is currently inside the near-ATM band.</div>`}
+      </details>` : `<div class="oic-ledger-layout"><div class="oic-ledger-empty-label info-tip" data-tip="The highest-ranked institutional strikes inside the near-ATM band around the current ATM strike."><span class="info-tip-label">Near-ATM Ledger</span><span>· 0 strikes</span></div><button type="button" class="oic-action oic-ledger-report" onclick="openInstitutionalStrikeReportModal()" aria-label="Open full multi-strike Institutional Activity report" title="Open full Strike Detail Report">Full report <span aria-hidden="true">↗</span></button></div>`}
     </div>
     `}
   </div>`;
@@ -332,30 +332,49 @@ class ExecView {
   const peWall = d.capitalPeWallStrike;
   if(!top.length && !ceWall && !peWall){
     return `
-  <div class="exec-card c-green">
+  <div class="exec-card c-green" id="capital-concentration-card">
     <div class="exec-title">🎯 Capital Concentration</div>
     <div class="dd-empty">No capital data yet.</div>
   </div>`;
   }
   const pct = cc.concentrationPct || 0;
   const pctColor = pct>=70 ? 'var(--red)' : pct>=45 ? 'var(--amber)' : 'var(--green)';
-  const rows = top.map((s,i)=>`
-    <div style="display:flex;align-items:center;justify-content:space-between;padding:5px 0;${i<top.length-1?'border-bottom:1px solid var(--border);':''}">
+  const totalCapital = Number(cc.totalCapital) || 0;
+  const premiumByStrike = new Map((d.chain || []).map(row => [Number(row.strike), (Number(row.cePremiumLocked)||0) + (Number(row.pePremiumLocked)||0)]));
+  const concentrationRows = top.map(row => ({...row, strike:Number(row.strike)}));
+  [ceWall,peWall].filter(Boolean).forEach(wall => {
+    const strike = Number(wall);
+    if(!concentrationRows.some(row => Number(row.strike) === strike)){
+      concentrationRows.push({strike,capitalLocked:premiumByStrike.get(strike)||0});
+    }
+  });
+  concentrationRows.sort((a,b) => (Number(b.capitalLocked)||0) - (Number(a.capitalLocked)||0));
+  const rows = concentrationRows.map((s,i)=>{
+    const isCeWall = Number(s.strike) === Number(ceWall);
+    const isPeWall = Number(s.strike) === Number(peWall);
+    const strikeClass = isCeWall && isPeWall ? 'both-walls' : isCeWall ? 'ce-wall' : isPeWall ? 'pe-wall' : '';
+    const wallLabels = `${isCeWall?'<span class="capital-concentration-wall-label ce">CE WALL</span>':''}${isPeWall?'<span class="capital-concentration-wall-label pe">PE WALL</span>':''}`;
+    return `
+    <div class="capital-concentration-row${i<concentrationRows.length-1?' has-divider':''}${strikeClass?' '+strikeClass:''}">
       <button class="strike-link" onclick="event.stopPropagation();openOptionChainAtStrike(${s.strike})">${fmtI(s.strike)}</button>
-      <span style="font-family:var(--mono);color:var(--txt);">₹${fmtK(s.capitalLocked)}</span>
-    </div>`).join('');
+      <span class="capital-concentration-wall-tags">${wallLabels}</span>
+      <span class="capital-concentration-row-value">₹${fmtK(s.capitalLocked)}</span>
+      <span class="capital-concentration-share">${totalCapital>0?`${fmtN(s.capitalLocked/totalCapital*100,1)}%`:'—'}</span>
+    </div>`;
+  }).join('');
   return `
-  <div class="exec-card c-green">
-    <div class="exec-title">🎯 Capital Concentration</div>
-    <div class="capital-wall-owner" aria-label="Canonical capital walls">
-      ${ceWall ? `<div><span>₹ CE Wall</span><button class="strike-link ce" onclick="event.stopPropagation();openOptionChainAtStrike(${ceWall})">${fmtI(ceWall)}</button></div>` : ''}
-      ${peWall ? `<div><span>₹ PE Wall</span><button class="strike-link pe" onclick="event.stopPropagation();openOptionChainAtStrike(${peWall})">${fmtI(peWall)}</button></div>` : ''}
+  <div class="exec-card c-green" id="capital-concentration-card">
+    <div class="capital-concentration-titlebar">
+      <div class="exec-title">🎯 Capital Concentration</div>
+      <div class="capital-concentration-summary">
+        <span class="capital-concentration-score" style="color:${pctColor};">${fmtN(pct,1)}%</span>
+        <span class="capital-concentration-caption">of chain capital in top ${top.length} strikes</span>
+      </div>
     </div>
-    <div style="display:flex;align-items:baseline;gap:6px;margin-bottom:8px;">
-      <span style="font-size:20px;font-weight:700;color:${pctColor};">${fmtN(pct,1)}%</span>
-      <span style="font-size:10px;color:var(--txt3);">of chain capital in top ${top.length} strikes</span>
+    <div class="capital-concentration-table" aria-label="Visible premium concentration by strike">
+      <div class="capital-concentration-head"><span>Strike</span><span>Wall</span><span>Premium locked</span><span>Share</span></div>
+      ${rows}
     </div>
-    ${rows}
   </div>`;
 }
 

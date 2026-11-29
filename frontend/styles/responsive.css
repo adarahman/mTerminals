@@ -17,7 +17,7 @@
   .exec-grid--context,
   .capital-flow-grid,
   .capital-flow-support-grid,
-  .institutional-crux-grid,
+  .market-capital-view-grid,
   .row2,
   .row3,
   .two-col,
@@ -36,14 +36,20 @@
     padding-left:0;
     border-left:0;
   }
+  .market-segment-nav{grid-template-columns:repeat(2,minmax(120px,1fr));overflow-x:visible;}
+  body[data-dashboard-destination="analytics"] .analytics-segment-nav{grid-template-columns:repeat(4,minmax(145px,1fr));overflow-x:auto;}
+  .institutional-research-grid{grid-template-columns:repeat(2,minmax(0,1fr));}
+  .institutional-research-grid>#inst-activity-summary-card{grid-column:1/-1;}
   .decision-flow-action{grid-column:1 / -1;border-left:0;border-top:1px solid var(--border-2);padding:14px 0 0;}
 }
 
 /* was inline after: .db  —  @media (max-width:900px) */
 @media (max-width:900px){
   .db{padding-left: var(--space-6);} /* vertical rail collapses/overlays on narrow screens, see .sec-nav */
-  body[data-dashboard-destination="analytics"] .analytics-overview{grid-template-columns:1fr;gap:16px;padding:16px;}
-  .analytics-overview-copy p{max-width:620px;}
+  .workspace-overview{grid-template-columns:1fr;gap:16px;padding:16px;}
+  body[data-dashboard-destination="analytics"] .analytics-overview{grid-template-columns:1fr;gap:8px;padding:10px 12px;}
+  body[data-dashboard-destination="market"] .market-overview{grid-template-columns:1fr;gap:10px;padding:12px 14px;}
+  .workspace-overview-copy p{max-width:620px;}
   .zone-divider{align-items:flex-start;gap:2px;}
   .zone-divider-title,.zone-divider-subtitle{width:100%;}
   .decision-flow{grid-template-columns:1fr;}
@@ -73,8 +79,11 @@
 }
 
 @media (max-width:640px){
-  .analytics-segment-nav{grid-template-columns:1fr;gap:6px;}
-  .analytics-segment-link{padding:9px 11px;}
+  .workspace-segment-nav,.market-segment-nav{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;}
+  body[data-dashboard-destination="analytics"] .analytics-segment-nav{grid-template-columns:repeat(2,minmax(0,1fr));overflow:visible;}
+  .institutional-research-grid{grid-template-columns:1fr;}
+  .institutional-research-grid>#inst-activity-summary-card{grid-column:auto;}
+  .workspace-segment-link{padding:9px 11px;}
   body[data-dashboard-destination="analytics"] .zone-divider{align-items:flex-start;gap:4px;}
   body[data-dashboard-destination="analytics"] .zone-divider-title,
   body[data-dashboard-destination="analytics"] .zone-divider-subtitle{width:100%;}
@@ -83,6 +92,11 @@
   .greeks-moneyness-summary{flex-wrap:wrap;gap:8px;}
   .greeks-moneyness-atm{order:3;flex:1 0 100%;margin-left:0;white-space:normal;line-height:1.5;}
   .greeks-moneyness-details-link{margin-left:auto;}
+}
+
+@media (max-width:390px){
+  .workspace-segment-nav,.market-segment-nav{grid-template-columns:1fr;}
+  body[data-dashboard-destination="analytics"] .analytics-segment-nav{grid-template-columns:1fr;}
 }
 
 @media (max-width:1100px){

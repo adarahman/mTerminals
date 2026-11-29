@@ -60,7 +60,7 @@ function _scenPnlHtml(d) {
 ChainView.prototype.buildScenarioAnalysisHtml = function(d) {
   return `
   <details class="card" id="scenario-analysis-card">
-    <summary>
+    <summary onclick="if(!this.parentElement.open)requestAnimationFrame(()=>app.ui.scrollExpandedCardIntoView(this.parentElement))">
       <div class="card-head"><span class="ic">\ud83c\udfaf</span>Scenario Analysis<span class="fill"></span></div>
       <span class="chev">\u25b6</span>
     </summary>

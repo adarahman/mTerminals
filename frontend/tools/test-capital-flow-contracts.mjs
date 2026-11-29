@@ -6,22 +6,30 @@ const root = path.resolve(import.meta.dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
 const flow = read('Dashboard/oi-flow-view.js');
 const chainTemplate = read('Dashboard/chain/chain-template.js');
+const dashboardRenderer = read('Dashboard/chain/chain-dashboard-renderer.js');
 const strike = read('Dashboard/strike-detail-report-view.js');
 const exec = read('Dashboard/exec-view.js');
 const backend = read('../src/application/dashboard/serializer.py');
 const capital = read('../src/oi/capital_metrics.py');
 const panelsCss = read('styles/panels.css');
+const layoutCss = read('styles/layout.css');
 
 const checks = [
-  ['Chg OI Summary opens the native OI Flow chart', chainTemplate.includes('onclick="event.stopPropagation();openOIDashboardModal()"') && chainTemplate.includes('aria-label="Open OI Flow chart"')],
+  ['Market OI Flow opens the OI change chart without a duplicate snapshot link', dashboardRenderer.includes("nativeChartMode='chg';openOIDashboardModal()") && !chainTemplate.includes('oi-snap-flow-link')],
   ['flow is explicitly day-session scope', flow.includes('Day-session ΔOI × LTP · visible range')],
   ['flow and concentration remain separate', flow.includes('capital-flow-section') && exec.includes('Capital Concentration')],
+  ['Option Snapshot presents OI, Chg OI, and Capital Flow in a three-card row', chainTemplate.includes('buildCapitalFlowSnapshotHtml(chain,d,disclosureState.oiSummary)') && panelsCss.includes('.oi-snap-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))')],
+  ['Capital Context sits below Snapshot flow totals with hover descriptions', flow.includes('capital-context-mini') && flow.includes("'positioned premium'") && flow.includes("'session activity'") && flow.includes("'exposure scale, not cash deployed'")],
+  ['Capital Flow is removed as a Market subtab', !dashboardRenderer.includes('data-market-key="capital"') && !dashboardRenderer.includes('data-market-segment="capital"')],
+  ['Institutional Crux, Capital Concentration, and Smart Money use a three-column grid', dashboardRenderer.includes('class="institutional-research-grid"') && dashboardRenderer.includes('buildInstitutionalActivitySummaryCard(d)') && dashboardRenderer.includes('buildCapitalConcentrationCard(d)') && dashboardRenderer.includes('this.buildProbabilityHtml(d)') && layoutCss.includes('.institutional-research-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))') && exec.includes('<details class="oic-ledger-wrap">') && exec.includes('<button type="button" class="oic-action oic-ledger-report" onclick="event.preventDefault();event.stopPropagation();openInstitutionalStrikeReportModal()"') && !exec.includes('<details class="oic-ledger-wrap" open')],
   ['Stage-1 foundation is visible', ['Premium locked','Premium turnover','Gross strike notional'].every((x) => flow.includes(x))],
   ['large values use lakh-crore scaling', flow.includes("a>=1e12") && flow.includes("lakh Cr")],
   ['gross notional is distinguished from deployed premium', flow.includes('Gross strike notional') && flow.includes('not cash deployed')],
   ['flow interpretation avoids transaction claims', flow.includes('not proof of fresh buying') && flow.includes('not proof of fresh writing')],
   ['day-session flow is separated from intraday velocity', flow.includes('Capital Flow is day-session') && flow.includes('separate intraday velocity')],
   ['visible concentration context is provided', flow.includes('holds ${fmtN(topCapitalPct,1)}% of visible premium locked')],
+  ['per-strike premium share is shown in the concentration table', exec.includes('capital-concentration-share') && exec.includes('s.capitalLocked/totalCapital*100') && exec.includes('Premium locked')],
+  ['wall strikes are labeled in the concentration rows with side colors', exec.includes('capital-concentration-wall-label ce') && exec.includes('capital-concentration-wall-label pe') && panelsCss.includes('.capital-concentration-row.ce-wall>.strike-link') && panelsCss.includes('.capital-concentration-row.pe-wall>.strike-link') && !exec.includes('capital-wall-owner')],
   ['print layout keeps Capital Flow together', panelsCss.includes('@media print') && panelsCss.includes('break-inside:avoid-page')],
   ['monetary units and lot contract are visible', flow.includes('OI is already lot-scaled') && flow.includes('turnover alone converts raw volume contracts')],
   ['Stage-2 units and availability are qualified', strike.includes('Stage-2 exposures require verified live Greeks') && strike.includes('Delta spot-notional')],

@@ -122,6 +122,16 @@ class UiControls {
   const allowed = new Set(['home','market','chain','analytics','trade']);
   const next = allowed.has(name) ? name : 'home';
 
+  // Open Analytics directly on Advanced Analytics so the primary tab has
+  // useful content visible immediately.
+  if(next === 'analytics' && invoker?.dataset?.primaryNav === 'analytics'){
+    this.analyticsSegment = 'advanced';
+  }
+  if(next === 'market' && invoker?.dataset?.primaryNav === 'market'){
+    this.marketSegment = 'pulse';
+    this.marketAction = '';
+  }
+
   this.dashboardDestination = next;
   document.body.dataset.dashboardDestination = next;
 
@@ -132,10 +142,10 @@ class UiControls {
    *   Decision anchor and live market header.
    *
    * Market
-   *   Structure & Positioning, including the Option Chain Snapshot and OI Flow.
+   *   Market Research landing with pulse, snapshot, flow and chain segments.
    *
    * Analytics
-   *   Capital Flow + Institutional + Strategy & Risk.
+   *   Analytics Research landing with participation, institutional and validation segments.
    *
    * Each analytical workspace has one primary destination. The same DOM is
    * reused; nothing is recomputed.
@@ -144,7 +154,9 @@ class UiControls {
     home: [],
     market: ['positioning'],
     chain: [],
-    analytics: ['flow','institutional','validation'],
+    analytics: this.analyticsSegment && this.analyticsSegment !== 'overview'
+      ? [this.analyticsSegment]
+      : [],
     trade: []
   };
 
@@ -152,6 +164,22 @@ class UiControls {
 
   document.querySelectorAll('[data-dashboard-workspace]').forEach(section=>{
     section.hidden = !visible.has(section.dataset.dashboardWorkspace);
+  });
+  document.querySelectorAll('[data-market-segment]').forEach(segment=>{
+    segment.hidden = next !== 'market' || this.marketSegment !== segment.dataset.marketSegment;
+  });
+  document.querySelectorAll('.market-segment-nav [data-market-key]').forEach(button=>{
+    const active = button.dataset.marketKey === this.marketSegment
+      || button.dataset.marketKey === this.marketAction;
+    button.classList.toggle('active', active);
+    if(button.dataset.marketAction){
+      button.setAttribute('aria-pressed', active ? 'true' : 'false');
+      button.removeAttribute('aria-current');
+    }else if(active){
+      button.setAttribute('aria-current', 'page');
+    }else{
+      button.removeAttribute('aria-current');
+    }
   });
 
   document.querySelectorAll('[data-primary-nav]').forEach(button=>{
@@ -178,6 +206,14 @@ class UiControls {
     ){
       updateScenarioPnlChart(_data, true);
     }
+
+    if(next === 'analytics' && invoker?.dataset?.primaryNav === 'analytics'){
+      const advancedAnalytics = document.getElementById('advanced-analytics-card');
+      if(advancedAnalytics){
+        advancedAnalytics.open = true;
+        this.scrollExpandedCardIntoView(advancedAnalytics);
+      }
+    }
   });
   }
 
@@ -191,11 +227,16 @@ class UiControls {
     'positioning',
     'flow',
     'institutional',
+    'advanced',
     'validation'
   ]);
 
   const next = allowed.has(name) ? name : 'positioning';
   this.dashboardWorkspace = next;
+  this.analyticsSegment = next === 'positioning' ? 'overview' : next;
+  if(next === 'positioning' && (!this.marketSegment || this.marketSegment === 'overview')){
+    this.marketSegment = 'pulse';
+  }
 
   const destination =
     next === 'positioning'
@@ -205,14 +246,50 @@ class UiControls {
   this.switchDashboardDestination(destination, invoker);
   }
 
+  markMarketAction(action){
+  const allowed = new Set(['option-chain','oi-flow']);
+  if(!allowed.has(action)) return;
+  this.marketAction = action;
+  }
+
+  scrollExpandedCardIntoView(card){
+  if(!card) return;
+  const offsetPx = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--panel-top')) || 60;
+  const targetY = card.getBoundingClientRect().top + window.scrollY - offsetPx - 8;
+  window.scrollTo({top:Math.max(0,targetY),behavior:'smooth'});
+  }
+
   secJump(id){
+  const marketSegmentByTarget = {
+    'zone-structure':'pulse',
+    'zone-market-snapshot':'snapshot'
+  };
+  if(marketSegmentByTarget[id]){
+    this.marketSegment = marketSegmentByTarget[id];
+    this.marketAction = '';
+    this.switchDashboardWorkspace('positioning');
+  }
   const workspaceByTarget = {
-    'zone-structure':'positioning',
     'zone-capital-flow':'flow',
     'zone-institutional':'institutional',
+    'zone-advanced-analytics':'advanced',
     'zone-confirmation':'validation'
   };
   if(workspaceByTarget[id]) this.switchDashboardWorkspace(workspaceByTarget[id]);
+  const segmentNavSelector = marketSegmentByTarget[id]
+    ? '.market-segment-nav'
+    : workspaceByTarget[id]
+      ? '.analytics-segment-nav'
+      : null;
+  const activeSegmentKey = marketSegmentByTarget[id] || workspaceByTarget[id];
+  if(segmentNavSelector){
+    document.querySelectorAll(`${segmentNavSelector} [data-segment-key]`).forEach(button=>{
+      const active = button.dataset.segmentKey === activeSegmentKey;
+      button.classList.toggle('active', active);
+      if(active) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    });
+  }
   let el=document.getElementById(id)
     || document.getElementById(id.replace(/-static$/,''))
     || document.getElementById(id+'-static');

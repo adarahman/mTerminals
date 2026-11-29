@@ -223,7 +223,7 @@ test('Commodities workspace shows a live compact price chart', async ({ page }) 
   );
   await expect(commodityChainRow).toHaveCount(1);
   await expect(page.locator('#commodity-option-chain'))
-    .toContainText('Option Chain Snapshot');
+    .toContainText('Option Snapshot');
   await expect(page.locator('#commodity-option-chain'))
     .toContainText('OI Flow / Velocity');
   const commodityCapitalFlow = page.locator('#commodity-capital-flow #oi-flow-summary-card');
@@ -544,7 +544,7 @@ test('Institutional Activity Crux opens the full multi-strike report', async ({ 
   await expect(page.locator('#single-strike-detail-modal')).not.toHaveClass(/open/);
 });
 
-test('Option Chain Snapshot header opens and closes the native chain table', async ({ page }) => {
+test('Option Snapshot header opens and closes the native chain table', async ({ page }) => {
   await openDashboard(page);
   // The snapshot card lives in the Market destination's positioning
   // workspace; its disclosure opens the table inside #option-chain-modal.
@@ -603,7 +603,7 @@ test('Currency Market snapshot shows live chain and marks session capital flow u
   await page.evaluate(() => window.setDashboardInstrumentMode('currency'));
   await expect(page.locator('#topbar-spot')).toContainText('83.42');
   await page.locator('button[data-primary-nav="market"]').click();
-  await expect(page.locator('#chain-summary-card')).toContainText('Option Chain Snapshot');
+  await expect(page.locator('#chain-summary-card')).toContainText('Option Snapshot');
   await expect(page.locator('#oi-flow-summary-card')).toContainText('Capital Flow');
   await expect(page.locator('#oi-flow-summary-card')).toContainText('Unavailable');
   await expect(page.locator('#oi-flow-summary-card .oi-flow-header-net'))

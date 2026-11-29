@@ -807,7 +807,7 @@ body[data-dashboard-destination="market"] #scenario-analysis-card,
 body[data-dashboard-destination="market"] #strategy-simulator-card{
   display:none !important;
 }
-body:not([data-dashboard-destination="market"]) #decision-detail-dock{display:none !important;}
+body:not([data-dashboard-destination="home"]) #decision-detail-dock{display:none !important;}
 body:not([data-dashboard-destination="market"]) #exec-section-wrap{display:none !important;}
 
 /* Home stays focused on the decision anchor and live market header. */
@@ -828,10 +828,10 @@ body[data-dashboard-destination="trade"] .dashboard-workspace{
 
 /* Contextual Analytics utility area. */
 
-/* Analytics uses one shared frame across participation, institutional,
-   and validation content. The index stays out of the other destinations. */
-.analytics-overview{display:none;}
-body[data-dashboard-destination="analytics"] .analytics-overview{
+/* Market and Analytics share one research frame and segment navigation. */
+.workspace-overview{display:none;}
+body[data-dashboard-destination="analytics"] .analytics-overview,
+body[data-dashboard-destination="market"] .market-overview{
   display:grid;
   grid-template-columns:minmax(220px,.8fr) minmax(420px,1.5fr);
   align-items:end;
@@ -842,24 +842,38 @@ body[data-dashboard-destination="analytics"] .analytics-overview{
   border-radius:var(--radius-md);
   background:linear-gradient(115deg,rgba(77,171,247,.09),rgba(22,24,29,.94) 46%);
 }
-.analytics-overview-copy{min-width:0;}
-.analytics-kicker{color:var(--info-strong);font-size:var(--fs-2xs);font-weight:700;letter-spacing:.12em;}
-.analytics-overview h1{margin:5px 0 4px;color:var(--text-primary);font-family:var(--font-display);font-size:1.55rem;line-height:1.15;}
-.analytics-overview-copy p{max-width:390px;margin:0;color:var(--text-secondary);font-size:var(--fs-sm);line-height:1.5;}
-.analytics-segment-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
-.analytics-segment-link{
+body[data-dashboard-destination="market"] .market-overview{grid-template-columns:minmax(145px,.55fr) minmax(0,3.45fr);align-items:center;gap:14px;margin:6px 0 14px;padding:10px 14px;}
+body[data-dashboard-destination="analytics"] .analytics-overview{grid-template-columns:minmax(170px,.55fr) minmax(0,3.45fr);gap:12px;margin:6px 0 14px;padding:10px 14px;}
+.workspace-overview-copy{min-width:0;}
+.workspace-kicker{color:var(--info-strong);font-size:var(--fs-2xs);font-weight:700;letter-spacing:.12em;}
+.workspace-overview h1{margin:5px 0 4px;color:var(--text-primary);font-family:var(--font-display);font-size:1.55rem;line-height:1.15;}
+.workspace-overview-copy p{max-width:390px;margin:0;color:var(--text-secondary);font-size:var(--fs-sm);line-height:1.5;}
+body[data-dashboard-destination="analytics"] .workspace-overview h1{margin:0;font-size:1.2rem;white-space:nowrap;}
+body[data-dashboard-destination="analytics"] .workspace-kicker,
+body[data-dashboard-destination="analytics"] .workspace-overview-copy p{display:none;}
+body[data-dashboard-destination="market"] .workspace-overview-copy p{max-width:680px;}
+body[data-dashboard-destination="market"] .workspace-overview h1{margin:0;font-size:1.2rem;white-space:nowrap;}
+.workspace-segment-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
+.market-segment-nav{grid-template-columns:repeat(2,minmax(0,1fr));}
+body[data-dashboard-destination="analytics"] .analytics-segment-nav{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;}
+body[data-dashboard-destination="market"] .workspace-segment-link{min-height:46px;padding:7px 9px;}
+body[data-dashboard-destination="analytics"] .workspace-segment-link{min-height:46px;padding:7px 9px;gap:7px;}
+.workspace-segment-link{
   display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:9px;min-width:0;
-  padding:11px 12px;border:1px solid var(--border);border-radius:var(--radius);
+  min-height:60px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius);
   background:rgba(15,17,23,.72);color:var(--text-primary);text-align:left;cursor:pointer;
   transition:border-color .16s ease,background .16s ease,transform .16s ease;
 }
-.analytics-segment-link:hover{transform:translateY(-1px);border-color:rgba(77,171,247,.48);background:rgba(77,171,247,.08);}
-.analytics-segment-link:focus-visible{outline:2px solid var(--info-strong);outline-offset:2px;}
-.analytics-segment-index{align-self:start;color:var(--info-strong);font-family:var(--font-mono);font-size:var(--fs-2xs);font-weight:700;}
-.analytics-segment-link strong,.analytics-segment-link small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-.analytics-segment-link strong{font-size:var(--fs-sm);}
-.analytics-segment-link small{margin-top:3px;color:var(--text-tertiary);font-size:var(--fs-2xs);}
-.analytics-segment-arrow{align-self:start;color:var(--text-tertiary);font-size:var(--fs-sm);}
+.workspace-segment-link:hover{transform:translateY(-1px);border-color:rgba(77,171,247,.48);background:rgba(77,171,247,.08);}
+.workspace-segment-link.active{border-color:rgba(77,171,247,.6);background:rgba(77,171,247,.12);box-shadow:inset 0 0 0 1px rgba(77,171,247,.12),inset 0 -2px 0 var(--info-strong);}
+.workspace-segment-link.active strong{color:var(--info-strong);}
+.workspace-segment-link:focus-visible{outline:2px solid var(--info-strong);outline-offset:2px;}
+.workspace-segment-index{align-self:start;color:var(--info-strong);font-family:var(--font-mono);font-size:var(--fs-2xs);font-weight:700;}
+.workspace-segment-link strong,.workspace-segment-link small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.workspace-segment-link strong{font-size:var(--fs-sm);}
+.workspace-segment-link small{margin-top:3px;color:var(--text-tertiary);font-size:var(--fs-2xs);}
+.workspace-segment-arrow{align-self:start;color:var(--text-tertiary);font-size:var(--fs-sm);}
+.market-segment-content[hidden]{display:none!important;}
 body[data-dashboard-destination="analytics"] #workspace-flow,
 body[data-dashboard-destination="analytics"] #workspace-institutional,
 body[data-dashboard-destination="analytics"] #workspace-validation{margin-bottom:26px;}
@@ -872,6 +886,9 @@ body[data-dashboard-destination="analytics"] .zone-divider--tertiary{
 }
 body[data-dashboard-destination="analytics"] .zone-divider-title{font-size:var(--fs-xs);letter-spacing:.08em;}
 body[data-dashboard-destination="analytics"] .zone-divider-subtitle{color:var(--text-tertiary);}
+body[data-dashboard-destination="market"] .zone-divider{align-items:center;gap:10px;margin:0 0 14px;padding:12px 0 0;border-top-color:var(--border);opacity:1;color:var(--text-secondary);}
+body[data-dashboard-destination="market"] .zone-divider-title{font-size:var(--fs-xs);letter-spacing:.08em;}
+body[data-dashboard-destination="market"] .zone-divider-subtitle{color:var(--text-tertiary);}
 
 
 /* Context actions belong inside their functional destination,

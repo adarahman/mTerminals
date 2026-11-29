@@ -66,22 +66,19 @@ function _probSmartMoneyRankingHtml(d) {
 }
 
 // ── top-level wrapper ──
-// Collapsed by default within the Institutional Activity workspace, next
-// to Institutional Activity Crux so both visible-range strike rankings
-// can be compared in one place.
+// Open by default within the Institutional Activity workspace so the
+// visible-range ranking reads alongside Capital Concentration. The user
+// can collapse it; the live-refresh patch preserves that choice.
 ChainView.prototype.buildProbabilityHtml = function(d) {
   return `
-  <details class="card" id="probability-card">
+  <details class="card" id="probability-card" open>
     <summary>
-      <div class="card-head"><span class="ic">🧠</span>Smart Money Ranking<span class="fill"></span></div>
+      <div class="card-head"><span class="ic">🧠</span>Smart Money Ranking<small class="probability-scope">Visible-Range Ranking</small><span class="fill"></span></div>
       <span class="chev">▶</span>
     </summary>
     <div class="detail-body">
-      <div class="section-card sc-neutral" style="min-width:0;">
-        <div class="section-header">
-          <span class="section-title"><span class="section-icon">🧠</span>Smart Money Ranking <span class="section-sub">Visible-Range Ranking</span></span>
-        </div>
-        <div style="padding:2px 0;">${_probSmartMoneyRankingHtml(d)}</div>
+      <div class="probability-ranking-content">
+        <div>${_probSmartMoneyRankingHtml(d)}</div>
         <div class="legend-foot" style="margin-top:6px;">Ranked by strongest ΔOI among institutional-flagged strikes (ACC / DIST / HEDGE / ROLL).</div>
       </div>
     </div>

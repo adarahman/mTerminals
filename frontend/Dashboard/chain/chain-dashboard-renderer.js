@@ -282,6 +282,8 @@ ChainView.prototype.renderDashboard = function(d) {
   // becomes one very long stack of equally-weighted cards.
   const activeWorkspace = app.ui.dashboardWorkspace || 'positioning';
   const activeDestination = app.ui.dashboardDestination || 'home';
+  const activeAnalyticsSegment = app.ui.analyticsSegment || 'overview';
+  const activeMarketSegment = app.ui.marketSegment || 'overview';
 
   // Primary desktop destinations group the existing analytical workspaces.
   // No analytics are duplicated or recomputed here.
@@ -289,21 +291,31 @@ ChainView.prototype.renderDashboard = function(d) {
     activeDestination === 'market'
       ? ['positioning']
       : activeDestination === 'analytics'
-        ? ['flow', 'institutional', 'validation']
+        ? (activeAnalyticsSegment === 'overview' ? [] : [activeAnalyticsSegment])
         : []
   );
 
   const workspaceVisible = id => visibleWorkspaces.has(id);
+  const marketSegmentVisible = id => activeDestination === 'market' && activeMarketSegment === id;
 
   // Workspace navigation belongs to the persistent product rail.
   // The old in-content workspace tab strip has been retired.
 
-  h += `<div class="analytics-overview" aria-label="Analytics overview">
-    <div class="analytics-overview-copy"><span class="analytics-kicker">RESEARCH WORKSPACE</span><h1>Analytics</h1><p>Follow the evidence from market participation to institutional activity and risk validation.</p></div>
-    <nav class="analytics-segment-nav" aria-label="Analytics segments">
-      <button type="button" class="analytics-segment-link" onclick="secJump('zone-capital-flow')"><span class="analytics-segment-index">01</span><span><strong>Participation</strong><small>Capital flow &amp; turnover</small></span><span class="analytics-segment-arrow">↘</span></button>
-      <button type="button" class="analytics-segment-link" onclick="secJump('zone-institutional')"><span class="analytics-segment-index">02</span><span><strong>Institutional</strong><small>Positioning &amp; footprint</small></span><span class="analytics-segment-arrow">↘</span></button>
-      <button type="button" class="analytics-segment-link" onclick="secJump('zone-confirmation')"><span class="analytics-segment-index">03</span><span><strong>Validation</strong><small>Strategy, risk &amp; scenarios</small></span><span class="analytics-segment-arrow">↘</span></button>
+  h += `<div class="workspace-overview analytics-overview" aria-label="Analytics overview">
+    <div class="workspace-overview-copy"><span class="workspace-kicker">RESEARCH WORKSPACE</span><h1>Analytics Research</h1><p>Follow the evidence from market participation to institutional activity and risk validation.</p></div>
+    <nav class="workspace-segment-nav analytics-segment-nav" aria-label="Analytics segments">
+      <button type="button" data-segment-key="flow" class="workspace-segment-link${activeAnalyticsSegment === 'flow' ? ' active' : ''}"${activeAnalyticsSegment === 'flow' ? ' aria-current="page"' : ''} onclick="secJump('zone-capital-flow')"><span class="workspace-segment-index">01</span><span><strong>Participation</strong><small>Capital flow &amp; turnover</small></span><span class="workspace-segment-arrow">↘</span></button>
+      <button type="button" data-segment-key="institutional" class="workspace-segment-link${activeAnalyticsSegment === 'institutional' ? ' active' : ''}"${activeAnalyticsSegment === 'institutional' ? ' aria-current="page"' : ''} onclick="secJump('zone-institutional')"><span class="workspace-segment-index">02</span><span><strong>Institutional</strong><small>Positioning &amp; footprint</small></span><span class="workspace-segment-arrow">↘</span></button>
+      <button type="button" data-segment-key="advanced" class="workspace-segment-link${activeAnalyticsSegment === 'advanced' ? ' active' : ''}"${activeAnalyticsSegment === 'advanced' ? ' aria-current="page"' : ''} onclick="secJump('zone-advanced-analytics')"><span class="workspace-segment-index">03</span><span><strong>Advanced Analytics</strong><small>Market regime &amp; confirmation</small></span><span class="workspace-segment-arrow">↘</span></button>
+      <button type="button" data-segment-key="validation" class="workspace-segment-link${activeAnalyticsSegment === 'validation' ? ' active' : ''}"${activeAnalyticsSegment === 'validation' ? ' aria-current="page"' : ''} onclick="secJump('zone-confirmation')"><span class="workspace-segment-index">04</span><span><strong>Validation</strong><small>Strategy, risk &amp; scenarios</small></span><span class="workspace-segment-arrow">↘</span></button>
+    </nav>
+  </div>`;
+
+  h += `<div class="workspace-overview market-overview" aria-label="Market research overview">
+    <div class="workspace-overview-copy"><h1>Market Research</h1></div>
+    <nav class="workspace-segment-nav market-segment-nav" aria-label="Market segments">
+      <button type="button" data-market-key="pulse" data-segment-key="pulse" class="workspace-segment-link${activeMarketSegment === 'pulse' ? ' active' : ''}"${activeMarketSegment === 'pulse' ? ' aria-current="page"' : ''} onclick="secJump('zone-structure')"><span class="workspace-segment-index">01</span><span><strong>Market Pulse</strong></span><span class="workspace-segment-arrow">↘</span></button>
+      <button type="button" data-market-key="snapshot" data-segment-key="snapshot" class="workspace-segment-link${activeMarketSegment === 'snapshot' ? ' active' : ''}"${activeMarketSegment === 'snapshot' ? ' aria-current="page"' : ''} onclick="secJump('zone-market-snapshot')"><span class="workspace-segment-index">02</span><span><strong>Option Snapshot</strong></span><span class="workspace-segment-arrow">↘</span></button>
     </nav>
   </div>`;
 
@@ -325,13 +337,10 @@ ChainView.prototype.renderDashboard = function(d) {
   // exec grid / chain-anchor / old #sec-tier2 in build order. Institutional
   // Positioning cards (Market Regime & Smart Money / Footprint Score /
   // Capital Concentration) that used to render as this grid's cards 4-6
-  // moved out to the Institutional zone below — see exec-view.js's
-  // renderInstitutionalGrid().
+  // are now organized with their dedicated research views.
   // Divider styling (was inline `style=`, repeated identically at all
   // four zone boundaries) moved to .zone-divider/.zone-divider--* in
   // layout.css as of step 5 — see that block for the weight rationale.
-  h += '<div id="zone-structure" hidden></div>';
-
   // Built here and mounted later beside Institutional Activity Crux.
   const greeksMoneynessHtml = this.buildGreeksMoneynessHtml(d);
 
@@ -339,20 +348,16 @@ ChainView.prototype.renderDashboard = function(d) {
   // Keep the exact markup so the live-refresh path can later compare it
   // without immediately rebuilding this entire section on its first tick.
   const executiveDashboardHtml = renderExecutiveDashboard(d);
-  h += executiveDashboardHtml;
+  h += `<div class="market-segment-content" data-market-segment="pulse" id="zone-structure"${marketSegmentVisible('pulse')?'':' hidden'}>
+    ${executiveDashboardHtml}
+    ${greeksMoneynessHtml}
+  </div>`;
 
   // The chain summary is the gateway to the primary trading workspace, so
   // it owns a full row instead of competing for a third of the context grid.
-  h += app.chain.buildChainSummaryHtml(d);
-
-  // OI Flow is the time dimension of the snapshot above, not a separate
-  // analytical destination. Keep its period changes and capital reading
-  // immediately beside positioning.
-  const velBlock=(d.oiVelocity||[]).find(b=>b.window===_velWin)||(d.oiVelocity||[])[0];
-  const velByStrike={};
-  if(velBlock&&velBlock.rows)velBlock.rows.forEach(vr=>{velByStrike[vr.strike]=vr;});
-  const velMax=Math.max(...chain.map(r=>{const vr=velByStrike[r.strike]||{};return Math.max(Math.abs(vr.ceDOI||0),Math.abs(vr.peDOI||0));}),1);
-  h += buildOiFlowSummaryHtml(chain, atm, velByStrike, d.oiVelocity, d);
+  h += `<div id="zone-market-snapshot" class="market-segment-content" data-market-segment="snapshot"${marketSegmentVisible('snapshot')?'':' hidden'}>
+    ${app.chain.buildChainSummaryHtml(d)}
+  </div>`;
 
   // ── OPTIONS CHAIN ──
   // The dense Option Chain table itself lives as a static block outside
@@ -366,8 +371,8 @@ ChainView.prototype.renderDashboard = function(d) {
   // Greeks" toggle-all reveal, and its own #rightPanel
   // (RightPanelView.renderRightPanel) already carries the identical
   // Signal / OI Analytics / Volume Analytics boxes plus a Bid/Ask depth
-  // box. velByStrike/velMax below are needed by the Capital Flow zone's
-  // OI Flow panel further down this function.
+  // box. Open Interest changes remain available from the OI Flow research
+  // action above and its dedicated native chart modal.
   h += '<div id="chain-anchor"></div>';
 
   // NOTE: the old always-visible #sec-iv "IV Surface" alerts section, and
@@ -633,9 +638,6 @@ ChainView.prototype.renderDashboard = function(d) {
   }
   }
 
-  // Greeks by Moneyness belongs with the positioning and dealer-exposure
-  // context above, not inside the Institutional Activity section.
-  h += greeksMoneynessHtml;
   h += '</section>';
 
   // ── ZONE: CAPITAL FLOW ──
@@ -687,9 +689,9 @@ ChainView.prototype.renderDashboard = function(d) {
   </div></section>`;
 
   // ── ZONE: INSTITUTIONAL (IA redesign step 1) ──
-  // Who is moving the market, and where. Capital Concentration used to render
-  // as cards 4-6 of the Structure exec-grid (see exec-view.js's
-  // renderExecutiveDashboard — split out into renderInstitutionalGrid());
+  // Who is moving the market, and where. Capital Concentration now lives
+  // in Market Research; this segment keeps the institutional footprint
+  // summary and participant confirmation together.
   // Institutional Activity Crux used to pair with Greeks by Moneyness in
   // this same #sec-tier2 slot for no reason tied to either card's
   // question (Greeks by Moneyness moved to Structure & Positioning
@@ -697,30 +699,29 @@ ChainView.prototype.renderDashboard = function(d) {
   // Ranking now sit together here; Market Regime moved into Advanced
   // Analytics beside its confirmation vote.
   h += `<section id="workspace-institutional" class="dashboard-workspace" data-dashboard-workspace="institutional"${workspaceVisible('institutional')?'':' hidden'}>`;
-  h += '<div id="zone-institutional" class="zone-divider zone-divider--secondary"><span class="zone-divider-title">Institutional Activity</span><span class="zone-divider-subtitle">Footprint signals and participant confirmation</span></div>';
-  h += `<div class="institutional-crux-grid">
+  h += '<div id="zone-institutional" class="zone-divider zone-divider--secondary"><span class="zone-divider-title">Institutional Activity</span><span class="zone-divider-subtitle">Near-ATM footprint, Smart Money, and capital concentration</span></div>';
+  h += `<div class="institutional-research-grid">
     ${app.exec.buildInstitutionalActivitySummaryCard(d)}
+    ${app.exec.buildCapitalConcentrationCard(d)}
     ${this.buildProbabilityHtml(d)}
   </div>`;
-  h += `<details class="card" id="institutional-detail-card">
-    <summary>
-      <div class="card-head"><span class="ic">🏦</span>Institutional Positioning<span class="fill"></span></div>
-      <span class="chev">▶</span>
-    </summary>
-    <div class="detail-body" id="institutional-positioning-detail-content">${app.exec.renderInstitutionalGrid(d)}</div>
-  </details>`;
+  h += '</section>';
+
+  // Advanced Analytics is its own focused destination, separate from
+  // validation tools such as volatility and scenario analysis.
+  h += `<section id="workspace-advanced" class="dashboard-workspace" data-dashboard-workspace="advanced"${workspaceVisible('advanced')?'':' hidden'}>`;
+  h += '<div id="zone-advanced-analytics" class="zone-divider zone-divider--tertiary"><span class="zone-divider-title">Advanced Analytics</span><span class="zone-divider-subtitle">Market regime, conviction and confirmation</span></div>';
+  h += this.buildAdvancedAnalyticsHtml(d);
   h += '</section>';
 
   // ── ZONE: CONFIRMATION ──
   // Supporting evidence that validates or challenges the Decision
   // Engine's call, opened after the Tier-1 verdict rather than competing
   // with it for always-visible space (§3 of the IA redesign proposal).
-  // Advanced Analytics leads with regime, conviction and confirmation
-  // context. Volatility and Scenario Analysis follow as focused detail
-  // cards; the multi-leg payoff simulator remains last as a deeper tool.
+  // Volatility, Scenario Analysis and the simulator remain grouped as
+  // validation tools, separate from the Advanced Analytics workspace.
   h += `<section id="workspace-validation" class="dashboard-workspace" data-dashboard-workspace="validation"${workspaceVisible('validation')?'':' hidden'}>`;
   h += '<div id="zone-confirmation" class="zone-divider zone-divider--tertiary"><span class="zone-divider-title">Strategy, Risk &amp; Validation</span><span class="zone-divider-subtitle">Regime, volatility and scenario tools</span></div>';
-  h += this.buildAdvancedAnalyticsHtml(d);
   h += this.buildVolatilityHtml(d);
   h += this.buildScenarioAnalysisHtml(d);
   // Collapsed by default (no `open` attribute, matching Advanced Analytics'
@@ -732,7 +733,7 @@ ChainView.prototype.renderDashboard = function(d) {
   // Strategy Payoff half is omitted when no strategy list exists.
   if (stratSimulatorHtml) {
     h += `<details class="card" id="strategy-simulator-card">
-    <summary>
+    <summary onclick="if(!this.parentElement.open)requestAnimationFrame(()=>app.ui.scrollExpandedCardIntoView(this.parentElement))">
       <div class="card-head"><span class="ic">🧪</span>${strats.length?'Strategy Payoff &amp; ':''}Institutional F&amp;O Simulator<span class="fill"></span></div>
       <span class="chev">▶</span>
     </summary>

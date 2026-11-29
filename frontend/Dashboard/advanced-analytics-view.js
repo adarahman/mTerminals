@@ -149,12 +149,11 @@ function _aaFuturesOptionsDivergenceHtml(d) {
 ChainView.prototype.buildAdvancedAnalyticsHtml = function(d) {
   return `
   <details class="card" id="advanced-analytics-card">
-    <summary>
-      <div class="card-head"><span class="ic">\ud83d\udd2c</span>Advanced Analytics<span class="fill"></span></div>
+    <summary onclick="if(!this.parentElement.open)requestAnimationFrame(()=>app.ui.scrollExpandedCardIntoView(this.parentElement))">
+      <div class="card-head"><span class="ic">\ud83d\udd2c</span>Advanced Analytics<span class="advanced-analytics-info" tabindex="0" role="img" aria-label="Includes Market Regime, Conviction, Capital Confirmation, and Futures–Options Divergence" title="Market Regime · Conviction · Capital Confirmation · Futures–Options Divergence">i</span><span class="fill"></span></div>
       <span class="chev">\u25b6</span>
     </summary>
     <div class="detail-body">
-      <div style="font-size:11px;color:var(--txt3);margin-bottom:10px;">Market Regime \u00b7 Conviction \u00b7 Capital Confirmation \u00b7 Futures\u2013Options Divergence</div>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
         <div style="grid-column:1/-1;">${buildConvictionGaugeHtml(d)}</div>
         ${app.exec.buildMarketRegimeCard(d)}

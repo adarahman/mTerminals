@@ -100,7 +100,7 @@ window.desktopPrimaryNav = function(name, button) {
       requestAnimationFrame(() => {
         const target = window.dashboardInstrumentMode === 'commodity'
           ? document.getElementById('commodity-option-chain')
-          : document.getElementById('zone-structure');
+          : document.querySelector('.market-overview');
         if (target) {
           const offset =
             parseFloat(
@@ -143,8 +143,7 @@ window.desktopPrimaryNav = function(name, button) {
       requestAnimationFrame(() => {
         const target = window.dashboardInstrumentMode === 'commodity'
           ? document.getElementById('commodity-analytics')
-          : document.getElementById('zone-capital-flow') ||
-            document.getElementById('workspace-flow');
+          : document.querySelector('.analytics-overview');
 
         if (target) {
           const offset =

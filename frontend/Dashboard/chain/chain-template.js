@@ -1463,14 +1463,9 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
     return `
   <div class="section-card sc-green" id="chain-summary-card">
     <div class="section-header oi-snap-toolbar">
-      <button type="button" class="oi-snap-title-group oi-snap-header-link" onclick="openOptionChainModal(this)" aria-expanded="${tableOpen}" aria-controls="option-chain-table" aria-label="Open Option Chain" title="Open Option Chain">
-        <span class="section-title nav-card-header-label"><span class="section-icon">📊</span>Option Chain Snapshot</span>
-        <span class="oi-snap-open-link" aria-hidden="true">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13.25V2.75M2 13.25h12M4.25 10l2.5-2.5 2 1.5 3.5-4M10.75 5h1.5v1.5"/></svg>
-        </span>
-        <span class="oi-snap-open-label" aria-hidden="true">Option Chain</span>
-      </button>
-      ${isCommodity?'':`<button type="button" class="oi-snap-flow-link" onclick="openOIDashboardModal()" aria-label="Open OI Flow" title="Open OI Flow"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13.25V2.75M2 13.25h12M4.25 10l2.5-2.5 2 1.5 3.5-4M10.75 5h1.5v1.5"/></svg><span>OI Flow</span></button>`}
+      <div class="oi-snap-title-group">
+        <span class="section-title nav-card-header-label"><span class="section-icon">📊</span>Option Snapshot</span>
+      </div>
       <div class="oi-snap-header-actions">
         <label class="oi-snap-range"><span>Range</span><select data-chain-range-select onchange="switchChainRange(Number(this.value),this)" aria-label="Option chain strike range">${typeof buildRangeSelectOptionsHtml === 'function' ? buildRangeSelectOptionsHtml(_chainRange) : ''}</select></label>
       </div>
@@ -1561,23 +1556,17 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
   return `
   <div class="section-card sc-green" id="chain-summary-card">
     <div class="section-header oi-snap-toolbar">
-      <button type="button" class="oi-snap-title-group oi-snap-header-link" onclick="openOptionChainModal(this)" aria-expanded="${tableOpen}" aria-controls="option-chain-table" aria-label="Open Option Chain" title="Open Option Chain">
+      <div class="oi-snap-title-group">
         <span class="oi-snap-heading nav-card-header-label">
           <svg width="20" height="16" viewBox="0 0 20 16" fill="none"><rect x="1" y="5" width="7" height="11" rx="1" fill="var(--ce)"/><rect x="12" y="1" width="7" height="15" rx="1" fill="var(--pe)"/></svg>
-          Option Chain Snapshot
+          Option Snapshot
         </span>
-        <span class="oi-snap-open-link" aria-hidden="true">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13.25V2.75M2 13.25h12M4.25 10l2.5-2.5 2 1.5 3.5-4M10.75 5h1.5v1.5"/></svg>
-        </span>
-        <span class="oi-snap-open-label" aria-hidden="true">Option Chain</span>
-      </button>
-      ${isCommodity?'':`<button type="button" class="oi-snap-flow-link" onclick="openOIDashboardModal()" aria-label="Open OI Flow" title="Open OI Flow"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 13.25V2.75M2 13.25h12M4.25 10l2.5-2.5 2 1.5 3.5-4M10.75 5h1.5v1.5"/></svg><span>OI Flow</span></button>`}
+      </div>
+      <nav class="oi-snap-center-actions" aria-label="Option Snapshot tools">
+        <button type="button" onclick="app.ui.markMarketAction('option-chain');openOptionChainModal()" aria-label="Open the full Option Chain">Option Chain <span aria-hidden="true">↗</span></button>
+        <button type="button" onclick="app.ui.markMarketAction('oi-flow');app.oiFlow.nativeChartMode='chg';openOIDashboardModal()" aria-label="Open the OI change summary">OI Flow <span aria-hidden="true">↗</span></button>
+      </nav>
       <div class="oi-snap-header-actions">
-        <div class="oi-snap-pcr-inline" aria-label="Range PCR ${fmtN(pcr,2)}, ${positioningLabel}, PCR change ${signedPcrDelta(pcrShift)}">
-          <span>Range PCR</span><strong>${fmtN(pcr,2)}</strong>
-          <em class="oi-snap-positioning ${positioningClass}">${positioningLabel}</em>
-          <span class="oi-snap-pcr-change"><small>PCR change</small><strong>${signedPcrDelta(pcrShift)}</strong></span>
-        </div>
         <label class="oi-snap-range"><span>Range</span><select data-chain-range-select onchange="switchChainRange(Number(this.value),this)" aria-label="Option chain strike range">${typeof buildRangeSelectOptionsHtml === 'function' ? buildRangeSelectOptionsHtml(_chainRange) : ''}</select></label>
       </div>
     </div>
@@ -1593,6 +1582,7 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--pos)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
           </div>
           <div class="oi-snap-title">OI Summary</div>
+          <span class="oi-snap-head-range-pcr" aria-label="Range PCR ${fmtN(pcr,2)}, ${positioningLabel}"><small>Range PCR</small><strong>${fmtN(pcr,2)}</strong><em class="oi-snap-positioning ${positioningClass}">${positioningLabel}</em></span>
           <span class="oi-snap-head-net"><small>Net OI · PE−CE</small><strong style="color:${hasOiSummaryData?signColor(netOi):'var(--text-tertiary)'}">${hasOiSummaryData?signedFmt(netOi):'—'}</strong></span>
           ${hasOiSummaryData?'<span class="oi-snap-expand-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></span>':''}
         </${hasOiSummaryData?'summary':'div'}>
@@ -1621,6 +1611,7 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--info)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 15 21 5"/><polyline points="15 5 21 5 21 11"/></svg>
           </div>
           <div class="oi-snap-title">Chg OI Summary</div>
+          <span class="oi-snap-head-pcr-change" aria-label="PCR change ${signedPcrDelta(pcrShift)}"><small>PCR change</small><strong>${signedPcrDelta(pcrShift)}</strong></span>
           <span class="oi-snap-head-net"><small>Net ΔOI · PE−CE</small><strong style="color:${hasOiChangeData?signColor(netChgOi):'var(--text-tertiary)'}">${hasOiChangeData?signedFmt(netChgOi):'Unavailable'}</strong></span>
           ${hasOiChangeDetails?'<span class="oi-snap-expand-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></span>':''}
         </${hasOiChangeDetails?'summary':'div'}>
@@ -1645,6 +1636,8 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
           `:''}
         </div>`:'<div class="oi-snap-empty-note">Waiting for OI change data</div>'}
       </${hasOiChangeDetails?'details':'div'}>
+
+      ${app.oiFlow.buildCapitalFlowSnapshotHtml(chain,d,disclosureState.oiSummary)}
 
     </div>
 

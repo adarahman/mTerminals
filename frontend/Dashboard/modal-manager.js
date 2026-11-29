@@ -168,11 +168,6 @@ class ModalManager {
   if(!modal || !host || !table) return;
   table.hidden = false;
   host.appendChild(table);
-  var card = document.getElementById('chain-summary-card');
-  if(card){
-    var openLink = card.querySelector('.oi-snap-header-link');
-    if(openLink) openLink.setAttribute('aria-expanded', 'true');
-  }
   if(typeof app !== 'undefined' && app.chain) app.chain.chainTableOpen = true;
   this._updateOptionChainContext();
   this._openModal(modal, () => this.closeOptionChainModal());
@@ -275,10 +270,6 @@ class ModalManager {
     if(card) card.appendChild(table);
   }
   if(typeof app !== 'undefined' && app.chain) app.chain.chainTableOpen = false;
-  if(card){
-    var openLink = card.querySelector('.oi-snap-header-link');
-    if(openLink) openLink.setAttribute('aria-expanded', 'false');
-  }
   if(modal) this._closeModal(modal);
 }
 

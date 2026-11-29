@@ -209,8 +209,96 @@ class OiFlowView {
   ctx.fillStyle=ce;ctx.fillRect(L,T-14,9,9);ctx.fillStyle=txt;ctx.textAlign='left';ctx.fillText('CE',L+13,T-6);ctx.fillStyle=pe;ctx.fillRect(L+42,T-14,9,9);ctx.fillStyle=txt;ctx.fillText('PE',L+55,T-6);
 }
 
+  buildCapitalFlowSnapshotHtml(chain, dashboardData, initiallyOpen=false){
+  const valueFor = (row, side) => {
+    const prefix = side === 'ce' ? 'ce' : 'pe';
+    const suppliedRaw = row[`${prefix}CapitalFlow`];
+    const changeRaw = row[`${prefix}ChgOI`];
+    const supplied = suppliedRaw == null || suppliedRaw === '' ? NaN : Number(suppliedRaw);
+    const change = changeRaw == null || changeRaw === '' ? NaN : Number(changeRaw);
+    const ltp = Number(row[`${prefix}LTP`]);
+    if(Number.isFinite(change) && change !== 0 && Number.isFinite(ltp)){
+      const derived = change * ltp;
+      if(!Number.isFinite(supplied) || supplied === 0) return derived;
+    }
+    return Number.isFinite(supplied) ? supplied : null;
+  };
+  const totalFor = side => {
+    const values = (chain || []).map(row => valueFor(row, side)).filter(value => value != null);
+    return values.length ? values.reduce((sum, value) => sum + value, 0) : null;
+  };
+  const backendCe = Number(dashboardData?.totalCeCapitalFlow);
+  const backendPe = Number(dashboardData?.totalPeCapitalFlow);
+  const ceFlow = Number.isFinite(backendCe) ? backendCe : totalFor('ce');
+  const peFlow = Number.isFinite(backendPe) ? backendPe : totalFor('pe');
+  const backendNet = Number(dashboardData?.netCapitalFlow);
+  const netFlow = Number.isFinite(backendNet) ? backendNet
+    : ceFlow == null || peFlow == null ? null : peFlow - ceFlow;
+  const isCurrency = dashboardData?.instrument === 'CDS_FUT';
+  const baselineUnavailable = isCurrency && dashboardData?.capitalFlowBaselineStatus !== 'ready';
+  const hasData = !baselineUnavailable && (ceFlow != null || peFlow != null);
+  const tone = netFlow == null ? 'neutral' : netFlow > 0 ? 'bullish' : netFlow < 0 ? 'bearish' : 'neutral';
+  const fmtCapital = (value, signed=true) => {
+    if(value == null || !Number.isFinite(value)) return '—';
+    const amount = Math.abs(value), sign = signed ? value > 0 ? '+' : value < 0 ? '−' : '' : '';
+    if(amount >= 1e12) return `${sign}₹${(amount/1e12).toFixed(2)} lakh Cr`;
+    if(amount >= 1e7) return `${sign}₹${(amount/1e7).toFixed(2)}Cr`;
+    if(amount >= 1e5) return `${sign}₹${(amount/1e5).toFixed(1)}L`;
+    if(amount >= 1e3) return `${sign}₹${(amount/1e3).toFixed(1)}K`;
+    return `${sign}₹${Math.round(amount)}`;
+  };
+  const sumNullableField = field => {
+    const values = (chain || []).map(row => row[field]).filter(value => value != null && value !== '').map(Number).filter(Number.isFinite);
+    return values.length ? values.reduce((sum,value) => sum + value,0) : null;
+  };
+  const sumNullablePair = (ceField,peField) => {
+    const ce = sumNullableField(ceField), pe = sumNullableField(peField);
+    return ce == null && pe == null ? null : (ce || 0) + (pe || 0);
+  };
+  const totalPremiumLocked = sumNullablePair('cePremiumLocked','pePremiumLocked');
+  const totalPremiumTurnover = sumNullablePair('cePremiumTurnover','pePremiumTurnover');
+  const totalNotional = sumNullablePair('ceNotionalExposure','peNotionalExposure');
+  const topCapital = (chain || []).map(row => ({
+    strike:row.strike,
+    value:(Number(row.cePremiumLocked)||0)+(Number(row.pePremiumLocked)||0),
+  })).filter(row => row.value > 0).sort((a,b) => b.value-a.value)[0] || null;
+  const contextItem = (label,value,description) => `<span class="capital-context-mini-item" title="${label}: ${description}"><span>${label}</span><strong>${value}</strong></span>`;
+  const capitalContextHtml = `<div class="capital-context-mini" aria-label="Capital Context">
+    <span class="capital-context-mini-title">Capital Context</span>
+    ${contextItem('Premium locked',fmtCapital(totalPremiumLocked,false),'positioned premium')}
+    ${contextItem('Premium turnover',fmtCapital(totalPremiumTurnover,false),'session activity')}
+    ${contextItem('Gross strike notional',fmtCapital(totalNotional,false),'exposure scale, not cash deployed')}
+    ${contextItem('Concentration',topCapital?fmtI(topCapital.strike):'—','highest visible premium strike')}
+  </div>`;
+  const fmtAction = value => value == null ? 'unavailable'
+    : value > 0 ? 'premium OI added' : value < 0 ? 'premium OI unwound' : 'no net change';
+  const tag = hasData ? 'details' : 'div';
+  const summaryTag = hasData ? 'summary' : 'div';
+  const emptyMessage = baselineUnavailable ? 'Previous-close OI baseline required'
+    : 'Awaiting capital-flow data';
+  return `
+  <${tag} class="oi-snap-card capital-flow-snap ${tone}${hasData?'':' oi-snap-card--empty'}" ${hasData?`${initiallyOpen?'open':''} ontoggle="window._marketDisclosureState.oiSummary=this.open;document.querySelectorAll('#chain-summary-card details.oi-snap-card:not(.oi-snap-card--empty)').forEach(card=>{if(card!==this&&card.open!==this.open)card.open=this.open})"`:''}>
+    <${summaryTag} class="oi-snap-card-top" ${hasData?'aria-label="Toggle Capital Flow details"':''}>
+      <div class="oi-snap-icon capital"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-9"/><path d="M15 6h6v6"/></svg></div>
+      <div class="oi-snap-title">Capital Flow</div>
+      <span class="oi-snap-head-net"><small>Net ΔCapital · PE−CE</small><strong style="color:${hasData?netFlow>0?'var(--pos)':netFlow<0?'var(--neg)':'var(--text-primary)':'var(--text-tertiary)'}">${hasData?fmtCapital(netFlow):'Unavailable'}</strong></span>
+      ${hasData?'<span class="oi-snap-expand-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></span>':''}
+    </${summaryTag}>
+    ${hasData?`<div class="oi-snap-details-body capital-flow-snapshot-body">
+      <div class="oi-flow-values" aria-label="Call and put session capital flow">
+        <div class="oi-flow-value ce"><span>CE</span><strong>${fmtCapital(ceFlow)}</strong><small>${fmtAction(ceFlow)}</small></div>
+        <div class="oi-flow-value pe"><span>PE</span><strong>${fmtCapital(peFlow)}</strong><small>${fmtAction(peFlow)}</small></div>
+      </div>
+      ${capitalContextHtml}
+    </div>`:`<div class="oi-snap-empty-note">${emptyMessage}</div>${capitalContextHtml}`}
+  </${tag}>`;
+  }
+
   buildOiFlowSummaryHtml(chain, atm, velByStrike, oiVelocity, dashboardData){
-  const disclosureState = window._marketDisclosureState || (window._marketDisclosureState = {});
+  const currentCapitalFlowDetails = document.querySelector(
+    '#market-capital-flow-grid #oi-flow-summary-card .capital-flow-section, #commodity-capital-flow #oi-flow-summary-card .capital-flow-section',
+  );
+  const capitalFlowIsOpen = Boolean(currentCapitalFlowDetails && currentCapitalFlowDetails.open);
   if(!chain || !chain.length){
     return `
   <div class="oic-card" id="oi-flow-summary-card">
@@ -218,9 +306,14 @@ class OiFlowView {
   </div>`;
   }
 
-  // Capital Flow belongs to D-07, not D-04. These values use the
-  // backend-provided per-strike ceCapitalFlow/peCapitalFlow fields and
-  // therefore remain flow (ChgOI × LTP), not premium locked (OI × LTP).
+  // Capital Flow is day-session deployed-capital change (ΔOI × LTP), shown
+  // alongside current capital concentration (premium locked, OI × LTP).
+  // Flow and separate intraday velocity measures have different time bases;
+  // velocity uses its own 5/15/30-minute OI deltas. OI is already lot-scaled;
+  // turnover alone converts raw volume contracts, so the client must not
+  // apply another lot-size multiplier.
+  // These values use the backend-provided per-strike ceCapitalFlow/
+  // peCapitalFlow fields and therefore remain distinct from premium locked.
   const nullableTotal = (field) => {
     const values = chain.map((r) => r[field]).filter((v) => v != null && v !== '').map(Number).filter(Number.isFinite);
     return values.length ? values.reduce((sum, value) => sum + value, 0) : null;
@@ -311,7 +404,7 @@ class OiFlowView {
   };
   const capitalMetric = (label, value, qualifier) => value == null || !Number.isFinite(Number(value))
     ? ''
-    : `<div title="Exact: ₹${Math.round(Math.abs(value)).toLocaleString('en-IN')}"><span>${label}</span><strong>${fmtCapital(value,false)}</strong>${qualifier?`<small>${qualifier}</small>`:''}</div>`;
+    : `<div title="${label}: ${escapeHtml(qualifier || 'Capital metric')}"><span>${label}</span><strong>${fmtCapital(value,false)}</strong></div>`;
   const flowAction = (v) => v==null ? 'unavailable' : v>0 ? 'premium OI added' : v<0 ? 'premium OI unwound' : 'no net change';
   const netFlowRead = netCapitalFlow==null && isCurrency
     ? 'Currency quotes include current option OI but no previous-close OI baseline; session capital flow is unavailable.'
@@ -366,7 +459,7 @@ class OiFlowView {
   // Detection)" so the tile's icon+label were pure duplication anyway.
   return `
   <div class="oic-card" id="oi-flow-summary-card">
-    <details class="capital-flow-section oi-flow-frame ${sessionTone}" ${disclosureState.capitalFlow ? 'open' : ''} ontoggle="window._marketDisclosureState.capitalFlow=this.open">
+    <details class="capital-flow-section oi-flow-frame ${sessionTone}" ${capitalFlowIsOpen ? 'open' : ''}>
       <summary class="oi-flow-frame-heading" aria-label="Toggle Capital Flow details">
         <div class="oi-flow-title-block">
           <span class="oi-flow-title">Capital Flow</span>

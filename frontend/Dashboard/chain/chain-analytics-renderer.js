@@ -327,13 +327,9 @@ ChainView.prototype._rerenderChainPanels = function() {
     }
   });
 
-  // 4. OI Flow Snapshot card (compact — full butterfly table now lives in
-  // the OI Dashboard's Butterfly tab, see buildOiFlowSummaryHtml()).
-  // buildOiFlowSummaryHtml() returns the whole card including its own
-  // #oi-flow-summary-card wrapper — outerHTML (not innerHTML) so the
-  // dataset-diff cache stays meaningful (it lives on the element itself,
-  // which outerHTML replaces wholesale).
-  patchOuterHtmlIfChanged('oi-flow-summary-card', () => buildOiFlowSummaryHtml(chain, atm, velByStrike, _data.oiVelocity, _data));
+  // Capital Concentration now lives with the Institutional workspace and
+  // refreshes independently from Capital Flow in Option Snapshot.
+  patchOuterHtmlIfChanged('capital-concentration-card', () => app.exec.buildCapitalConcentrationCard(_data));
 
   // 4b. Greeks Alerts card (gamma flip / short-gamma regime / theta decay)
   // — now lives in the row2 Tier-2 row alongside Chain Summary and
@@ -364,22 +360,12 @@ ChainView.prototype._rerenderChainPanels = function() {
   // rebuild while a click here is in flight.
   patchOuterHtmlIfChanged('inst-activity-summary-card', () => app.exec.buildInstitutionalActivitySummaryCard(_data), {
     guardKey: 'instActivity', bindGuard: true,
-    preserveState: (card) => !!card.querySelector('.oic-ledger-wrap')?.open,
+    preserveState: (card) => Boolean(card.querySelector('.oic-ledger-wrap')?.open),
     restoreState: (fresh, wasOpen) => {
       const ledger = fresh.querySelector('.oic-ledger-wrap');
-      if(ledger && wasOpen) ledger.open = true;
+      if(ledger) ledger.open = Boolean(wasOpen);
     }
   });
-
-  // Capital Concentration Detail can initially render before the
-  // capital rollup is available. Refresh only its inner content so new
-  // capital concentration data appears without replacing the parent
-  // <details> element or collapsing it while the user is reading.
-  patchOuterHtmlIfChanged(
-    'institutional-positioning-detail-content',
-    () => app.exec.renderInstitutionalGrid(_data),
-    { guardKey: 'institutionalPositioning', bindGuard: true },
-  );
 
   // NOTE: the old "6. IV Surface" refresh block (targeting the now-removed
   // #sec-iv .section-card) is gone — its content had merged into the
@@ -410,7 +396,7 @@ ChainView.prototype._rerenderChainPanels = function() {
   // above.
   patchOuterHtmlIfChanged('probability-card', () => app.chain.buildProbabilityHtml(_data), {
     preserveState: (el) => el.hasAttribute('open'),
-    restoreState: (fresh, wasOpen) => { if(wasOpen) fresh.setAttribute('open',''); }
+    restoreState: (fresh, wasOpen) => { fresh.toggleAttribute('open', Boolean(wasOpen)); }
   });
 
   // Scenario Analysis — third standalone Tier-3-style collapsible
