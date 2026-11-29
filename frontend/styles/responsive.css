@@ -68,7 +68,7 @@
   .decision-flow-block:first-child{border-top:0;padding-top:0;}
   .top-bar{flex-wrap:wrap;}
   .top-bar-left{width:100%;}
-  .top-bar-left .index-ticker{display:none;}
+  .top-bar-left .index-ticker{display:flex;max-width:260px;}
   .expiry-strip{margin-left:auto;flex:0 0 auto;max-width:100%;}
 }
 
@@ -83,11 +83,6 @@
   .greeks-moneyness-summary{flex-wrap:wrap;gap:8px;}
   .greeks-moneyness-atm{order:3;flex:1 0 100%;margin-left:0;white-space:normal;line-height:1.5;}
   .greeks-moneyness-details-link{margin-left:auto;}
-}
-
-/* was inline after: .index-ticker  —  @media (max-width:1100px) */
-@media (max-width:1599px){
-  .top-bar-left .idx-pill{display:none;}
 }
 
 @media (max-width:1100px){
