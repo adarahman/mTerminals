@@ -138,6 +138,15 @@ ChainView.prototype.renderIvSurfaceModal = function() {
 };
 
 ChainView.prototype._rerenderChainPanels = function() {
+  // Commodity mode uses the same summary card and modal ledger as equities.
+  // Reconcile the shared payload from the commodity adapter before any
+  // incremental panel work, so an equity tick or callback cannot repaint
+  // crude oil with the last NIFTY snapshot.
+  if (window.dashboardInstrumentMode === 'commodity'
+      && window.commodityPrices
+      && typeof window.commodityPrices._toSharedDashboardData === 'function') {
+    _data = window.commodityPrices._toSharedDashboardData();
+  }
   if(!_data) return;
   if(app.modal && typeof app.modal._updateOptionChainContext === 'function') app.modal._updateOptionChainContext();
 
@@ -354,10 +363,15 @@ ChainView.prototype._rerenderChainPanels = function() {
   // by the unconditional outerHTML swap on every tick. guardKey skips the
   // rebuild while a click here is in flight.
   patchOuterHtmlIfChanged('inst-activity-summary-card', () => app.exec.buildInstitutionalActivitySummaryCard(_data), {
-    guardKey: 'instActivity', bindGuard: true
+    guardKey: 'instActivity', bindGuard: true,
+    preserveState: (card) => !!card.querySelector('.oic-ledger-wrap')?.open,
+    restoreState: (fresh, wasOpen) => {
+      const ledger = fresh.querySelector('.oic-ledger-wrap');
+      if(ledger && wasOpen) ledger.open = true;
+    }
   });
 
-  // Institutional Positioning Detail can initially render before the
+  // Capital Concentration Detail can initially render before the
   // capital rollup is available. Refresh only its inner content so new
   // capital concentration data appears without replacing the parent
   // <details> element or collapsing it while the user is reading.

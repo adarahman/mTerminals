@@ -16,6 +16,7 @@ class WebSocketMessageRouter:
         *,
         place_order: Callable[[dict], Awaitable[Any]],
         cancel_order: Callable[[str], bool],
+        modify_order: Callable[[str, int, float, dict[str, float]], bool],
         broadcast_portfolio: Callable[[dict], Awaitable[Any]],
         build_current_prices: Callable[[Any], dict],
         last_payload: Callable[[], Any],
@@ -27,6 +28,7 @@ class WebSocketMessageRouter:
     ):
         self._place_order = place_order
         self._cancel_order = cancel_order
+        self._modify_order = modify_order
         self._broadcast_portfolio = broadcast_portfolio
         self._build_current_prices = build_current_prices
         self._last_payload = last_payload
@@ -65,6 +67,27 @@ class WebSocketMessageRouter:
                     await self._broadcast_portfolio(prices)
             except Exception as exc:
                 logger.error(f"[paper-trading] cancel_order FAILED: {exc}")
+            return
+
+        if message_type == "modify_order":
+            try:
+                order_id = payload.get("order_id")
+                qty_lots = payload.get("qty_lots")
+                limit_price = payload.get("limit_price")
+                if order_id:
+                    prices = self._build_current_prices(self._last_payload())
+                    success = self._modify_order(
+                        order_id, qty_lots, limit_price, prices
+                    )
+                    logger.info(
+                        f"[paper-trading] MODIFY {order_id}: "
+                        f"{'success' if success else 'failed'}"
+                    )
+                    await self._broadcast_portfolio(prices)
+                else:
+                    logger.warning("[paper-trading] MODIFY rejected: missing order_id")
+            except Exception as exc:
+                logger.error(f"[paper-trading] modify_order FAILED: {exc}")
             return
 
         if message_type == "toggle_live_mode":

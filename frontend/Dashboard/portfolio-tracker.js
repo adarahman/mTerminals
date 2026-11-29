@@ -68,7 +68,7 @@ function ptMountPortfolioPanel(){
       </div>
       <div class="pt-table-scroll">
       <table id="pt-orders-table" class="pt-table"><thead><tr>
-        <th>Sym</th><th>Expiry</th><th>Side</th><th>Qty</th><th>Type</th><th>Price</th><th>Charges</th><th>Status</th><th>Time</th>
+        <th>Sym</th><th>Expiry</th><th>Side</th><th>Qty</th><th>Type</th><th>Price</th><th>Charges</th><th>Status</th><th>Time</th><th>Action</th>
       </tr></thead><tbody></tbody></table>
       </div>
     </div>
@@ -80,6 +80,16 @@ function ptMountPortfolioPanel(){
   // rows are rebuilt on every re-render. Lives here — that's where the
   // orders table (#pt-orders-table) actually is.
   portfolioPanel.addEventListener('click', (e)=>{
+    const modifyButton = e.target.closest('[data-modify-order-id]');
+    if(modifyButton){
+      ptModifyOrder(modifyButton.dataset.modifyOrderId);
+      return;
+    }
+    const repeatButton = e.target.closest('[data-repeat-order-id]');
+    if(repeatButton){
+      ptRepeatOrder(repeatButton.dataset.repeatOrderId);
+      return;
+    }
     const td = e.target.closest('.pt-status-tap');
     if(td) ptToast('Rejected — ' + (td.dataset.reason || 'no reason provided'), 'err');
   });
@@ -137,6 +147,43 @@ function ptCancelOrder(orderId){
   sendWsMessage('cancel_order', { order_id: orderId });
 }
 window.ptCancelOrder = ptCancelOrder;
+
+function ptModifyOrder(orderId){
+  const orders = (AppState.wsState && AppState.wsState.orders) || [];
+  const confirmedOrder = orders.find(item => String(item.id || item.order_id || item.client_order_id) === String(orderId));
+  const order = confirmedOrder
+    || _ptPending.find(item => String(item.id || item.client_order_id) === String(orderId));
+  const status = String(order && order.status || '').toUpperCase();
+  if(!order || (status !== 'PENDING' && !(status === 'SUBMITTED' && !confirmedOrder))
+      || String(order.order_type || '').toUpperCase() !== 'LIMIT'){
+    ptToast('Only pending paper LIMIT orders can be modified', 'err');
+    return;
+  }
+  const qtyInput = prompt('New quantity in lots/shares:', String(order.qty_lots));
+  if(qtyInput === null) return;
+  const qtyLots = Number(qtyInput);
+  if(!Number.isInteger(qtyLots) || qtyLots <= 0){
+    ptToast('Quantity must be a positive whole number', 'err');
+    return;
+  }
+  const priceInput = prompt('New limit price:', String(order.limit_price));
+  if(priceInput === null) return;
+  const limitPrice = Number(priceInput);
+  if(!Number.isFinite(limitPrice) || limitPrice <= 0){
+    ptToast('Limit price must be a positive number', 'err');
+    return;
+  }
+  if(sendWsMessage('modify_order', {
+    order_id: order.id || order.order_id || order.client_order_id,
+    qty_lots: qtyLots,
+    limit_price: limitPrice,
+  })){
+    ptToast('Order modification requested', 'ok');
+  } else {
+    ptToast('Order modification failed — WS not connected', 'err');
+  }
+}
+window.ptModifyOrder = ptModifyOrder;
 
 // Rejected orders were previously silent: they'd just show up in the log
 // with status "REJECTED" and no explanation, so a rejected MARKET order
@@ -292,6 +339,7 @@ function ptRenderOrdersTable(view, wsState){
     const isRejected = String(o.status||'').toUpperCase()==='REJECTED';
     const isFilled = String(o.status||'').toUpperCase()==='FILLED';
     const isPending = String(o.status||'').toUpperCase()==='PENDING';
+    const orderId = o.id || o.order_id || o.client_order_id;
 
     const displayStatus = isFilled ? 'SIM FILLED' : o.status;
     let statusTd = '<td title="Paper lifecycle: Submitted → '+displayStatus+' → Position/Closed">'+displayStatus+'</td>';
@@ -303,6 +351,12 @@ function ptRenderOrdersTable(view, wsState){
         + 'background:var(--neg,#e74c3c);color:#fff;border:0;" aria-label="Cancel this pending order">✕</button>';
       statusTd = '<td>'+o.status + cancelBtn + '</td>';
     }
+    const repeatTd = orderId && !isPending
+      ? '<td><button type="button" class="pt-repeat-order-btn" data-repeat-order-id="'+ptEscAttr(orderId)+'" title="Copy this order to Order Entry for review">Repeat</button></td>'
+      : '<td></td>';
+    const modifyTd = orderId && isPending && String(o.order_type||'').toUpperCase()==='LIMIT'
+      ? '<td><button type="button" class="pt-modify-order-btn" data-modify-order-id="'+ptEscAttr(orderId)+'" title="Modify pending paper LIMIT order">Modify</button></td>'
+      : repeatTd;
 
     // Only a FILLED order actually incurs statutory charges — a REJECTED
     // or still-PENDING order never executed, so there's no turnover to
@@ -327,7 +381,7 @@ function ptRenderOrdersTable(view, wsState){
   day: '2-digit', month: 'short', year: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit',
   hour12: true
-}) : '—')+'</td></tr>';
+}) : '—')+'</td>' + modifyTd + '</tr>';
   });
   const rowsPending = _ptPending
     .filter(p=>p.ts >= _ptOrdersResetAt*1000)
@@ -346,13 +400,16 @@ function ptRenderOrdersTable(view, wsState){
     const statusTd = isTimeout
       ? '<td class="pt-neg pt-status-tap" data-reason="'+ptEscAttr('No confirmation received from the server for this order — it may not have been processed (e.g. an order type the backend doesn\'t support yet), or the response was lost. It was NOT necessarily filled; check Positions before assuming otherwise.')+'" title="Tap for details">No response</td>'
       : '<td>'+p.status+'…</td>';
+    const modifyTd = !isTimeout && !p.live && p.order_type === 'LIMIT'
+      ? '<td><button type="button" class="pt-modify-order-btn" data-modify-order-id="'+ptEscAttr(p.client_order_id || p.id)+'" title="Modify this pending paper LIMIT order">Modify</button></td>'
+      : '<td></td>';
     return '<tr style="opacity:'+(isTimeout?'1':'.7')+';"><td title="'+symText+'">'+symText+'</td><td title="'+(p.expiry||'')+'">'+expCell+'</td>'
       + '<td><span class="pt-side-badge '+sideCls+'">'+p.side+'</span></td><td>'+p.qty_lots+'</td>'
       + '<td>'+p.order_type+'</td><td>'+ptFmtN(p.limit_price, 2)+'</td><td style="opacity:.4;">—</td>'
-      + statusTd + '<td>'+new Date(p.ts).toLocaleTimeString()+'</td></tr>';
+      + statusTd + '<td>'+new Date(p.ts).toLocaleTimeString()+'</td>'+modifyTd+'</tr>';
   });
   const ordRows = (rowsPending.join('') + rowsAll.join(''))
-    || '<tr><td colspan="9" style="text-align:center;opacity:.5">No orders yet</td></tr>';
+    || '<tr><td colspan="10" style="text-align:center;opacity:.5">No orders yet</td></tr>';
   setHtmlIfChanged($i('pt-orders-table').querySelector('tbody'), ordRows);
 }
 

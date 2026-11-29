@@ -86,7 +86,7 @@ const _clickGuardPending = {};
 function bindCardClickGuard(card, guardKey){
   if(!card) return;
   _clickGuardPending[guardKey] = false;
-  const actionEls = card.querySelectorAll('button, [onclick]');
+  const actionEls = card.querySelectorAll('button, summary, [onclick]');
   actionEls.forEach((el) => {
     let safetyTimer = null;
     const clearPending = () => {

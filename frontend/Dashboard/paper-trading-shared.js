@@ -599,14 +599,16 @@ function _ptSendOrderNow(payload, errEl, btn){
     // order look like it vanished into nothing: SENT, then nothing, no
     // error, no trace. Now it only clears if a matching confirmed order
     // has actually shown up; otherwise it flips to a visible TIMEOUT
-    // state instead of disappearing, so "sent but never confirmed" is
-    // always distinguishable from "confirmed and no longer needs the
-    // placeholder row."
+    // state instead of disappearing. A LIMIT order is different: once
+    // accepted it can legitimately remain open indefinitely, so keep its
+    // local placeholder in PENDING until the order feed confirms it.
     setTimeout(()=>{
       const row = _ptPending.find(p=>p.id===pending.id);
       if(row){
         if(ptFindMatchingConfirmedOrder(row, (AppState.wsState && AppState.wsState.orders) || [])){
           _ptPending = _ptPending.filter(p=>p.id!==pending.id);
+        } else if(row.order_type === 'LIMIT'){
+          row.status = 'PENDING';
         } else {
           row.status = 'TIMEOUT';
         }

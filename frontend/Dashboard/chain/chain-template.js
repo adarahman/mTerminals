@@ -1438,7 +1438,11 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
 ChainView.prototype.buildChainSummaryHtml = function(d) {
   const disclosureState = window._marketDisclosureState || (window._marketDisclosureState = {});
   const chain = getFilteredChain(d);
-  const isCommodity = window.dashboardInstrumentMode === 'commodity';
+  // The summary can be rendered off-cycle (for example while the dashboard
+  // mode is switching). Use the payload's instrument identity so an equity
+  // websocket tick cannot change commodity summary formatting.
+  const isCommodity = d.instrumentMode === 'commodity'
+    || window.dashboardInstrumentMode === 'commodity';
   const tableOpen = this.chainTableOpen === true;
   const ledgerView = this.chainLedgerView || 'positioning';
   const greeksByStrike = new Map((d.greeks || []).map(g => [Number(g.strike), g]));

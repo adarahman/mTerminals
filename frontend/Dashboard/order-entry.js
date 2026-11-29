@@ -558,6 +558,77 @@ function ptSubmitOrder(){
   ptDispatchOrder(order, errEl, $i('pt-submit-btn'));
 }
 
+function ptRepeatOrder(orderId){
+  const orders = (AppState.wsState && AppState.wsState.orders) || [];
+  const order = orders.find(item => String(item.id || item.order_id || item.client_order_id) === String(orderId));
+  if(!order){
+    ptToast('Order details are no longer available — refresh the order log', 'err');
+    return;
+  }
+  if(!['MARKET', 'LIMIT'].includes(String(order.order_type || '').toUpperCase())){
+    ptToast('Only MARKET and LIMIT orders can be repeated from the Order GUI', 'err');
+    return;
+  }
+
+  const symbolSelect = $i('pt-symbol');
+  if(!Array.from(symbolSelect.options).some(option => option.value === order.symbol)){
+    ptToast('Symbol is not available in the Order GUI', 'err');
+    return;
+  }
+  symbolSelect.value = order.symbol;
+  symbolSelect.dispatchEvent(new Event('change'));
+
+  const assetClass = order.instrument_type === 'INDEX' ? 'EQ'
+    : (order.instrument_type === 'FUT' ? 'FUT' : 'OPT');
+  $i('pt-asset-class').value = assetClass;
+  $i('pt-asset-toggle').querySelectorAll('.pt-toggle-btn').forEach(button => {
+    button.classList.toggle('active', button.dataset.value === assetClass);
+  });
+  if(assetClass === 'OPT'){
+    $i('pt-instype').value = order.instrument_type;
+    $i('pt-option-type-toggle').querySelectorAll('.pt-toggle-btn').forEach(button => {
+      button.classList.toggle('active', button.dataset.value === order.instrument_type);
+    });
+  }
+  $i('pt-instype').dispatchEvent(new Event('change'));
+
+  const expirySelect = $i('pt-expiry');
+  if(order.expiry && !Array.from(expirySelect.options).some(option => option.value === order.expiry)){
+    expirySelect.appendChild(new Option(order.expiry, order.expiry));
+  }
+  if(order.expiry) expirySelect.value = order.expiry;
+  expirySelect.dispatchEvent(new Event('change'));
+
+  const strikeSelect = $i('pt-strike');
+  if(order.strike != null && !Array.from(strikeSelect.options).some(option => option.value === String(order.strike))){
+    strikeSelect.appendChild(new Option(fmtI(order.strike), String(order.strike)));
+  }
+  if(order.strike != null) strikeSelect.value = String(order.strike);
+
+  $i('pt-side').value = order.side;
+  $i('pt-side-toggle').querySelectorAll('.pt-toggle-btn').forEach(button => {
+    button.classList.toggle('active', button.dataset.value === order.side);
+  });
+  $i('pt-qty').value = order.qty_lots;
+  const orderType = String(order.order_type).toUpperCase();
+  $i('pt-ordtype').value = orderType;
+  $i('pt-ordtype-toggle').querySelectorAll('.pt-toggle-btn').forEach(button => {
+    button.classList.toggle('active', button.dataset.value === orderType);
+  });
+  $i('pt-limitprice').value = orderType === 'LIMIT' ? (order.limit_price ?? '') : '';
+  $i('pt-ordtype').dispatchEvent(new Event('change'));
+  ptUpdateLotSizeHint();
+  ptUpdateLtpHint();
+
+  const panel = $i('pt-order-panel');
+  if(panel && !panel.classList.contains('open')) toggleOrderPanel();
+  const error = $i('pt-err');
+  error.style.color = 'var(--text-muted,#888)';
+  error.textContent = 'Order copied from history — review details, then click Place Order to submit again.';
+  ptToast('Order copied to Order Entry for review', 'ok');
+}
+window.ptRepeatOrder = ptRepeatOrder;
+
 // Opens a small BUY/SELL popover anchored to the LTP cell that was
 // clicked in the option chain, so an order can be placed against that
 // exact strike without ever touching the main panel's dropdowns. The

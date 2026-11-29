@@ -69,6 +69,7 @@ def build_dashboard_transport(
     origin_allowed: Callable[..., bool],
     place_order: Callable[[dict], Awaitable[Any]],
     cancel_order: Callable[[str], bool],
+    modify_order: Callable[[str, int, float, dict[str, float]], bool],
     portfolio_broadcast: Callable[..., Awaitable[Any]],
     build_current_prices: Callable[[Any], dict],
     start_funds_polling: Callable[[], Any],
@@ -102,6 +103,7 @@ def build_dashboard_transport(
     router = WebSocketMessageRouter(
         place_order=place_order,
         cancel_order=cancel_order,
+        modify_order=modify_order,
         broadcast_portfolio=portfolio_broadcast,
         build_current_prices=build_current_prices,
         last_payload=lambda: runtime_state.LAST_PAYLOAD,

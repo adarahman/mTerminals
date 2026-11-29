@@ -688,14 +688,14 @@ ChainView.prototype.renderDashboard = function(d) {
   // Ranking now sit together here; Market Regime moved into Advanced
   // Analytics beside its confirmation vote.
   h += `<section id="workspace-institutional" class="dashboard-workspace" data-dashboard-workspace="institutional"${workspaceVisible('institutional')?'':' hidden'}>`;
-  h += '<div id="zone-institutional" class="zone-divider zone-divider--secondary"><span class="zone-divider-title">Institutional Activity</span><span class="zone-divider-subtitle">Large positioning and participant confirmation</span></div>';
+  h += '<div id="zone-institutional" class="zone-divider zone-divider--secondary"><span class="zone-divider-title">Institutional Activity</span><span class="zone-divider-subtitle">Footprint signals and participant confirmation</span></div>';
   h += `<div class="institutional-crux-grid">
     ${app.exec.buildInstitutionalActivitySummaryCard(d)}
     ${this.buildProbabilityHtml(d)}
   </div>`;
   h += `<details class="card" id="institutional-detail-card">
     <summary>
-      <div class="card-head"><span class="ic">🏦</span>Institutional Positioning Detail<span class="fill"></span></div>
+      <div class="card-head"><span class="ic">🏦</span>Institutional Positioning<span class="fill"></span></div>
       <span class="chev">▶</span>
     </summary>
     <div class="detail-body" id="institutional-positioning-detail-content">${app.exec.renderInstitutionalGrid(d)}</div>

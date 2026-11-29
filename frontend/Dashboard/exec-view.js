@@ -31,19 +31,19 @@ class ExecView {
     </div>
     ${(() => {
       const atmStraddlePrem = (d.callPremium||0) + (d.putPremium||0);
-      const stratName = dec.autoStrategy?.name || null;
+      const enginePickName = dec.autoStrategy?.name || null;
       return `
         <div class="exec-market-summary" title="Expected move is estimated from the selected expiry ATM straddle; theta shows estimated daily time decay.">
           <span>Expected move</span><strong>±${Math.round(atmStraddlePrem)}</strong>
           <span class="exec-market-summary-divider">·</span><span>ATM Θ/day</span><strong>${fmtN(d.atmTheta,2)}</strong>
         </div>
+        ${enginePickName ? `<div style="font-size:11px;line-height:1.4;color:var(--txt2);">Engine Pick <strong style="color:var(--amber);">${escapeHtml(enginePickName)}</strong></div>` : ''}
         <div class="exec-card-hover-content">
         <div style="font-size:12px;line-height:1.55;color:var(--txt2);padding:2px 0 10px;">Expected range and premium context for the selected expiry.</div>
         <div class="kv-grid">
           <div class="kv"><span class="k">Call Premium</span><span class="v">₹${fmtN(d.callPremium||0,1)}</span></div>
           <div class="kv"><span class="k">Put Premium</span><span class="v">₹${fmtN(d.putPremium||0,1)}</span></div>
         </div>
-        ${stratName ? `<div class="story" style="margin-top:9px;padding-top:8px;border-top:1px solid var(--border);">Engine Pick <strong style="color:var(--amber);">${stratName}</strong></div>` : ''}
         </div>`;
     })()}
   </div>
@@ -64,7 +64,7 @@ class ExecView {
   <!-- Cards 4-6 (Market Regime & Smart Money / Institutional Footprint
        Score / Capital Concentration) moved out of this grid — IA redesign
        step 1 (Zone reorg, see dashboard-redesign-proposal.md §2.1/§5).
-       Capital Concentration remains in Institutional Positioning Details;
+       Capital Concentration remains in the separate Institutional Positioning accordion;
        Market Regime now sits in Advanced Analytics beside its confirmation
        vote. The separate Footprint Score list is omitted because the
        Institutional Activity Crux already summarizes ranked strikes. -->
@@ -83,7 +83,7 @@ class ExecView {
 `;}
 
   // ── INSTITUTIONAL ZONE GRID (Zone E) ──
-  // Capital Concentration stays with Institutional Activity Crux. Market
+  // Capital Concentration stays in its own Institutional Positioning accordion. Market
   // Regime moved into Advanced Analytics beside its confirmation vote;
   // Footprint Score is omitted because Crux already summarizes the ranked
   // strikes and links to the full multi-strike report.
@@ -163,9 +163,9 @@ class ExecView {
       ? 'More ranked strikes are put-dominant, which can indicate a bullish positioning tilt.'
       : 'Call- and put-dominant ranked strikes are balanced.';
 
+  const biasBadgeClass = ceCount > peCount ? 'b-red' : peCount > ceCount ? 'b-green' : 'b-blue';
   const top = flagged.slice().sort((a,b) => b.strength - a.strength)[0];
   const nearLedger = flagged.filter(f => f.band === 'near').sort((a,b) => b.strength - a.strength).slice(0,5);
-  const biasBadgeClass = ceCount > peCount ? 'b-red' : peCount > ceCount ? 'b-green' : 'b-blue';
   const signalClr = top && top.oiDominant==='CE' ? 'var(--neg)' : 'var(--pos)';
   const fmtSignedCompact = (value) => {
     const n = Number(value) || 0;
@@ -177,8 +177,9 @@ class ExecView {
     <div class="oic-head">
       <div class="oic-head-left">
         <span class="oic-icon icon-amber">🏛️</span>
-        <span class="oic-title">Institutional Activity Crux <span class="oic-sub">Canonical Footprint • Near-ATM Ledger</span></span>
+        <span class="oic-title">Institutional Activity Crux <span class="oic-sub">Canonical Footprint</span></span>
       </div>
+      ${top ? `<div class="oic-strongest-header"><span class="lbl">Strongest</span><button class="strike-link ${top.oiDominant==='CE'?'ce':'pe'}" onclick="event.stopPropagation();openOptionChainAtStrike(${top.strike})">${fmtI(top.strike)} ${top.oiDominant}</button><strong style="color:${signalClr};">${fmtN(top.strength,0)}</strong></div>` : ''}
       <button type="button" class="oic-action" onclick="openInstitutionalStrikeReportModal()"
         aria-label="Open full multi-strike Institutional Activity report" title="Open full Strike Detail Report">Full report <span aria-hidden="true">↗</span></button>
     </div>
@@ -190,12 +191,13 @@ class ExecView {
       <span class="oic-badge b-amber" data-tip="Ranked strikes outside the near-ATM band, showing broader positioning." tabindex="0"><span class="lbl">FAR</span><span class="val">${farCount} ranked</span></span>
       <span class="oic-badge ${biasBadgeClass}" data-tip="${biasTip}" tabindex="0"><span class="lbl">BIAS</span><span class="val">${biasLabel}</span></span>
     </div>
-    ${top ? `<div class="oic-signal"><span class="lbl">Strongest</span><button class="strike-link ${top.oiDominant==='CE'?'ce':'pe'}" onclick="event.stopPropagation();openOptionChainAtStrike(${top.strike})">${fmtI(top.strike)} ${top.oiDominant}</button><span style="color:${signalClr};font-family:var(--mono);font-weight:700;">${fmtN(top.strength,0)}</span></div>` : ''}
-    ${nearLedger.length ? `
-    <div class="oic-ledger-wrap">
-      <div class="oic-ledger-head"><span>Strike</span><span>Side</span><span>OI</span><span>ΔOI</span><span>Vol/OI</span></div>
-      ${nearLedger.map(r => `<button type="button" class="oic-ledger-row" onclick="event.stopPropagation();openOptionChainAtStrike(${r.strike})" title="Open Option Chain at ${fmtI(r.strike)} · Exact ΔOI ${Number(r.dominantDOI).toLocaleString('en-IN')}"><span>${fmtI(r.strike)}</span><span class="${r.oiDominant==='CE'?'ce':'pe'}">${r.oiDominant}</span><span>${fmtK(r.totalOI)}</span><span style="color:${signColor(r.dominantDOI,'var(--txt3)')};">${fmtSignedCompact(r.dominantDOI)}</span><span>${fmtN(r.volRatio,2)}</span></button>`).join('')}
-    </div>` : `<div class="oic-empty" style="margin-top:8px;">No ranked footprint strike is currently inside the near-ATM band.</div>`}
+    <div class="oic-crux-readline">
+      ${nearLedger.length ? `<details class="oic-ledger-wrap">
+        <summary class="oic-ledger-disclosure">Near-ATM ledger · ${nearLedger.length} strikes</summary>
+        <div class="oic-ledger-head"><span>Strike</span><span>Side</span><span>OI</span><span>ΔOI</span><span>Vol/OI</span></div>
+        ${nearLedger.map(r => `<button type="button" class="oic-ledger-row" onclick="event.stopPropagation();openOptionChainAtStrike(${r.strike})" title="Open Option Chain at ${fmtI(r.strike)} · Exact ΔOI ${Number(r.dominantDOI).toLocaleString('en-IN')}"><span>${fmtI(r.strike)}</span><span class="${r.oiDominant==='CE'?'ce':'pe'}">${r.oiDominant}</span><span>${fmtK(r.totalOI)}</span><span style="color:${signColor(r.dominantDOI,'var(--txt3)')};">${fmtSignedCompact(r.dominantDOI)}</span><span>${fmtN(r.volRatio,2)}</span></button>`).join('')}
+      </details>` : `<div class="oic-empty">No ranked footprint strike is currently inside the near-ATM band.</div>`}
+    </div>
     `}
   </div>`;
 }

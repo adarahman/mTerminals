@@ -113,6 +113,43 @@ def test_limit_order_stays_pending_until_price_crosses(engine):
     assert engine.get_orders(status="FILLED")
 
 
+def test_pending_limit_order_can_be_modified_and_then_filled(engine):
+    order = engine.place_order(
+        "NIFTY", "BUY", qty_lots=1, instrument_type="CE",
+        expiry="31-Jul-2026", strike=25000, order_type="LIMIT",
+        limit_price=100.0, current_ltp=120.5, enforce_risk_checks=False,
+        client_order_id="pending-client-123",
+    )
+    key = _instrument_key("NIFTY", "31-Jul-2026", 25000, "CE")
+
+    assert engine.modify_order("pending-client-123", 2, 105.0, {key: 110.0})
+    assert engine.modify_order(order.id, 3, 105.0, {key: 110.0})
+    modified = engine.get_orders(status="PENDING")[0]
+    assert modified["qty_lots"] == 3
+    assert modified["limit_price"] == 105.0
+
+    engine.check_pending_orders({key: 104.0})
+    assert not engine.get_orders(status="PENDING")
+    assert engine.get_orders(status="FILLED")[0]["qty_lots"] == 3
+    assert engine.get_positions()[0]["net_qty_lots"] == 3
+
+
+def test_modify_rejects_invalid_or_non_pending_order_changes(engine):
+    order = engine.place_order(
+        "NIFTY", "BUY", qty_lots=1, instrument_type="CE",
+        expiry="31-Jul-2026", strike=25000, order_type="LIMIT",
+        limit_price=100.0, current_ltp=120.5, enforce_risk_checks=False,
+    )
+
+    assert not engine.modify_order(order.id, 0, 105.0)
+    assert not engine.modify_order(order.id, 1, float("nan"))
+    assert not engine.modify_order(order.id, 1, 130.0, {
+        _instrument_key("NIFTY", "31-Jul-2026", 25000, "CE"): 100.0
+    })
+    assert engine.get_orders(status="PENDING")[0]["limit_price"] == 100.0
+    assert not engine.modify_order("missing-order", 1, 100.0)
+
+
 def test_unrealized_pnl_includes_lot_size(engine):
     """Regression test: unrealized_pnl must scale by lot_size, matching
     the realized-P&L formula used elsewhere in this module (previously it

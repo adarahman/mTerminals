@@ -907,11 +907,7 @@ class CommodityPricesView {
         }
         throw new Error(payload.error || `Option-chain request failed (${response.status}).`);
       }
-      if (window.dashboardInstrumentMode !== 'commodity'
-          || symbol !== this.symbol
-          || (requestedExpiry && requestedExpiry !== this.expiry)) return;
-      if (String(payload.symbol || '').trim().toUpperCase() !== symbol) return;
-      this.optionsUnavailableUntil.delete(symbol);
+      if (symbol !== this.symbol || (requestedExpiry && requestedExpiry !== this.expiry)) return;
       this.latestChainPayload = payload;
       this.latestAnalysis = payload.analysis || {};
       if (!(payload.chain?.rows || []).length) {
@@ -1219,6 +1215,7 @@ class CommodityPricesView {
     const dte = Number.isFinite(expiryUtc)
       ? Math.max(0, Math.ceil((expiryUtc - todayUtc) / 86400000)) : 0;
     const data = {
+      instrumentMode: 'commodity',
       symbol: this.symbol,
       symbolName: this.symbol,
       instrument: 'MCX_FUT',

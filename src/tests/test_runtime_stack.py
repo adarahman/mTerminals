@@ -137,7 +137,10 @@ def test_runtime_stack_composes_services_and_installs_dashboard(monkeypatch):
         _create_background_task=lambda *_args: None,
         _feed_allowed=lambda _provider: False,
     )
-    paper_engine = SimpleNamespace(cancel_order=lambda _order_id: False)
+    paper_engine = SimpleNamespace(
+        cancel_order=lambda _order_id: False,
+        modify_order=lambda *_args: False,
+    )
 
     stack = runtime_stack.build_runtime_stack(
         runtime_state=state,
@@ -164,6 +167,8 @@ def test_runtime_stack_composes_services_and_installs_dashboard(monkeypatch):
     assert stack.live_trading is live
     assert stack.market is market
     assert stack.dashboard is dashboard
+    dashboard_kwargs = next(kwargs for name, kwargs in calls if name == "dashboard")
+    assert dashboard_kwargs["modify_order"] is paper_engine.modify_order
     assert stack.application is application
     assert state.WS_HANDSHAKE is dashboard.handshake
     assert [name for name, _kwargs in calls] == [

@@ -140,6 +140,7 @@ def build_runtime_stack(
         origin_allowed=origin_allowed,
         place_order=live.submission.handle,
         cancel_order=paper_engine.cancel_order,
+        modify_order=paper_engine.modify_order,
         portfolio_broadcast=core_runtime.paper_portfolio.broadcast,
         build_current_prices=paper_price_book.build,
         start_funds_polling=market.funds.start,

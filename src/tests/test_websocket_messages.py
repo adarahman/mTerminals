@@ -17,6 +17,9 @@ def _router(calls):
     return WebSocketMessageRouter(
         place_order=place,
         cancel_order=lambda order_id: calls.append(("cancel", order_id)) or True,
+        modify_order=lambda order_id, qty, price, prices: (
+            calls.append(("modify", order_id, qty, price, prices)) or True
+        ),
         broadcast_portfolio=broadcast,
         build_current_prices=lambda payload: {"snapshot": payload},
         last_payload=lambda: "latest",
@@ -31,16 +34,22 @@ async def _record_async(calls, value):
     calls.append(value)
 
 
-def test_routes_order_and_cancel_messages():
+def test_routes_order_cancel_and_modify_messages():
     calls = []
     router = _router(calls)
 
     _run(router.dispatch({"type": "place_order", "payload": {"side": "BUY"}}))
     _run(router.dispatch({"type": "cancel_order", "payload": {"order_id": "O1"}}))
+    _run(router.dispatch({
+        "type": "modify_order",
+        "payload": {"order_id": "O2", "qty_lots": 2, "limit_price": 101.5},
+    }))
 
     assert calls == [
         ("place", {"side": "BUY"}),
         ("cancel", "O1"),
+        ("broadcast", {"snapshot": "latest"}),
+        ("modify", "O2", 2, 101.5, {"snapshot": "latest"}),
         ("broadcast", {"snapshot": "latest"}),
     ]
 

@@ -26,6 +26,7 @@ Suggested integration:
 from __future__ import annotations
 
 import logging
+import math
 import sqlite3
 import threading
 import time
@@ -394,6 +395,74 @@ class PaperTradingEngine:
             cur = self._conn.execute(
                 "UPDATE orders SET status='CANCELLED' WHERE id=? AND status='PENDING'",
                 (order_id,))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def modify_order(self, order_id: str, qty_lots: int, limit_price: float,
+                     current_prices: dict[str, float] | None = None,
+                     account_capital: float = PT_STARTING_CAPITAL) -> bool:
+        """Modify the quantity and limit price of an open paper LIMIT order."""
+        if type(qty_lots) is not int or qty_lots <= 0:
+            return False
+        if (isinstance(limit_price, bool)
+                or not isinstance(limit_price, (int, float))
+                or limit_price <= 0
+                or limit_price > MAX_NOTIONAL_PER_ORDER
+                or not math.isfinite(limit_price)):
+            return False
+
+        with self._write_lock:
+            row = self._conn.execute(
+                "SELECT * FROM orders WHERE (id=? OR client_order_id=?) "
+                "AND status='PENDING' AND order_type='LIMIT' LIMIT 1",
+                (order_id, order_id),
+            ).fetchone()
+            if row is None:
+                return False
+
+            symbol = row["symbol"]
+            instrument_type = row["instrument_type"]
+            lot_size = _instrument_lot_size(symbol, instrument_type)
+            notional = limit_price * qty_lots * lot_size
+            if notional > MAX_NOTIONAL_PER_ORDER:
+                return False
+
+            prices = current_prices or {}
+            current_ltp = prices.get(_instrument_key(
+                symbol, row["expiry"], row["strike"], instrument_type))
+            if current_ltp:
+                band = abs(limit_price - current_ltp) / current_ltp
+                if band > PRICE_BAND_PCT:
+                    return False
+
+            key = _instrument_key(
+                symbol, row["expiry"], row["strike"], instrument_type)
+            existing = self._conn.execute(
+                "SELECT net_qty_lots FROM positions WHERE instrument_key=?",
+                (key,),
+            ).fetchone()
+            existing_net = existing["net_qty_lots"] if existing else 0
+            signed_qty = qty_lots if row["side"] == "BUY" else -qty_lots
+            is_reducing = (existing_net != 0
+                           and (existing_net > 0) != (signed_qty > 0)
+                           and abs(signed_qty) <= abs(existing_net))
+            if not is_reducing:
+                if row["side"] == "BUY":
+                    order_margin = notional
+                else:
+                    underlying_ref = prices.get(
+                        _instrument_key(symbol, "", None, "INDEX")
+                    ) or limit_price
+                    order_margin = SHORT_MARGIN_PCT * underlying_ref * qty_lots * lot_size
+                spot_price = prices.get(_instrument_key(symbol, "", None, "INDEX"))
+                if self._estimate_margin_blocked(spot_price) + order_margin > account_capital:
+                    return False
+
+            cur = self._conn.execute(
+                "UPDATE orders SET qty_lots=?, limit_price=? "
+                "WHERE id=? AND status='PENDING' AND order_type='LIMIT'",
+                (qty_lots, limit_price, row["id"]),
+            )
             self._conn.commit()
             return cur.rowcount > 0
 

@@ -107,6 +107,11 @@
 #pt-portfolio-panel .pt-table th,#pt-portfolio-panel .pt-table td{overflow:visible;text-overflow:clip;}
 #pt-portfolio-panel .pt-table th{background:#11272a;color:#a9c9c2;border-color:rgba(91,192,174,.18);}
 #pt-portfolio-panel .pt-table tbody tr:hover{background:rgba(91,192,174,.07);}
+#pt-portfolio-panel #pt-orders-table th:last-child,#pt-portfolio-panel #pt-orders-table td:last-child{position:sticky;right:0;width:72px;text-align:center;border-left:1px solid rgba(91,192,174,.2);}
+#pt-portfolio-panel #pt-orders-table th:last-child{z-index:3;background:#11272a;}
+#pt-portfolio-panel #pt-orders-table td:last-child{z-index:2;background:#0c1719;}
+#pt-portfolio-panel #pt-orders-table tbody tr:nth-child(even) td:last-child{background:#102022;}
+#pt-portfolio-panel #pt-orders-table tbody tr:hover td:last-child{background:#183332;}
 #pt-order-panel h4, #pt-portfolio-panel h4{margin:0 0 8px; font-size:var(--fs-sm); display:flex; justify-content:space-between; align-items:center;}
 #pt-order-panel .pt-section, #pt-portfolio-panel .pt-section{margin-bottom:var(--space-4); border-top:1px solid var(--border); padding-top:var(--space-3);}
 #pt-order-panel .pt-pos, #pt-portfolio-panel .pt-pos{color:var(--pos);}
@@ -152,6 +157,10 @@
 .pt-basket-leg-remove{cursor:pointer; opacity:.6; font-weight:800; padding:0 3px;}
 .pt-basket-leg-remove:hover{opacity:1; color:var(--neg);}
 .pt-status-tap{cursor:pointer; text-decoration:underline dotted; text-underline-offset:2px;}
+.pt-repeat-order-btn{cursor:pointer;padding:2px 7px;border:1px solid rgba(151,117,250,.38);border-radius:4px;background:rgba(151,117,250,.12);color:#d8caff;font-size:9px;font-weight:700;}
+.pt-repeat-order-btn:hover{background:rgba(151,117,250,.24);border-color:rgba(151,117,250,.65);}
+.pt-modify-order-btn{cursor:pointer;padding:2px 7px;border:1px solid rgba(91,192,174,.38);border-radius:4px;background:rgba(91,192,174,.12);color:#a9c9c2;font-size:9px;font-weight:700;}
+.pt-modify-order-btn:hover{background:rgba(91,192,174,.24);border-color:rgba(91,192,174,.65);}
 
 /* Shared field look (box-sizing/color/border/border-radius) moved to
    components.css — merged with .bt-field's inputs and

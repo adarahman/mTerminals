@@ -2263,6 +2263,11 @@ body.commodity-mode .oc-ledger-table[data-view="positioning"] th.ltp{text-align:
 
 /* PDS-01 P1 — D-12 near-ATM institutional ledger */
 .oic-ledger,.oic-ledger-wrap{border:1px solid var(--border);border-radius:var(--radius-sm);overflow:hidden;margin:12px 0 0;background:var(--bg-2)}
+.oic-ledger-wrap>.oic-ledger-disclosure{display:flex;align-items:center;gap:6px;padding:6px 8px;color:var(--text-secondary);font-size:var(--fs-xs);font-weight:700;cursor:pointer;list-style:none;}
+.oic-ledger-wrap>.oic-ledger-disclosure::-webkit-details-marker{display:none}
+.oic-ledger-wrap>.oic-ledger-disclosure::before{content:'▸';color:var(--text-tertiary);transition:transform .12s ease}
+.oic-ledger-wrap[open]>.oic-ledger-disclosure{border-bottom:1px solid var(--border)}
+.oic-ledger-wrap[open]>.oic-ledger-disclosure::before{transform:rotate(90deg)}
 .oic-ledger-row{
   appearance:none;
   font:inherit;
@@ -2288,10 +2293,12 @@ button.oic-ledger-link:hover,button.oic-ledger-link:focus-visible{background:col
 #inst-activity-summary-card>.oic-head{
   margin:-12px -14px 6px;
   padding:8px 14px 6px;
-  flex-wrap:nowrap;
 }
 #inst-activity-summary-card>.oic-head .oic-title{font-size:var(--fs-base);}
 #inst-activity-summary-card>.oic-head .oic-action{flex-shrink:0;padding:6px 9px;font-size:var(--fs-xs);}
+#inst-activity-summary-card .oic-strongest-header{display:flex;align-items:center;gap:6px;flex:0 0 auto;padding:4px 7px;border:1px solid var(--border);border-radius:var(--radius-sm);white-space:nowrap;font-size:var(--fs-xs);}
+#inst-activity-summary-card .oic-strongest-header .lbl{font-weight:700;color:var(--text-secondary);}
+#inst-activity-summary-card .oic-strongest-header strong{font-family:var(--font-mono);font-size:var(--fs-xs);}
 #inst-activity-summary-card .oic-head-left{gap:8px;}
 #inst-activity-summary-card .oic-icon{width:28px;height:28px;flex-basis:28px;font-size:var(--fs-base);}
 #inst-activity-summary-card .oic-badges{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-bottom:6px;}
@@ -2303,10 +2310,10 @@ button.oic-ledger-link:hover,button.oic-ledger-link:focus-visible{background:col
 #inst-activity-summary-card .oic-badge[data-tip]:hover::after,
 #inst-activity-summary-card .oic-badge[data-tip]:focus-visible::after{visibility:visible;opacity:1;}
 #inst-activity-summary-card .oic-badge .lbl{font-size:var(--fs-2xs);}
-#inst-activity-summary-card .oic-signal{gap:8px;margin-top:6px;padding:6px 8px;}
-#inst-activity-summary-card .oic-ledger-wrap{margin-top:6px;}
-#inst-activity-summary-card .oic-ledger-head{padding:4px 7px;}
-#inst-activity-summary-card .oic-ledger-row{gap:5px;padding:4px 7px;}
+#inst-activity-summary-card .oic-crux-readline{display:flex;align-items:center;gap:8px;min-width:0;overflow-x:auto;margin-top:6px;}
+#inst-activity-summary-card .oic-crux-readline .oic-ledger-wrap{flex:0 0 auto;margin:0;}
+#inst-activity-summary-card .oic-crux-readline .oic-ledger-disclosure{white-space:nowrap;}
+#inst-activity-summary-card .oic-crux-readline .oic-signal{flex:0 0 auto;gap:8px;margin:0;padding:6px 8px;white-space:nowrap;}
 
 .verdict-data-quality{margin-top:4px;font-size:var(--fs-2xs);font-weight:700;letter-spacing:.04em;color:var(--warn);text-transform:uppercase;}
 
