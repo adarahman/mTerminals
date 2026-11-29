@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Animated, ScrollView, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -7,26 +7,7 @@ import { useMarketData } from '../../src/hooks/useMarketData';
 import { formatPcrChange } from '../../src/utils/pcr';
 
 export default function MarketScreen() {
-  const { payload, connected, connectionStatus, error } = useMarketData();
-
-  const connectionLabel =
-    connectionStatus === 'connected'
-      ? '● CONNECTED'
-      : connectionStatus === 'reconnecting'
-        ? '● RECONNECTING…'
-        : connectionStatus === 'connecting'
-          ? '● CONNECTING…'
-          : connectionStatus === 'error'
-            ? '● CONNECTION ERROR'
-            : '● OFFLINE';
-
-  const connectionColor =
-    connectionStatus === 'connected'
-      ? '#63d297'
-      : connectionStatus === 'reconnecting' ||
-          connectionStatus === 'connecting'
-        ? '#e8b45b'
-        : '#ef7777';
+  const { payload, error } = useMarketData();
   const market: any = payload?.market ?? {};
 
   const indices = uniqueIndices(market.allIndices);
@@ -390,7 +371,7 @@ function VelocityBar({
 }
 
 function IndexTicker({ indices }: { indices: any[] }) {
-  const translateX = useRef(new Animated.Value(0)).current;
+  const [translateX] = useState(() => new Animated.Value(0));
   const [contentWidth, setContentWidth] = useState(0);
   const [containerWidth, setContainerWidth] = useState(0);
 

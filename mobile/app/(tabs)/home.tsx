@@ -3,29 +3,9 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { MarketContextBar } from '../../src/components/MarketContextBar';
 import { useMarketData } from '../../src/hooks/useMarketData';
-import { formatPcrChange } from '../../src/utils/pcr';
 
 export default function HomeScreen() {
-  const { payload, connected, connectionStatus, error } = useMarketData();
-
-  const connectionLabel =
-    connectionStatus === 'connected'
-      ? '● CONNECTED'
-      : connectionStatus === 'reconnecting'
-        ? '● RECONNECTING…'
-        : connectionStatus === 'connecting'
-          ? '● CONNECTING…'
-          : connectionStatus === 'error'
-            ? '● CONNECTION ERROR'
-            : '● OFFLINE';
-
-  const connectionColor =
-    connectionStatus === 'connected'
-      ? '#63d297'
-      : connectionStatus === 'reconnecting' ||
-          connectionStatus === 'connecting'
-        ? '#e8b45b'
-        : '#ef7777';
+  const { payload, error } = useMarketData();
   const market: any = payload?.market ?? {};
 
   // Decision Engine publishes the canonical decision at payload.decision.
@@ -274,60 +254,6 @@ const styles = {
     letterSpacing: 0.8,
   },
 };
-
-function MetricCard({
-  title,
-  value,
-  secondary,
-  direction,
-}: {
-  title: string;
-  value: string;
-  secondary?: string;
-  direction?: 'up' | 'down' | 'flat';
-}) {
-  return (
-    <View
-      style={{
-        flex: 1,
-        minHeight: 104,
-        backgroundColor: '#15191f',
-        borderRadius: 16,
-        padding: 15,
-      }}
-    >
-      <Text style={styles.label}>{title}</Text>
-
-      <Text
-        style={{
-          color: '#ffffff',
-          fontSize: 20,
-          fontWeight: '800',
-          marginTop: 8,
-        }}
-      >
-        {value}
-      </Text>
-
-      {secondary ? (
-        <Text
-          style={{
-            color:
-              direction === 'up'
-                ? '#63d297'
-                : direction === 'down'
-                  ? '#ef7777'
-                  : '#8c96a5',
-            fontSize: 12,
-            marginTop: 5,
-          }}
-        >
-          {secondary}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
 
 function SmallText({
   label,
@@ -587,22 +513,6 @@ function formatNumber(
   });
 }
 
-function signedNumber(value: any): string {
-  const number = Number(value);
-
-  if (!Number.isFinite(number)) return '—';
-
-  return `${number >= 0 ? '+' : ''}${number.toFixed(2)}`;
-}
-
-function percentText(value: any): string {
-  const number = Number(value);
-
-  if (!Number.isFinite(number)) return '—';
-
-  return `${number >= 0 ? '+' : ''}${number.toFixed(2)}%`;
-}
-
 function changeText(
   change: any,
   percent: any,
@@ -619,18 +529,6 @@ function changeText(
     : '';
 
   return [left, right].filter(Boolean).join('  ');
-}
-
-function directionFromNumber(
-  value: any,
-): 'up' | 'down' | 'flat' {
-  const number = Number(value);
-
-  if (!Number.isFinite(number) || number === 0) {
-    return 'flat';
-  }
-
-  return number > 0 ? 'up' : 'down';
 }
 
 function decisionColor(value: any): string {

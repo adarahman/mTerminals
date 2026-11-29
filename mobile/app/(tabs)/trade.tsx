@@ -5,7 +5,7 @@ import { MarketContextBar } from '../../src/components/MarketContextBar';
 import { useMarketData } from '../../src/hooks/useMarketData';
 
 export default function TradeScreen() {
-  const { payload, connected, connectionStatus, error } = useMarketData();
+  const { payload, connectionStatus, error } = useMarketData();
 
   const connectionLabel =
     connectionStatus === 'connected'
