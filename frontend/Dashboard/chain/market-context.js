@@ -44,12 +44,57 @@ function isFuturesReferenceVisible(now = new Date()) {
   return hour < 15 || (hour === 15 && minute < 15);
 }
 
+function uniqueTickerIndices(indices) {
+  const seen = new Set();
+  return (Array.isArray(indices) ? indices : []).filter((idx) => {
+    const key = String(idx?.BackendSymbol || idx?.Symbol || '').trim().toUpperCase();
+    if (!key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function startIndexTickerMotion(ticker) {
+  if (ticker.dataset.motionStarted) return;
+  ticker.dataset.motionStarted = 'true';
+
+  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  if (reducedMotion) return;
+
+  let direction = 1;
+  let previousTime = 0;
+  const pixelsPerSecond = 8;
+
+  const step = (time) => {
+    if (!ticker.isConnected) return;
+    if (window.innerWidth > 1100 && ticker.scrollWidth > ticker.clientWidth + 1) {
+      if (!ticker.matches(':hover') && !ticker.contains(document.activeElement)) {
+        if (previousTime) {
+          const distance = ticker.scrollWidth - ticker.clientWidth;
+          ticker.scrollLeft += direction * pixelsPerSecond * Math.min(time - previousTime, 64) / 1000;
+          if (ticker.scrollLeft >= distance) {
+            ticker.scrollLeft = distance;
+            direction = -1;
+          } else if (ticker.scrollLeft <= 0) {
+            ticker.scrollLeft = 0;
+            direction = 1;
+          }
+        }
+      }
+    }
+    previousTime = time;
+    requestAnimationFrame(step);
+  };
+
+  requestAnimationFrame(step);
+}
+
 function renderIndexTicker(d) {
   if (!d) d = {};
   if (window.dashboardInstrumentMode === 'currency') return '';
 
   // The 'indices' array comes from your new unified stream in mTerminals_json.py
-  const indices = d.allIndices || [];
+  const indices = uniqueTickerIndices(d.allIndices);
   const active = d.symbol || 'NIFTY';
 
   // The futures reference (NEAR/NEXT/FAR dropdown + price/change/basis)
@@ -93,6 +138,10 @@ function renderIndexTicker(d) {
       </button>`;
     }).join('');
 
+  requestAnimationFrame(() => {
+    const ticker = document.getElementById('index-ticker-bar');
+    if (ticker) startIndexTickerMotion(ticker);
+  });
   return `<div class="index-ticker" id="index-ticker-bar">${vixPill}${pills}</div>`;
 }
 
@@ -102,8 +151,10 @@ function renderIndexTicker(d) {
 function patchIndexTicker(d) {
   const ticker = document.getElementById('index-ticker-bar');
   if (!ticker) return;
+  startIndexTickerMotion(ticker);
   const active = d.symbol || 'NIFTY';
-  const indices = (d.allIndices || []).filter((idx) => (idx.BackendSymbol || idx.Symbol) !== active);
+  const indices = uniqueTickerIndices(d.allIndices)
+    .filter((idx) => (idx.BackendSymbol || idx.Symbol) !== active);
   const expected = ['VIX'].concat(indices.map((idx) => idx.BackendSymbol || idx.Symbol));
   const existing = Array.from(ticker.querySelectorAll('[data-index-symbol]'))
     .map((el) => el.dataset.indexSymbol);

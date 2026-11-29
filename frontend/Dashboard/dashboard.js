@@ -220,69 +220,7 @@ function organizeDesktopDestinationOwnership() {
     }
   }
 
-  /* ----------------------------------------------------------
-   * ANALYTICS → STRATEGY & RISK → BACKTEST
-   *
-   * Strategy is live-rendered, so do NOT physically move the
-   * original #backtest-toggle-btn into it. Create/recreate a
-   * lightweight contextual launcher instead.
-   * ---------------------------------------------------------- */
-  const originalBacktestButton =
-    document.getElementById('backtest-toggle-btn');
-
-  if (originalBacktestButton) {
-    /* Original rail launcher is retained for compatibility but hidden. */
-    originalBacktestButton.style.display = 'none';
-
-    const strategyHost =
-      document.getElementById('sec-strats') ||
-      document.getElementById('strategy-simulator-card');
-
-    if (strategyHost) {
-      let backtestAction =
-        strategyHost.querySelector('#strategy-backtest-action');
-
-      if (!backtestAction) {
-        backtestAction = document.createElement('button');
-        backtestAction.type = 'button';
-        backtestAction.id = 'strategy-backtest-action';
-        backtestAction.className = 'strategy-inline-action';
-        backtestAction.innerHTML =
-          '<span>Run Backtest</span><span aria-hidden="true">↗</span>';
-        backtestAction.title = 'Run strategy backtest';
-
-        backtestAction.addEventListener('click', () => {
-          if (typeof window.toggleBacktestModal === 'function') {
-            window.toggleBacktestModal();
-          } else {
-            originalBacktestButton.click();
-          }
-        });
-
-        const heading =
-          strategyHost.querySelector(
-            'h2,h3,.card-title,.section-title,.zone-title'
-          );
-
-        if (heading) {
-          let actionHost =
-            heading.parentElement.querySelector(
-              ':scope > .strategy-header-actions'
-            );
-
-          if (!actionHost) {
-            actionHost = document.createElement('div');
-            actionHost.className = 'strategy-header-actions';
-            heading.insertAdjacentElement('afterend', actionHost);
-          }
-
-          actionHost.appendChild(backtestAction);
-        } else {
-          strategyHost.prepend(backtestAction);
-        }
-      }
-    }
-  }
+  /* Backtest stays available from the Jumprail Tools list. */
 }
 
 let desktopOwnershipFrame = 0;

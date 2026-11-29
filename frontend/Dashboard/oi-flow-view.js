@@ -235,10 +235,12 @@ class OiFlowView {
   const netFlow = Number.isFinite(backendNet) ? backendNet
     : ceFlow == null || peFlow == null ? null : peFlow - ceFlow;
   const isCurrency = dashboardData?.instrument === 'CDS_FUT';
-  const baselineUnavailable = isCurrency && dashboardData?.capitalFlowBaselineStatus !== 'ready';
+  const refreshDelta = isCurrency && dashboardData?.capitalFlowBaselineStatus === 'refresh_delta';
+  const baselineUnavailable = isCurrency && dashboardData?.capitalFlowBaselineStatus !== 'ready' && !refreshDelta;
   const hasData = !baselineUnavailable && (ceFlow != null || peFlow != null);
   const flowScopeTitle = baselineUnavailable
     ? 'Currency session flow requires a previous-close OI baseline. The provider does not supply previous-close option OI.'
+    : refreshDelta ? 'OI change since previous option-chain refresh × LTP · visible strike range'
     : 'Day-session ΔOI × LTP · visible strike range';
   const tone = netFlow == null ? 'neutral' : netFlow > 0 ? 'bullish' : netFlow < 0 ? 'bearish' : 'neutral';
   const fmtCapital = (value, signed=true) => {
@@ -364,8 +366,9 @@ class OiFlowView {
   const totalNotionalExposure = nullablePair('ceNotionalExposure', 'peNotionalExposure');
   const isCommodity = dashboardData?.instrument === 'MCX_FUT';
   const isCurrency = dashboardData?.instrument === 'CDS_FUT';
+  const refreshDelta = isCurrency && dashboardData?.capitalFlowBaselineStatus === 'refresh_delta';
   const flowScope = isCurrency
-    ? 'Currency session flow requires a previous-close OI baseline'
+    ? refreshDelta ? 'Refresh-to-refresh ΔOI × LTP · visible range' : 'Currency session flow requires a previous-close OI baseline'
     : 'Day-session ΔOI × LTP · visible range';
   const verdictLabel = isCommodity
     ? 'Day-session capital-weighted flow verdict'
@@ -379,7 +382,7 @@ class OiFlowView {
     unavailable: 'previous-close baseline unavailable',
   }[baselineStatus];
   const flowSummaryScope = isCurrency
-    ? (baselineStatus === 'ready' ? 'Session · visible strikes' : 'Previous-close baseline required')
+    ? (baselineStatus === 'ready' ? 'Session · visible strikes' : refreshDelta ? 'Since prior update · visible strikes' : 'Previous-close baseline required')
     : isCommodity ? 'Day session · visible strikes' : 'Session · visible strikes';
   const baselineQualifier = (isCommodity || isCurrency) && baselineMessage
     ? ` · ${baselineMessage}`
@@ -409,11 +412,16 @@ class OiFlowView {
     ? ''
     : `<div title="${label}: ${escapeHtml(qualifier || 'Capital metric')}"><span>${label}</span><strong>${fmtCapital(value,false)}</strong></div>`;
   const flowAction = (v) => v==null ? 'unavailable' : v>0 ? 'premium OI added' : v<0 ? 'premium OI unwound' : 'no net change';
-  const netFlowRead = netCapitalFlow==null && isCurrency
+  const netFlowRead = netCapitalFlow==null && isCurrency && refreshDelta
+    ? 'Currency refresh-to-refresh capital flow appears after the next option-chain update.'
+    : netCapitalFlow==null && isCurrency
     ? 'Currency quotes include current option OI but no previous-close OI baseline; session capital flow is unavailable.'
+    : isCurrency && refreshDelta
+    ? 'Currency capital flow uses OI changes since the previous option-chain refresh; it is not a full-session total.'
     : netCapitalFlow==null ? 'Net flow is unavailable.'
     : netCapitalFlow>0 ? 'Put-side flow leads call-side flow; a bullish positioning tilt, not proof of fresh buying.'
     : netCapitalFlow<0 ? 'Call-side flow leads put-side flow; a bearish positioning tilt, not proof of fresh writing.'
+    : isCurrency && refreshDelta ? 'Call- and put-side refresh flow are balanced.'
     : 'Call- and put-side day-session flow are balanced.';
   const sessionTone = netCapitalFlow==null ? 'neutral' : netCapitalFlow>0 ? 'bullish' : netCapitalFlow<0 ? 'bearish' : 'neutral';
   const sessionTitle = netCapitalFlow==null ? 'Session flow unavailable'

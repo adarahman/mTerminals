@@ -25,6 +25,7 @@ class CurrencyRatesView {
     this.futuresExpiry = 'NEAR';
     this.latestQuote = null;
     this.latestChain = null;
+    this.previousChainOi = null;
     this.quoteError = '';
     this.chainError = '';
     this._renderedTopBarKey = '';
@@ -53,6 +54,7 @@ class CurrencyRatesView {
     this.expiry = '';
     this.latestQuote = null;
     this.latestChain = null;
+    this.previousChainOi = null;
     this.quoteError = '';
     this.chainError = '';
     try { localStorage.setItem('dashboard.currencySymbol', this.symbol); } catch (_) {}
@@ -73,6 +75,7 @@ class CurrencyRatesView {
     this._renderedTopBarKey = '';
     this.latestQuote = null;
     this.latestChain = null;
+    this.previousChainOi = null;
     this.quoteError = '';
     this.chainError = '';
     this.refresh();
@@ -97,13 +100,26 @@ class CurrencyRatesView {
     const projectedChain = rows.map(row => {
       const call = row.call || {};
       const put = row.put || {};
+      const chainKey = `${this.symbol}|${this.futuresExpiry}|${chainData.expiry || this.expiry || ''}`;
+      const previous = this.previousChainOi?.key === chainKey
+        ? this.previousChainOi.rows.get(Number(row.strike))
+        : null;
+      const callOi = finite(call.oi);
+      const putOi = finite(put.oi);
+      const callChangeOi = callOi != null && previous?.ce != null ? callOi - previous.ce : null;
+      const putChangeOi = putOi != null && previous?.pe != null ? putOi - previous.pe : null;
+      const callLtp = finite(call.ltp);
+      const putLtp = finite(put.ltp);
       return {
         strike: Number(row.strike),
         atm: Boolean(atm && Number(row.strike) === Number(atm.strike)),
-        ceLTP: finite(call.ltp), peLTP: finite(put.ltp),
-        ceOI: finite(call.oi), peOI: finite(put.oi),
+        ceLTP: callLtp, peLTP: putLtp,
+        ceOI: callOi, peOI: putOi,
         ceVol: finite(call.volume), peVol: finite(put.volume),
-        ceChgOI: null, peChgOI: null,
+        ceChgOI: callChangeOi,
+        peChgOI: putChangeOi,
+        ceCapitalFlow: callChangeOi != null && callLtp != null ? callChangeOi * callLtp : null,
+        peCapitalFlow: putChangeOi != null && putLtp != null ? putChangeOi * putLtp : null,
         ceChg: finite(call.change), peChg: finite(put.change),
         ceChgPct: finite(call.pct_change), peChgPct: finite(put.pct_change),
         ceIV: null, peIV: null, ceSignal: '', peSignal: '',
@@ -192,9 +208,9 @@ class CurrencyRatesView {
       optionsUnavailable: !rows.length,
       quoteAvailable: Boolean(quote.LTP),
       quoteError: this.quoteError || this.chainError,
-      // The current CDS quote adapter exposes live OI but not a prior-close
-      // OI baseline, so session capital flow cannot be calculated safely.
-      capitalFlowBaselineStatus: 'unsupported',
+      // CDS exposes current OI but not prior-close OI. These are refresh-to-
+      // refresh deltas, so keep them distinct from full-session capital flow.
+      capitalFlowBaselineStatus: 'refresh_delta',
       _currencyPayload: true,
     };
   }
@@ -275,6 +291,18 @@ class CurrencyRatesView {
       if (!response.ok) throw new Error(payload.error || `Option chain unavailable (${response.status})`);
       if (requestSymbol !== this.symbol || requestExpiry !== this.expiry
           || requestFuturesExpiry !== this.futuresExpiry) return;
+      const previousChain = this.latestChain?.chain;
+      const previousExpiry = previousChain?.expiry || '';
+      const currentExpiry = payload.chain?.expiry || '';
+      this.previousChainOi = previousChain && previousExpiry === currentExpiry
+        ? {
+            key: `${requestSymbol}|${requestFuturesExpiry}|${previousExpiry}`,
+            rows: new Map(previousChain.rows.map(row => [Number(row.strike), {
+              ce: row.call?.oi == null ? null : Number(row.call.oi),
+              pe: row.put?.oi == null ? null : Number(row.put.oi),
+            }])),
+          }
+        : null;
       this.latestChain = payload;
       this.expiry = payload.chain?.expiry || this.expiry;
       this.chainError = '';

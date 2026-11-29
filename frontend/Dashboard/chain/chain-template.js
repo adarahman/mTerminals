@@ -1662,8 +1662,8 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
                 : '<th class="ce">CE LTP <small>change</small></th><th class="pe">PE LTP <small>change</small></th>'}
               <th class="strike">Strike <small>PCR</small></th>
               <th class="oc-metric positioning">Open Int <small>PE / CE</small></th>
-              <th class="oc-metric positioning">Chg OI <small>PE / CE</small></th>
-             <th class="oc-metric positioning">Capital Flow <small>${isCommodity?'Day ΔOI × LTP':window.dashboardInstrumentMode==='currency'?'unavailable':'PE / CE'}</small></th>
+              <th class="oc-metric positioning">Chg OI <small>${window.dashboardInstrumentMode === 'currency' ? 'PE / CE · since update' : 'PE / CE'}</small></th>
+              <th class="oc-metric positioning">Capital Flow <small>${isCommodity?'Day ΔOI × LTP':window.dashboardInstrumentMode==='currency'?'PE / CE · since update':'PE / CE'}</small></th>
               <th class="oc-metric greeks">Delta <small>PE / CE</small></th>
               <th class="oc-metric greeks">Gamma <small>PE / CE</small></th>
               <th class="oc-metric greeks">Theta <small>PE / CE</small></th>

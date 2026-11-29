@@ -210,6 +210,7 @@
   border-left:1px solid var(--border);
   flex:1 1 auto;
   min-width:0;
+  max-width:420px;
 }
 
 /* Active underlying mirrors the bordered FUT reference pill. */
@@ -954,100 +955,4 @@ body[data-dashboard-destination="market"] .zone-divider-subtitle{color:var(--tex
 
 .strategy-inline-action:hover span:last-child{
   transform:translateX(2px);
-}
-
-
-
-/* Strategy → Backtest contextual CTA.
-   Important enough to notice, but still subordinate to the Strategy section. */
-.strategy-header-actions{
-  display:flex;
-  justify-content:flex-end;
-  align-items:center;
-  margin:8px 0 14px;
-}
-
-#strategy-backtest-action.strategy-inline-action{
-  display:inline-flex;
-  align-items:center;
-  gap:7px;
-
-  padding:7px 12px;
-
-  border:1px solid var(--accent, #7aa2f7);
-  border-radius:8px;
-
-  background:color-mix(
-    in srgb,
-    var(--accent, #7aa2f7) 12%,
-    transparent
-  );
-
-  color:var(--accent, #7aa2f7);
-
-  font:inherit;
-  font-size:.84rem;
-  font-weight:700;
-  line-height:1;
-
-  cursor:pointer;
-  white-space:nowrap;
-
-  box-shadow:0 2px 10px rgba(0,0,0,.12);
-
-  transition:
-    background .16s ease,
-    transform .16s ease,
-    box-shadow .16s ease;
-}
-
-#strategy-backtest-action.strategy-inline-action:hover{
-  background:color-mix(
-    in srgb,
-    var(--accent, #7aa2f7) 20%,
-    transparent
-  );
-
-  transform:translateY(-1px);
-  box-shadow:0 4px 14px rgba(0,0,0,.18);
-  text-decoration:none;
-}
-
-#strategy-backtest-action.strategy-inline-action span:last-child{
-  transition:transform .16s ease;
-}
-
-#strategy-backtest-action.strategy-inline-action:hover span:last-child{
-  transform:translateX(3px);
-}
-
-/* Breathing room between Strategy heading and Backtest CTA */
-.strategy-header-actions{
-  margin-top:16px !important;
-  margin-bottom:16px !important;
-}
-
-/* Force visible separation below Strategy heading.
-   Padding is intentional here: unlike margin it cannot collapse. */
-#sec-strats .strategy-header-actions,
-#strategy-simulator-card .strategy-header-actions{
-  margin:0 !important;
-  padding-top:18px !important;
-  padding-bottom:12px !important;
-}
-
-/* Strategy action row: keep compact, separate actions horizontally */
-#sec-strats .strategy-header-actions,
-#strategy-simulator-card .strategy-header-actions{
-  margin:0 !important;
-  padding:0 !important;
-  min-height:0 !important;
-  height:auto !important;
-  gap:14px !important;
-  column-gap:14px !important;
-}
-
-/* Ensure Run Backtest does not touch Strategy Payoff */
-#strategy-backtest-action{
-  margin-left:14px !important;
 }
