@@ -27,7 +27,7 @@ const checks = [
   ['entry points agree on release version', [rootReadme, docsReadme, index, changelog, notes].every((doc) => doc.includes('1.6.0'))],
   ['release notes include verification and operations', notes.includes('Verification baseline') && notes.includes('Upgrade and operations') && notes.includes('205 backend tests')],
   ['released changelog retains v1.6.0 and one current development section', changelog.includes('mTerminals v1.6.0 architecture conformance') && (changelog.match(/^## Unreleased/gm) || []).length <= 1],
-  ['backend README reflects the real suite', backendReadme.includes('205 deterministic tests') && !backendReadme.includes('starting skeleton')],
+  ['backend README points to the active regression suite', backendReadme.includes('## Backend checks') && backendReadme.includes('python -m pytest') && !backendReadme.includes('starting skeleton')],
   ['all frontend contract suites are named in CI', suites.every((suite) => workflow.includes(`npm run test:${suite}`))],
   ['release script is registered', packageJson.scripts['test:release'] === 'node tools/test-release-contracts.mjs'],
   ['three release jobs remain present', ['frontend:','backend:','browser-e2e:'].every((job) => workflow.includes(job))],

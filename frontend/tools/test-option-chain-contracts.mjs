@@ -23,19 +23,18 @@ const checks = [
   ['standalone Option Chain page is not built', !build.includes('OptionChain/option-chain.html')],
   ['strike navigation stays in dashboard', sync.includes('openStrikeDetailReportModal(n)') && !sync.includes('window.open(')],
   ['chain header no longer advertises a duplicate full page', !template.includes('Open full option chain')],
-  ['snapshot header has left SVG-only Option Chain action and range dropdown',
-    template.includes('class="oi-snap-open-link"') &&
-    template.includes('onclick="openOptionChainModal(this)"') &&
-    template.includes('aria-label="Open Option Chain"') &&
-    template.includes('title="Open Option Chain"') &&
-    template.includes('<svg viewBox="0 0 16 16" aria-hidden="true">') &&
+  ['snapshot header centers Option Chain and OI Flow actions beside range dropdown',
+    template.includes('class="oi-snap-center-actions"') &&
+    template.includes("onclick=\"app.ui.markMarketAction('option-chain');openOptionChainModal()\"") &&
+    template.includes('aria-label="Open the full Option Chain"') &&
+    template.includes("onclick=\"app.ui.markMarketAction('oi-flow');app.oiFlow.nativeChartMode='chg';openOIDashboardModal()\"") &&
     template.includes('data-chain-range-select') &&
     template.includes('buildRangeSelectOptionsHtml(_chainRange)') &&
-    !template.includes('Option Chain <span aria-hidden="true">↗</span>') &&
-    template.indexOf('class="oi-snap-open-link"') <
-      template.indexOf('class="oi-snap-header-actions"') &&
-    sync.includes("openOptionChainModal(button)")],
-  ['rail does not duplicate OI Flow', !dashboardHtml.includes('id="oi-flow-open-btn"') && dashboardHtml.includes('data-primary-nav="market"') && template.includes('aria-label="Open OI Flow chart"')],
+    template.includes('Option Chain <span aria-hidden="true">↗</span>') &&
+    template.indexOf('class="oi-snap-center-actions"') <
+      template.indexOf('class="oi-snap-header-actions"', template.indexOf('class="oi-snap-center-actions"')) &&
+    sync.includes('openOptionChainModal')],
+  ['Market subtabs do not duplicate Option Chain or OI Flow', !dashboardHtml.includes('id="oi-flow-open-btn"') && dashboardHtml.includes('data-primary-nav="market"') && !template.includes('oi-snap-flow-link')],
   ['live ticks preserve an open range dropdown', analyticsRenderer.includes("document.activeElement.matches('[data-chain-range-select]')") && analyticsRenderer.includes('return rangeSelectOpen ||')],
   ['metric views use a Price Chart-style context rail while All columns stays dense', dashboardHtml.includes('id="option-chain-focus-grid"') && dashboardHtml.includes('id="option-chain-context"') && modalManager.includes("chainLedgerView==='all'") && modalManager.includes("layout.classList.toggle('dense-all',allColumns)") && sync.includes('renderOptionChainContext(_data)') && styles.includes('.option-chain-focus-grid.dense-all .option-chain-context{display:none;}')],
   ['range selection releases the live-tick guard before recalculation', chainView.includes("el.matches('[data-chain-range-select]')") && chainView.includes('el.blur();') && chainView.indexOf('el.blur();') < chainView.indexOf('if(_data) _rerenderChainPanels();')],
@@ -50,12 +49,13 @@ const checks = [
   ['ledger signal styles match the generated signal classes', ['sig-strongbull','sig-strongbear','sig-mixed','sig-bull','sig-bear'].every(signalClass => styles.includes(`.oc-ledger-signal.${signalClass}`))],
   ['composite signal is the leftmost ledger column', template.indexOf('<col class="c-sig">') < template.indexOf('<col class="c-ltp">') && template.indexOf('<th class="oc-metric positioning">Signal') < template.indexOf('<th class="ce">CE LTP') && template.indexOf('<td class="oc-metric positioning signal">') < template.indexOf('<td class="ltp ce">')],
   ['snapshot exposes CE and PE totals separately', ['CE OI','PE OI','CE ΔOI','PE ΔOI'].every(label => template.includes(label))],
+  ['Chg OI Summary retains 5m, 15m, and 30m OI flow windows', template.includes('const hasOiChangeDetails = chain.length > 0;') && template.includes('[5,15,30]') && template.includes('class="oi-snap-inline-grid three"') && template.includes('Net OI flow and velocity')],
   ['Positioning ledger includes Capital Flow PE/CE', template.includes('class="c-capital"') && template.includes('Capital Flow <small>') && template.includes("'PE / CE'") && template.includes('r.peCapitalFlow') && template.includes('r.ceCapitalFlow')],
   ['Positioning ledger includes paired Volume, IV, and Premium metrics in both modes', template.includes('<td class="oc-metric activity positioning">') && template.includes('<th class="oc-metric activity positioning">Volume <small>PE / CE</small></th>') && template.includes('<th class="oc-metric activity positioning greeks">IV <small>PE / CE</small></th>') && template.includes('<th class="oc-metric activity positioning">Premium ₹ <small>PE / CE</small></th>') && template.includes('formatLtpAmount(r.ceChg)') && template.includes('formatLtpAmount(r.peChg)') && styles.includes('body.commodity-mode .oc-ledger-table[data-view="positioning"]{min-width:0;font-size:10px;}')],
   ['commodity positioning columns fit compactly around Strike and center the LTP heading', template.indexOf('<th class="oc-metric activity positioning greeks">IV <small>PE / CE</small></th><th class="oc-metric activity positioning">Premium ₹') < template.indexOf('<th class="ltp">LTP <small>PE / CE</small></th>') && template.indexOf('<th class="ltp">LTP <small>PE / CE</small></th>') < template.indexOf('<th class="strike">Strike') && template.indexOf('<th class="strike">Strike') < template.indexOf('<th class="oc-metric positioning">Open Int') && template.includes('<col class="c-sig"><col class="c-vol"><col class="c-iv"><col class="c-prem"><col class="c-ltp">') && styles.includes('body.commodity-mode .oc-ledger-table[data-view="positioning"] .c-sig{width:8%}') && styles.includes('body.commodity-mode .oc-ledger-table[data-view="positioning"] .c-ltp{width:14%}') && styles.includes('body.commodity-mode .oc-ledger-table[data-view="positioning"] .c-strike{width:8%}') && styles.includes('body.commodity-mode .oc-ledger-table[data-view="positioning"] .c-oi{width:13%}') && styles.includes('body.commodity-mode .oc-ledger-table[data-view="positioning"] .c-chg{width:13%}') && styles.includes('body.commodity-mode .oc-ledger-table[data-view="positioning"] .c-capital{width:17%}') && styles.includes('body.commodity-mode .oc-ledger-table[data-view="positioning"] th.ltp{text-align:center;') && styles.includes('body.commodity-mode .oc-native-scroll:has(.oc-ledger-table[data-view="positioning"]){overflow-x:hidden;}')],
   ['PE and CE LTP changes share one commodity column', template.includes('LTP <small>PE / CE</small>') && template.indexOf('side-value pe ltp-change-row') < template.indexOf('side-value ce ltp-change-row')],
   ['commodity LTP and change share one line with smaller change text and percent on hover', template.includes('side-value pe ltp-change-row') && template.includes('side-value ce ltp-change-row') && template.includes('title="${formatLtpPercent(r.peChgPct)}"') && template.includes('title="${formatLtpPercent(r.ceChgPct)}"') && styles.includes('.oc-ledger-stack .side-value.ltp-change-row{display:flex;flex-direction:row;') && styles.includes('.oc-ledger-table td.ltp .oc-ledger-stack .ltp-change-row small{display:inline-block;') && styles.includes('font-size:9px;font-weight:500;')],
-  ['net OI is the sole positioning headline', template.includes('class="oi-snap-overview"') && template.includes('class="oi-snap-head-net"><small>Net OI · PE−CE') && template.includes('class="oi-snap-head-net"><small>Net ΔOI') && !template.includes('<small>Total OI</small>') && !template.includes('Net positioning · PE−CE')],
+  ['net OI is the sole positioning headline', template.includes('<small>Net OI · PE−CE</small>') && template.includes('<small>Net ΔOI · PE−CE</small>') && !template.includes('<small>Total OI</small>') && !template.includes('Net positioning · PE−CE')],
   ['PCR change uses ratio precision instead of OI units', template.includes('const signedPcrDelta') && template.includes('signedPcrDelta(pcrShift)')],
   ['structure column uses shared per-strike classifier', template.includes('marketStructureLabels(chain') && template.includes('structureByStrike[Number(r.strike)]')],
   ['ATM ±5 is the fallback and the selected frontend range persists independently of backend analytics width', rangeTabs.includes('CHAIN_RANGE_FALLBACK = 5') && rangeTabs.includes('CHAIN_RANGE_STORAGE_KEY') && chainView.includes('this.chainRange = RANGE_TAB_DEFAULT') && chainView.includes('localStorage.setItem(CHAIN_RANGE_STORAGE_KEY') && server.includes('default=15')],

@@ -58,8 +58,6 @@
 .exec-market-summary{display:flex;align-items:baseline;gap:6px;min-width:0;margin:-4px 0 2px;color:var(--text-secondary);font-size:var(--fs-xs);}
 .exec-market-summary strong{color:var(--text-primary);font-family:var(--font-mono);font-size:var(--fs-sm);font-variant-numeric:tabular-nums;}
 .exec-market-summary-divider{color:var(--text-tertiary);margin:0 2px;}
-.market-detail-link{appearance:none;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;padding:5px 8px;border:1px solid var(--border-2);border-radius:var(--radius-sm);background:var(--bg-2);color:var(--info);font:600 var(--fs-xs) var(--font-sans);white-space:nowrap;cursor:pointer;}
-.market-detail-link:hover,.market-detail-link:focus-visible{border-color:var(--info);background:var(--info-dim);outline:none;}
 .exec-card-hover-content{
   position:absolute;
   z-index:40;

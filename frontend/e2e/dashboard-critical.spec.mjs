@@ -5,6 +5,7 @@ async function openDashboard(page) {
   page.on('pageerror', (error) => pageErrors.push(error.message));
   await page.goto('');
   await expect(page.locator('#sec-nav-bar')).toBeVisible();
+  await expect(page.locator('.market-detail-link')).toHaveCount(0);
   return pageErrors;
 }
 
@@ -34,8 +35,10 @@ test('Market workspace keeps Theta Watch visible without opening Greeks modal', 
     };
   });
   await page.locator('button[data-primary-nav="market"]').click();
+  await page.locator('.market-segment-nav [data-market-key="pulse"]').click();
 
   const thetaWatch = page.locator('#greeks-alerts-card [data-alert-kind="theta-watch"]');
+  await page.locator('#greeks-alerts-card .greeks-watch-summary').hover();
   await expect(thetaWatch).toBeVisible();
   await expect(thetaWatch).toContainText('THETA WATCH · ATM STRADDLE');
 });
@@ -136,11 +139,19 @@ test('Commodities workspace shows a live compact price chart', async ({ page }) 
     window.setDashboardInstrumentMode('commodity');
   });
   await expect(page.locator('#commodity-option-chain')).toBeHidden();
-  await expect(page.locator('#commodity-capital-flow')).toBeHidden();
+  await expect(page.locator('#commodity-market-overview-host .market-overview')).toBeVisible();
   await page.locator('button[data-primary-nav="market"]').click();
+  await expect(page.locator('#commodity-market-overview-host .market-overview')).toBeVisible();
   await expect(page.locator('#commodity-option-chain')).toBeVisible();
-  await expect(page.locator('#commodity-capital-flow')).toBeVisible();
+  await expect(page.locator('#commodity-capital-flow')).toHaveCount(0);
+  await expect(page.locator('#commodity-option-chain .capital-flow-snap')).toHaveCount(1);
   await expect(page.locator('#commodity-option-chain')).toBeInViewport();
+  const commodityCapitalFlow = page.locator('#commodity-option-chain .capital-flow-snap');
+  await expect(commodityCapitalFlow.locator('.oi-snap-title'))
+    .toHaveAttribute('title', 'Day-session ΔOI × LTP · visible strike range');
+  await commodityCapitalFlow.locator('summary').click();
+  await expect(commodityCapitalFlow).toContainText('−₹210');
+  await expect(commodityCapitalFlow).toContainText('Premium turnover');
 
   const preview = page.locator('#verdict-mini-chart');
   await expect(preview).toBeVisible();
@@ -225,19 +236,17 @@ test('Commodities workspace shows a live compact price chart', async ({ page }) 
   await expect(page.locator('#commodity-option-chain'))
     .toContainText('Option Snapshot');
   await expect(page.locator('#commodity-option-chain'))
-    .toContainText('OI Flow / Velocity');
-  const commodityCapitalFlow = page.locator('#commodity-capital-flow #oi-flow-summary-card');
+    .toContainText('OI Flow');
   await expect(commodityCapitalFlow).toContainText('Capital Flow');
-  await expect(commodityCapitalFlow).toContainText('Day-session ΔOI × LTP');
-  await expect(commodityCapitalFlow).toContainText('-₹210');
+  await expect(commodityCapitalFlow).toContainText('−₹210');
   await expect(commodityCapitalFlow).toContainText('Premium turnover');
   const commodityChainCells = await commodityChainRow.locator('td').allTextContents();
-  expect(commodityChainCells[5]).toContain('-20');
-  expect(commodityChainCells[5]).toContain('+10');
-  expect(commodityChainCells[6]).toContain('-₹160');
-  expect(commodityChainCells[6]).toContain('+₹50');
-  const chartOiChangePcr = page.locator('#price-chart-context-grid .focus-context-card')
-    .nth(2).locator('.focus-context-row').nth(1).locator('b');
+  expect(commodityChainCells[7]).toContain('-20');
+  expect(commodityChainCells[7]).toContain('+10');
+  expect(commodityChainCells[8]).toContain('-₹160');
+  expect(commodityChainCells[8]).toContain('+₹50');
+  const chartOiChangePcr = page.locator('#price-chart-context-grid [data-fc="positioning"]')
+    .locator('.focus-context-row').nth(1).locator('b');
   await expect(chartOiChangePcr).toHaveText('-2');
   optionChainCeChange = 0;
   await expect.poll(() => page.evaluate(() => window.commodityPrices.chainLoading)).toBe(false);
@@ -253,8 +262,8 @@ test('Commodities workspace shows a live compact price chart', async ({ page }) 
   await page.evaluate(async () => window.commodityPrices._refreshOptionChain('NATURALGAS'));
   await expect(chartOiChangePcr).toHaveText('-1');
   await page.evaluate(() => app.modal.openOptionChainModal());
-  const chainOiChangePcr = page.locator('#option-chain-context-grid .focus-context-card')
-    .nth(1).locator('.focus-context-row').nth(1).locator('b');
+  const chainOiChangePcr = page.locator('#option-chain-context-grid [data-fc="positioning"]')
+    .locator('.focus-context-row').nth(1).locator('b');
   await expect(chainOiChangePcr).toHaveText('-1');
   optionChainPeChange = -20;
   await expect.poll(() => page.evaluate(() => window.commodityPrices.chainLoading)).toBe(false);
@@ -314,8 +323,9 @@ test('Commodities workspace shows a live compact price chart', async ({ page }) 
     quote:{LTP:1160.4, Expiry:'31-Dec-2099'},
   }));
   await expect(page.locator('#pc-history-warning'))
-    .toContainText('Ignored live MCX quote 1,160.4');
-  await expect.poll(() => page.evaluate(() => window.__priceAxisLivePriceDrawn)).toBe(false);
+    .toContainText('Ignored 1 MCX candle outside 0.1×–10× of the live price');
+  await expect.poll(() => page.evaluate(() => window.commodityPrices.latestQuote.LTP)).toBe(299);
+  await expect.poll(() => page.evaluate(() => window.__priceAxisLivePriceDrawn)).toBe(true);
   const stableAxisBounds = await page.evaluate(() => window.__priceAxisBounds);
   expect(stableAxisBounds.max).toBeLessThan(400);
   await expect(page.locator('#pc-vwap-footnote'))
@@ -411,9 +421,11 @@ test('selected option-chain range survives a page refresh', async ({ page }) => 
 test('native OI Flow chart opens and switches measure', async ({ page }) => {
   await openDashboard(page);
   await page.locator('button[data-primary-nav="market"]').click();
-  await page.getByRole('button', { name:'Open OI Flow chart' }).first().click();
+  await page.locator('.market-segment-nav [data-market-key="snapshot"]').click();
+  await page.getByRole('button', { name:'Open the OI change summary' }).click();
   const modal = page.locator('#oi-flow-modal');
   await expect(modal).toHaveClass(/open/);
+  await page.getByRole('button', { name:'Combined', exact:true }).click();
   await expect(page.locator('#oi-flow-native-content')).toContainText('Combined OI + ΔOI');
   await expect(page.locator('#oi-flow-native-content .oi-combined-change').first()).toBeVisible();
   await page.getByRole('button', { name:'OI Bar Chart', exact:true }).click();
@@ -486,6 +498,7 @@ test('Backtest modal uses the shared accessible modal contract', async ({ page }
   // contextual #strategy-backtest-action launcher inside the collapsed
   // Strategy & Risk disclosure, so expand it before clicking.
   await page.locator('button[data-primary-nav="analytics"]').click();
+  await page.locator('.analytics-segment-nav [data-segment-key="validation"]').click();
   await page.locator('#strategy-simulator-card > summary').click();
   const trigger = page.locator('#strategy-backtest-action');
   await trigger.click();
@@ -534,6 +547,7 @@ test('Option Chain strike opens dashboard-native Strike Detail', async ({ page }
 test('Institutional Activity Crux opens the full multi-strike report', async ({ page }) => {
   await openDashboard(page);
   await page.locator('button[data-primary-nav="analytics"]').click();
+  await page.locator('.analytics-segment-nav [data-segment-key="institutional"]').click();
   await page.getByRole('button', { name:'Open full multi-strike Institutional Activity report' }).click();
   const modal = page.locator('#strike-detail-report-modal');
   await expect(modal).toHaveClass(/open/);
@@ -546,17 +560,15 @@ test('Institutional Activity Crux opens the full multi-strike report', async ({ 
 
 test('Option Snapshot header opens and closes the native chain table', async ({ page }) => {
   await openDashboard(page);
-  // The snapshot card lives in the Market destination's positioning
-  // workspace; its disclosure opens the table inside #option-chain-modal.
+  // Option Chain opens from the centered Option Snapshot action.
   await page.locator('button[data-primary-nav="market"]').click();
-  const openLink = page.locator('#chain-summary-card .oi-snap-header-link');
+  await page.locator('.market-segment-nav [data-market-key="snapshot"]').click();
+  const openLink = page.locator('#chain-summary-card .oi-snap-center-actions button[aria-label="Open the full Option Chain"]');
   const table = page.locator('#option-chain-table');
   const modal = page.locator('#option-chain-modal');
-  await expect(openLink).toHaveAttribute('aria-expanded', 'false');
   await expect(table).toBeHidden();
   await openLink.click();
   await expect(modal).toHaveClass(/open/);
-  await expect(openLink).toHaveAttribute('aria-expanded', 'true');
   await expect(table).toBeVisible();
   await expect(table.getByRole('columnheader', { name: /CE LTP/ })).toBeVisible();
   await expect(table.getByRole('columnheader', { name: /PE LTP/ })).toBeVisible();
@@ -603,10 +615,12 @@ test('Currency Market snapshot shows live chain and marks session capital flow u
   await page.evaluate(() => window.setDashboardInstrumentMode('currency'));
   await expect(page.locator('#topbar-spot')).toContainText('83.42');
   await page.locator('button[data-primary-nav="market"]').click();
+  await page.locator('.market-segment-nav [data-market-key="snapshot"]').click();
   await expect(page.locator('#chain-summary-card')).toContainText('Option Snapshot');
-  await expect(page.locator('#oi-flow-summary-card')).toContainText('Capital Flow');
-  await expect(page.locator('#oi-flow-summary-card')).toContainText('Unavailable');
-  await expect(page.locator('#oi-flow-summary-card .oi-flow-header-net'))
+  const capitalFlow = page.locator('#chain-summary-card .capital-flow-snap');
+  await expect(capitalFlow).toContainText('Capital Flow');
+  await expect(capitalFlow).toContainText('Unavailable');
+  await expect(capitalFlow.locator('.oi-snap-head-net'))
     .toHaveAttribute('title', /provider does not supply previous-close option OI/);
 
   // Equity ticks continue arriving on the shared transport while CDS data
@@ -621,10 +635,10 @@ test('Currency Market snapshot shows live chain and marks session capital flow u
     app.data.scheduleRender();
   });
   await expect(page.locator('#topbar-spot')).toContainText('83.42');
-  await expect(page.locator('#oi-flow-summary-card .oi-flow-header-net'))
+  await expect(capitalFlow.locator('.oi-snap-head-net'))
     .toHaveAttribute('title', /Currency session flow requires a previous-close OI baseline/);
 
-  await page.locator('#chain-summary-card .oi-snap-header-link').click();
+  await page.locator('#chain-summary-card .oi-snap-center-actions button[aria-label="Open the full Option Chain"]').click();
   const ledger = page.locator('#option-chain-table');
   await expect(ledger).toBeVisible();
   await expect(ledger.getByRole('columnheader', { name: /Capital Flow.*unavailable/ })).toBeVisible();

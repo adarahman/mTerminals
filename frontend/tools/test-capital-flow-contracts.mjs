@@ -15,7 +15,7 @@ const panelsCss = read('styles/panels.css');
 const layoutCss = read('styles/layout.css');
 
 const checks = [
-  ['Market OI Flow opens the OI change chart without a duplicate snapshot link', dashboardRenderer.includes("nativeChartMode='chg';openOIDashboardModal()") && !chainTemplate.includes('oi-snap-flow-link')],
+  ['Option Chain and OI Flow actions live in the Option Snapshot header', chainTemplate.includes('class="oi-snap-center-actions"') && chainTemplate.includes("nativeChartMode='chg';openOIDashboardModal()") && !dashboardRenderer.includes('data-market-key="oi-flow"') && !dashboardRenderer.includes('data-market-key="option-chain"')],
   ['flow is explicitly day-session scope', flow.includes('Day-session ΔOI × LTP · visible range')],
   ['flow and concentration remain separate', flow.includes('capital-flow-section') && exec.includes('Capital Concentration')],
   ['Option Snapshot presents OI, Chg OI, and Capital Flow in a three-card row', chainTemplate.includes('buildCapitalFlowSnapshotHtml(chain,d,disclosureState.oiSummary)') && panelsCss.includes('.oi-snap-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))')],

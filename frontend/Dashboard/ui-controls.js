@@ -128,7 +128,7 @@ class UiControls {
     this.analyticsSegment = 'advanced';
   }
   if(next === 'market' && invoker?.dataset?.primaryNav === 'market'){
-    this.marketSegment = 'pulse';
+    this.marketSegment = 'snapshot';
     this.marketAction = '';
   }
 
@@ -235,7 +235,7 @@ class UiControls {
   this.dashboardWorkspace = next;
   this.analyticsSegment = next === 'positioning' ? 'overview' : next;
   if(next === 'positioning' && (!this.marketSegment || this.marketSegment === 'overview')){
-    this.marketSegment = 'pulse';
+    this.marketSegment = 'snapshot';
   }
 
   const destination =

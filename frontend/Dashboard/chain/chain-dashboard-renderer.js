@@ -1,5 +1,15 @@
 // Dashboard-level chain rendering and incremental Decision Engine updates.
 
+ChainView.prototype.buildMarketOverviewHtml = function(activeSegment = app.ui.marketSegment || 'snapshot') {
+  return `<div class="workspace-overview market-overview" aria-label="Market research overview">
+    <div class="workspace-overview-copy"><h1>Market Research</h1></div>
+    <nav class="workspace-segment-nav market-segment-nav" aria-label="Market segments">
+      <button type="button" data-market-key="pulse" data-segment-key="pulse" class="workspace-segment-link${activeSegment === 'pulse' ? ' active' : ''}"${activeSegment === 'pulse' ? ' aria-current="page"' : ''} onclick="secJump('zone-structure')"><span class="workspace-segment-index">01</span><span><strong>Market Pulse</strong></span><span class="workspace-segment-arrow">↘</span></button>
+      <button type="button" data-market-key="snapshot" data-segment-key="snapshot" class="workspace-segment-link${activeSegment === 'snapshot' ? ' active' : ''}"${activeSegment === 'snapshot' ? ' aria-current="page"' : ''} onclick="secJump('zone-market-snapshot')"><span class="workspace-segment-index">02</span><span><strong>Option Snapshot</strong></span><span class="workspace-segment-arrow">↘</span></button>
+    </nav>
+  </div>`;
+};
+
 ChainView.prototype.patchTopBarAndDecision = function(d) {
   if (!d) return;
   if (window.dashboardInstrumentMode === 'currency' && window.currencyRates) d = window.currencyRates.projectPayload(d);
@@ -311,13 +321,7 @@ ChainView.prototype.renderDashboard = function(d) {
     </nav>
   </div>`;
 
-  h += `<div class="workspace-overview market-overview" aria-label="Market research overview">
-    <div class="workspace-overview-copy"><h1>Market Research</h1></div>
-    <nav class="workspace-segment-nav market-segment-nav" aria-label="Market segments">
-      <button type="button" data-market-key="pulse" data-segment-key="pulse" class="workspace-segment-link${activeMarketSegment === 'pulse' ? ' active' : ''}"${activeMarketSegment === 'pulse' ? ' aria-current="page"' : ''} onclick="secJump('zone-structure')"><span class="workspace-segment-index">01</span><span><strong>Market Pulse</strong></span><span class="workspace-segment-arrow">↘</span></button>
-      <button type="button" data-market-key="snapshot" data-segment-key="snapshot" class="workspace-segment-link${activeMarketSegment === 'snapshot' ? ' active' : ''}"${activeMarketSegment === 'snapshot' ? ' aria-current="page"' : ''} onclick="secJump('zone-market-snapshot')"><span class="workspace-segment-index">02</span><span><strong>Option Snapshot</strong></span><span class="workspace-segment-arrow">↘</span></button>
-    </nav>
-  </div>`;
+  h += this.buildMarketOverviewHtml(activeMarketSegment);
 
   h += `<section id="workspace-positioning" class="dashboard-workspace" data-dashboard-workspace="positioning"${workspaceVisible('positioning')?'':' hidden'}>`;
 

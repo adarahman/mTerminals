@@ -907,7 +907,9 @@ class CommodityPricesView {
         }
         throw new Error(payload.error || `Option-chain request failed (${response.status}).`);
       }
-      if (symbol !== this.symbol || (requestedExpiry && requestedExpiry !== this.expiry)) return;
+      if (window.dashboardInstrumentMode !== 'commodity'
+          || symbol !== this.symbol
+          || (requestedExpiry && requestedExpiry !== this.expiry)) return;
       this.latestChainPayload = payload;
       this.latestAnalysis = payload.analysis || {};
       if (!(payload.chain?.rows || []).length) {
@@ -1044,22 +1046,6 @@ class CommodityPricesView {
       freshTable.remove();
     }
     host.replaceChildren(template.content);
-
-    const flowHost = document.getElementById('commodity-capital-flow');
-    if (flowHost) {
-      const buildFlowHtml = () => buildOiFlowSummaryHtml(
-        data.chain, data.atm, {}, data.oiVelocity, data,
-      );
-      const currentFlowCard = flowHost.querySelector('#oi-flow-summary-card');
-      if (currentFlowCard) {
-        patchOuterHtmlIfChanged('oi-flow-summary-card', buildFlowHtml);
-      } else {
-        const flowHtml = buildFlowHtml();
-        flowHost.innerHTML = flowHtml;
-        const flowCard = flowHost.querySelector('#oi-flow-summary-card');
-        if (flowCard) flowCard.dataset.lastHtml = flowHtml;
-      }
-    }
   }
 
   _renderAnalysis(analysis) {
@@ -1347,6 +1333,12 @@ class CommodityPricesView {
       this._lastDataSources = data.dataSources;
     }
     slot.hidden = false;
+    const marketOverview = document.getElementById('commodity-market-overview-host');
+    if (marketOverview && typeof chainView.buildMarketOverviewHtml === 'function') {
+      marketOverview.innerHTML = chainView.buildMarketOverviewHtml(
+        (typeof app !== 'undefined' && app.ui && app.ui.marketSegment) || 'snapshot',
+      );
+    }
     dashboard.append(slot);
     // Pin the quote/stats card directly under the top bar (above the
     // decision panel) — it ships inside the lower dashboard slot but is

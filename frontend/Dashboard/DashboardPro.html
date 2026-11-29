@@ -96,9 +96,10 @@
 <body><div class="db">
 
 <div id="commodity-dashboard-slot" class="commodity-dashboard-slot" hidden>
+  <div id="commodity-market-overview-host"></div>
   <div class="oc-modal-panel commodity-prices-panel">
     <div class="commodity-prices-content">
-      <div class="commodity-price-card">
+      <div id="zone-structure" class="commodity-price-card" data-market-segment="pulse">
         <div class="commodity-price-details">
           <span>5m price move <b id="commodity-price-change-5m">Building history</b></span>
           <span>5m Futures OI Δ <b id="commodity-price-oi-change-5m">Building history</b></span>
@@ -120,10 +121,9 @@
           <option value="">Loading futures…</option>
         </select>
       </div>
-      <section id="commodity-option-chain" class="commodity-option-chain dashboard-workspace" data-dashboard-workspace="positioning" aria-label="Commodity option chain" tabindex="-1">
-        <div id="commodity-chain-shared"></div>
+      <section id="commodity-option-chain" class="commodity-option-chain dashboard-workspace" data-dashboard-workspace="positioning" data-market-segment="snapshot" aria-label="Commodity option snapshot" tabindex="-1">
+        <div id="zone-market-snapshot"><div id="commodity-chain-shared"></div></div>
       </section>
-      <section id="commodity-capital-flow" class="commodity-capital-flow dashboard-workspace" data-dashboard-workspace="positioning" aria-label="Commodity capital flow"></section>
       <section id="commodity-analytics" class="commodity-analytics dashboard-workspace" data-dashboard-workspace="institutional" aria-label="Commodity analytics">
         <div class="commodity-analytics-heading">Option open-interest buildup · calls / puts</div>
         <div class="commodity-analytics-grid commodity-oi-velocity-grid">

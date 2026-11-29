@@ -25,9 +25,8 @@ class ExecView {
   <!-- ── CARD 1: MARKET CONTEXT & RANGE ── -->
   <!-- Only context not already owned by the hero/top bar lives here. -->
   <div class="exec-card c-blue">
-    <div class="exec-title" tabindex="0" aria-label="Market Context &amp; Range. Hover or focus for more; open chart details">
+    <div class="exec-title" tabindex="0" aria-label="Market Context &amp; Range. Hover or focus for more details">
       <span>📊 Market Context &amp; Range</span>
-      <button type="button" class="market-detail-link" onclick="openPriceChartModal()" title="Open price chart and market details">Details ↗</button>
     </div>
     ${(() => {
       const atmStraddlePrem = (d.callPremium||0) + (d.putPremium||0);

@@ -1550,7 +1550,10 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
   const oiChangePeriods = [5,15,30].map(windowMin => ({
     label:`${windowMin}m`, value:netOiVelocityFor(windowMin),
   }));
-  const hasOiChangeDetails = hasOiChangeData || oiChangePeriods.some(({value}) => value != null);
+  // Keep the expanded change summary available as soon as chain rows exist;
+  // velocity windows should remain visible as 5m/15m/30m placeholders while
+  // their rolling baselines are still warming up.
+  const hasOiChangeDetails = chain.length > 0;
   const fmtNetOiVelocity = (v) => v==null || !Number.isFinite(v) ? '—' : `${v>0?'+':''}${fmtK(v)}`;
 
   return `
@@ -1626,14 +1629,12 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
             <div class="oi-snap-balance-track"><i class="ce" style="width:${hasOiChangeData?ceChgPct:0}%"></i><i class="pe" style="width:${hasOiChangeData?peChgPct:0}%"></i></div>
           </div>
           `:''}
-          ${oiChangePeriods.some(({value})=>value!=null)?`
           <div class="oi-snap-inline-metrics" aria-label="Net OI flow and velocity">
             <div class="oi-snap-inline-heading"><strong>Net OI change</strong></div>
             <div class="oi-snap-inline-grid three">
               ${oiChangePeriods.map(({label,value}) => `<span><small>${label}</small><strong style="color:${value==null?'var(--text-tertiary)':signColor(value)}">${fmtNetOiVelocity(value)}</strong></span>`).join('')}
             </div>
           </div>
-          `:''}
         </div>`:'<div class="oi-snap-empty-note">Waiting for OI change data</div>'}
       </${hasOiChangeDetails?'details':'div'}>
 

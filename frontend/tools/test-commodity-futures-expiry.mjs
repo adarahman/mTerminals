@@ -20,7 +20,12 @@ const quoteBySlot = {
   FAR: '31-Aug-2026',
 };
 const context = {
-  window: {dashboardInstrumentMode: 'commodity'},
+  window: {
+    dashboardInstrumentMode: 'commodity',
+    setTimeout,
+    clearTimeout,
+  },
+  AbortController,
   document: {
     getElementById(id) {
       return id === 'commodity-futures-expiry' ? expirySelect : null;

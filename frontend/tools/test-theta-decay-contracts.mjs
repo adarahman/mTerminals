@@ -29,6 +29,9 @@ function createHarness() {
     computeGammaFlip: () => null,
     fmtI: (value) => String(value),
     fmtN: (value, digits) => Number(value).toFixed(digits),
+    escapeHtml: (value) => String(value).replace(/[&<>"']/g, (char) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    })[char]),
   };
   vm.runInNewContext(source, context, { filename: 'chain-greeks.js' });
 
