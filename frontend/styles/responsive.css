@@ -42,6 +42,8 @@
 /* was inline after: .db  —  @media (max-width:900px) */
 @media (max-width:900px){
   .db{padding-left: var(--space-6);} /* vertical rail collapses/overlays on narrow screens, see .sec-nav */
+  body[data-dashboard-destination="analytics"] .analytics-overview{grid-template-columns:1fr;gap:16px;padding:16px;}
+  .analytics-overview-copy p{max-width:620px;}
   .zone-divider{align-items:flex-start;gap:2px;}
   .zone-divider-title,.zone-divider-subtitle{width:100%;}
   .decision-flow{grid-template-columns:1fr;}
@@ -71,6 +73,11 @@
 }
 
 @media (max-width:640px){
+  .analytics-segment-nav{grid-template-columns:1fr;gap:6px;}
+  .analytics-segment-link{padding:9px 11px;}
+  body[data-dashboard-destination="analytics"] .zone-divider{align-items:flex-start;gap:4px;}
+  body[data-dashboard-destination="analytics"] .zone-divider-title,
+  body[data-dashboard-destination="analytics"] .zone-divider-subtitle{width:100%;}
   .decision-detail-summary{gap:8px;padding:10px 12px!important;}
   .decision-detail-crux{max-width:42vw;}
   .greeks-moneyness-summary{flex-wrap:wrap;gap:8px;}

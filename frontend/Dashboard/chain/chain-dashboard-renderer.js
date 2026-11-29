@@ -298,6 +298,15 @@ ChainView.prototype.renderDashboard = function(d) {
   // Workspace navigation belongs to the persistent product rail.
   // The old in-content workspace tab strip has been retired.
 
+  h += `<div class="analytics-overview" aria-label="Analytics overview">
+    <div class="analytics-overview-copy"><span class="analytics-kicker">RESEARCH WORKSPACE</span><h1>Analytics</h1><p>Follow the evidence from market participation to institutional activity and risk validation.</p></div>
+    <nav class="analytics-segment-nav" aria-label="Analytics segments">
+      <button type="button" class="analytics-segment-link" onclick="secJump('zone-capital-flow')"><span class="analytics-segment-index">01</span><span><strong>Participation</strong><small>Capital flow &amp; turnover</small></span><span class="analytics-segment-arrow">↘</span></button>
+      <button type="button" class="analytics-segment-link" onclick="secJump('zone-institutional')"><span class="analytics-segment-index">02</span><span><strong>Institutional</strong><small>Positioning &amp; footprint</small></span><span class="analytics-segment-arrow">↘</span></button>
+      <button type="button" class="analytics-segment-link" onclick="secJump('zone-confirmation')"><span class="analytics-segment-index">03</span><span><strong>Validation</strong><small>Strategy, risk &amp; scenarios</small></span><span class="analytics-segment-arrow">↘</span></button>
+    </nav>
+  </div>`;
+
   h += `<section id="workspace-positioning" class="dashboard-workspace" data-dashboard-workspace="positioning"${workspaceVisible('positioning')?'':' hidden'}>`;
 
   // NOTE: Conviction Multiplier Gauge moved into Advanced Analytics

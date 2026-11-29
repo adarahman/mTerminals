@@ -828,6 +828,51 @@ body[data-dashboard-destination="trade"] .dashboard-workspace{
 
 /* Contextual Analytics utility area. */
 
+/* Analytics uses one shared frame across participation, institutional,
+   and validation content. The index stays out of the other destinations. */
+.analytics-overview{display:none;}
+body[data-dashboard-destination="analytics"] .analytics-overview{
+  display:grid;
+  grid-template-columns:minmax(220px,.8fr) minmax(420px,1.5fr);
+  align-items:end;
+  gap:24px;
+  margin:8px 0 22px;
+  padding:20px 22px;
+  border:1px solid var(--border);
+  border-radius:var(--radius-md);
+  background:linear-gradient(115deg,rgba(77,171,247,.09),rgba(22,24,29,.94) 46%);
+}
+.analytics-overview-copy{min-width:0;}
+.analytics-kicker{color:var(--info-strong);font-size:var(--fs-2xs);font-weight:700;letter-spacing:.12em;}
+.analytics-overview h1{margin:5px 0 4px;color:var(--text-primary);font-family:var(--font-display);font-size:1.55rem;line-height:1.15;}
+.analytics-overview-copy p{max-width:390px;margin:0;color:var(--text-secondary);font-size:var(--fs-sm);line-height:1.5;}
+.analytics-segment-nav{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;}
+.analytics-segment-link{
+  display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:9px;min-width:0;
+  padding:11px 12px;border:1px solid var(--border);border-radius:var(--radius);
+  background:rgba(15,17,23,.72);color:var(--text-primary);text-align:left;cursor:pointer;
+  transition:border-color .16s ease,background .16s ease,transform .16s ease;
+}
+.analytics-segment-link:hover{transform:translateY(-1px);border-color:rgba(77,171,247,.48);background:rgba(77,171,247,.08);}
+.analytics-segment-link:focus-visible{outline:2px solid var(--info-strong);outline-offset:2px;}
+.analytics-segment-index{align-self:start;color:var(--info-strong);font-family:var(--font-mono);font-size:var(--fs-2xs);font-weight:700;}
+.analytics-segment-link strong,.analytics-segment-link small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.analytics-segment-link strong{font-size:var(--fs-sm);}
+.analytics-segment-link small{margin-top:3px;color:var(--text-tertiary);font-size:var(--fs-2xs);}
+.analytics-segment-arrow{align-self:start;color:var(--text-tertiary);font-size:var(--fs-sm);}
+body[data-dashboard-destination="analytics"] #workspace-flow,
+body[data-dashboard-destination="analytics"] #workspace-institutional,
+body[data-dashboard-destination="analytics"] #workspace-validation{margin-bottom:26px;}
+body[data-dashboard-destination="analytics"] .zone-divider,
+body[data-dashboard-destination="analytics"] .zone-divider--primary,
+body[data-dashboard-destination="analytics"] .zone-divider--secondary,
+body[data-dashboard-destination="analytics"] .zone-divider--tertiary{
+  align-items:center;gap:10px;margin:0 0 14px;padding:12px 0 0;
+  border-top-color:var(--border);opacity:1;color:var(--text-secondary);
+}
+body[data-dashboard-destination="analytics"] .zone-divider-title{font-size:var(--fs-xs);letter-spacing:.08em;}
+body[data-dashboard-destination="analytics"] .zone-divider-subtitle{color:var(--text-tertiary);}
+
 
 /* Context actions belong inside their functional destination,
    not in the global navigation rail. */
