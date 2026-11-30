@@ -561,11 +561,13 @@ Scenario-derived metrics must be explicitly qualified and never presented under 
 
 ### Tier 3
 Collapsed by default. May contain:
-- GEX table.
-- OI Velocity.
-- Per-strike Greeks.
-- Capital/Futures Confirmation.
-- Conviction Gauge.
+- Market Regime, multi-hour oscillating-range context, and Futures–Options comparison.
+- Capital / regime / price confirmation vote.
+- Conviction Gauge, beside the final capital vote after its supporting evidence.
+
+Detailed GEX, OI Velocity, per-strike Greeks, volatility, and scenario views
+belong to their dedicated research or validation surfaces; Advanced Analytics
+may link to those views but SHALL not repeat their detailed tables.
 
 This grouping is temporary architecture and may be decomposed by a future PDS revision.
 

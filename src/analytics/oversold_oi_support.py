@@ -10,7 +10,9 @@ import pandas as pd
 
 RSI_PERIOD = 14
 RSI_OVERSOLD = 30.0
-_minute_closes: dict[str, deque[tuple[int, float]]] = defaultdict(lambda: deque(maxlen=120))
+# Retain a full trading session so multi-hour range analysis can reuse this
+# canonical minute series without creating a second spot-history store.
+_minute_closes: dict[str, deque[tuple[int, float]]] = defaultdict(lambda: deque(maxlen=480))
 
 
 def _minute(timestamp: str) -> int | None:

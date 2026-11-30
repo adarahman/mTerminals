@@ -231,9 +231,9 @@ class ExecView {
   // (first tick of the session/contract) or the price/OI move is inside
   // the flat-deadband — shown as a neutral "reading market…" state rather
   // than a misleadingly confident badge.
-  buildMarketRegimeCard(d){
+  buildMarketRegimeCard(d, options = {}){
   const mr = d.marketRegime || {};
-  const sm = d.smartMoneySummary || {};
+  const sm = options.includeSmartMoney === false ? null : (d.smartMoneySummary || {});
   const regime = mr.regime || 'Indeterminate';
   const hasRegime = regime !== 'Indeterminate';
 
@@ -244,23 +244,23 @@ class ExecView {
     'Long Unwinding': 'var(--red)',
   }[regime] || 'var(--amber)';
 
-  const biasColor = sm.bias === 'Bullish' ? 'var(--green)'
-                   : sm.bias === 'Bearish' ? 'var(--red)'
+  const biasColor = sm?.bias === 'Bullish' ? 'var(--green)'
+                   : sm?.bias === 'Bearish' ? 'var(--red)'
                    : 'var(--amber)';
 
-  const confirmTxt = sm.capitalConfirms === true  ? '✓ capital confirms'
-                    : sm.capitalConfirms === false ? '✗ capital diverges'
+  const confirmTxt = sm?.capitalConfirms === true  ? '✓ capital confirms'
+                    : sm?.capitalConfirms === false ? '✗ capital diverges'
                     : 'capital data pending';
-  const confirmColor = sm.capitalConfirms === true ? 'var(--green)'
-                      : sm.capitalConfirms === false ? 'var(--red)'
+  const confirmColor = sm?.capitalConfirms === true ? 'var(--green)'
+                      : sm?.capitalConfirms === false ? 'var(--red)'
                       : 'var(--txt3)';
   const regimeDescription = String(mr.description || '').trim();
-  const smartMoneySummary = String(sm.summary || '').trim();
+  const smartMoneySummary = String(sm?.summary || '').trim();
   const showSmartMoneySummary = smartMoneySummary && smartMoneySummary !== regimeDescription;
 
   return `
   <div class="exec-card c-blue">
-    <div class="exec-title">🧭 Market Regime &amp; Smart Money</div>
+    <div class="exec-title">🧭 ${sm ? 'Market Regime &amp; Smart Money' : 'Market Regime'}</div>
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
       <span style="font-size:13px;font-weight:700;color:${regimeColor};">${regime}</span>
       ${hasRegime ? `<span style="font-size:10px;color:var(--txt3);">(${mr.confidence||0}% confidence)</span>` : ''}
@@ -277,13 +277,13 @@ class ExecView {
         <div style="font-size:13px;font-weight:700;color:${signColor(mr.fut_oi_chg_pct,'var(--txt3)')};">${fmtSigned(mr.fut_oi_chg_pct,2)}%</div>
       </div>
     </div>
-    <div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);">
+    ${sm ? `<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);">
       <div style="display:flex;align-items:center;justify-content:space-between;">
         <span style="font-size:12px;font-weight:700;color:${biasColor};">${sm.bias || 'Neutral'}</span>
         <span style="font-size:10px;color:${confirmColor};">${confirmTxt}</span>
       </div>
       ${showSmartMoneySummary ? `<div class="story" style="margin-top:4px;">${smartMoneySummary}</div>` : ''}
-    </div>
+    </div>` : ''}
   </div>`;
 }
 

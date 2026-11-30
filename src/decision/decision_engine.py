@@ -49,6 +49,7 @@ from decision.evidence import (
     aggregate_evidence,
 )
 from decision.short_horizon import detect_short_horizon
+from analytics.oscillating_range import analyze_oscillating_range
 from oi.oi_analysis import get_oi_velocity
 from decision.strategy_selection import derive_action, suggest_strategy
 from analytics.oversold_oi_support import (
@@ -189,6 +190,7 @@ class DecisionEngine:
             fut_score=fut_score,
             fut_ltp=getattr(er, "fut_ltp", 0.0),
         )
+        out.short_horizon["oscillatingRange"] = analyze_oscillating_range(symbol)
         out.short_horizon["oi"].update({
             "available": short_oi_available,
             "windowSeconds": short_oi_age,

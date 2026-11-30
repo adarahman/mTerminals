@@ -792,7 +792,7 @@
 }
 
 /* ── CONVICTION MULTIPLIER GAUGE (conviction-gauge.js) ──
-   4-pillar alignment card. Verdict badge reuses this file's pos/neg/info/
+   3-pillar alignment card. Verdict badge reuses this file's pos/neg/info/
    warn/tertiary palette rather than introducing new colors — bullish
    pillars/verdicts are --pos, bearish are --neg, LEAN is --info/--warn,
    WAIT/abstain is --text-tertiary, matching every other bull/bear read in
@@ -804,7 +804,7 @@
 }
 
 .cg-pillars-grid{
-  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap: var(--space-3);margin-bottom: var(--space-3);
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap: var(--space-3);margin-bottom: var(--space-3);
 }
 
 .cg-pillar{

@@ -1,34 +1,31 @@
 // ============================================================
 // conviction-gauge.js
-// Conviction Multiplier Gauge — a 4-pillar alignment check that only
-// flashes a directional "Go" verdict when at least 3 of 4 independent
+// Conviction Multiplier Gauge — a 3-pillar alignment check that only
+// flashes a directional "Go" verdict when all 3 independent
 // reads agree, instead of leaving the reader to reconcile conflicting
 // sub-signals themselves (e.g. PCR reading bullish while the Decision
 // Engine sits neutral-weak). Each pillar casts one vote: +1 bullish,
 // -1 bearish, or 0 (abstain — insufficient signal either way, and
 // abstaining pillars don't count against alignment). The verdict looks
-// only at non-abstaining votes: >=3 agreeing bullish -> GO LONG, >=3
+// only at non-abstaining votes: 3 agreeing bullish -> GO LONG, 3
 // agreeing bearish -> GO SHORT, exactly 2 agreeing (and no opposite
 // vote) -> LEAN, otherwise WAIT (mixed or too few pillars voting).
 //
 // Pillars, each reusing data/functions this app already computes —
 // nothing here talks to the backend directly:
-//   1. FII/DII index-futures net-position direction, from
-//      d.fiiDiiSentiment.{fii,dii}_index_fut_net (same fields
-//      buildFiiDiiSummaryCard in panels-views.js already renders).
-//   2. Gamma flip vs spot distance, via findGammaFlipStrike()
+//   1. Gamma flip vs spot distance, via findGammaFlipStrike()
 //      (chain-helpers.js) — only votes once spot clears the flip strike
 //      by >= GAMMA_FLIP_MIN_DISTANCE points, else abstains. Convention:
 //      spot above the flip votes bullish (dealers positioned long gamma
 //      above it, short gamma below), matching the "GAMMA FLIP" alert
 //      wording in chain-greeks.js's buildGreeksAlertsHtml.
-//   3. Change-in-OI PCR vs total PCR expansion, from d.oiChgPCR vs
+//   2. Change-in-OI PCR vs total PCR expansion, from d.oiChgPCR vs
 //      d.totalPCR (same fields buildChainSummaryHtml's PCR/PCR-Δ footer
 //      in chain-template.js already renders) — votes only once the gap
 //      exceeds OI_CHG_PCR_EXPANSION_MIN and points the same direction as
 //      the absolute PCR (fresh OI genuinely extending the existing lean,
 //      not just noise around 1.0).
-//   4. Smart-money lean (OI dominance + writing/buying signal + GEX),
+//   3. Smart-money lean (OI dominance + writing/buying signal + GEX),
 //      aggregating
 //      buildInstitutionalView()'s per-strike score (chain-view-models.js)
 //      across the visible chain.
@@ -42,21 +39,6 @@
 
 const GAMMA_FLIP_MIN_DISTANCE = 15;   // points spot must clear the flip by to vote
 const OI_CHG_PCR_EXPANSION_MIN = 0.05; // minimum oiChgPCR-vs-totalPCR gap to count as "expansion"
-
-function _convictionPillarFiiDii(d) {
-  const LABEL = 'FII/DII Index Futures Net';
-  const s = d.fiiDiiSentiment || {};
-  const net = (s.fii_index_fut_net || 0) + (s.dii_index_fut_net || 0);
-  if (!s.source_date || net === 0) {
-    return { vote: 0, label: LABEL, detail: 'Awaiting EOD feed' };
-  }
-  const vote = net > 0 ? 1 : -1;
-  return {
-    vote,
-    label: LABEL,
-    detail: `${net > 0 ? '+' : ''}${Math.round(net).toLocaleString('en-IN')} contracts combined`,
-  };
-}
 
 // IA redesign step 2: label carries an explicit "(Regime Vote)" scope
 // tag, same treatment as _convictionPillarSmartMoneyLean's "(Aggregate
@@ -157,7 +139,7 @@ function _convictionPillarSmartMoneyLean(chain, greeks) {
   return { vote: 0, label: LABEL, detail: `Net institutional score ${avgScore.toFixed(2)} (flat)` };
 }
 
-// Computes the full gauge: all 4 pillar reads + the aggregate verdict.
+// Computes the full gauge: all 3 pillar reads + the aggregate verdict.
 // Exposed separately from buildConvictionGaugeHtml() so other panels
 // (e.g. a future alert banner) can read the verdict without re-rendering
 // the card's markup.
@@ -171,7 +153,6 @@ function computeConvictionGauge(d) {
   const greeks = getVisibleRangeGreeks(d, chain);
 
   const pillars = [
-    _convictionPillarFiiDii(d),
     _convictionPillarGammaFlip(d, greeks, atm),
     _convictionPillarPcrExpansion(d),
     _convictionPillarSmartMoneyLean(chain, greeks),
@@ -181,9 +162,9 @@ function computeConvictionGauge(d) {
   const bearish = pillars.filter(p => p.vote < 0).length;
 
   let verdict, verdictColor, verdictCls, direction;
-  if (bullish >= 3) {
+  if (bullish === 3) {
     verdict = 'GO LONG'; verdictColor = 'var(--pos)'; verdictCls = 'go-long'; direction = 1;
-  } else if (bearish >= 3) {
+  } else if (bearish === 3) {
     verdict = 'GO SHORT'; verdictColor = 'var(--neg)'; verdictCls = 'go-short'; direction = -1;
   } else if (bullish === 2 && bearish === 0) {
     verdict = 'LEAN LONG'; verdictColor = 'var(--info)'; verdictCls = 'lean-long'; direction = 1;
@@ -203,8 +184,8 @@ function computeConvictionGauge(d) {
   // reading them as the same fact restated. Confidence has exactly one
   // home — the Decision Engine panel above this one. This gauge's own
   // job is the bullish/bearish/abstain breakdown, which the cg-footer
-  // line already states in plain words ("3 bullish · 1 abstain — needs
-  // 3 of 4 aligned to fire").
+  // line already states in plain words ("2 bullish · 1 abstain — needs
+  // all 3 aligned to fire").
 
   // Reasons — the subset of pillars agreeing with the verdict's direction,
   // rendered as a checklist so the verdict is traceable to specific,
@@ -263,6 +244,6 @@ function buildConvictionGaugeHtml(d) {
     </div>
     <div class="cg-pillars-grid">${pillarChips}</div>
     ${reasonsBlock}
-    <div class="cg-footer">${gauge.bullish} bullish · ${gauge.bearish} bearish · ${abstain} abstain — needs 3 of 4 aligned to fire</div>
+    <div class="cg-footer">${gauge.bullish} bullish · ${gauge.bearish} bearish · ${abstain} abstain — needs all 3 aligned to fire</div>
   </div>`;
 }

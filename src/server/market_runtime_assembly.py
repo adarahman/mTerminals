@@ -155,6 +155,16 @@ def build_market_runtime(
         timeout_seconds=runtime_state.PIPELINE_TIMEOUT_SECONDS,
         delayed_reason=operations.delayed_reason,
         delayed_overlay=operations.delayed_overlay,
+        # Discard a completed pass if the user changed market selection
+        # while it was running. Provider-only checks allowed an old-symbol
+        # full snapshot to publish after the UI had begun switching.
+        source_key=lambda: (
+            f"{runtime_state.MARKET_SELECTION.data_source}|"
+            f"{runtime_state.MARKET_SELECTION.symbol}|"
+            f"{runtime_state.MARKET_SELECTION.expiry}|"
+            f"{runtime_state.MARKET_SELECTION.price_source}|"
+            f"{runtime_state.MARKET_SELECTION.futures_expiry}"
+        ),
     )
     oi_baselines = OiBaselineSynchronizer(aggregators=aggregators.active)
     publisher = CanonicalPayloadPublisher(

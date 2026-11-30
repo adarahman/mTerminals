@@ -4,9 +4,10 @@
 // on the main dashboard, tucking three remaining deep-dive views behind
 // a single expand so the always-visible dashboard stays readable for new
 // users:
-//   0. Conviction Multiplier
-//   1. Capital Confirmation
+//   1. Market Regime
 //   2. Futures-Options Divergence
+//   3. Capital Confirmation
+//   4. Conviction Multiplier (combined verdict, beside the capital vote)
 // GEX table, OI Velocity, and Per-strike Greeks sub-cards were built but
 // never wired into buildAdvancedAnalyticsHtml below, so their dead helpers
 // were removed. Those details remain available in the Greeks & GEX and OI
@@ -106,8 +107,8 @@ function _aaCapitalConfirmationHtml(d) {
     </div>
     ${c.volumeRatio != null ? `<div style="margin-top:8px;font-size:10.5px;color:var(--txt3);">Vol/OI ${fmtN(c.volumeRatio * 100, 1)}% — ${c.volumeElevated ? 'elevated turnover' : 'normal turnover'}</div>` : ''}`;
 
-  return _aaCardWrap('\u2696\ufe0f', 'Capital Confirmation', body,
-    'Agreement across capital flow, market regime, and price direction — elevated volume upgrades a 2/3 agreement to Confirmed.');
+  return _aaCardWrap('\u2696\ufe0f', 'Capital / Regime / Price Vote', body,
+    'Three inputs are checked together; elevated volume can upgrade a 2/3 agreement to Confirmed.');
 }
 
 // ── Futures-Options Divergence ──
@@ -130,15 +131,44 @@ function _aaFuturesOptionsDivergenceHtml(d) {
   };
 
   const body = `
-    <div style="font-size:13px;font-weight:700;color:${statusColor};margin-bottom:8px;">${fo.status}</div>
+    <div style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:${statusColor};margin-bottom:8px;">
+      <span>${fo.status}</span>
+      <span tabindex="0" role="img" aria-label="${escapeHtml(fo.description || 'Opposing futures and options direction may indicate a trap or hedging, rather than fresh conviction.')}" title="${escapeHtml(fo.description || 'Opposing futures and options direction may indicate a trap or hedging, rather than fresh conviction.')}" style="display:inline-grid;place-items:center;width:15px;height:15px;border:1px solid var(--border-2);border-radius:50%;font-size:10px;color:var(--txt3);cursor:help;">i</span>
+    </div>
     <div style="display:flex;gap:8px;margin-bottom:8px;">
       ${sideChip('Futures', fo.futuresSide)}
       ${sideChip('Options', fo.optionsSide)}
-    </div>
-    <div class="story" style="color:var(--txt3);">${fo.description || ''}</div>`;
+    </div>`;
 
-  return _aaCardWrap('\ud83d\udd00', 'Futures\u2013Options Divergence', body,
-    'Flags when futures positioning and options capital flow point opposite ways \u2014 a possible trap or hedging, not fresh conviction.');
+  return _aaCardWrap('\ud83d\udd00', 'Futures\u2013Options Divergence', body);
+}
+
+// A multi-hour read of repeated, bounded reversals. The detailed calculation
+// lives with the canonical minute spot history and remains descriptive only.
+function _aaOscillatingRangeHtml(d) {
+  const shortHorizon = d.decision?.shortHorizon || {};
+  const hasAnalysis = Object.prototype.hasOwnProperty.call(shortHorizon, 'oscillatingRange');
+  const range = shortHorizon.oscillatingRange || {};
+  const status = hasAnalysis ? (range.status || 'Insufficient history') : 'Analysis unavailable';
+  const color = status === 'Oscillating range' ? 'var(--amber)' : 'var(--txt3)';
+  const hasRange = range.rangePoints != null && Number.isFinite(Number(range.rangePoints));
+  const duration = Number(range.durationMinutes) || 0;
+  const durationLabel = duration >= 60
+    ? `${Math.floor(duration / 60)}h ${duration % 60}m`
+    : `${duration}m`;
+  const body = `
+    <div style="font-size:13px;font-weight:700;color:${color};margin-bottom:8px;">${status}</div>
+    ${hasRange ? `<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;">
+      <div><div style="font-size:9.5px;color:var(--txt3);">Observed band</div><div style="font-size:11px;font-weight:700;">${fmtN(range.lower, 2)} – ${fmtN(range.upper, 2)}</div></div>
+      <div><div style="font-size:9.5px;color:var(--txt3);">Width / midpoint</div><div style="font-size:11px;font-weight:700;">${fmtN(range.rangePoints, 1)} pts / ${fmtN(range.center, 2)}</div></div>
+    </div>` : ''}
+    <div class="story" style="margin-top:6px;color:var(--txt3);">${hasAnalysis ? (range.description || 'Collecting intraday price history.') : 'Waiting for the backend to provide range analysis.'}</div>`;
+  return _aaCardWrap('\u2194\ufe0f', 'Intraday Oscillation', body,
+    hasRange
+      ? `${range.reversalCount || 0} confirmed reversals over ${durationLabel}; observational context, not a breakout prediction.`
+      : hasAnalysis
+        ? `Collected ${durationLabel} of minute history (${range.sampleCount || 0} samples); at least one hour is required.`
+        : 'The active market feed has not sent this analysis yet.');
 }
 
 // ── top-level wrapper ──
@@ -150,15 +180,16 @@ ChainView.prototype.buildAdvancedAnalyticsHtml = function(d) {
   return `
   <details class="card" id="advanced-analytics-card">
     <summary onclick="if(!this.parentElement.open)requestAnimationFrame(()=>app.ui.scrollExpandedCardIntoView(this.parentElement))">
-      <div class="card-head"><span class="ic">\ud83d\udd2c</span>Advanced Analytics<span class="advanced-analytics-info" tabindex="0" role="img" aria-label="Includes Market Regime, Conviction, Capital Confirmation, and Futures–Options Divergence" title="Market Regime · Conviction · Capital Confirmation · Futures–Options Divergence">i</span><span class="fill"></span></div>
+      <div class="card-head"><span class="ic">\ud83d\udd2c</span>Advanced Analytics<span class="advanced-analytics-info" tabindex="0" role="img" aria-label="Market regime and futures-options evidence, followed by capital confirmation and conviction" title="Review regime and futures-options evidence first; capital confirmation and conviction sit together">i</span><span class="fill"></span></div>
       <span class="chev">\u25b6</span>
     </summary>
     <div class="detail-body">
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-        <div style="grid-column:1/-1;">${buildConvictionGaugeHtml(d)}</div>
-        ${app.exec.buildMarketRegimeCard(d)}
+        ${app.exec.buildMarketRegimeCard(d, { includeSmartMoney: false })}
+        ${_aaOscillatingRangeHtml(d)}
         ${_aaCapitalConfirmationHtml(d)}
-        ${_aaFuturesOptionsDivergenceHtml(d)}
+        ${buildConvictionGaugeHtml(d)}
+        <div style="grid-column:1/-1;">${_aaFuturesOptionsDivergenceHtml(d)}</div>
       </div>
     </div>
   </details>`;
