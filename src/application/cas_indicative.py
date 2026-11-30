@@ -193,19 +193,30 @@ def _positive_number(value) -> float | None:
 
 
 def _broker_cas_quote(broker_quotes) -> float | None:
-    """NIFTY price broadcast by the active market-data provider.
+    """Read an explicit CAS IEP from the active provider's NIFTY quote.
 
-    During the CAS window exchanges disseminate the indicative index value
-    in place of the regular last price, so the broker's index quote ltp is
-    already the indicative close — no constituent math required.
+    LTP can remain at the last executed trade during the auction, so it must
+    not be treated as an indicative price. Quote normalization preserves the
+    common IEP field names under ``Indicative Close Price``.
     """
+    from market.quotes.ticker_payload import extract_indicative_close_price
+
     for row in broker_quotes or []:
         if str(row.get("Symbol", "")).strip().upper() != "NIFTY":
             continue
-        for key in ("Last Price", "ltp", "last_price"):
-            value = _positive_number(row.get(key))
-            if value is not None:
-                return value
+        value = _positive_number(row.get("Indicative Close Price"))
+        if value is None:
+            value = extract_indicative_close_price(row)
+        if value is not None:
+            ltp = _positive_number(
+                row.get("Last Price", row.get("ltp", row.get("last_price")))
+            )
+            # A provider may expose a generic indicative/close field that is
+            # only a renamed LTP. During CAS, don't let that masquerade as IEP;
+            # the constituent IEP feed below is the independent fallback.
+            if ltp is not None and math.isclose(value, ltp, rel_tol=0, abs_tol=0.005):
+                continue
+            return value
     return None
 
 

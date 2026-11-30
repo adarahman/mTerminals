@@ -161,6 +161,13 @@
 .pt-repeat-order-btn:hover{background:rgba(151,117,250,.24);border-color:rgba(151,117,250,.65);}
 .pt-modify-order-btn{cursor:pointer;padding:2px 7px;border:1px solid rgba(91,192,174,.38);border-radius:4px;background:rgba(91,192,174,.12);color:#a9c9c2;font-size:9px;font-weight:700;}
 .pt-modify-order-btn:hover{background:rgba(91,192,174,.24);border-color:rgba(91,192,174,.65);}
+.pt-charge-toggle{cursor:pointer;margin-right:4px;padding:0 5px;border:1px solid rgba(255,107,107,.38);border-radius:4px;background:rgba(255,107,107,.10);color:var(--neg);font-size:9px;font-weight:800;line-height:1.4;}
+.pt-charge-toggle:hover{background:rgba(255,107,107,.22);border-color:rgba(255,107,107,.65);}
+.pt-charge-detail-row td{background:rgba(255,107,107,.05);padding:6px 10px;}
+.pt-charge-detail{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline;font-size:var(--fs-xs);color:var(--text-secondary);}
+.pt-charge-item b{color:var(--text-tertiary);font-weight:600;}
+.pt-charge-total{margin-left:auto;font-family:var(--font-mono);font-variant-numeric:tabular-nums;}
+.pt-charge-detail small{flex-basis:100%;color:var(--text-tertiary);font-size:var(--fs-2xs);}
 
 /* Shared field look (box-sizing/color/border/border-radius) moved to
    components.css — merged with .bt-field's inputs and
@@ -294,4 +301,76 @@
 
 #pt-order-panel.open{
   isolation:isolate;
+}
+
+/* Portfolio Tracker — Live / Paper view tabs */
+.pt-view-tabs{
+  display:flex; gap:4px; margin:2px 0 8px;
+  border-bottom:1px solid var(--border,#333);
+}
+.pt-view-tab{
+  font-size:10px; font-weight:700; letter-spacing:.06em; text-transform:uppercase;
+  padding:5px 12px; border:none; border-radius:4px 4px 0 0; cursor:pointer;
+  background:transparent; color:var(--text-muted,#888);
+  border-bottom:2px solid transparent;
+}
+.pt-view-tab:hover{color:var(--text-primary,#fff);}
+.pt-view-tab.active{
+  color:#5bc0ae; border-bottom-color:#5bc0ae;
+  background:rgba(91,192,174,.08);
+}
+
+/* Live tab — broker account strip + collapsible sections */
+.pt-account-strip{
+  border:1px solid var(--border,#333);
+  border-radius:6px;
+  background:linear-gradient(135deg, rgba(91,192,174,.10), rgba(91,192,174,.02));
+}
+.pt-account-head{display:flex;align-items:center;gap:8px;padding:8px 10px 4px;}
+.pt-broker-badge{
+  font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;
+  color:#5bc0ae;border:1px solid rgba(91,192,174,.5);border-radius:4px;
+  padding:2px 8px;background:rgba(91,192,174,.12);
+}
+.pt-account-code{font-size:10px;color:var(--text-muted,#888);letter-spacing:.04em;}
+.pt-account-funds{
+  display:flex;flex-wrap:wrap;gap:6px;padding:4px 10px 10px;
+}
+.pt-fund-chip{
+  display:inline-flex;align-items:baseline;gap:5px;
+  font-size:10px;padding:3px 8px;border-radius:4px;
+  background:var(--bg-2,#1c1f26);border:1px solid var(--border,#333);
+}
+.pt-fund-chip em{font-style:normal;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.04em;font-size:9px;}
+.pt-fund-chip b{font-size:11px;}
+.pt-fund-chip b.pt-pos{color:var(--pos);}
+.pt-fund-chip b.pt-neg{color:var(--neg);}
+
+.pt-collapsible{padding-bottom:6px;}
+.pt-details-summary{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;
+  cursor:pointer;list-style:none;user-select:none;
+  padding:2px 0 6px;
+}
+.pt-details-summary::-webkit-details-marker{display:none;}
+.pt-details-summary::before{
+  content:'▸';color:var(--text-muted,#888);font-size:10px;margin-right:6px;
+}
+.pt-collapsible[open]>.pt-details-summary::before{content:'▾';}
+.pt-details-summary>span:first-child{display:flex;align-items:center;}
+
+/* Live summary tiles that expand their section on click */
+.pt-summary-link{cursor:pointer;}
+.pt-summary-link:hover{background:rgba(91,192,174,.08);}
+
+/* Live tab — P&L and Est. charges share one two-column line */
+.pt-live-duo{
+  display:flex; gap:6px; margin-top:6px;
+}
+.pt-live-duo .pt-summary{flex:1;}
+
+/* Broker badge + client code sit on the same row as Live/Paper tabs */
+.pt-tab-account{
+  margin-left:auto; display:flex; align-items:center; gap:6px;
+  padding-bottom:2px;
 }

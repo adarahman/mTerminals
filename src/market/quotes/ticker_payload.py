@@ -1,7 +1,35 @@
 """Dashboard ticker-strip payload construction from normalized quotes."""
 
 from collections.abc import Callable, Iterable
+import math
 from typing import Any
+
+
+_INDICATIVE_CLOSE_KEYS = {
+    "indicativecloseprice",
+    "indicativeclosevalue",
+    "indicativeclose",
+    "indicativeequilibriumprice",
+    "equilibriumprice",
+    "iep",
+}
+
+
+def extract_indicative_close_price(quote: dict | None) -> float | None:
+    """Read common broker/exchange names for CAS Indicative Equilibrium Price."""
+    if not isinstance(quote, dict):
+        return None
+    for key, raw in quote.items():
+        normalized = "".join(char for char in str(key).lower() if char.isalnum())
+        if normalized not in _INDICATIVE_CLOSE_KEYS:
+            continue
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(value) and value > 0:
+            return value
+    return None
 
 
 def build_ticker_entry(symbol: str, quote: dict | None) -> dict | None:
@@ -27,6 +55,7 @@ def build_ticker_entry(symbol: str, quote: dict | None) -> dict | None:
         "Open": quote.get("open"),
         "High": quote.get("high"),
         "Low": quote.get("low"),
+        "Indicative Close Price": quote.get("indicative_close_price"),
     }
 
 
@@ -51,6 +80,9 @@ def build_ticker_payload(
                 ),
                 "low": safe_number(
                     raw_quote.get("low", raw_quote.get("Low"))
+                ),
+                "indicative_close_price": safe_number(
+                    extract_indicative_close_price(raw_quote)
                 ),
             }
             if raw_quote

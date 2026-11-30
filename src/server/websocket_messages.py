@@ -90,6 +90,11 @@ class WebSocketMessageRouter:
                 logger.error(f"[paper-trading] modify_order FAILED: {exc}")
             return
 
+        if message_type == "refresh_portfolio":
+            prices = self._build_current_prices(self._last_payload())
+            await self._broadcast_portfolio(prices)
+            return
+
         if message_type == "toggle_live_mode":
             if bool(payload.get("enabled")):
                 self._start_funds_polling()

@@ -36,6 +36,7 @@ if BROKER_SERVICES_ENABLED:
     get_order_book = _execution_adapter.get_order_book
     get_positions = _execution_adapter.get_positions
     get_funds = _execution_adapter.get_funds
+    get_trade_book = getattr(_execution_adapter, "get_trade_book", None) or _disabled
     resolve_option_contract = getattr(_execution_adapter, "resolve_option_contract", None)
     from brokers.smartapi.client import get_index_tokens as get_smartapi_index_tokens  # noqa: F401
     from brokers.smartapi.history import get_candle_data, get_index_candles  # noqa: F401
@@ -117,6 +118,7 @@ else:
     get_order_book = _disabled
     get_positions = _disabled
     get_funds = _disabled
+    get_trade_book = _disabled
     resolve_option_contract = None
     get_index_candles = _disabled
     get_candle_data = _disabled

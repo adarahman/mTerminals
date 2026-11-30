@@ -50,8 +50,11 @@ COMMODITY_NEWS_TERMS = {
     "ZINC": '(zinc prices OR zinc market OR zinc supply)',
 }
 GDELT_DOC_API = "https://api.gdeltproject.org/api/v2/doc/doc"
+YAHOO_CHART_API = "https://query1.finance.yahoo.com/v8/finance/chart"
+BENCHMARK_TICKERS = {"WTI": "CL=F", "BRENT": "BZ=F"}
+BENCHMARK_CACHE_SECONDS = 60
 GOOGLE_NEWS_RSS_API = "https://news.google.com/rss/search"
-EIA_CRUDE_STOCKS_API = "https://api.eia.gov/v2/seriesid/WCESTUS1"
+EIA_CRUDE_STOCKS_API = "https://api.eia.gov/v2/seriesid/PET.WCESTUS1.W"
 EIA_NATURAL_GAS_STORAGE_API = "https://api.eia.gov/v2/natural-gas/stor/wkly/data/"
 _INVENTORY_CACHE_PATHS = {
     "CRUDEOIL": Path(CACHE_DIR) / "crude_inventory_report.json",
@@ -294,6 +297,7 @@ class CommodityPricesApi:
         self._commodity_greeks_tasks = set()
         self._commodity_expiry_cache = {}
         self._latest_commodity_quotes = {}
+        self._benchmark_cache = None
 
     async def _cache_commodity_greeks(self, key, chain):
         """Enrich a chain off the event loop so decision/quote responses stay live."""
@@ -983,6 +987,83 @@ class CommodityPricesApi:
         self._news_cache[symbol] = (time.monotonic(), result)
         return web.json_response(result)
 
+    async def benchmarks(self, request):
+        """International crude benchmarks (WTI, Brent) for the top bar."""
+        now = time.monotonic()
+        cached = self._benchmark_cache
+        if cached and now - cached[0] < BENCHMARK_CACHE_SECONDS:
+            return web.json_response(cached[1])
+        payload = await self._fetch_benchmarks()
+        if payload is None:
+            if cached:
+                return web.json_response({**cached[1], "stale": True})
+            return web.json_response(
+                {"error": "Crude benchmark quotes are unavailable right now."},
+                status=502,
+            )
+        self._benchmark_cache = (now, payload)
+        return web.json_response(payload)
+
+    async def _fetch_benchmarks(self):
+        timeout = aiohttp.ClientTimeout(total=8)
+        headers = {"User-Agent": "Mozilla/5.0 (mTerminals)"}
+        async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
+            results = await asyncio.gather(*[
+                self._fetch_yahoo_benchmark(session, name, ticker)
+                for name, ticker in BENCHMARK_TICKERS.items()
+            ])
+        quotes = {name: quote for name, quote in results if quote}
+        if not quotes:
+            return None
+        return {"benchmarks": quotes, "updated_at": time.time()}
+
+    @staticmethod
+    async def _fetch_yahoo_benchmark(session, name, ticker):
+        try:
+            async with session.get(
+                f"{YAHOO_CHART_API}/{ticker}",
+                params={"interval": "1d", "range": "5d"},
+            ) as response:
+                if response.status != 200:
+                    return name, None
+                payload = await response.json(content_type=None)
+        except Exception:
+            return name, None
+        try:
+            result = (payload.get("chart") or {}).get("result") or []
+            if not result:
+                return name, None
+            meta = result[0].get("meta") or {}
+            price = meta.get("regularMarketPrice")
+            if price is None:
+                closes = (
+                    ((result[0].get("indicators") or {}).get("quote") or [{}])[0]
+                    .get("close") or []
+                )
+                price = next((v for v in reversed(closes) if v is not None), None)
+            price = float(price)
+            if not math.isfinite(price) or price <= 0:
+                return name, None
+            previous = meta.get("chartPreviousClose") or meta.get("previousClose")
+            previous = float(previous) if previous is not None else None
+            change = round(price - previous, 2) if previous else None
+            change_pct = (
+                round(change / previous * 100, 2)
+                if change is not None and previous else None
+            )
+            as_of = meta.get("regularMarketTime")
+            return name, {
+                "price": price,
+                "change": change,
+                "change_pct": change_pct,
+                "as_of": (
+                    datetime.fromtimestamp(as_of, tz=ZoneInfo("UTC")).isoformat()
+                    if as_of else None
+                ),
+            }
+        except Exception:
+            return name, None
+
     async def inventory(self, request):
         """Return latest EIA inventory change for crude oil or natural gas.
 
@@ -1102,10 +1183,7 @@ class CommodityPricesApi:
                 "expected_source": expected_source,
                 "updated_at": time.time(),
                 "outlook": outlook,
-                "availability_note": (
-                    "Forecast unavailable: add TRADING_ECONOMICS_API_KEY to the backend environment."
-                    if symbol == "CRUDEOIL" and expected is None else None
-                ),
+                "availability_note": None,
                 "unit": unit_label,
             }
             self._inventory_cache[symbol] = (time.monotonic(), result)

@@ -25,6 +25,7 @@ import logging
 
 import requests
 import pandas as pd
+from market.quotes.ticker_payload import extract_indicative_close_price
 
 logger = logging.getLogger(__name__)
 
@@ -274,6 +275,10 @@ def parse_index_records(json_data: dict, index_label: str) -> list[dict]:
             "Day High":       rec.get("dayHigh"),
             "Day Low":        rec.get("dayLow"),
             "Last Price":     rec.get("lastPrice"),
+            # Preserve the exchange's CAS IEP fields on the index self-row.
+            # They are distinct from lastPrice while auction orders are
+            # collected, and the ticker payload consumes this value later.
+            "Indicative Close Price": extract_indicative_close_price(rec),
             "Prev Close":     rec.get("previousClose"),
             "Change":         rec.get("change"),
             "% Change":       rec.get("pChange"),
@@ -345,6 +350,7 @@ def build_ticker_payload_from_df_idx(df_idx: pd.DataFrame) -> list[dict]:
             "Symbol":        INDEX_RENAME.get(idx.upper(), idx),
             "BackendSymbol": INDEX_RENAME.get(idx.upper(), idx),
             "Last Price":    row["Last Price"],
+            "Indicative Close Price": row.get("Indicative Close Price"),
             "% Change":      row["% Change"],
             "Change":        row["Change"],
             "Prev Close":    row["Prev Close"],

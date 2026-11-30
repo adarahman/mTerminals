@@ -24,8 +24,93 @@ function ptMountPortfolioPanel(){
   portfolioPanel.id = 'pt-portfolio-panel';
   portfolioPanel.innerHTML = `
     <h4 class="pt-portfolio-header"><span>Portfolio Tracker</span> <button type="button" class="pt-close" onclick="ptClosePanel('pt-portfolio-panel','pt-toggle-btn')" aria-label="Close portfolio panel">✕</button></h4>
+    <div class="pt-view-tabs" role="tablist">
+      <button type="button" id="pt-view-tab-live" class="pt-view-tab active" onclick="ptSetPortfolioView('live')">Live</button>
+      <button type="button" id="pt-view-tab-paper" class="pt-view-tab" onclick="ptSetPortfolioView('paper')">Paper</button>
+      <span class="pt-tab-account">
+        <span class="pt-broker-badge" id="pt-live-broker-name">Broker</span>
+        <span class="pt-account-code" id="pt-live-client-code"></span>
+      </span>
+    </div>
+    <div id="pt-view-live">
+      <div class="pt-section pt-account-strip">
+        <div class="pt-account-head">
+          <span style="font-size:10px;font-weight:700;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.05em;">Account &amp; Margin</span>
+          <button type="button" onclick="ptRefreshLiveView()" title="Reload account, positions, orders and trades"
+            style="margin-left:auto;font-size:10px;font-weight:700;padding:3px 8px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">Refresh</button>
+        </div>
+        <div class="pt-account-funds" id="pt-live-funds"><span style="opacity:.5">Loading account…</span></div>
+      </div>
+      <div class="pt-section pt-simulation-note">
+        <strong>LIVE ACCOUNT</strong> — positions, orders and trades come straight from your Angel One account. Charges are estimated statutory rates (Angel One only reports them on the contract note).
+      </div>
+      <div class="pt-section pt-portfolio-summary-grid">
+        <div class="pt-summary pt-summary-link" onclick="ptToggleLiveSection('positions')" title="Click to expand/collapse positions"><span>Open Positions</span><span id="pt-live-pos-count">—</span></div>
+        <div class="pt-summary"><span>Net Qty</span><span id="pt-live-net-qty">—</span></div>
+        <div class="pt-summary pt-summary-link" onclick="ptToggleLiveSection('trades')" title="Click to expand/collapse trades"><span>Trades</span><span id="pt-live-trade-count">—</span></div>
+        <div class="pt-summary pt-summary-link" onclick="ptToggleLiveSection('orders')" title="Click to expand/collapse orders"><span>Orders</span><span id="pt-live-order-count">—</span></div>
+      </div>
+      <div class="pt-live-duo">
+        <div class="pt-summary pt-summary-key pt-summary-link" onclick="ptToggleLiveSection('positions')" title="Click to expand/collapse positions — unrealised (open) / realised (closed) P&L"><span>P&amp;L <em style="font-style:normal;opacity:.6;font-weight:400">(unreal / real)</em></span><span><span id="pt-live-pnl">—</span><span style="opacity:.5"> / </span><span id="pt-live-realised">—</span></span></div>
+        <div class="pt-summary pt-summary-muted"><span title="Estimated statutory charges on today's trades">Est. charges</span><span id="pt-live-charges">—</span></div>
+      </div>
+      <details id="pt-live-sec-positions" class="pt-section pt-collapsible" open>
+        <summary class="pt-details-summary">
+          <span style="font-size:10px;font-weight:700;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.05em;">Positions (live)</span>
+          <span>
+          <button type="button" onclick="event.preventDefault();ptRefreshLiveView()" title="Reload positions, orders and trades"
+            style="font-size:10px;font-weight:700;padding:2px 7px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">Refresh</button>
+          <button type="button" onclick="event.preventDefault();ptCollapseLiveSection('positions')" title="Collapse"
+            style="font-size:10px;font-weight:700;padding:2px 7px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">–</button>
+          </span>
+        </summary>
+        <div class="pt-table-scroll">
+        <table id="pt-live-positions-table" class="pt-table"><thead><tr>
+          <th>Contract</th><th>Side</th><th>Qty</th><th>Avg</th><th>LTP</th><th>P&amp;L</th>
+        </tr></thead><tbody></tbody></table>
+        </div>
+      </details>
+      <details id="pt-live-sec-orders" class="pt-section pt-collapsible">
+        <summary class="pt-details-summary">
+          <span style="font-size:10px;font-weight:700;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.05em;">Orders (live)</span>
+          <span>
+          <button type="button" onclick="event.preventDefault();ptRefreshLiveView()" title="Reload positions, orders and trades"
+            style="font-size:10px;font-weight:700;padding:2px 7px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">Refresh</button>
+          <button type="button" onclick="event.preventDefault();ptCollapseLiveSection('orders')" title="Collapse"
+            style="font-size:10px;font-weight:700;padding:2px 7px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">–</button>
+          </span>
+        </summary>
+        <div class="pt-table-scroll">
+        <table id="pt-live-orders-table" class="pt-table"><thead><tr>
+          <th>Time</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th><th>Type</th><th>Status</th>
+        </tr></thead><tbody></tbody></table>
+        </div>
+      </details>
+      <details id="pt-live-sec-trades" class="pt-section pt-collapsible">
+        <summary class="pt-details-summary">
+          <span style="font-size:10px;font-weight:700;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.05em;" title="Executed trades from your Angel One account (tradeBook). Charges are estimated statutory rates — Angel One only reports them on the contract note;">Trades (live)</span>
+          <span>
+          <button type="button" onclick="event.preventDefault();ptRefreshLiveView()" title="Reload positions, orders and trades"
+            style="font-size:10px;font-weight:700;padding:2px 7px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">Refresh</button>
+          <button type="button" onclick="event.preventDefault();ptCollapseLiveSection('trades')" title="Collapse"
+            style="font-size:10px;font-weight:700;padding:2px 7px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">–</button>
+          </span>
+        </summary>
+        <div class="pt-table-scroll">
+        <table id="pt-broker-trades-table" class="pt-table"><thead><tr>
+          <th>Time</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th><th>Turnover</th><th>Charges</th>
+        </tr></thead><tbody></tbody></table>
+        </div>
+      </details>
+    </div>
+    <div id="pt-view-paper" hidden>
     <div class="pt-section pt-simulation-note" id="pt-portfolio-source-note">
       <strong>SIMULATION ONLY</strong> — fills are not exchange confirmations. MARKET fills use the backend's latest live tick; LIMIT fills use the live tick that crosses the limit. No added slippage or artificial delay; quantity is lots × resolved lot size.
+    </div>
+    <div class="pt-section" style="display:flex;gap:8px;align-items:center;">
+      <button type="button" onclick="ptImportBrokerTrades()" title="Wipe this paper book and import every executed AngelOne trade as FILLED paper orders at actual fill prices"
+        style="font-size:10px;font-weight:700;padding:4px 10px;border:none;border-radius:4px;background:#5bc0ae;color:#06231f;cursor:pointer;">⇩ Import AngelOne trades</button>
+      <span id="pt-import-status" style="font-size:10px;color:var(--text-muted,#888);"></span>
     </div>
     <div class="pt-section pt-portfolio-summary-grid">
       <div class="pt-summary"><span>Realized</span><span id="pt-realized">—</span></div>
@@ -44,7 +129,7 @@ function ptMountPortfolioPanel(){
         <span title="Approximate — long options at premium paid, short/written options at PT_SHORT_MARGIN_PCT of notional (no real SPAN+exposure calc available client-side).">Margin used (approx.)</span><span id="pt-margin-used">—</span>
       </div>
       <div class="pt-summary pt-summary-fund">
-        <span title="Backend paper equity (₹1,00,000 starting capital plus gross realized/unrealized P&amp;L) minus approximate open-position margin. Simulated charges are shown separately and are not deducted from this gross fund figure.">Fund (available, gross)</span><span id="pt-fund">—</span>
+        <span title="Backend paper equity minus approximate open-position margin, minus estimated statutory charges — hover the value for the gross figure.">Fund (net of charges)</span><span id="pt-fund">—</span>
       </div>
       <div id="pt-fund-warn" style="display:none;font-size:10px;color:var(--neg,#e74c3c);margin-top:4px;">⚠ Fund running low — consider squaring off open positions.</div>
     </div>
@@ -72,8 +157,15 @@ function ptMountPortfolioPanel(){
       </tr></thead><tbody></tbody></table>
       </div>
     </div>
+    </div>
   `;
   document.body.appendChild(portfolioPanel);
+
+  // Escape collapses whichever live section is expanded — quick way out
+  // without scrolling back to the header.
+  document.addEventListener('keydown', (e)=>{
+    if(e.key === 'Escape') ptSetLiveSection(null, false);
+  });
 
   // Tap-to-reveal for rejected orders' reason (see .pt-status-tap CSS note
   // in styles/paper-trading.css) — delegated once on the table body since
@@ -90,6 +182,22 @@ function ptMountPortfolioPanel(){
       ptRepeatOrder(repeatButton.dataset.repeatOrderId);
       return;
     }
+    const chargeToggle = e.target.closest('.pt-charge-toggle');
+    if(chargeToggle){
+      const tr = chargeToggle.closest('tr');
+      const key = chargeToggle.dataset.chargeKey;
+      const detailRow = tr && tr.nextElementSibling;
+      if(detailRow && detailRow.classList.contains('pt-charge-detail-row')){
+        detailRow.remove();
+        _ptExpandedCharges.delete(key);
+        chargeToggle.textContent = '+';
+      } else {
+        ptInsertChargeDetail(tr, key);
+        _ptExpandedCharges.add(key);
+        chargeToggle.textContent = '−';
+      }
+      return;
+    }
     const td = e.target.closest('.pt-status-tap');
     if(td) ptToast('Rejected — ' + (td.dataset.reason || 'no reason provided'), 'err');
   });
@@ -97,6 +205,8 @@ function ptMountPortfolioPanel(){
 
 function togglePortfolioPanel(){
   ptTogglePanelNear('pt-portfolio-panel', 'pt-toggle-btn');
+  const panel = $i('pt-portfolio-panel');
+  if(panel && panel.classList.contains('open')) ptRefreshLiveView();
 }
 window.togglePortfolioPanel = togglePortfolioPanel;
 
@@ -206,6 +316,50 @@ function ptNotifyNewRejections(orders){
   });
 }
 
+// ── Per-order charge breakup (expandable Charges cell) ─────────────────
+// ptCalcCharges already returns the full statutory split (STT, exchange
+// txn, SEBI, stamp, GST, brokerage) but the log only showed the total.
+// _ptOrderCharges caches each FILLED order's breakdown keyed by order id
+// so the detail row can be rebuilt after every table re-render;
+// _ptExpandedCharges remembers which rows the user opened so the table's
+// frequent setHtmlIfChanged rebuilds don't collapse them.
+const _ptOrderCharges = {};
+const _ptExpandedCharges = new Set();
+
+function ptChargeDetailRowHtml(chargeKey){
+  const c = _ptOrderCharges[chargeKey];
+  if(!c) return '';
+  const item = (label, val) =>
+    '<span class="pt-charge-item"><b>'+label+'</b> '+ptFmtN(val,2)+'</span>';
+  return '<span class="pt-charge-detail">'
+    + item('STT', c.stt)
+    + item('Exch txn', c.exchangeTxn)
+    + item('SEBI', c.sebiFee)
+    + item('Stamp', c.stampDuty)
+    + item('Brokerage', c.brokerage)
+    + item('GST', c.gst)
+    + '<span class="pt-charge-total"><b>Total</b> '+ptFmtN(c.total,2)+'</span>'
+    + '<small>Estimated statutory breakup — actual Angel One contract-note charges may differ.</small>'
+    + '</span>';
+}
+
+function ptInsertChargeDetail(tr, chargeKey){
+  if(!tr || tr.nextElementSibling && tr.nextElementSibling.classList.contains('pt-charge-detail-row')) return;
+  const detail = document.createElement('tr');
+  detail.className = 'pt-charge-detail-row';
+  detail.innerHTML = '<td colspan="'+Math.max(1, tr.children.length || 10)+'">'+ptChargeDetailRowHtml(chargeKey)+'</td>';
+  tr.after(detail);
+}
+
+function ptRestoreChargeDetails(tbody){
+  if(!tbody) return;
+  _ptExpandedCharges.forEach(key=>{
+    const btn = Array.from(tbody.querySelectorAll('.pt-charge-toggle'))
+      .find(b=>b.dataset.chargeKey === key);
+    if(btn) ptInsertChargeDetail(btn.closest('tr'), key);
+  });
+}
+
 // ── Pure calculation: wsState -> portfolio view-model ──────────────────
 // No DOM access anywhere in this function. Everything renderPaperTrading-
 // Panel's three render functions need — repriced positions, charges, net
@@ -277,7 +431,11 @@ function ptRenderPortfolioSummary(view){
       setHtmlIfChanged($i('pt-fund'), '<span title="From AngelOne rmsLimit() — real account funds">'+ptFmtN(fundSummary.fund)+'</span>');
     } else {
       setHtmlIfChanged($i('pt-margin-used'), ptFmtN(fundSummary.marginBlocked));
-      setHtmlIfChanged($i('pt-fund'), '<span class="'+(fundSummary.lowFund?'pt-neg':'')+'">'+ptFmtN(fundSummary.fund)+'</span>');
+      // Fund netted with estimated charges — gross fund minus the same
+      // totalCharges used for Net P&L, so the number reflects what would
+      // actually be left after statutory deductions.
+      const netFund = fundSummary.fund - totalCharges;
+      setHtmlIfChanged($i('pt-fund'), '<span class="'+(fundSummary.lowFund?'pt-neg':'')+'" title="Gross fund '+ptFmtN(fundSummary.fund)+' minus estimated charges −'+ptFmtN(totalCharges)+'">'+ptFmtN(netFund)+'</span>');
     }
     const warnEl = $i('pt-fund-warn');
     if (warnEl) warnEl.style.display = fundSummary.lowFund ? 'block' : 'none';
@@ -327,7 +485,7 @@ function ptRenderOrdersTable(view, wsState){
   // charges total can never drift out of sync with each other.
   const orders = view.ordersSinceReset;
   ptNotifyNewRejections(wsState.orders || []);
-  const rowsAll = orders.slice(0, 15).map(o=>{
+  const rowsAll = orders.slice(0, 50).map(o=>{
     const hasExpiry = o.instrument_type==='CE' || o.instrument_type==='PE' || o.instrument_type==='FUT';
     const label = (o.instrument_type==='CE'||o.instrument_type==='PE') ? (o.strike ? o.strike+' '+o.instrument_type : o.instrument_type) : (o.instrument_type||'');
     const priceVal = o.fill_price ?? o.limit_price;
@@ -363,14 +521,18 @@ function ptRenderOrdersTable(view, wsState){
     // charge against.
     let chargesTd = '<td style="opacity:.4;">—</td>';
     if(isFilled){
-      const lot = ptGetLotSize(o.symbol);
+      const lot = o.lot_size != null ? o.lot_size : ptGetLotSize(o.symbol);
       if(lot == null){
         ptWarnUnresolvedLot(o.symbol);
         chargesTd = '<td style="opacity:.4;" title="Lot size not resolved yet">…</td>';
       } else {
         const c = ptCalcCharges(priceVal, o.qty_lots, lot, o.side);
-        chargesTd = '<td class="pt-neg" title="STT '+ptFmtN(c.stt,2)+' · Exch '+ptFmtN(c.exchangeTxn,2)
-          +' · SEBI '+ptFmtN(c.sebiFee,2)+' · Stamp '+ptFmtN(c.stampDuty,2)+' · GST '+ptFmtN(c.gst,2)+'">−'
+        const chargeKey = String(orderId || [o.symbol, o.expiry, o.strike, o.side, o.qty_lots, tsVal].join('|'));
+        _ptOrderCharges[chargeKey] = c;
+        chargesTd = '<td class="pt-neg">'
+          +'<button type="button" class="pt-charge-toggle" data-charge-key="'+ptEscAttr(chargeKey)+'" '
+          +'title="Show statutory charge breakup (STT · exch txn · SEBI · stamp · brokerage · GST)">'
+          +(_ptExpandedCharges.has(chargeKey)?'−':'+')+'</button> −'
           +ptFmtN(c.total,2)+'</td>';
       }
     }
@@ -410,8 +572,382 @@ function ptRenderOrdersTable(view, wsState){
   });
   const ordRows = (rowsPending.join('') + rowsAll.join(''))
     || '<tr><td colspan="10" style="text-align:center;opacity:.5">No orders yet</td></tr>';
-  setHtmlIfChanged($i('pt-orders-table').querySelector('tbody'), ordRows);
+  const ordersTbody = $i('pt-orders-table').querySelector('tbody');
+  setHtmlIfChanged(ordersTbody, ordRows);
+  ptRestoreChargeDetails(ordersTbody);
 }
+
+// ── Portfolio view tabs (Live | Paper) ────────────────────────────────
+// Live pane pulls the real Angel One book (positions / orders / trades)
+// via /api/broker/*; Paper pane keeps the simulated engine's data.
+let _ptPortfolioView = 'live';
+
+// Wipes the paper book and re-imports every executed AngelOne fill at its
+// actual price/time, so the paper GUI mirrors the real trading day.
+async function ptImportBrokerTrades(){
+  if(!confirm('This CLEARS all paper trading history, then imports your real AngelOne trades as FILLED orders at actual prices. Continue?')) return;
+  const st = $i('pt-import-status');
+  if(st) st.textContent = 'Importing…';
+  try{
+    const res = await fetch('/api/paper/import-broker', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({reset:true}),
+    });
+    const data = await res.json();
+    if(!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    if(st) st.textContent = 'Imported ' + data.imported + ' orders'
+      + (data.fills ? ' (' + data.fills + ' fills)' : '')
+      + (data.skipped ? ' · ' + data.skipped + ' skipped' : '');
+    // Imported fills carry their REAL fill timestamps (earlier today) —
+    // a previously-set "Reset" cutoff would filter the entire book out
+    // of the order log, so clear it on successful import.
+    _ptOrdersResetAt = 0;
+    try{ localStorage.removeItem('pt_orders_reset_at'); }catch(e){}
+    sendWsMessage('refresh_portfolio', {});
+    ptToast('Imported ' + data.imported + ' broker orders into paper trading', 'ok');
+  }catch(e){
+    if(st) st.textContent = 'Import failed: ' + (e && e.message || e);
+    ptToast('Broker import failed: ' + (e && e.message || e), 'err');
+  }
+}
+window.ptImportBrokerTrades = ptImportBrokerTrades;
+
+function ptSetPortfolioView(mode){
+  _ptPortfolioView = mode === 'paper' ? 'paper' : 'live';
+  const livePane = $i('pt-view-live');
+  const paperPane = $i('pt-view-paper');
+  const liveTab = $i('pt-view-tab-live');
+  const paperTab = $i('pt-view-tab-paper');
+  if(livePane) livePane.hidden = _ptPortfolioView !== 'live';
+  if(paperPane) paperPane.hidden = _ptPortfolioView !== 'paper';
+  if(liveTab) liveTab.classList.toggle('active', _ptPortfolioView === 'live');
+  if(paperTab) paperTab.classList.toggle('active', _ptPortfolioView === 'paper');
+  if(_ptPortfolioView === 'live') ptRefreshLiveView();
+}
+window.ptSetPortfolioView = ptSetPortfolioView;
+
+// Live sections are an accordion — at most one of positions / orders /
+// trades is expanded at a time. Clicking a summary count (or the section
+// header) toggles it; opening one collapses the others. ptCollapseLiveSection
+// gives each header a one-click "–" collapse without scrolling away.
+const _PT_LIVE_SECTIONS = ['positions', 'orders', 'trades'];
+function ptSetLiveSection(which, open){
+  _PT_LIVE_SECTIONS.forEach(k=>{
+    const el = $i('pt-live-sec-' + k);
+    if(el) el.open = (k === which) ? !!open : false;
+  });
+  if(open){
+    const el = $i('pt-live-sec-' + which);
+    if(el) el.scrollIntoView({block:'nearest', behavior:'smooth'});
+  }
+}
+function ptToggleLiveSection(which){
+  const el = $i('pt-live-sec-' + which);
+  if(!el) return;
+  ptSetLiveSection(which, !el.open);
+}
+function ptCollapseLiveSection(which){
+  ptSetLiveSection(which, false);
+}
+window.ptToggleLiveSection = ptToggleLiveSection;
+window.ptCollapseLiveSection = ptCollapseLiveSection;
+
+async function ptRefreshLiveView(){
+  ptRefreshBrokerAccount();
+  ptRefreshBrokerPositions();
+  ptRefreshBrokerOrders();
+  ptRefreshBrokerTrades();
+}
+window.ptRefreshLiveView = ptRefreshLiveView;
+
+// Broker identity + live funds/margin (/api/broker/account) — the strip at
+// the top of the Live tab. Auto-refreshes on the same 30s timer as the
+// rest of the live book.
+async function ptRefreshBrokerAccount(){
+  if(!_ptLivePanelOpen()) return;
+  const fundsEl = $i('pt-live-funds');
+  if(!fundsEl) return;
+  try{
+    const res = await fetch('/api/broker/account', {cache:'no-store'});
+    const data = await res.json();
+    if(!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    ptRenderBrokerAccount(data);
+  }catch(e){
+    setHtmlIfChanged(fundsEl, '<span style="color:var(--neg,#e74c3c)">'
+      +ptEscAttr('Account unavailable: ' + (e && e.message || e))+'</span>');
+  }
+}
+window.ptRefreshBrokerAccount = ptRefreshBrokerAccount;
+
+function _ptFundChip(label, value, cls, title){
+  return '<span class="pt-fund-chip"'+(title?' title="'+ptEscAttr(title)+'"':'')+'><em>'+ptEscAttr(label)+'</em>'
+    +'<b class="'+(cls||'')+'">'+(value==null?'—':ptFmtN(value,2))+'</b></span>';
+}
+
+function ptRenderBrokerAccount(data){
+  const nameEl = $i('pt-live-broker-name');
+  if(nameEl) nameEl.textContent = String(data.broker_label || data.broker || 'Broker');
+  const codeEl = $i('pt-live-client-code');
+  if(codeEl) codeEl.textContent = data.client_code ? ('A/C ' + data.client_code) : '';
+  const fundsEl = $i('pt-live-funds');
+  if(!fundsEl) return;
+  if(data.funds_error){
+    setHtmlIfChanged(fundsEl, '<span style="color:var(--neg,#e74c3c)">'
+      +ptEscAttr('Funds unavailable: ' + data.funds_error)+'</span>');
+    return;
+  }
+  const f = data.funds || {};
+  const chips = [
+    _ptFundChip('Available', f.available_margin),
+    _ptFundChip('Cash', f.available_cash),
+    _ptFundChip('Margin used (net)', f.utilised_margin,
+      (Number(f.utilised_margin)||0) < 0 ? 'pt-pos' : 'pt-neg',
+      'Collateral blocked by your open positions/orders, net of booked profit — NOT charges. Green (negative) means profit was credited against your margin (profit received), not that you owe anything.'),
+    _ptFundChip('SPAN', f.utilised_span, 'pt-neg'),
+    _ptFundChip('Exposure', f.utilised_exposure, 'pt-neg'),
+    _ptFundChip('Collateral', f.collateral),
+    _ptFundChip('M2M unreal.', f.m2m_unrealized, (Number(f.m2m_unrealized)||0)>=0?'pt-pos':'pt-neg'),
+    _ptFundChip('M2M real.', f.m2m_realized, (Number(f.m2m_realized)||0)>=0?'pt-pos':'pt-neg'),
+  ].join('');
+  setHtmlIfChanged(fundsEl, chips);
+}
+window.ptRenderBrokerAccount = ptRenderBrokerAccount;
+
+function _ptLivePanelOpen(){
+  const panel = $i('pt-portfolio-panel');
+  return !panel || panel.classList.contains('open');
+}
+
+async function ptRefreshBrokerPositions(){
+  if(!_ptLivePanelOpen()) return;
+  const tbody = $i('pt-live-positions-table') && $i('pt-live-positions-table').querySelector('tbody');
+  if(!tbody) return;
+  try{
+    const res = await fetch('/api/broker/positions', {cache:'no-store'});
+    const data = await res.json();
+    if(!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    ptRenderBrokerPositions(data.positions || [], data.realised_total);
+  }catch(e){
+    setHtmlIfChanged(tbody, '<tr><td colspan="5" style="text-align:center;opacity:.6">'
+      +ptEscAttr('Positions unavailable: ' + (e && e.message || e))+'</td></tr>');
+  }
+}
+window.ptRefreshBrokerPositions = ptRefreshBrokerPositions;
+
+// "NIFTY01DEC2626000CE" → { underlying:'NIFTY', expiry:'01DEC26', strike:26000, type:'CE' }
+// Falls back gracefully for futures/equity symbols we can't parse.
+function ptParseContract(symbol, p){
+  const sym = String(symbol || '');
+  const m = sym.match(/^([A-Za-z]+?)(\d{2}[A-Za-z]{3}\d{2,4})(?:(\d+(?:\.\d+)?)(CE|PE|FUT))?$/);
+  const underlying = (m && m[1]) || String(p.underlying || '').toUpperCase()
+    || sym.replace(/\d.*$/, '') || sym;
+  let expiry = '';
+  if(p.expiry){
+    const em = String(p.expiry).match(/(\d{2})([A-Za-z]{3})(\d{4})/);
+    expiry = em ? (em[1] + ' ' + em[2] + "'" + em[3].slice(2)) : String(p.expiry);
+  } else if(m && m[2]){
+    const em = m[2].match(/(\d{2})([A-Za-z]{3})(\d{2,4})/);
+    expiry = em ? (em[1] + ' ' + em[2] + "'" + em[3].slice(-2)) : m[2];
+  }
+  const strike = p.strike != null ? Number(p.strike) : (m && m[3] ? Number(m[3]) : null);
+  const otype = String(p.option_type || (m && m[4]) || '').toUpperCase();
+  const isOpt = /OPT/i.test(String(p.instrument_type || '')) || otype === 'CE' || otype === 'PE';
+  const isFut = /FUT/i.test(String(p.instrument_type || '')) || otype === 'FUT';
+  let desc = underlying;
+  if(isOpt && strike != null) desc += ' ' + ptFmtN(strike, strike % 1 ? 2 : 0) + ' ' + otype;
+  else if(isFut) desc += ' FUT';
+  if(expiry) desc += ' · ' + expiry;
+  return { desc, sym };
+}
+
+function ptRenderBrokerPositions(positions, realisedTotal){
+  const tbody = $i('pt-live-positions-table') && $i('pt-live-positions-table').querySelector('tbody');
+  if(!tbody) return;
+  const list = positions || [];
+  const rows = list.slice(0, 80).map(p=>{
+    const qty = Number(p.qty) || 0;
+    const closed = !!p.closed || !qty;
+    // Open rows show unrealised P&L; closed (squared-off) rows show the
+    // realised figure Angel books on them.
+    const pnl = closed ? (p.realised != null ? Number(p.realised) : null)
+                       : (p.pnl == null ? null : Number(p.pnl));
+    const pnlCls = pnl == null ? '' : (pnl >= 0 ? 'pt-pos' : 'pt-neg');
+    const sideCls = closed ? '' : (qty >= 0 ? 'pt-side-buy' : 'pt-side-sell');
+    const sideTxt = closed ? 'CLOSED' : (qty > 0 ? 'LONG' : 'SHORT');
+    const c = ptParseContract(p.symbol, p);
+    return '<tr'+(closed?' style="opacity:.55"':'')+'><td title="'+ptEscAttr(c.sym)+'"><div style="font-weight:600">'+ptEscAttr(c.desc)+'</div>'
+      +'<div style="font-size:9px;opacity:.55">'+ptEscAttr(c.sym)
+      +(p.exchange ? ' · '+ptEscAttr(String(p.exchange)) : '')+'</div></td>'
+      +'<td><span class="pt-side-badge '+sideCls+'">'+sideTxt+'</span></td>'
+      +'<td>'+(closed?'—':((qty>0?'+':'')+ptFmtN(qty,0)))+'</td><td>'+ptFmtN(p.avg_price,2)+'</td><td>'+ptFmtN(p.ltp,2)+'</td>'
+      +'<td class="'+pnlCls+'" title="'+(closed?'Realised':'Unrealised')+' P&L">'
+      +(pnl==null?'—':ptFmtN(pnl,2))+'</td></tr>';
+  }).join('') || '<tr><td colspan="6" style="text-align:center;opacity:.5">No positions</td></tr>';
+  setHtmlIfChanged(tbody, rows);
+
+  const openList = list.filter(p=>!p.closed && Number(p.qty));
+  const countEl = $i('pt-live-pos-count');
+  if(countEl) countEl.textContent = String(openList.length);
+  const netQtyEl = $i('pt-live-net-qty');
+  if(netQtyEl){
+    const net = openList.reduce((s,p)=>s+(Number(p.qty)||0),0);
+    netQtyEl.textContent = (net>0?'+':'') + ptFmtN(net,0);
+    netQtyEl.className = net>0 ? 'pt-pos' : (net<0 ? 'pt-neg' : '');
+  }
+  const pnlEl = $i('pt-live-pnl');
+  if(pnlEl){
+    const total = openList.reduce((s,p)=>s+(p.pnl==null?0:Number(p.pnl)||0),0);
+    const any = openList.some(p=>p.pnl!=null);
+    pnlEl.textContent = any ? ptFmtN(total,2) : '—';
+    pnlEl.className = any ? (total>=0?'pt-pos':'pt-neg') : '';
+  }
+  const realisedEl = $i('pt-live-realised');
+  if(realisedEl && realisedTotal != null){
+    realisedEl.textContent = ptFmtN(realisedTotal,2);
+    realisedEl.className = realisedTotal >= 0 ? 'pt-pos' : 'pt-neg';
+  }
+}
+window.ptRenderBrokerPositions = ptRenderBrokerPositions;
+
+async function ptRefreshBrokerOrders(){
+  if(!_ptLivePanelOpen()) return;
+  const tbody = $i('pt-live-orders-table') && $i('pt-live-orders-table').querySelector('tbody');
+  if(!tbody) return;
+  try{
+    const res = await fetch('/api/broker/orders', {cache:'no-store'});
+    const data = await res.json();
+    if(!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    ptRenderBrokerOrders(data.orders || []);
+  }catch(e){
+    setHtmlIfChanged(tbody, '<tr><td colspan="7" style="text-align:center;opacity:.6">'
+      +ptEscAttr('Order book unavailable: ' + (e && e.message || e))+'</td></tr>');
+  }
+}
+window.ptRefreshBrokerOrders = ptRefreshBrokerOrders;
+
+function ptRenderBrokerOrders(orders){
+  const tbody = $i('pt-live-orders-table') && $i('pt-live-orders-table').querySelector('tbody');
+  if(!tbody) return;
+  const all = orders || [];
+  const countEl = $i('pt-live-order-count');
+  if(countEl) countEl.textContent = String(all.length);
+  const list = all.slice(0, 50);
+  const rows = list.map(o=>{
+    const side = String(o.side || '').toUpperCase();
+    const sideCls = side === 'BUY' ? 'pt-side-buy' : 'pt-side-sell';
+    const status = String(o.status || '').toUpperCase();
+    const statusCls = status === 'COMPLETE' || status === 'EXECUTED' ? 'pt-pos'
+      : (status === 'REJECTED' || status === 'CANCELLED' ? 'pt-neg' : '');
+    const timeText = String(o.time || '—');
+    return '<tr><td title="'+ptEscAttr(timeText)+'">'+ptEscAttr(timeText)+'</td>'
+      +'<td title="'+ptEscAttr(String(o.symbol||''))+'">'+ptEscAttr(String(o.symbol||'—'))
+      +(o.exchange ? ' <span style="opacity:.5;font-size:9px">'+ptEscAttr(String(o.exchange))+'</span>' : '')+'</td>'
+      +'<td><span class="pt-side-badge '+sideCls+'">'+ptEscAttr(side || '—')+'</span></td>'
+      +'<td>'+ptFmtN(o.qty,0)+'</td><td>'+ptFmtN(o.price,2)+'</td>'
+      +'<td>'+ptEscAttr(String(o.order_type || '—'))+'</td>'
+      +'<td class="'+statusCls+'">'+ptEscAttr(status || '—')+'</td></tr>';
+  }).join('') || '<tr><td colspan="7" style="text-align:center;opacity:.5">No orders</td></tr>';
+  setHtmlIfChanged(tbody, rows);
+}
+window.ptRenderBrokerOrders = ptRenderBrokerOrders;
+
+// ── AngelOne live trade book (/api/broker/trades) ──────────────────────
+// Real executed trades from the broker account — separate from the paper
+// order log above. Charges are NOT in Angel One's tradeBook feed, so the
+// Charges cell reuses ptCalcCharges (NFO statutory rates) purely as an
+// estimate and says so in the expanded breakup.
+let _ptBrokerTradesTimer = null;
+
+async function ptRefreshBrokerTrades(){
+  if(!_ptLivePanelOpen()) return;
+  const tbody = $i('pt-broker-trades-table') && $i('pt-broker-trades-table').querySelector('tbody');
+  if(!tbody) return;
+  try{
+    const res = await fetch('/api/broker/trades', {cache:'no-store'});
+    const data = await res.json();
+    if(!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    ptRenderBrokerTrades(data.trades || []);
+  }catch(e){
+    setHtmlIfChanged(tbody, '<tr><td colspan="7" style="text-align:center;opacity:.6">'
+      +ptEscAttr('Broker trades unavailable: ' + (e && e.message || e))+'</td></tr>');
+  }
+}
+window.ptRefreshBrokerTrades = ptRefreshBrokerTrades;
+
+// Statutory charge estimate for one broker trade row — same ptCalcCharges
+// the paper engine uses. Returns null for delivery (CNC) trades or rows
+// missing qty/price/side.
+function _ptBrokerTradeCharge(t){
+  const side = String(t.side || '').toUpperCase();
+  const qty = Number(t.qty) || 0;
+  const price = Number(t.price) || 0;
+  if(String(t.product || '').toUpperCase() === 'CNC') return null;
+  if(!(qty > 0) || !(price > 0) || (side !== 'BUY' && side !== 'SELL')) return null;
+  return ptCalcCharges(price, qty, 1, side);
+}
+
+function ptRenderBrokerTrades(trades){
+  const tbody = $i('pt-broker-trades-table') && $i('pt-broker-trades-table').querySelector('tbody');
+  if(!tbody) return;
+  const list = trades || [];
+  // Total covers EVERY trade in the book, not just the 30 rows rendered —
+  // otherwise the figure jumps as fills enter/leave the visible slice.
+  // tradeBook rows are per-FILL: statutory charges scale with turnover so
+  // they sum per fill, but the flat ₹20 brokerage is per ORDER — charge it
+  // once per unique order_id, matching how paper treats each order.
+  let chargesSum = 0;
+  let chargesCount = 0;
+  const brokerageOrders = new Set();
+  list.forEach((t, i)=>{
+    const c = _ptBrokerTradeCharge(t);
+    if(!c) return;
+    chargesSum += c.total - c.brokerage;
+    chargesCount++;
+    const okey = String(t.order_id || (t.time + '|' + t.symbol + '|' + t.side + '|' + t.qty + '|' + t.price));
+    if(!brokerageOrders.has(okey)){
+      brokerageOrders.add(okey);
+      chargesSum += c.brokerage;
+    }
+  });
+  const rows = list.slice(0, 30).map((t, i)=>{
+    const side = String(t.side || '').toUpperCase();
+    const sideCls = side === 'BUY' ? 'pt-side-buy' : 'pt-side-sell';
+    const qty = Number(t.qty) || 0;
+    const price = Number(t.price) || 0;
+    const turnover = qty * price;
+    let chargesTd = '<td style="opacity:.4;">—</td>';
+    const c = _ptBrokerTradeCharge(t);
+    if(c){
+      const key = 'bt-' + String(t.order_id || (t.time + '|' + t.symbol + '|' + i));
+      _ptOrderCharges[key] = c;
+      chargesTd = '<td class="pt-neg">'
+        +'<button type="button" class="pt-charge-toggle" data-charge-key="'+ptEscAttr(key)+'" '
+        +'title="Estimated statutory charge breakup (STT · exch txn · SEBI · stamp · brokerage · GST)">'
+        +(_ptExpandedCharges.has(key) ? '−' : '+')+'</button> −'
+        +ptFmtN(c.total,2)+'</td>';
+    }
+    const timeText = String(t.time || '—');
+    const tc = ptParseContract(t.symbol, {});
+    return '<tr><td title="'+ptEscAttr(timeText)+'">'+ptEscAttr(timeText)+'</td>'
+      +'<td title="'+ptEscAttr(tc.sym)+'"><div style="font-weight:600">'+ptEscAttr(tc.desc)+'</div>'
+      +'<div style="font-size:9px;opacity:.55">'+ptEscAttr(tc.sym)
+      +(t.exchange ? ' · '+ptEscAttr(String(t.exchange)) : '')+'</div></td>'
+      +'<td><span class="pt-side-badge '+sideCls+'">'+ptEscAttr(side || '—')+'</span></td>'
+      +'<td>'+ptFmtN(qty,0)+'</td><td>'+ptFmtN(price,2)+'</td><td>'+ptFmtN(turnover,2)+'</td>'
+      + chargesTd + '</tr>';
+  }).join('') || '<tr><td colspan="7" style="text-align:center;opacity:.5">No trades yet this session</td></tr>';
+  setHtmlIfChanged(tbody, rows);
+  ptRestoreChargeDetails(tbody);
+
+  const countEl = $i('pt-live-trade-count');
+  if(countEl) countEl.textContent = String(list.length);
+  // Sum charges computed in THIS render only — _ptOrderCharges keeps
+  // stale 'bt-' keys around across polls (index-based keys shift when
+  // the trade book reorders), which made this total grow forever.
+  const chargesEl = $i('pt-live-charges');
+  if(chargesEl) chargesEl.textContent = chargesCount ? ('−' + ptFmtN(chargesSum,2)) : '—';
+}
+window.ptRenderBrokerTrades = ptRenderBrokerTrades;
 
 // ── Mount orchestrator ── guards on already-mounted, then wires up the
 // three pieces in order: shared DOM hosts (toast/quick-popover/live-confirm
@@ -422,6 +958,10 @@ function ptMountPanel(){
   ptMountSharedHosts();
   ptMountOrderPanel();
   ptMountPortfolioPanel();
+  if(_ptBrokerTradesTimer === null){
+    ptRefreshLiveView();
+    _ptBrokerTradesTimer = window.setInterval(ptRefreshLiveView, 30000);
+  }
 }
 
 // ── Orchestrator ── unchanged entry point / call signature, now just

@@ -240,6 +240,18 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
           <div class="commodity-topbar-price-row"><strong id="commodity-price-ltp" class="commodity-topbar-ltp">—</strong><span id="commodity-price-change" class="commodity-price-change commodity-topbar-change">—</span></div>
           <div class="commodity-topbar-contract-row"><span id="commodity-futures-expiry-slot" class="commodity-topbar-contract-slot"></span><span class="commodity-topbar-lot">Lot size <b id="commodity-price-lot-size">—</b></span></div>
         </div>
+        <div class="index-ticker commodity-benchmark-ticker" id="commodity-benchmark-ticker">
+          <div class="idx-pill idx-pill-benchmark" data-benchmark="WTI" title="WTI crude oil — international benchmark (delayed ~10m)">
+            <span class="idx-pill-sym">WTI</span>
+            <span class="idx-pill-val" id="benchmark-wti-val">—</span>
+            <span class="idx-pill-chg" id="benchmark-wti-chg">—</span>
+          </div>
+          <div class="idx-pill idx-pill-benchmark" data-benchmark="BRENT" title="Brent crude oil — international benchmark (delayed ~10m)">
+            <span class="idx-pill-sym">BRENT</span>
+            <span class="idx-pill-val" id="benchmark-brent-val">—</span>
+            <span class="idx-pill-chg" id="benchmark-brent-chg">—</span>
+          </div>
+        </div>
       </div>
       <div class="expiry-strip commodity-expiry-strip">
         <div class="expiry-pill topbar-expiry-pill commodity-option-expiry-pill">

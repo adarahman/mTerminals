@@ -11,6 +11,7 @@ class CommodityPricesView {
     this.chainRetryTimer = null;
     this.newsTimer = null;
     this.inventoryTimer = null;
+    this.benchmarkTimer = null;
     this.inventoryLoading = false;
     this.quoteLoadingSymbols = new Set();
     this.quoteRefreshPendingSymbols = new Set();
@@ -39,6 +40,7 @@ class CommodityPricesView {
     }
     window.commodityActiveSymbol = this.symbol;
     this._restoreCachedSymbolView(this.symbol);
+    this._bindInventoryToggle();
     this.renderDashboard();
     if (this.timer !== null) window.clearInterval(this.timer);
     if (this.chainTimer !== null) window.clearInterval(this.chainTimer);
@@ -46,6 +48,7 @@ class CommodityPricesView {
     this.chainRetryTimer = null;
     if (this.newsTimer !== null) window.clearInterval(this.newsTimer);
     if (this.inventoryTimer !== null) window.clearInterval(this.inventoryTimer);
+    if (this.benchmarkTimer !== null) window.clearInterval(this.benchmarkTimer);
     this.refresh();
     this.timer = window.setInterval(() => this._refreshQuote(this.symbol), 1000);
     this.chainTimer = window.setInterval(() => this._refreshOptionChain(this.symbol), 10000);
@@ -53,6 +56,31 @@ class CommodityPricesView {
     this.newsTimer = window.setInterval(() => this.refreshNews(), 300000);
     this.refreshInventory();
     this.inventoryTimer = window.setInterval(() => this.refreshInventory(), 1800000);
+    this.refreshBenchmarks();
+    this.benchmarkTimer = window.setInterval(() => this.refreshBenchmarks(), 60000);
+  }
+
+  _bindInventoryToggle() {
+    const card = document.getElementById('commodity-inventory-outlook');
+    const toggle = document.getElementById('commodity-inventory-toggle');
+    const detail = document.getElementById('commodity-inventory-detail');
+    if (!card || !toggle || !detail || toggle.dataset.inventoryToggleBound === 'true') return;
+    toggle.dataset.inventoryToggleBound = 'true';
+    const close = () => {
+      toggle.setAttribute('aria-expanded', 'false');
+      detail.hidden = true;
+    };
+    toggle.addEventListener('click', () => {
+      const expanded = toggle.getAttribute('aria-expanded') === 'true';
+      toggle.setAttribute('aria-expanded', String(!expanded));
+      detail.hidden = expanded;
+    });
+    document.addEventListener('pointerdown', (event) => {
+      if (!card.contains(event.target)) close();
+    });
+    document.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape') close();
+    });
   }
 
   close() {
@@ -75,6 +103,10 @@ class CommodityPricesView {
     if (this.inventoryTimer !== null) {
       window.clearInterval(this.inventoryTimer);
       this.inventoryTimer = null;
+    }
+    if (this.benchmarkTimer !== null) {
+      window.clearInterval(this.benchmarkTimer);
+      this.benchmarkTimer = null;
     }
     // Rescue the persistent expiry pickers before the equity top-bar
     // rebuild. They only exist as single DOM nodes (created once in
@@ -142,6 +174,7 @@ class CommodityPricesView {
     this.latestAnalysis = {};
     this.futureExpiry = '';
     this.futureExpiries = [];
+    this._newsExpanded = false;
     const cached = this.quoteCache.get(symbol);
     const cachedQuoteIsFresh = cached && Date.now() - cached.receivedAt < 30000;
     this.latestQuote = cachedQuoteIsFresh ? { ...cached.quote } : null;
@@ -553,6 +586,55 @@ class CommodityPricesView {
     }
   }
 
+  async refreshBenchmarks() {
+    if (window.dashboardInstrumentMode !== 'commodity') return;
+    try {
+      const response = await fetch('/api/commodities/benchmarks', { cache: 'no-store' });
+      const payload = await response.json();
+      if (!response.ok) return;
+      this._renderBenchmark(payload.benchmarks || {});
+    } catch (_) {}
+  }
+
+  _renderBenchmark(benchmarks) {
+    const ticker = document.getElementById('commodity-benchmark-ticker');
+    if (!ticker) return;
+    const fmtUsd = (value) => value == null || value === ''
+      ? '—'
+      : `$${Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    ['WTI', 'BRENT'].forEach((key) => {
+      const quote = benchmarks[key];
+      const pill = ticker.querySelector(`[data-benchmark="${key}"]`);
+      const value = document.getElementById(`benchmark-${key.toLowerCase()}-val`);
+      const change = document.getElementById(`benchmark-${key.toLowerCase()}-chg`);
+      if (!pill || !value || !change) return;
+      const price = quote && Number(quote.price);
+      if (!Number.isFinite(price) || price <= 0) {
+        value.textContent = '—';
+        change.textContent = '—';
+        change.className = 'idx-pill-chg na';
+        pill.title = `${key} crude oil — benchmark unavailable`;
+        return;
+      }
+      const dayChange = Number(quote.change);
+      const dayPct = Number(quote.change_pct);
+      value.textContent = fmtUsd(price);
+      const hasChange = Number.isFinite(dayChange) && Number.isFinite(dayPct);
+      change.className = `idx-pill-chg ${hasChange ? (dayPct >= 0 ? 'up' : 'down') : 'na'}`;
+      change.textContent = hasChange
+        ? `${dayPct >= 0 ? '▲' : '▼'}${Math.abs(dayPct).toFixed(2)}%`
+        : '—';
+      const asOf = quote.as_of
+        ? new Date(quote.as_of).toLocaleTimeString('en-IN', {
+          timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit',
+        })
+        : '';
+      pill.title = `${key} crude oil (delayed ~10m) — ${fmtUsd(price)}`
+        + (hasChange ? ` · ${dayChange >= 0 ? '+' : ''}${dayChange.toFixed(2)} (${dayPct >= 0 ? '+' : ''}${dayPct.toFixed(2)}%)` : '')
+        + (asOf ? ` · as of ${asOf} IST` : '');
+    });
+  }
+
   async refreshNews() {
     if (window.dashboardInstrumentMode !== 'commodity') return;
     if (this.newsLoading) {
@@ -630,6 +712,9 @@ class CommodityPricesView {
       };
       const outlook = payload.outlook || 'Inventory report unavailable';
       const hasReport = payload.actual != null;
+      const availabilityNote = /TRADING_ECONOMICS_API_KEY/.test(payload.availability_note || '')
+        ? ''
+        : payload.availability_note;
       if (summary) {
         const surprise = payload.surprise == null ? null : Number(payload.surprise);
         const actual = Number(payload.actual);
@@ -640,31 +725,51 @@ class CommodityPricesView {
         const direction = surprise == null
           ? (volume < 0 ? 'Positive' : volume > 0 ? 'Negative' : 'Neutral')
           : surprise < 0 ? 'Positive' : surprise > 0 ? 'Negative' : 'Neutral';
+        const reportDate = payload.report_date
+          ? new Date(`${payload.report_date}T00:00:00`).toLocaleDateString('en-IN', {
+            day: '2-digit', month: 'short', year: 'numeric',
+          })
+          : '';
         summary.textContent = hasReport
-          ? `${strength ? `${strength} ` : ''}${direction}`
+          ? `${reportDate ? `${reportDate} · ` : ''}${strength ? `${strength} ` : ''}${direction}`
           : 'Report unavailable';
         summary.dataset.tone = direction === 'Positive' ? 'bullish'
           : direction === 'Negative' ? 'bearish' : 'neutral';
         summary.title = outlook;
       }
       if (detail) {
-        const previousReport = payload.previous_date
-          ? `P (${payload.previous_date}): ${fullFmt(payload.previous)}`
-          : `P: ${fullFmt(payload.previous)}`;
         detail.replaceChildren();
-        const lines = hasReport
-          ? [`A ${fullFmt(payload.actual)} · F ${fullFmt(payload.expected)} · ${previousReport}`]
-          : [];
-        if (hasReport && payload.report_date) lines.push(`Report week: ${payload.report_date}`);
-        const sourceLine = [
-          payload.source ? (payload.source.includes('Energy Information Administration') ? 'EIA' : payload.source) : '',
-          payload.expected_source ? `Forecast: ${payload.expected_source}` : '',
-        ].filter(Boolean);
-        if (sourceLine.length) lines.push(sourceLine.join(' · '));
-        if (payload.stale) lines.push('Cached report');
-        if (payload.availability_note) lines.push(payload.availability_note);
-        else if (payload.error) lines.push(payload.error);
-        detail.textContent = lines.join('\n');
+        const addRow = (label, value) => {
+          const row = document.createElement('div');
+          row.className = 'commodity-inventory-row';
+          const heading = document.createElement('span');
+          heading.className = 'commodity-inventory-label';
+          heading.textContent = label;
+          const content = document.createElement('span');
+          content.className = 'commodity-inventory-value';
+          content.textContent = value;
+          row.append(heading, content);
+          detail.appendChild(row);
+        };
+        if (hasReport) {
+          if (payload.report_date) addRow('Report week', payload.report_date);
+          addRow('Actual change', fullFmt(payload.actual));
+          addRow('Forecast', payload.expected == null ? 'Not available' : fullFmt(payload.expected));
+          addRow(
+            payload.previous_date ? `Previous (${payload.previous_date})` : 'Previous change',
+            fullFmt(payload.previous),
+          );
+        } else {
+          addRow('Status', availabilityNote || payload.error || 'Inventory report unavailable');
+        }
+        const sourceLine = payload.source
+          ? (payload.source.includes('Energy Information Administration') ? 'EIA' : payload.source)
+          : '';
+        if (sourceLine) addRow('Source', sourceLine);
+        if (payload.expected_source) addRow('Forecast source', payload.expected_source);
+        if (payload.stale) addRow('Data status', 'Cached report');
+        if (availabilityNote && hasReport) addRow('Note', availabilityNote);
+        else if (payload.error && hasReport) addRow('Note', payload.error);
         if (payload.source_url) {
           const link = document.createElement('a');
           link.href = payload.source_url;
@@ -673,6 +778,8 @@ class CommodityPricesView {
           link.textContent = ' Open EIA report';
           detail.appendChild(link);
         }
+        detail.hidden = document.getElementById('commodity-inventory-toggle')
+          ?.getAttribute('aria-expanded') !== 'true';
       }
       if (!response.ok) throw new Error(payload.error || 'Inventory unavailable');
     } catch (error) {
@@ -718,6 +825,29 @@ class CommodityPricesView {
       fragment.appendChild(row);
     });
     if (list) list.replaceChildren(fragment);
+
+    const toggle = document.getElementById('commodity-news-toggle');
+    if (list && toggle) {
+      const collapsed = items.length > 1 && !this._newsExpanded;
+      list.classList.toggle('is-collapsed', collapsed);
+      toggle.hidden = items.length <= 1;
+      toggle.textContent = collapsed
+        ? `Show all ${items.length} stories`
+        : 'Show less';
+      if (toggle.dataset.bound !== 'true') {
+        toggle.dataset.bound = 'true';
+        toggle.addEventListener('click', (event) => {
+          event.preventDefault();
+          event.stopPropagation();
+          this._newsExpanded = !this._newsExpanded;
+          const nowCollapsed = items.length > 1 && !this._newsExpanded;
+          list.classList.toggle('is-collapsed', nowCollapsed);
+          toggle.textContent = nowCollapsed
+            ? `Show all ${list.querySelectorAll('li').length} stories`
+            : 'Show less';
+        });
+      }
+    }
 
     if (status) {
       if (!items.length) {
@@ -1359,6 +1489,7 @@ class CommodityPricesView {
     if (ui && typeof ui.switchDashboardDestination === 'function') {
       ui.switchDashboardDestination(document.body.dataset.dashboardDestination || 'home');
     }
+    this.refreshBenchmarks();
   }
 
   _renderShortHorizon(shortHorizon) {

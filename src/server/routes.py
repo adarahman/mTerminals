@@ -22,6 +22,12 @@ class ServerRoutes:
     commodity_option_chain: Callable[..., Any] | None = None
     commodity_news: Callable[..., Any] | None = None
     commodity_inventory: Callable[..., Any] | None = None
+    commodity_benchmarks: Callable[..., Any] | None = None
+    broker_trades: Callable[..., Any] | None = None
+    broker_account: Callable[..., Any] | None = None
+    broker_positions: Callable[..., Any] | None = None
+    broker_orders: Callable[..., Any] | None = None
+    paper_import_broker: Callable[..., Any] | None = None
     currency_quote: Callable[..., Any] | None = None
     currency_option_chain: Callable[..., Any] | None = None
 
@@ -126,6 +132,357 @@ class HttpRouteHandlers:
                 {"error": "Commodity inventory reports are not configured."}, status=501
             )
         return await self._commodity_prices.inventory(request)
+
+    async def commodity_benchmarks(self, request):
+        from aiohttp import web
+
+        if self._commodity_prices is None:
+            return web.json_response(
+                {"error": "Commodity benchmarks are not configured."}, status=501
+            )
+        return await self._commodity_prices.benchmarks(request)
+
+    async def broker_trades(self, request):
+        """Executed trades from the configured execution broker (Angel One
+        tradeBook). Charge figures are NOT in this feed — the frontend
+        estimates statutory breakup client-side and labels it as such."""
+        import asyncio
+
+        from aiohttp import web
+
+        from server import broker_services
+
+        try:
+            rows = await asyncio.to_thread(broker_services.get_trade_book)
+        except Exception as exc:
+            return web.json_response(
+                {"error": f"Broker trade book unavailable: {exc}"}, status=502
+            )
+
+        def _num(value):
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                return None
+
+        trades = []
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            trades.append({
+                "time": (
+                    row.get("exchtime") or row.get("filltime")
+                    or row.get("updatetime") or row.get("ordertime") or ""
+                ),
+                "symbol": row.get("tradingsymbol") or row.get("symbol") or "",
+                "exchange": row.get("exchange") or "",
+                "product": row.get("producttype") or "",
+                "side": row.get("transactiontype") or "",
+                # Angel tradeBook exposes fillsize/fillprice/filltime —
+                # quantity/averageprice belong to the order book instead.
+                "qty": _num(row.get("fillsize") or row.get("quantity")
+                            or row.get("qty") or row.get("filledshares")),
+                "price": _num(row.get("fillprice") or row.get("averageprice")
+                              or row.get("price") or row.get("fillprice")),
+                "order_id": row.get("orderid") or row.get("exchangeorderid") or "",
+            })
+        return web.json_response({"trades": trades, "count": len(trades)})
+
+    @staticmethod
+    def _broker_num(value):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return None
+
+    async def _broker_book(self, fetch, label):
+        import asyncio
+
+        from aiohttp import web
+
+        from server import broker_services
+
+        try:
+            rows = await asyncio.to_thread(fetch)
+        except Exception as exc:
+            return web.json_response(
+                {"error": f"{label} unavailable: {exc}"}, status=502
+            )
+        return rows or []
+
+    async def broker_positions(self, request):
+        """Live open positions from the execution broker (Angel One
+        position book) — net qty, average price, LTP and P&L."""
+        from aiohttp import web
+
+        from server import broker_services
+
+        rows = await self._broker_book(broker_services.get_positions, "Positions")
+        if isinstance(rows, web.Response):
+            return rows
+        # Realised P&L lives on the squared-off rows we filter out below —
+        # sum it across the whole book first so the UI can show it.
+        realised_total = 0.0
+        for row in rows:
+            if isinstance(row, dict):
+                realised_total += self._broker_num(row.get("realised")) or 0.0
+        positions = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            # Angel's position book keeps squared-off rows (netqty == 0,
+            # buyqty == sellqty) alongside genuinely open ones — include
+            # both; `closed` tells the UI which is which.
+            qty = self._broker_num(
+                row.get("netqty") or row.get("netQty") or row.get("quantity")
+                or row.get("qty") or row.get("filledshares")
+            )
+            closed = not qty
+            # Angel splits avg price into buyavgprice/sellavgprice; the
+            # side matching the net position is the relevant one (for
+            # closed rows either works — both legs traded at ~same avg).
+            avg_side = row.get("buyavgprice") if (qty or 0) >= 0 else row.get("sellavgprice")
+            avg_candidates = [avg_side, row.get("sellavgprice"), row.get("buyavgprice"),
+                              row.get("avgnetprice"), row.get("netprice"), row.get("avgprc"),
+                              row.get("averageprice"), row.get("avg_price")]
+            avg = next((n for n in (self._broker_num(v) for v in avg_candidates) if n), None)
+            ltp = self._broker_num(row.get("ltp") or row.get("lastprice") or row.get("last_price"))
+            # `unrealised` is the mark-to-market P&L; `pnl` mixes in the
+            # already-booked `realised` figure, so don't use it for the
+            # open-position column.
+            pnl = self._broker_num(row.get("unrealised"))
+            if pnl is None and qty is not None and avg is not None and ltp is not None:
+                pnl = round((ltp - avg) * qty, 2)
+            positions.append({
+                "symbol": row.get("tradingsymbol") or row.get("symbol") or "",
+                "exchange": row.get("exchange") or "",
+                "product": row.get("producttype") or "",
+                "qty": qty or 0,
+                "avg_price": avg,
+                "ltp": ltp,
+                "pnl": pnl,
+                "realised": self._broker_num(row.get("realised")),
+                "closed": closed,
+                "instrument_type": row.get("instrumenttype") or "",
+                "strike": self._broker_num(row.get("strikeprice")),
+                "option_type": row.get("optiontype") or "",
+                "expiry": row.get("expirydate") or "",
+                "lot_size": self._broker_num(row.get("lotsize") or row.get("marketlot")),
+            })
+        return web.json_response({
+            "positions": positions,
+            "count": len(positions),
+            "realised_total": round(realised_total, 2),
+        })
+
+    async def broker_account(self, request):
+        """Selected execution broker identity + live account funds/margin
+        (Angel One rmsLimit) for the Portfolio Tracker Live tab header."""
+        import asyncio
+
+        from aiohttp import web
+
+        from infrastructure.config import settings
+        from server import broker_services
+
+        from brokers.provider_registry import PROVIDERS, normalize_provider
+
+        key = normalize_provider(settings.execution_broker)
+        spec = PROVIDERS.get(key)
+        payload = {
+            "broker": key,
+            "broker_label": spec.label if spec else key,
+            "enabled": bool(getattr(broker_services, "BROKER_SERVICES_ENABLED", False)),
+        }
+        if key == "SMARTAPI":
+            try:
+                from brokers.smartapi import client as smartapi_client
+
+                payload["client_code"] = getattr(smartapi_client, "CLIENT_CODE", "") or ""
+            except Exception:
+                pass
+        try:
+            funds = await asyncio.to_thread(broker_services.get_funds)
+            payload["funds"] = funds
+        except Exception as exc:
+            payload["funds_error"] = str(exc)
+        return web.json_response(payload)
+
+    async def broker_orders(self, request):
+        """Live order book from the execution broker — all orders incl.
+        pending/rejected, with status and fill details."""
+        from aiohttp import web
+
+        from server import broker_services
+
+        rows = await self._broker_book(broker_services.get_order_book, "Order book")
+        if isinstance(rows, web.Response):
+            return rows
+        orders = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            orders.append({
+                "order_id": row.get("orderid") or "",
+                "symbol": row.get("tradingsymbol") or row.get("symbol") or "",
+                "exchange": row.get("exchange") or "",
+                "product": row.get("producttype") or "",
+                "side": row.get("transactiontype") or "",
+                "qty": self._broker_num(row.get("quantity") or row.get("qty")),
+                "price": self._broker_num(
+                    row.get("averageprice") or row.get("price") or row.get("limitprice")
+                ),
+                "order_type": row.get("ordertype") or "",
+                "status": row.get("orderstatus") or row.get("status") or "",
+                "time": (
+                    row.get("updatetime") or row.get("exchtime")
+                    or row.get("ordertime") or ""
+                ),
+            })
+        return web.json_response({"orders": orders, "count": len(orders)})
+
+    async def paper_import_broker(self, request):
+        """Import the broker's executed trade book into the paper-trading
+        engine as FILLED orders. Optional {"reset": true} wipes the paper
+        book first. Idempotent per fill — safe to re-run."""
+        import asyncio
+        import re
+        import time as _time
+        from datetime import datetime
+
+        from aiohttp import web
+
+        from server import broker_services, runtime_state
+
+        engine = getattr(runtime_state, "PAPER_ENGINE", None)
+        if engine is None:
+            return web.json_response(
+                {"error": "Paper trading engine unavailable"}, status=503
+            )
+        try:
+            body = await request.json() if request.can_read_body else {}
+        except Exception:
+            body = {}
+        body = body if isinstance(body, dict) else {}
+        did_reset = bool(body.get("reset"))
+        if did_reset:
+            engine.reset()
+
+        try:
+            rows = await asyncio.to_thread(broker_services.get_trade_book)
+        except Exception as exc:
+            return web.json_response(
+                {"error": f"Broker trade book unavailable: {exc}"}, status=502
+            )
+
+        def _num(v):
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return None
+
+        today = datetime.now()
+        skipped = []
+
+        def _fill_ts(ft):
+            try:
+                return datetime.combine(
+                    today.date(), datetime.strptime(str(ft), "%H:%M:%S").time()
+                ).timestamp()
+            except Exception:
+                return _time.time()
+
+        # tradeBook rows are per-FILL — a single broker order can produce
+        # many fills at different prices. The paper book (and the broker's
+        # own contract note) is ORDER-wise, so group fills by orderid:
+        # summed quantity, volume-weighted average price, earliest fill
+        # time. This also keeps the flat per-order brokerage correct —
+        # charged once per order, not once per fill.
+        groups = {}
+        order_seq = []
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            try:
+                side = str(row.get("transactiontype") or "").upper()
+                price = _num(row.get("fillprice"))
+                size = _num(row.get("fillsize"))
+                lot = _num(row.get("marketlot")) or 1.0
+                value = _num(row.get("tradevalue"))
+                if value is None and price and size:
+                    value = price * size
+                if side not in ("BUY", "SELL") or not price or not size:
+                    skipped.append("missing side/price/qty")
+                    continue
+
+                full_sym = str(row.get("tradingsymbol") or "")
+                itype = str(row.get("instrumenttype") or "").upper()
+                otype = str(row.get("optiontype") or "").upper()
+                if itype.startswith("OPT") or otype in ("CE", "PE"):
+                    inst = otype if otype in ("CE", "PE") else "CE"
+                    m = re.match(r"^([A-Za-z]+)", full_sym)
+                    symbol = m.group(1) if m else full_sym
+                    expiry = str(row.get("expirydate") or "")
+                    strike = _num(row.get("strikeprice"))
+                elif itype.startswith("FUT"):
+                    inst, expiry, strike = "FUT", str(row.get("expirydate") or ""), None
+                    m = re.match(r"^([A-Za-z]+)", full_sym)
+                    symbol = m.group(1) if m else full_sym
+                else:
+                    inst, expiry, strike, symbol = "EQ", "", None, full_sym
+
+                okey = str(row.get("orderid") or "") or (
+                    f"{full_sym}|{side}|{size}|{price}|{row.get('filltime')}"
+                )
+                g = groups.get(okey)
+                if g is None:
+                    g = groups[okey] = {
+                        "symbol": symbol, "side": side, "inst": inst,
+                        "expiry": expiry, "strike": strike, "lot": lot,
+                        "size": 0.0, "value": 0.0, "ts": None, "fills": 0,
+                    }
+                    order_seq.append(okey)
+                g["size"] += size
+                g["fills"] += 1
+                g["value"] += value if value is not None else (price * size)
+                ft = str(row.get("filltime") or "")
+                ts = _fill_ts(ft)
+                if g["ts"] is None or ts < g["ts"]:
+                    g["ts"] = ts
+            except Exception as exc:
+                skipped.append(str(exc)[:100])
+
+        imported = 0
+        fills_total = 0
+        for okey in order_seq:
+            g = groups[okey]
+            qty_lots = int(round(g["size"] / g["lot"])) if g["lot"] else 0
+            if qty_lots <= 0:
+                skipped.append("qty not lot-aligned")
+                continue
+            vwap = g["value"] / g["size"] if g["size"] else 0.0
+            try:
+                engine.import_fill(
+                    fill_key=okey,
+                    symbol=g["symbol"], side=g["side"], qty_lots=qty_lots,
+                    fill_price=vwap, instrument_type=g["inst"],
+                    expiry=g["expiry"], strike=g["strike"],
+                    fill_timestamp=g["ts"],
+                    lot_size=int(g["lot"]) if g["lot"] else None,
+                )
+                imported += 1
+                fills_total += g["fills"]
+            except Exception as exc:
+                skipped.append(str(exc)[:100])
+
+        return web.json_response({
+            "imported": imported,
+            "orders": imported,
+            "fills": fills_total,
+            "skipped": len(skipped),
+            "skipped_reasons": skipped[:10],
+            "reset": did_reset,
+        })
 
     async def backtest(self, request):
         return await self._backtest_response(

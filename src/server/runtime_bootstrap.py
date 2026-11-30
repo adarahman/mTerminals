@@ -68,6 +68,9 @@ def initialize_runtime_state(
     runtime_state.MARKET_STREAM_LOCK = lock_factory()
 
     paper_engine = paper_engine_factory()
+    # Exposed for HTTP handlers (e.g. /api/paper/import-broker) that need
+    # the engine outside the WS order path.
+    runtime_state.PAPER_ENGINE = paper_engine
     price_book = price_book_factory(
         runtime_state.LAST_KNOWN_LEG_PRICES,
         instrument_key,

@@ -4,6 +4,7 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
+from market.quotes.ticker_payload import extract_indicative_close_price
 from storage.caches import TickScopedDict
 
 NSE_TICKER_SYMBOLS = ("NIFTY", "BANKNIFTY", "MIDCPNIFTY", "FINNIFTY")
@@ -30,7 +31,7 @@ class IndexQuoteCache:
             return row
         if "last_price" not in row:
             return row
-        return {
+        normalized = {
             key: self._safe_number(row.get(source))
             for key, source in {
                 "ltp": "last_price", "close": "close", "open": "open",
@@ -38,6 +39,8 @@ class IndexQuoteCache:
                 "oi": "oi", "net_change": "net_change", "pct_change": "pct_change",
             }.items()
         }
+        normalized["indicative_close_price"] = extract_indicative_close_price(row)
+        return normalized
 
     def refresh(self):
         tokens = self._market_data.index_tokens()

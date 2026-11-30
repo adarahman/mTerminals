@@ -1593,6 +1593,16 @@ def get_positions():
     return result.get("data") or []
 
 
+def get_trade_book():
+    """Executed trades on the AngelOne account for the current session —
+    the fills behind the order book, i.e. what the user actually traded.
+    NOTE: SmartAPI does not return per-trade brokerage/STT/GST — those
+    only appear on the contract note — so charge figures shown for these
+    rows are client-side estimates, not broker-reported values."""
+    result = _session.call("tradeBook")
+    return result.get("data") or []
+
+
 def get_funds():
     """Live account funds/margin (AngelOne RMS limits) for the logged-in
     account — available cash, margin currently utilised, and realized/

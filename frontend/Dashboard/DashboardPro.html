@@ -99,7 +99,7 @@
   <div id="commodity-market-overview-host"></div>
   <div class="oc-modal-panel commodity-prices-panel">
     <div class="commodity-prices-content">
-      <div id="zone-structure" class="commodity-price-card" data-market-segment="pulse">
+      <div id="zone-structure" class="commodity-price-card" data-market-segment="pulse" title="Read-only MCX quotes. Futures refresh every 1 second while this screen is open.">
         <div class="commodity-price-details">
           <span>5m price move <b id="commodity-price-change-5m">Building history</b></span>
           <span>5m Futures OI Δ <b id="commodity-price-oi-change-5m">Building history</b></span>
@@ -121,7 +121,7 @@
           <option value="">Loading futures…</option>
         </select>
       </div>
-      <section id="commodity-option-chain" class="commodity-option-chain dashboard-workspace" data-dashboard-workspace="positioning" data-market-segment="snapshot" aria-label="Commodity option snapshot" tabindex="-1">
+      <section id="commodity-option-chain" class="commodity-option-chain dashboard-workspace" data-dashboard-workspace="positioning" data-market-segment="snapshot" aria-label="Commodity option snapshot" title="Option chain refreshes every 10 seconds while this screen is open." tabindex="-1">
         <div id="zone-market-snapshot"><div id="commodity-chain-shared"></div></div>
       </section>
       <section id="commodity-analytics" class="commodity-analytics dashboard-workspace" data-dashboard-workspace="institutional" aria-label="Commodity analytics">
@@ -133,14 +133,14 @@
         </div>
         <p id="commodity-analytics-reason" class="commodity-analytics-reason">Change in call and put open interest across the selected expiry.</p>
       </section>
-      <details class="commodity-news" data-dashboard-workspace="institutional">
+      <details class="commodity-news" data-dashboard-workspace="positioning" open>
         <summary>
           <span>Latest commodity news</span>
           <small id="commodity-news-status" role="status">Recent headlines for the selected contract</small>
+          <button id="commodity-news-toggle" class="commodity-news-toggle" type="button" hidden>Show all</button>
         </summary>
         <ul id="commodity-news-list" class="commodity-news-list" aria-label="Latest commodity news"></ul>
       </details>
-      <small class="commodity-price-note" data-dashboard-workspace="positioning">Read-only MCX quotes. Futures refresh every 1 second; option chain refreshes every 10 seconds while this screen is open.</small>
     </div>
   </div>
 </div>

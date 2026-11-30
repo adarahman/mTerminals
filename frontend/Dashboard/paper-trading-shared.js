@@ -181,7 +181,7 @@ function ptCalcCharges(premium, qtyLots, lotSize, side){
 function ptTotalCharges(orders){
   return (orders || []).reduce((sum, o)=>{
     if(String(o.status||'').toUpperCase() !== 'FILLED') return sum;
-    const lot = ptGetLotSize(o.symbol);
+    const lot = o.lot_size != null ? o.lot_size : ptGetLotSize(o.symbol);
     if(lot == null){ ptWarnUnresolvedLot(o.symbol); return sum; }
     const premium = o.fill_price ?? o.limit_price ?? 0;
     return sum + ptCalcCharges(premium, o.qty_lots, lot, o.side).total;
@@ -202,7 +202,7 @@ function ptTotalCharges(orders){
 function ptEstimateExitCharges(positions){
   return (positions || []).reduce((sum, p)=>{
     if(!p.net_qty_lots) return sum;
-    const lot = ptGetLotSize(p.symbol);
+    const lot = p.lot_size != null ? p.lot_size : ptGetLotSize(p.symbol);
     if(lot == null){ ptWarnUnresolvedLot(p.symbol); return sum; }
     const exitPrice = p.last_price ?? p.avg_price ?? 0;
     const exitSide = p.net_qty_lots > 0 ? 'SELL' : 'BUY'; // opposite of the open side
@@ -222,7 +222,7 @@ function ptEstimateMarginBlocked(positions, wsState){
   return (positions || []).reduce((sum, p) => {
     const qty = Math.abs(p.net_qty_lots || 0);
     if (!qty) return sum;
-    const lot = ptGetLotSize(p.symbol);
+    const lot = p.lot_size != null ? p.lot_size : ptGetLotSize(p.symbol);
     if (lot == null) { ptWarnUnresolvedLot(p.symbol); return sum; }
     if (p.net_qty_lots > 0) {
       return sum + (Number(p.avg_price) || 0) * qty * lot;

@@ -139,6 +139,7 @@ class Order:
     price_source: Optional[str] = None
     fill_delay_ms: Optional[int] = None
     slippage_assumption: Optional[str] = None
+    lot_size: Optional[int] = None      # broker-reported marketlot for imports
 
 
 @dataclass
@@ -197,7 +198,8 @@ class PaperTradingEngine:
                 instrument_type TEXT NOT NULL,
                 net_qty_lots INTEGER NOT NULL,
                 avg_price REAL NOT NULL,
-                realized_pnl REAL NOT NULL DEFAULT 0
+                realized_pnl REAL NOT NULL DEFAULT 0,
+                lot_size INTEGER
             );
         """)
         # Additive migrations for databases created before PDS-07 P0.
@@ -205,9 +207,13 @@ class PaperTradingEngine:
         for name, sql_type in (
             ("client_order_id", "TEXT"), ("price_source", "TEXT"),
             ("fill_delay_ms", "INTEGER"), ("slippage_assumption", "TEXT"),
+            ("lot_size", "INTEGER"),
         ):
             if name not in existing:
                 self._conn.execute(f"ALTER TABLE orders ADD COLUMN {name} {sql_type}")
+        pos_cols = {r[1] for r in self._conn.execute("PRAGMA table_info(positions)")}
+        if "lot_size" not in pos_cols:
+            self._conn.execute("ALTER TABLE positions ADD COLUMN lot_size INTEGER")
         self._conn.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_client_order_id "
             "ON orders(client_order_id) WHERE client_order_id IS NOT NULL")
@@ -488,6 +494,47 @@ class PaperTradingEngine:
                     order = Order(**{k: row[k] for k in row.keys()})
                     self._fill(order, ltp)
 
+    # ── Broker-trade import ─────────────────────────────────────────
+    def reset(self):
+        """Wipe the entire paper book — all orders and positions — so a
+        fresh import (or a clean slate) starts from zero."""
+        with self._write_lock:
+            self._conn.execute("DELETE FROM orders")
+            self._conn.execute("DELETE FROM positions")
+            self._conn.commit()
+
+    def import_fill(self, *, fill_key: str, symbol: str, side: str,
+                    qty_lots: int, fill_price: float,
+                    instrument_type: str = "EQ", expiry: str = "",
+                    strike: float | None = None,
+                    fill_timestamp: float | None = None,
+                    lot_size: int | None = None) -> Order:
+        """Record an already-executed broker fill as a FILLED paper order.
+        Used to mirror the real AngelOne trade book into the paper GUI.
+        Risk/margin checks are skipped — the trade already happened.
+        Idempotent on fill_key so re-running the import doesn't double
+        the position (the order row is keyed by it)."""
+        order_id = "imp-" + str(fill_key)
+        with self._write_lock:
+            prior = self._conn.execute(
+                "SELECT * FROM orders WHERE id=?", (order_id,)
+            ).fetchone()
+            if prior:
+                return Order(**dict(prior))
+            ts = float(fill_timestamp or time.time())
+            order = Order(
+                id=order_id, timestamp=ts, symbol=symbol, expiry=expiry,
+                strike=strike, instrument_type=instrument_type, side=side,
+                qty_lots=int(qty_lots), order_type="IMPORTED",
+                limit_price=None, status="FILLED", fill_price=float(fill_price),
+                fill_timestamp=ts, client_order_id=order_id,
+                price_source="broker_import", fill_delay_ms=0,
+                slippage_assumption="none", lot_size=lot_size,
+            )
+            self._save_order(order)
+            self._apply_fill_to_position(order)
+            return order
+
     # ── Fill + position update ───────────────────────────────────────
     def _fill(self, order: Order, fill_price: float):
         order.status = "FILLED"
@@ -511,10 +558,11 @@ class PaperTradingEngine:
         if row is None:
             self._conn.execute(
                 "INSERT INTO positions (instrument_key, symbol, expiry, strike, "
-                "instrument_type, net_qty_lots, avg_price, realized_pnl) "
-                "VALUES (?,?,?,?,?,?,?,0)",
+                "instrument_type, net_qty_lots, avg_price, realized_pnl, lot_size) "
+                "VALUES (?,?,?,?,?,?,?,0,?)",
                 (key, order.symbol, order.expiry, order.strike,
-                 order.instrument_type, signed_qty, order.fill_price))
+                 order.instrument_type, signed_qty, order.fill_price,
+                 order.lot_size))
             self._conn.commit()
             return
 
@@ -534,7 +582,11 @@ class PaperTradingEngine:
             # SELL closing a long realizes (fill_price - avg_price) per lot.
             pnl_per_lot = (avg_price - order.fill_price) if order.side == "BUY" \
                 else (order.fill_price - avg_price)
-            lot_size = _instrument_lot_size(order.symbol, order.instrument_type)
+            # Prefer the broker-reported lot size stored on imported
+            # orders — the static LOT_SIZES table has no MCX/stock-F&O
+            # coverage, which would mis-scale realized P&L by the lot
+            # factor (e.g. 100x for CRUDEOIL).
+            lot_size = order.lot_size or _instrument_lot_size(order.symbol, order.instrument_type)
             realized += pnl_per_lot * closed_qty * lot_size
             if abs(signed_qty) > abs(net_qty):
                 # Flipped through zero — remainder opens a new position at fill price.
@@ -551,8 +603,8 @@ class PaperTradingEngine:
             "INSERT INTO orders (id, timestamp, symbol, expiry, strike, "
             "instrument_type, side, qty_lots, order_type, limit_price, "
             "status, fill_price, fill_timestamp, reject_reason, client_order_id, "
-            "price_source, fill_delay_ms, slippage_assumption) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "price_source, fill_delay_ms, slippage_assumption, lot_size) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
             "ON CONFLICT(id) DO UPDATE SET status=excluded.status, "
             "fill_price=excluded.fill_price, fill_timestamp=excluded.fill_timestamp, "
             "price_source=excluded.price_source, fill_delay_ms=excluded.fill_delay_ms, "
@@ -561,7 +613,8 @@ class PaperTradingEngine:
              order.instrument_type, order.side, order.qty_lots, order.order_type,
              order.limit_price, order.status, order.fill_price,
              order.fill_timestamp, order.reject_reason, order.client_order_id,
-             order.price_source, order.fill_delay_ms, order.slippage_assumption))
+             order.price_source, order.fill_delay_ms, order.slippage_assumption,
+             order.lot_size))
         self._conn.commit()
 
     # ── Mark-to-market ────────────────────────────────────────────────
@@ -604,7 +657,8 @@ class PaperTradingEngine:
             # portfolio total_pnl) understated the real figure by whatever
             # the instrument's lot size is (e.g. 65x for NIFTY).
             d["unrealized_pnl"] = (
-                (ltp - row["avg_price"]) * row["net_qty_lots"] * _instrument_lot_size(row["symbol"], row["instrument_type"])
+                (ltp - row["avg_price"]) * row["net_qty_lots"]
+                * (row["lot_size"] or _instrument_lot_size(row["symbol"], row["instrument_type"]))
                 if ltp is not None else None
             )
             out.append(d)
