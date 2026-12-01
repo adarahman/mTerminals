@@ -40,7 +40,10 @@
    panel's own accent background/border/box-shadow below — these two
    panels are wider than #algo-panel and carry their own violet/olive
    accent identity (see this file's header comment). */
-#pt-order-panel, #pt-portfolio-panel{
+/* #pt-portfolio-panel left this rule when it became a full-screen
+   .oc-modal workspace (same pattern as the Price Chart / Option Chain
+   modals) — its sizing/chrome lives in the portfolio block below. */
+#pt-order-panel{
   width:min(660px, 96vw);
   border-radius:12px;
   backdrop-filter:blur(14px);
@@ -78,29 +81,58 @@
 #pt-order-panel #pt-submit-btn{min-height:38px;background:linear-gradient(135deg,#7b59dc,#a78bfa);color:#110c1d;box-shadow:0 7px 18px rgba(123,89,220,.24);letter-spacing:.025em;}
 #pt-order-panel #pt-submit-btn:hover{background:linear-gradient(135deg,#8a68e8,#b69cff);box-shadow:0 9px 22px rgba(123,89,220,.34);transform:translateY(-1px);}
 #pt-order-panel #pt-err{padding:0 2px;}
+/* Portfolio Tracker is a full-screen workspace now — the same .oc-modal
+   pattern the Price Chart / Option Chain modals use (oc-modal-bar header,
+   scrollable main column, right-hand .focus-context-pane with the key
+   figures). It sits one step below the popover layer so the Order Entry
+   popover can still float above it; toggleOrderPanel()'s
+   trade-panel-background/foreground classes raise both explicitly when
+   Order is launched from inside this panel. The teal accent that used to
+   fill the small floating window now lives on the modal panel + right
+   pane instead. */
 #pt-portfolio-panel{
-  width:min(960px,96vw);
-  background:
-    radial-gradient(circle at 85% 0%, rgba(73,190,166,.14), transparent 38%),
-    linear-gradient(155deg, rgba(20,58,62,.96), rgba(10,18,24,.98) 62%);
-  border:1px solid rgba(91,192,174,.62);
-  box-shadow:0 18px 52px rgba(0,0,0,.48),0 0 0 1px rgba(91,192,174,.08),var(--shadow-lg);
+  z-index:calc(var(--z-popover) - 1);
+  color:var(--text-primary);
 }
-#pt-portfolio-panel .pt-portfolio-header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:-4px -2px 10px;padding:4px 2px 11px;border-bottom:1px solid rgba(91,192,174,.24);color:#e8fffa;letter-spacing:.02em;}
+#pt-portfolio-panel .oc-modal-panel{
+  background:
+    radial-gradient(circle at 85% 0%, rgba(73,190,166,.10), transparent 40%),
+    linear-gradient(155deg, rgba(13,40,44,.98), rgba(7,13,17,.99) 62%);
+}
+#pt-portfolio-panel .oc-modal-title{color:#e8fffa;}
+#pt-portfolio-panel .oc-modal-back:hover{border-color:#5bc0ae;color:#fff;}
+#pt-portfolio-panel .focus-context-pane{border-left-color:rgba(91,192,174,.25);}
+.pt-portfolio-focus-grid{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,3.8fr) minmax(260px,.8fr);overflow:hidden;}
+.pt-portfolio-main{min-width:0;min-height:0;overflow-y:auto;padding:14px;}
+/* .pt-ctx-pane's display:grid would beat [hidden]'s UA display:none —
+   keep the Live/Paper context swap actually hiding the inactive pane. */
+#pt-ctx-live[hidden],#pt-ctx-paper[hidden]{display:none;}
+/* .pt-ctx-pane stays unscoped-by-id on purpose: #pt-portfolio-panel
+   .pt-ctx-pane (id+class) would tie #pt-ctx-*[hidden] (id+attr) on
+   specificity and win by source order, keeping the hidden Paper pane
+   visible. Class-only keeps the [hidden] guard authoritative. */
+.pt-ctx-pane{display:grid;gap:10px;}
+#pt-portfolio-panel .focus-context-card{border-color:rgba(91,192,174,.16);}
+#pt-portfolio-panel .focus-context-row b{color:#e8f3f1;}
+.pt-ctx-refresh{margin-left:auto;font-size:9px;font-weight:700;padding:2px 8px;border:1px solid rgba(91,192,174,.4);border-radius:4px;background:rgba(91,192,174,.1);color:#a9c9c2;cursor:pointer;white-space:nowrap;}
+.pt-ctx-refresh:hover{background:rgba(91,192,174,.22);color:#fff;}
+@media(max-width:1100px){
+  .pt-portfolio-focus-grid{grid-template-columns:1fr;overflow-y:auto;}
+  .pt-portfolio-main{overflow:visible;}
+  #pt-portfolio-panel .focus-context-pane{border-left:0;border-top:1px solid var(--border);overflow:visible;}
+  #pt-portfolio-panel .oc-modal-bar{flex-wrap:wrap;row-gap:6px;}
+}
+#pt-portfolio-panel .pt-portfolio-header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;flex:1;min-width:0;color:#e8fffa;letter-spacing:.02em;}
 #pt-portfolio-panel .pt-close{color:#a9c9c2;transition:color .15s ease,opacity .15s ease;}
 #pt-portfolio-panel .pt-close:hover{color:#fff;opacity:1;}
-#pt-portfolio-panel .trade-context-actions{flex:0 0 auto;margin:0 0 0 auto;}
+#pt-portfolio-panel .trade-context-actions{flex:0 0 auto;margin:0;}
 #pt-portfolio-panel .trade-context-actions .sec-btn{flex-direction:row;gap:6px;padding:6px 10px;}
 #pt-portfolio-panel .pt-section{border-top-color:rgba(91,192,174,.18);}
 #pt-portfolio-panel .pt-simulation-note{padding:9px 10px;border:1px solid rgba(215,181,109,.22);border-radius:8px;background:rgba(215,181,109,.055);color:#9eb4b0;font-size:10px;line-height:1.5;}
 #pt-portfolio-panel .pt-simulation-note strong{color:#e5c987;letter-spacing:.06em;}
-#pt-portfolio-panel .pt-portfolio-summary-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;padding-top:0;border-top:0;}
-#pt-portfolio-panel .pt-summary{margin:0;padding:8px 10px;border:1px solid rgba(91,192,174,.14);border-radius:7px;background:rgba(255,255,255,.025);align-items:center;}
-#pt-portfolio-panel .pt-summary>span:first-child{color:#91aaa5;letter-spacing:.015em;}
-#pt-portfolio-panel .pt-summary>span:last-child{font-family:var(--font-mono);font-weight:700;color:#e8f3f1;}
-#pt-portfolio-panel .pt-summary-muted{background:rgba(255,255,255,.012);opacity:.82;}
-#pt-portfolio-panel .pt-summary-key{grid-column:1/-1;border-color:rgba(91,192,174,.34);background:linear-gradient(90deg,rgba(41,142,123,.18),rgba(255,255,255,.018));font-weight:800;}
-#pt-portfolio-panel .pt-summary-fund{grid-column:1/-1;border-color:rgba(215,181,109,.38);background:linear-gradient(90deg,rgba(215,181,109,.13),rgba(255,255,255,.018));font-weight:800;}
+/* The old .pt-portfolio-summary-grid/.pt-summary* strip moved into the
+   right-hand .focus-context-pane as .focus-context-row label/value rows
+   — those rules went with it. */
 #pt-portfolio-panel .pt-table-scroll{border:1px solid rgba(91,192,174,.16);border-radius:8px;background:rgba(3,10,14,.32);}
 #pt-portfolio-panel #pt-positions-table{min-width:820px;}
 #pt-portfolio-panel #pt-orders-table{min-width:1120px;}
@@ -282,12 +314,6 @@
 }
 #pt-toggle-btn.active::after{background:#5bc0ae;}
 
-@media (max-width:560px){
-  #pt-portfolio-panel .pt-portfolio-summary-grid{grid-template-columns:1fr;}
-  #pt-portfolio-panel .pt-summary-key,#pt-portfolio-panel .pt-summary-fund{grid-column:auto;}
-}
-
-
 /* Trade panel stacking
    Order Entry is launched from the Portfolio panel and therefore must
    explicitly sit above Portfolio while both are open. */
@@ -303,10 +329,11 @@
   isolation:isolate;
 }
 
-/* Portfolio Tracker — Live / Paper view tabs */
+/* Portfolio Tracker — Live / Paper view tabs. These live in the
+   .oc-modal-bar header now (was a bordered strip under the old h4), so
+   no bottom border/margins — the bar itself provides the separation. */
 .pt-view-tabs{
-  display:flex; gap:4px; margin:2px 0 8px;
-  border-bottom:1px solid var(--border,#333);
+  display:flex; gap:6px; flex:1; min-width:0;
 }
 .pt-view-tab{
   font-size:10px; font-weight:700; letter-spacing:.06em; text-transform:uppercase;
@@ -320,13 +347,8 @@
   background:rgba(91,192,174,.08);
 }
 
-/* Live tab — broker account strip + collapsible sections */
-.pt-account-strip{
-  border:1px solid var(--border,#333);
-  border-radius:6px;
-  background:linear-gradient(135deg, rgba(91,192,174,.10), rgba(91,192,174,.02));
-}
-.pt-account-head{display:flex;align-items:center;gap:8px;padding:8px 10px 4px;}
+/* Live tab — broker badge + margin chips (rendered into #pt-live-funds
+   inside the right-hand context pane's Account & Margin card) */
 .pt-broker-badge{
   font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;
   color:#5bc0ae;border:1px solid rgba(91,192,174,.5);border-radius:4px;
@@ -334,7 +356,7 @@
 }
 .pt-account-code{font-size:10px;color:var(--text-muted,#888);letter-spacing:.04em;}
 .pt-account-funds{
-  display:flex;flex-wrap:wrap;gap:6px;padding:4px 10px 10px;
+  display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 2px;
 }
 .pt-fund-chip{
   display:inline-flex;align-items:baseline;gap:5px;
@@ -359,15 +381,12 @@
 .pt-collapsible[open]>.pt-details-summary::before{content:'▾';}
 .pt-details-summary>span:first-child{display:flex;align-items:center;}
 
-/* Live summary tiles that expand their section on click */
+/* Live summary tiles that expand their section on click — the tiles
+   themselves moved into the right-hand context pane as
+   .focus-context-row.pt-summary-link; .pt-live-duo (the old two-column
+   P&L strip) is gone with the popover layout. */
 .pt-summary-link{cursor:pointer;}
 .pt-summary-link:hover{background:rgba(91,192,174,.08);}
-
-/* Live tab — P&L and Est. charges share one two-column line */
-.pt-live-duo{
-  display:flex; gap:6px; margin-top:6px;
-}
-.pt-live-duo .pt-summary{flex:1;}
 
 /* Broker badge + client code sit on the same row as Live/Paper tabs */
 .pt-tab-account{

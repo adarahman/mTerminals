@@ -407,10 +407,12 @@ body.focus-workspace-open{overflow:hidden;}
    decoration to unify away.
    ══════════════════════════════════════════════════════════════════ */
 
+/* #pt-portfolio-panel left this popover group when it became a
+   full-screen .oc-modal workspace (same pattern as the Price Chart /
+   Option Chain modals) — see paper-trading.css. */
 .mt-popover-panel,
 #algo-panel,
-#pt-order-panel,
-#pt-portfolio-panel{
+#pt-order-panel{
   position:fixed;
   z-index:var(--z-popover);
   max-height:78vh;
@@ -422,8 +424,7 @@ body.focus-workspace-open{overflow:hidden;}
 }
 .mt-popover-panel.open,
 #algo-panel.open,
-#pt-order-panel.open,
-#pt-portfolio-panel.open{
+#pt-order-panel.open{
   display:block;
 }
 
@@ -433,7 +434,7 @@ body.focus-workspace-open{overflow:hidden;}
    rule bodies, just never written as one. */
 .mt-popover-close,
 #algo-panel .algo-close,
-#pt-order-panel .pt-close, #pt-portfolio-panel .pt-close{
+#pt-order-panel .pt-close{
   cursor:pointer;
   opacity:.6;
   font-weight:400;

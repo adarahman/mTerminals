@@ -22,37 +22,34 @@
 function ptMountPortfolioPanel(){
   const portfolioPanel = document.createElement('div');
   portfolioPanel.id = 'pt-portfolio-panel';
+  // .oc-modal gives the fullscreen workspace chrome (fixed inset:0,
+  // display:none until .open, dim backdrop) shared with the Price Chart /
+  // Option Chain modals — see the oc-modal rules in components.css.
+  portfolioPanel.className = 'oc-modal';
   portfolioPanel.innerHTML = `
-    <h4 class="pt-portfolio-header"><span>Portfolio Tracker</span> <button type="button" class="pt-close" onclick="ptClosePanel('pt-portfolio-panel','pt-toggle-btn')" aria-label="Close portfolio panel">✕</button></h4>
-    <div class="pt-view-tabs" role="tablist">
-      <button type="button" id="pt-view-tab-live" class="pt-view-tab active" onclick="ptSetPortfolioView('live')">Live</button>
-      <button type="button" id="pt-view-tab-paper" class="pt-view-tab" onclick="ptSetPortfolioView('paper')">Paper</button>
-      <span class="pt-tab-account">
-        <span class="pt-broker-badge" id="pt-live-broker-name">Broker</span>
-        <span class="pt-account-code" id="pt-live-client-code"></span>
-      </span>
-    </div>
-    <div id="pt-view-live">
-      <div class="pt-section pt-account-strip">
-        <div class="pt-account-head">
-          <span style="font-size:10px;font-weight:700;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.05em;">Account &amp; Margin</span>
-          <button type="button" onclick="ptRefreshLiveView()" title="Reload account, positions, orders and trades"
-            style="margin-left:auto;font-size:10px;font-weight:700;padding:3px 8px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">Refresh</button>
+    <div class="oc-modal-panel">
+      <div class="oc-modal-bar">
+        <div class="oc-modal-id">
+          <button class="oc-modal-back" onclick="togglePortfolioPanel()" aria-label="Back to dashboard">←</button>
+          <span class="oc-modal-title">📋 Portfolio Tracker</span>
         </div>
-        <div class="pt-account-funds" id="pt-live-funds"><span style="opacity:.5">Loading account…</span></div>
+        <div class="pt-portfolio-header">
+          <div id="trade-context-actions" class="trade-context-actions"></div>
+          <div class="pt-view-tabs" role="tablist">
+            <button type="button" id="pt-view-tab-live" class="pt-view-tab active" onclick="ptSetPortfolioView('live')">Live</button>
+            <button type="button" id="pt-view-tab-paper" class="pt-view-tab" onclick="ptSetPortfolioView('paper')">Paper</button>
+            <span class="pt-tab-account">
+              <span class="pt-broker-badge" id="pt-live-broker-name">Broker</span>
+              <span class="pt-account-code" id="pt-live-client-code"></span>
+            </span>
+          </div>
+        </div>
       </div>
+      <div class="pt-portfolio-focus-grid">
+        <div class="pt-portfolio-main">
+    <div id="pt-view-live">
       <div class="pt-section pt-simulation-note">
         <strong>LIVE ACCOUNT</strong> — positions, orders and trades come straight from your Angel One account. Charges are estimated statutory rates (Angel One only reports them on the contract note).
-      </div>
-      <div class="pt-section pt-portfolio-summary-grid">
-        <div class="pt-summary pt-summary-link" onclick="ptToggleLiveSection('positions')" title="Click to expand/collapse positions"><span>Open Positions</span><span id="pt-live-pos-count">—</span></div>
-        <div class="pt-summary"><span>Net Qty</span><span id="pt-live-net-qty">—</span></div>
-        <div class="pt-summary pt-summary-link" onclick="ptToggleLiveSection('trades')" title="Click to expand/collapse trades"><span>Trades</span><span id="pt-live-trade-count">—</span></div>
-        <div class="pt-summary pt-summary-link" onclick="ptToggleLiveSection('orders')" title="Click to expand/collapse orders"><span>Orders</span><span id="pt-live-order-count">—</span></div>
-      </div>
-      <div class="pt-live-duo">
-        <div class="pt-summary pt-summary-key pt-summary-link" onclick="ptToggleLiveSection('positions')" title="Click to expand/collapse positions — unrealised (open) / realised (closed) P&L"><span>P&amp;L <em style="font-style:normal;opacity:.6;font-weight:400">(unreal / real)</em></span><span><span id="pt-live-pnl">—</span><span style="opacity:.5"> / </span><span id="pt-live-realised">—</span></span></div>
-        <div class="pt-summary pt-summary-muted"><span title="Estimated statutory charges on today's trades">Est. charges</span><span id="pt-live-charges">—</span></div>
       </div>
       <details id="pt-live-sec-positions" class="pt-section pt-collapsible" open>
         <summary class="pt-details-summary">
@@ -112,27 +109,6 @@ function ptMountPortfolioPanel(){
         style="font-size:10px;font-weight:700;padding:4px 10px;border:none;border-radius:4px;background:#5bc0ae;color:#06231f;cursor:pointer;">⇩ Import AngelOne trades</button>
       <span id="pt-import-status" style="font-size:10px;color:var(--text-muted,#888);"></span>
     </div>
-    <div class="pt-section pt-portfolio-summary-grid">
-      <div class="pt-summary"><span>Realized</span><span id="pt-realized">—</span></div>
-      <div class="pt-summary"><span>Unrealized</span><span id="pt-unrealized">—</span></div>
-      <div class="pt-summary"><span>Total P&amp;L (gross)</span><span id="pt-total">—</span></div>
-      <div class="pt-summary pt-summary-muted">
-        <span title="Charges on FILLED orders since the last Reset (matches the trade log below) — click Reset to zero this out along with the log. Total P&amp;L above is the backend's real portfolio state and always reflects full history regardless of Reset.">Charges (since reset, <span id="pt-charges-count">0</span> orders)</span><span id="pt-charges">—</span>
-      </div>
-      <div class="pt-summary pt-summary-key">
-        <span>Net P&amp;L (after charges)</span><span id="pt-net-pnl">—</span>
-      </div>
-      <div class="pt-summary pt-summary-muted">
-        <span title="Estimated — assumes exit fills at current LTP; a real MARKET order can slip.">If squared off now (est.)</span><span id="pt-net-pnl-if-flat">—</span>
-      </div>
-      <div class="pt-summary pt-summary-muted">
-        <span title="Approximate — long options at premium paid, short/written options at PT_SHORT_MARGIN_PCT of notional (no real SPAN+exposure calc available client-side).">Margin used (approx.)</span><span id="pt-margin-used">—</span>
-      </div>
-      <div class="pt-summary pt-summary-fund">
-        <span title="Backend paper equity minus approximate open-position margin, minus estimated statutory charges — hover the value for the gross figure.">Fund (net of charges)</span><span id="pt-fund">—</span>
-      </div>
-      <div id="pt-fund-warn" style="display:none;font-size:10px;color:var(--neg,#e74c3c);margin-top:4px;">⚠ Fund running low — consider squaring off open positions.</div>
-    </div>
     <div class="pt-section">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
         <span style="font-size:10px;font-weight:700;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.05em;">Positions</span>
@@ -157,6 +133,52 @@ function ptMountPortfolioPanel(){
       </tr></thead><tbody></tbody></table>
       </div>
     </div>
+    </div>
+        </div>
+        <aside class="focus-context-pane" aria-label="Portfolio summary">
+          <div class="focus-context-grid">
+            <div id="pt-ctx-live" class="pt-ctx-pane">
+              <section class="focus-context-card">
+                <div class="focus-context-head">
+                  <div><span class="focus-context-label">Account &amp; Margin</span></div>
+                  <button type="button" class="pt-ctx-refresh" onclick="ptRefreshLiveView()" title="Reload account, positions, orders and trades">Refresh</button>
+                </div>
+                <div class="pt-account-funds" id="pt-live-funds"><span style="opacity:.5">Loading account…</span></div>
+              </section>
+              <section class="focus-context-card">
+                <span class="focus-context-label">Book</span>
+                <div class="focus-context-row pt-summary-link" onclick="ptToggleLiveSection('positions')" title="Click to expand/collapse positions"><span>Open Positions</span><b id="pt-live-pos-count">—</b></div>
+                <div class="focus-context-row"><span>Net Qty</span><b id="pt-live-net-qty">—</b></div>
+                <div class="focus-context-row pt-summary-link" onclick="ptToggleLiveSection('trades')" title="Click to expand/collapse trades"><span>Trades</span><b id="pt-live-trade-count">—</b></div>
+                <div class="focus-context-row pt-summary-link" onclick="ptToggleLiveSection('orders')" title="Click to expand/collapse orders"><span>Orders</span><b id="pt-live-order-count">—</b></div>
+              </section>
+              <section class="focus-context-card">
+                <span class="focus-context-label">P&amp;L · live book</span>
+                <div class="focus-context-row pt-summary-link" onclick="ptToggleLiveSection('positions')" title="Click to expand/collapse positions — unrealised (open) P&L"><span>P&amp;L unrealised</span><b id="pt-live-pnl">—</b></div>
+                <div class="focus-context-row pt-summary-link" onclick="ptToggleLiveSection('trades')" title="Click to expand/collapse trades — realised (closed) P&L"><span>P&amp;L realised</span><b id="pt-live-realised">—</b></div>
+                <div class="focus-context-row"><span title="Estimated statutory charges on today's trades">Est. charges</span><b id="pt-live-charges">—</b></div>
+              </section>
+            </div>
+            <div id="pt-ctx-paper" class="pt-ctx-pane" hidden>
+              <section class="focus-context-card">
+                <span class="focus-context-label">P&amp;L · paper book</span>
+                <div class="focus-context-row"><span>Realized</span><b id="pt-realized">—</b></div>
+                <div class="focus-context-row"><span>Unrealized</span><b id="pt-unrealized">—</b></div>
+                <div class="focus-context-row"><span>Total P&amp;L (gross)</span><b id="pt-total">—</b></div>
+                <div class="focus-context-row"><span title="Charges on FILLED orders since the last Reset (matches the trade log) — click Reset to zero this out along with the log.">Charges (<span id="pt-charges-count">0</span> orders)</span><b id="pt-charges">—</b></div>
+                <div class="focus-context-row"><span>Net P&amp;L (after charges)</span><b id="pt-net-pnl">—</b></div>
+              </section>
+              <section class="focus-context-card">
+                <span class="focus-context-label">Funds · paper</span>
+                <div class="focus-context-row"><span title="Estimated — assumes exit fills at current LTP; a real MARKET order can slip.">If squared off now (est.)</span><b id="pt-net-pnl-if-flat">—</b></div>
+                <div class="focus-context-row"><span title="Approximate — long options at premium paid, short/written options at PT_SHORT_MARGIN_PCT of notional (no real SPAN+exposure calc available client-side).">Margin used (approx.)</span><b id="pt-margin-used">—</b></div>
+                <div class="focus-context-row"><span title="Backend paper equity minus approximate open-position margin, minus estimated statutory charges — hover the value for the gross figure.">Fund (net of charges)</span><b id="pt-fund">—</b></div>
+                <div id="pt-fund-warn" style="display:none;font-size:10px;color:var(--neg,#e74c3c);margin-top:4px;">⚠ Fund running low — consider squaring off open positions.</div>
+              </section>
+            </div>
+          </div>
+        </aside>
+      </div>
     </div>
   `;
   document.body.appendChild(portfolioPanel);
@@ -203,10 +225,24 @@ function ptMountPortfolioPanel(){
   });
 }
 
+// Full-screen workspace open/close — same .oc-modal pattern as the Price
+// Chart / Option Chain modals (DashboardPro.html), not the rail-anchored
+// popover ptTogglePanelNear() still positions #pt-order-panel with. The
+// panel carries .oc-modal so .oc-modal.open's display:flex applies; the
+// body class locks page scroll while it's up, matching what
+// ModalManager._openModal() does for the other workspaces.
 function togglePortfolioPanel(){
-  ptTogglePanelNear('pt-portfolio-panel', 'pt-toggle-btn');
   const panel = $i('pt-portfolio-panel');
-  if(panel && panel.classList.contains('open')) ptRefreshLiveView();
+  if(!panel) return;
+  const opening = !panel.classList.contains('open');
+  panel.classList.toggle('open');
+  ptSyncToggleBtnActive('pt-portfolio-panel', 'pt-toggle-btn');
+  document.body.classList.toggle('focus-workspace-open',
+    panel.classList.contains('open') || !!document.querySelector('.oc-modal.open'));
+  if(opening){
+    if(_ptPortfolioView === 'live') ptRefreshLiveView();
+    if(AppState.wsState) renderPaperTradingPanel(AppState.wsState);
+  }
 }
 window.togglePortfolioPanel = togglePortfolioPanel;
 
@@ -618,8 +654,12 @@ function ptSetPortfolioView(mode){
   const paperPane = $i('pt-view-paper');
   const liveTab = $i('pt-view-tab-live');
   const paperTab = $i('pt-view-tab-paper');
+  const liveCtx = $i('pt-ctx-live');
+  const paperCtx = $i('pt-ctx-paper');
   if(livePane) livePane.hidden = _ptPortfolioView !== 'live';
   if(paperPane) paperPane.hidden = _ptPortfolioView !== 'paper';
+  if(liveCtx) liveCtx.hidden = _ptPortfolioView !== 'live';
+  if(paperCtx) paperCtx.hidden = _ptPortfolioView !== 'paper';
   if(liveTab) liveTab.classList.toggle('active', _ptPortfolioView === 'live');
   if(paperTab) paperTab.classList.toggle('active', _ptPortfolioView === 'paper');
   if(_ptPortfolioView === 'live') ptRefreshLiveView();

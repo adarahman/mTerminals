@@ -503,6 +503,10 @@ function ptClosePanel(panelId, btnId){
   const panel = $i(panelId);
   if(panel) panel.classList.remove('open');
   ptSyncToggleBtnActive(panelId, btnId);
+  // #pt-portfolio-panel is an .oc-modal workspace — keep body scroll
+  // locked while any modal is still open (same rule ModalManager uses),
+  // don't just clear it unconditionally on every popover close.
+  document.body.classList.toggle('focus-workspace-open', !!document.querySelector('.oc-modal.open'));
 }
 window.ptClosePanel = ptClosePanel;
 
