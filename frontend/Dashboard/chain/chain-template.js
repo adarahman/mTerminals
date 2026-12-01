@@ -833,12 +833,6 @@ ChainView.prototype.patchCommodityMiniChart = function(d) {
 };
 
 // ── EQUITY 5-MINUTE MOMENTUM STRIP ──
-// Mirrors the commodity stats card under the top bar: 5m price move, 5m
-// OI change, 5m volume — sourced from data the equity payload already
-// carries (oiVelocity 5m block, per-strike ceVolChg/peVolChg) plus the
-// mini-chart history for the spot move. Reuses the commodity card classes
-// so both modes share one visual style; the row is a #dashboard child so
-// commodity mode's existing hide-rule keeps it out of the way there.
 ChainView.prototype._momentumStats = function(d) {
     const stats = { priceMove: null, pricePct: null, oiChange: null, volChange: null };
     // Market closed / holiday: candle history and snapshot diffs still
@@ -901,13 +895,7 @@ ChainView.prototype.renderMomentumStatsHtml = function(d) {
     const volText = Number.isFinite(s.volChange)
       ? `${s.volChange >= 0 ? '+' : ''}${fmtK(s.volChange)}`
       : pending;
-    return `<div id="equity-momentum-stats" class="commodity-price-card equity-momentum-stats">
-      <div class="commodity-price-details">
-        <span>5m price move <b id="eq-mom-price">${escapeHtml(priceText)}</b></span>
-        <span>5m OI change <b id="eq-mom-oi">${escapeHtml(signed(s.oiChange))}</b></span>
-        <span>5m volume <b id="eq-mom-vol">${escapeHtml(volText)}</b></span>
-      </div>
-    </div>`;
+    return '';
 };
 
 ChainView.prototype.patchMomentumStats = function(d) {
