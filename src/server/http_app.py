@@ -72,6 +72,8 @@ def create_app(routes: ServerRoutes, config: ServerConfig) -> web.Application:
         app.router.add_get("/api/commodities/inventory", routes.commodity_inventory)
     if routes.commodity_benchmarks is not None:
         app.router.add_get("/api/commodities/benchmarks", routes.commodity_benchmarks)
+    if routes.commodity_symbols is not None:
+        app.router.add_get("/api/commodities/symbols", routes.commodity_symbols)
     if routes.broker_trades is not None:
         app.router.add_get("/api/broker/trades", routes.broker_trades)
     if routes.broker_account is not None:
@@ -80,6 +82,8 @@ def create_app(routes: ServerRoutes, config: ServerConfig) -> web.Application:
         app.router.add_get("/api/broker/positions", routes.broker_positions)
     if routes.broker_orders is not None:
         app.router.add_get("/api/broker/orders", routes.broker_orders)
+    if routes.broker_order_action is not None:
+        app.router.add_post("/api/broker/orders/action", routes.broker_order_action)
     if routes.paper_import_broker is not None:
         app.router.add_post("/api/paper/import-broker", routes.paper_import_broker)
     if routes.currency_quote is not None:

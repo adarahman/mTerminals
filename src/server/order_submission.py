@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Awaitable, Callable
 
@@ -63,6 +64,9 @@ class OrderSubmissionService:
             intent.strike,
             intent.instrument_type,
         )
+        current_ltp = current_prices.get(key)
+        if current_ltp is None and intent.symbol in await asyncio.to_thread(self._commodity_symbols):
+            current_ltp = await self._commodity_ltp(intent)
         order = self._paper_engine.place_order(
             intent.symbol,
             intent.side,
@@ -72,7 +76,7 @@ class OrderSubmissionService:
             strike=intent.strike,
             order_type=intent.order_type,
             limit_price=intent.limit_price,
-            current_ltp=current_prices.get(key),
+            current_ltp=current_ltp,
             client_order_id=intent.client_order_id,
         )
         displayed_price = (
@@ -94,6 +98,33 @@ class OrderSubmissionService:
                 order, "client_order_id", intent.client_order_id
             ),
         }
+
+    @staticmethod
+    def _commodity_symbols():
+        from brokers.smartapi.instruments import get_commodity_underlyings
+        return get_commodity_underlyings()
+
+    @staticmethod
+    async def _commodity_ltp(intent):
+        try:
+            from brokers.market_data_registry import market_data
+            get_future = getattr(market_data, "get_commodity_futures_quote", None)
+            if not callable(get_future):
+                return None
+            future = await asyncio.to_thread(get_future, intent.symbol)
+            if not future:
+                return None
+            if intent.instrument_type == "FUT":
+                return future.get("LTP")
+            get_chain = getattr(market_data, "get_commodity_option_chain", None)
+            if not callable(get_chain):
+                return None
+            chain = await asyncio.to_thread(get_chain, intent.symbol, intent.expiry)
+            rows = (chain or {}).get("rows") or []
+            row = next((item for item in rows if float(item.get("strike") or 0) == float(intent.strike or 0)), None)
+            return row.get("ceLTP" if intent.instrument_type == "CE" else "peLTP") if row else None
+        except Exception:
+            return None
 
     async def submit_auto(
         self,

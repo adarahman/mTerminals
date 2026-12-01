@@ -448,12 +448,23 @@ function ptToggleLiveMode(){
   const pill = $i('pt-mode-toggle');
   const panel = $i('pt-order-panel');
   if(pill){
-    pill.textContent = _ptLiveMode ? '🔴 LIVE' : '📝 PAPER';
+    pill.textContent = _ptLiveMode ? 'Switch to Paper' : 'Switch to Live';
+    pill.title = _ptLiveMode ? 'Switch back to paper trading' : 'Enable live trading mode';
+    pill.setAttribute('aria-label', _ptLiveMode ? 'Switch to paper trading' : 'Switch to live trading');
     pill.classList.toggle('live', _ptLiveMode);
     pill.classList.toggle('paper', !_ptLiveMode);
   }
   const title = $i('pt-panel-title');
   if(title) title.textContent = _ptLiveMode ? 'Live Trading' : 'Paper Trading';
+  const label = $i('pt-mode-label');
+  if(label) label.textContent = _ptLiveMode ? 'LIVE TRADING' : 'PAPER TRADING';
+  const notice = $i('pt-mode-notice');
+  if(notice){
+    notice.textContent = _ptLiveMode
+      ? 'Live mode · each order requires confirmation'
+      : 'Paper trading · simulated orders only';
+    notice.classList.toggle('live', _ptLiveMode);
+  }
   if(panel) panel.classList.toggle('live-mode', _ptLiveMode);
   ptToast(_ptLiveMode ? 'LIVE trading mode enabled' : 'Back to Paper trading mode', _ptLiveMode ? 'err' : 'ok');
   // Directs the socket to start/stop real funds polling, the same way
@@ -548,6 +559,32 @@ function ptTogglePanelNear(panelId, btnId){
 // and the live-mode confirmation modal behave identically no matter which
 // panel an order originated from.
 let _ptPending = []; // {id, symbol, side, qty_lots, order_type, limit_price, strike, instrument_type, ts, status}
+
+function ptHandleOrderResult(result){
+  const clientOrderId = String(result && result.client_order_id || '');
+  if(!clientOrderId) return;
+  const pending = _ptPending.find(order => String(order.client_order_id || order.id) === clientOrderId);
+  if(!pending) return;
+  const status = String(result.status || 'failed').toUpperCase();
+  const reason = String(result.reason || result.message || 'The broker did not accept the order');
+  pending.status = status;
+  if(status === 'REJECTED' || status === 'FAILED'){
+    pending.reason = reason;
+    const error = $i('pt-err');
+    if(error){
+      error.style.color = 'var(--neg,#e74c3c)';
+      error.textContent = `Order not executed: ${reason}`;
+    }
+    ptToast(`Order not executed: ${reason}`, 'err');
+  } else if(status === 'PLACED' || status === 'FILLED' || status === 'PENDING'){
+    const orderId = result.order_id ? ` · ${result.order_id}` : '';
+    ptToast(`Broker accepted order${orderId}`, 'ok');
+  }
+  if(AppState.wsState && typeof renderPaperTradingPanel === 'function'){
+    renderPaperTradingPanel(AppState.wsState);
+  }
+}
+window.ptHandleOrderResult = ptHandleOrderResult;
 
 // A pending row and its eventual backend confirmation don't share an id
 // at send time (the id only exists once the backend assigns one), so
@@ -651,7 +688,7 @@ function _ptSendOrderNow(payload, errEl, btn){
 // at all — not even a paper order — since the person's intent was to
 // place a live order and back out, not to silently fall back to paper.
 function ptDispatchOrder(payload, errEl, btn){
-  if(!_ptLiveMode){
+  if(!_ptLiveMode && !payload.forceLive){
     return _ptSendOrderNow(payload, errEl, btn);
   }
 
@@ -703,12 +740,14 @@ function ptDispatchOrder(payload, errEl, btn){
 
   const cleanup = () => {
     overlay.classList.remove('open');
+    overlay.style.display = 'none';
     yesBtn.onclick = null;
     noBtn.onclick = null;
   };
 
   yesBtn.onclick = () => {
     cleanup();
+    delete payload.forceLive;
     payload.live = true;
     payload.confirmed = true;
     _ptSendOrderNow(payload, errEl, btn);
@@ -719,6 +758,11 @@ function ptDispatchOrder(payload, errEl, btn){
   };
 
   overlay.classList.add('open');
+  // Explicitly set the display as well as the state class so the live
+  // checkpoint remains visible if stylesheet caching or an older rule
+  // overrides the overlay's `.open` selector.
+  overlay.style.display = 'flex';
+  overlay.style.zIndex = '2147483647';
   return true; // modal shown; actual send is deferred to the confirm click
 }
 
@@ -772,6 +816,42 @@ function ptMountSharedHosts(){
     </div>
   `;
   document.body.appendChild(liveOverlay);
+  const confirmBox = liveOverlay.querySelector('#pt-live-confirm-box');
+  const dragHandle = confirmBox && confirmBox.querySelector('h5');
+  if (confirmBox && dragHandle) {
+    let drag = null;
+    const keepInViewport = () => {
+      if (!confirmBox.dataset.userMoved) return;
+      const rect = confirmBox.getBoundingClientRect();
+      const left = Math.min(Math.max(8, rect.left), Math.max(8, window.innerWidth - rect.width - 8));
+      const top = Math.min(Math.max(8, rect.top), Math.max(8, window.innerHeight - rect.height - 8));
+      confirmBox.style.left = `${left}px`;
+      confirmBox.style.top = `${top}px`;
+    };
+    dragHandle.addEventListener('pointerdown', event => {
+      if (event.button !== 0 && event.pointerType !== 'touch') return;
+      const rect = confirmBox.getBoundingClientRect();
+      confirmBox.style.left = `${rect.left}px`;
+      confirmBox.style.top = `${rect.top}px`;
+      confirmBox.style.transform = 'none';
+      confirmBox.dataset.userMoved = 'true';
+      drag = { x: event.clientX, y: event.clientY, left: rect.left, top: rect.top };
+      dragHandle.setPointerCapture(event.pointerId);
+      event.preventDefault();
+    });
+    dragHandle.addEventListener('pointermove', event => {
+      if (!drag) return;
+      const rect = confirmBox.getBoundingClientRect();
+      const maxLeft = Math.max(8, window.innerWidth - rect.width - 8);
+      const maxTop = Math.max(8, window.innerHeight - rect.height - 8);
+      confirmBox.style.left = `${Math.min(maxLeft, Math.max(8, drag.left + event.clientX - drag.x))}px`;
+      confirmBox.style.top = `${Math.min(maxTop, Math.max(8, drag.top + event.clientY - drag.y))}px`;
+    });
+    const stopDrag = () => { drag = null; };
+    dragHandle.addEventListener('pointerup', stopDrag);
+    dragHandle.addEventListener('pointercancel', stopDrag);
+    window.addEventListener('resize', keepInViewport);
+  }
   // Click on the dark backdrop (not the box itself) also cancels.
   liveOverlay.addEventListener('click', (e)=>{
     if(e.target === liveOverlay) $i('pt-live-confirm-no').click();

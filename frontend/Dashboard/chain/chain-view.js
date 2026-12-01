@@ -161,13 +161,39 @@ class ChainView {
   const host = document.getElementById('option-chain-modal-body');
   const currentTable = document.getElementById('option-chain-table');
   if(modal && modal.classList.contains('open') && host && currentTable && _data){
+    const scroll = currentTable.querySelector('.oc-native-scroll');
+    const oldRow = scroll && Array.from(scroll.querySelectorAll('[data-strike]'))
+      .find((row) => row.getBoundingClientRect().bottom > scroll.getBoundingClientRect().top);
+    const anchorStrike = oldRow ? oldRow.dataset.strike : null;
+    const anchorOffset = oldRow && scroll
+      ? oldRow.getBoundingClientRect().top - scroll.getBoundingClientRect().top
+      : 0;
+    const focusedStrike = currentTable.querySelector('[data-strike].focused')?.dataset.strike;
+    const oldScrollTop = scroll ? scroll.scrollTop : 0;
     const template = document.createElement('template');
     template.innerHTML = this.buildChainSummaryHtml(_data).trim();
     const freshTable = template.content.querySelector('#option-chain-table');
     if(freshTable){
       freshTable.hidden = false;
+      if(focusedStrike) {
+        Array.from(freshTable.querySelectorAll('[data-strike]'))
+          .find((row) => row.dataset.strike === focusedStrike)?.classList.add('focused');
+      }
       currentTable.replaceWith(freshTable);
-      requestAnimationFrame(() => this.sizeAndScrollChain(null));
+      requestAnimationFrame(() => {
+        this.sizeAndScrollChain(null);
+        const newScroll = freshTable.querySelector('.oc-native-scroll');
+        if(!newScroll) return;
+        const newRow = anchorStrike == null ? null
+          : Array.from(newScroll.querySelectorAll('[data-strike]'))
+            .find((row) => row.dataset.strike === anchorStrike);
+        if(newRow) {
+          const offset = newRow.getBoundingClientRect().top - newScroll.getBoundingClientRect().top;
+          newScroll.scrollTop += offset - anchorOffset;
+        } else {
+          newScroll.scrollTop = oldScrollTop;
+        }
+      });
     }
   }
 

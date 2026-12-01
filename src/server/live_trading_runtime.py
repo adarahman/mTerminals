@@ -64,13 +64,37 @@ class LiveOrderTokenResolver:
         bse_symbols: set[str],
         resolve_option_contract: Callable[..., Any] | None,
         find_option_token: Callable[..., Any],
+        allow_mcx: bool = False,
     ) -> None:
         self._bse_symbols = bse_symbols
         self._resolve_option_contract = resolve_option_contract
         self._find_option_token = find_option_token
+        self._allow_mcx = allow_mcx
 
     def resolve(self, symbol, instrument_type, expiry, strike):
+        try:
+            from brokers.smartapi.instruments import get_commodity_underlyings, get_commodity_execution_contract
+            if symbol in set(get_commodity_underlyings()):
+                if not self._allow_mcx:
+                    return None
+                contract = get_commodity_execution_contract(symbol, instrument_type, expiry, strike)
+                if contract:
+                    return "MCX", contract.get("symbol"), str(contract.get("token") or "")
+                return None
+        except Exception:
+            # If the shared instrument master is unavailable, retain the
+            # existing NFO/BFO resolution path for non-MCX orders.
+            pass
         exchange = "BFO" if symbol in self._bse_symbols else "NFO"
+        if instrument_type == "FUT":
+            try:
+                from brokers.smartapi.instruments import get_futures_contract
+                contract = get_futures_contract(symbol, expiry=expiry, exchange=exchange)
+                if not contract:
+                    return None
+                return exchange, contract.get("symbol"), str(contract.get("token") or "")
+            except Exception:
+                return None
         if instrument_type not in ("CE", "PE"):
             return None
         if self._resolve_option_contract is not None:
@@ -78,9 +102,11 @@ class LiveOrderTokenResolver:
                 symbol, expiry, strike, instrument_type, exchange
             )
         try:
-            normalized_expiry = (
-                datetime.strptime(expiry, "%d-%b-%Y").strftime("%d%b%Y").upper()
-            )
+            try:
+                parsed_expiry = datetime.strptime(expiry, "%d-%b-%Y")
+            except (ValueError, TypeError):
+                parsed_expiry = datetime.strptime(expiry, "%d%b%Y")
+            normalized_expiry = parsed_expiry.strftime("%d%b%Y").upper()
         except (ValueError, TypeError):
             return None
         resolved = self._find_option_token(
@@ -109,6 +135,7 @@ def build_live_trading_runtime(
     bse_symbols: set[str],
     resolve_option_contract: Callable[..., Any] | None,
     find_option_token: Callable[..., Any],
+        allow_mcx: bool = False,
     place_order: Callable[..., Any],
     get_positions: Callable[..., Any],
     get_order_book: Callable[..., Any],
@@ -131,6 +158,7 @@ def build_live_trading_runtime(
         bse_symbols=bse_symbols,
         resolve_option_contract=resolve_option_contract,
         find_option_token=find_option_token,
+        allow_mcx=allow_mcx,
     )
     orders = LiveOrderGateway(
         enabled=config.enabled,

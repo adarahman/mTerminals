@@ -46,12 +46,29 @@ class WebSocketMessageRouter:
 
         if message_type == "place_order":
             try:
-                await self._place_order(payload)
+                result = await self._place_order(payload)
             except Exception as exc:
                 logger.error(
                     f"[paper-trading] place_order FAILED: {exc}",
                     exc_info=exc,
                 )
+                result = {
+                    "status": "failed",
+                    "reason": str(exc),
+                    "client_order_id": payload.get("client_order_id"),
+                }
+            if result is not None:
+                try:
+                    await self._broadcast_control({
+                        "type": "order_result",
+                        "payload": result if isinstance(result, Mapping) else {
+                        "status": "failed",
+                        "reason": "Order service returned no result",
+                        "client_order_id": payload.get("client_order_id"),
+                        },
+                    })
+                except Exception as exc:
+                    logger.warning("Could not broadcast order result: %s", exc)
             return
 
         if message_type == "cancel_order":

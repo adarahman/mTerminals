@@ -1587,6 +1587,60 @@ def get_order_book():
     return result.get("data") or []
 
 
+def cancel_order(order_id: str, variety: str = "NORMAL"):
+    """Cancel one order through SmartAPI; caller must verify it is still open."""
+    order_id = str(order_id or "").strip()
+    if not order_id:
+        raise ValueError("order_id is required")
+    result = _session.call("cancelOrder", order_id, variety or "NORMAL")
+    if isinstance(result, dict) and result.get("status") is False:
+        raise BrokerError(f"cancelOrder failed: {result}")
+    return result
+
+
+def modify_order(order_id: str, *, quantity: int, price: float):
+    """Modify the quantity and limit price of an existing SmartAPI order.
+
+    Resolve the full order parameters from the broker book so contract,
+    variety, product, side and order type cannot be changed accidentally.
+    """
+    order_id = str(order_id or "").strip()
+    if not order_id:
+        raise ValueError("order_id is required")
+    quantity = int(quantity)
+    price = float(price)
+    if quantity <= 0 or price <= 0:
+        raise ValueError("quantity and limit price must be positive")
+    order = next(
+        (row for row in get_order_book() if str(row.get("orderid")) == order_id),
+        None,
+    )
+    if not order:
+        raise BrokerError("Order was not found in the current broker order book")
+    status = str(order.get("orderstatus") or "").strip().upper().replace(" ", "_")
+    if status not in {"OPEN", "PENDING", "TRIGGER_PENDING", "MODIFIED"}:
+        raise BrokerError(f"Order is not open for modification (status: {status or 'unknown'})")
+    if str(order.get("ordertype") or "").strip().upper() != "LIMIT":
+        raise BrokerError("Only open LIMIT orders can be modified")
+    params = {
+        "variety": order.get("variety") or "NORMAL",
+        "orderid": order_id,
+        "ordertype": order.get("ordertype"),
+        "producttype": order.get("producttype"),
+        "duration": order.get("duration") or "DAY",
+        "price": str(price),
+        "quantity": str(quantity),
+        "tradingsymbol": order.get("tradingsymbol"),
+        "symboltoken": order.get("symboltoken"),
+        "exchange": order.get("exchange"),
+        "transactiontype": order.get("transactiontype"),
+    }
+    result = _session.call("modifyOrder", params)
+    if isinstance(result, dict) and result.get("status") is False:
+        raise BrokerError(f"modifyOrder failed: {result}")
+    return result
+
+
 def get_positions():
     """Live open positions on the AngelOne account."""
     result = _session.call("position")

@@ -23,10 +23,13 @@ class ServerRoutes:
     commodity_news: Callable[..., Any] | None = None
     commodity_inventory: Callable[..., Any] | None = None
     commodity_benchmarks: Callable[..., Any] | None = None
+    commodity_symbols: Callable[..., Any] | None = None
     broker_trades: Callable[..., Any] | None = None
     broker_account: Callable[..., Any] | None = None
     broker_positions: Callable[..., Any] | None = None
     broker_orders: Callable[..., Any] | None = None
+    broker_order_action: Callable[..., Any] | None = None
+    broker_order_action: Callable[..., Any] | None = None
     paper_import_broker: Callable[..., Any] | None = None
     currency_quote: Callable[..., Any] | None = None
     currency_option_chain: Callable[..., Any] | None = None
@@ -141,6 +144,12 @@ class HttpRouteHandlers:
                 {"error": "Commodity benchmarks are not configured."}, status=501
             )
         return await self._commodity_prices.benchmarks(request)
+
+    async def commodity_symbols(self, request):
+        from aiohttp import web
+        if self._commodity_prices is None:
+            return web.json_response({"error": "Commodity symbols are not configured."}, status=501)
+        return await self._commodity_prices.symbols(request)
 
     async def broker_trades(self, request):
         """Executed trades from the configured execution broker (Angel One
@@ -264,6 +273,7 @@ class HttpRouteHandlers:
                 "realised": self._broker_num(row.get("realised")),
                 "closed": closed,
                 "instrument_type": row.get("instrumenttype") or "",
+                "underlying": row.get("name") or row.get("underlying") or "",
                 "strike": self._broker_num(row.get("strikeprice")),
                 "option_type": row.get("optiontype") or "",
                 "expiry": row.get("expirydate") or "",
@@ -324,11 +334,13 @@ class HttpRouteHandlers:
                 continue
             orders.append({
                 "order_id": row.get("orderid") or "",
+                "variety": row.get("variety") or "NORMAL",
                 "symbol": row.get("tradingsymbol") or row.get("symbol") or "",
                 "exchange": row.get("exchange") or "",
                 "product": row.get("producttype") or "",
                 "side": row.get("transactiontype") or "",
                 "qty": self._broker_num(row.get("quantity") or row.get("qty")),
+                "limit_price": self._broker_num(row.get("price") or row.get("limitprice")),
                 "price": self._broker_num(
                     row.get("averageprice") or row.get("price") or row.get("limitprice")
                 ),
@@ -339,7 +351,50 @@ class HttpRouteHandlers:
                     or row.get("ordertime") or ""
                 ),
             })
-        return web.json_response({"orders": orders, "count": len(orders)})
+        from server import broker_services
+        actionable = bool(getattr(broker_services, "BROKER_ORDER_MANAGEMENT_ENABLED", False))
+        return web.json_response({"orders": orders, "count": len(orders), "can_manage": actionable})
+
+    async def broker_order_action(self, request):
+        """Cancel or modify a currently open broker order."""
+        import asyncio
+        from aiohttp import web
+        from server import broker_services
+
+        try:
+            data = await request.json()
+        except Exception:
+            return web.json_response({"error": "Invalid JSON body"}, status=400)
+        action = str(data.get("action") or "").strip().lower()
+        order_id = str(data.get("order_id") or "").strip()
+        if action not in {"cancel", "modify"} or not order_id:
+            return web.json_response({"error": "Action and order_id are required"}, status=400)
+        try:
+            orders = await asyncio.to_thread(broker_services.get_order_book)
+            order = next(
+                (row for row in orders if isinstance(row, dict) and str(row.get("orderid") or row.get("order_id") or "") == order_id),
+                None,
+            )
+            if not order:
+                return web.json_response({"error": "Order was not found in the current broker order book"}, status=404)
+            status = str(order.get("orderstatus") or order.get("status") or "").strip().upper().replace(" ", "_")
+            if status not in {"OPEN", "PENDING", "TRIGGER_PENDING", "MODIFIED"}:
+                return web.json_response({"error": f"Order is no longer open (status: {status or 'unknown'})"}, status=409)
+            if action == "cancel":
+                await asyncio.to_thread(broker_services.cancel_order, order_id, str(order.get("variety") or "NORMAL"))
+            else:
+                if str(order.get("ordertype") or "").strip().upper() != "LIMIT":
+                    return web.json_response({"error": "Only open LIMIT orders can be modified"}, status=400)
+                quantity = data.get("quantity")
+                price = data.get("price")
+                if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity <= 0:
+                    return web.json_response({"error": "Quantity must be a positive whole number"}, status=400)
+                if isinstance(price, bool) or not isinstance(price, (int, float)) or price <= 0:
+                    return web.json_response({"error": "Limit price must be positive"}, status=400)
+                await asyncio.to_thread(broker_services.modify_order, order_id, quantity=quantity, price=float(price))
+            return web.json_response({"ok": True, "action": action, "order_id": order_id})
+        except Exception as exc:
+            return web.json_response({"error": str(exc)}, status=502)
 
     async def paper_import_broker(self, request):
         """Import the broker's executed trade book into the paper-trading

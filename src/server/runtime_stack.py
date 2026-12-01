@@ -62,6 +62,7 @@ def build_runtime_stack(
         bse_symbols=BSE_SYMBOLS,
         resolve_option_contract=broker_services.resolve_option_contract,
         find_option_token=broker_services.market_data.find_option_token,
+        allow_mcx=str(broker_settings.execution_broker).upper() == "SMARTAPI",
         place_order=broker_services.place_order,
         get_positions=broker_services.get_positions,
         get_order_book=broker_services.get_order_book,

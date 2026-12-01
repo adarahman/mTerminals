@@ -354,6 +354,13 @@ class DataService {
     this.wsManager.on('message', (raw) => {
       this._markTransportMessage();
 
+      if (raw && raw.type === 'order_result') {
+        if (typeof window.ptHandleOrderResult === 'function') {
+          window.ptHandleOrderResult(raw.payload || {});
+        }
+        return;
+      }
+
       if (raw && raw.type === 'control_ack' && raw.action === 'switch_data_source') {
         if (typeof window.applyDataSourceStatus === 'function') {
           window.applyDataSourceStatus(raw.status, raw.error);

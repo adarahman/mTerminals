@@ -34,6 +34,11 @@ if BROKER_SERVICES_ENABLED:
     _execution_adapter = get_execution_adapter(broker_settings.execution_broker)
     place_order = _execution_adapter.place_order
     get_order_book = _execution_adapter.get_order_book
+    cancel_order = getattr(_execution_adapter, "cancel_order", _disabled)
+    modify_order = getattr(_execution_adapter, "modify_order", _disabled)
+    BROKER_ORDER_MANAGEMENT_ENABLED = (
+        cancel_order is not _disabled and modify_order is not _disabled
+    )
     get_positions = _execution_adapter.get_positions
     get_funds = _execution_adapter.get_funds
     get_trade_book = getattr(_execution_adapter, "get_trade_book", None) or _disabled
@@ -116,6 +121,9 @@ else:
     market_data = _DisabledMarketData()
     place_order = _disabled
     get_order_book = _disabled
+    cancel_order = _disabled
+    modify_order = _disabled
+    BROKER_ORDER_MANAGEMENT_ENABLED = False
     get_positions = _disabled
     get_funds = _disabled
     get_trade_book = _disabled

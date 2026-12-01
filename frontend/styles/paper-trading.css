@@ -57,9 +57,20 @@
   box-shadow:0 18px 52px rgba(0,0,0,.5),0 0 0 1px rgba(151,117,250,.08),var(--shadow-lg);
 }
 #pt-order-panel .pt-order-header{margin:-4px -2px 10px;padding:4px 2px 11px;border-bottom:1px solid rgba(151,117,250,.25);color:#f1ecff;letter-spacing:.02em;}
+#pt-order-panel .pt-mode-control{display:flex;align-items:center;gap:8px;margin-left:auto;}
+#pt-order-panel .pt-mode-label{font-size:11px;font-weight:900;letter-spacing:.08em;color:#d7cbff;}
+#pt-order-panel .pt-mode-label:before{content:"";display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;background:#a3a32e;vertical-align:1px;}
+#pt-order-panel.live-mode .pt-mode-label{color:#ffd6d6;}
+#pt-order-panel.live-mode .pt-mode-label:before{background:#ef4444;}
+#pt-order-panel .pt-mode-notice{margin:-3px 2px 10px;padding:7px 9px;border:1px solid rgba(163,163,46,.28);border-radius:6px;background:rgba(163,163,46,.09);color:#e7e4b0;font-size:11px;font-weight:650;}
+#pt-order-panel .pt-mode-notice.live{border-color:rgba(239,68,68,.42);background:rgba(239,68,68,.1);color:#ffd0d0;}
 #pt-order-panel .pt-close{color:#b9acd9;transition:color .15s ease,opacity .15s ease;}
 #pt-order-panel .pt-close:hover{color:#fff;opacity:1;}
 #pt-order-panel .pt-order-form{padding:11px;border:1px solid rgba(151,117,250,.16);border-radius:10px;background:rgba(5,7,13,.27);}
+#pt-order-panel .pt-symbol-filters{display:flex;gap:5px;margin:0 0 7px;}
+#pt-order-panel .pt-symbol-filter{flex:1;padding:6px 8px;border:1px solid rgba(151,117,250,.22);border-radius:6px;background:rgba(7,8,15,.62);color:#ada5be;font-size:10px;font-weight:800;letter-spacing:.04em;cursor:pointer;}
+#pt-order-panel .pt-symbol-filter:hover{border-color:rgba(151,117,250,.48);color:#ede9f7;}
+#pt-order-panel .pt-symbol-filter.active{border-color:#9775fa;background:rgba(151,117,250,.18);color:#fff;}
 #pt-order-panel .pt-row{gap:8px;}
 #pt-order-panel .pt-order-form input,#pt-order-panel .pt-order-form select{min-height:34px;border-color:rgba(151,117,250,.2);background:rgba(7,8,15,.7);color:#ede9f7;transition:border-color .15s ease,box-shadow .15s ease,background .15s ease;}
 #pt-order-panel .pt-order-form input:hover,#pt-order-panel .pt-order-form select:hover{border-color:rgba(151,117,250,.4);}
@@ -262,7 +273,7 @@
 .pt-toast.pt-toast-err{border-left-color:var(--neg);}
 .pt-toast.pt-toast-ok{border-left-color:var(--pos);}
 
-.pt-mode-toggle{cursor:pointer; font-size:var(--fs-2xs); font-weight:800; letter-spacing:.04em; padding:2px 8px; border-radius:10px; margin-left:var(--space-3); user-select:none;}
+.pt-mode-toggle{cursor:pointer; font-size:10px; font-weight:800; letter-spacing:.02em; padding:5px 9px; border-radius:6px; user-select:none;}
 /* Was neutral grey, then blue per DESIGN_SYSTEM.md's PAPER=Blue spec —
    changed to olive per direct request, since paper trading is being
    treated as a deprecated/legacy mode rather than an active blue state.
@@ -279,11 +290,11 @@
 
 #pt-live-confirm-overlay{position:fixed; inset:0; z-index:var(--z-critical-modal); display:none; background:rgba(0,0,0,.6); align-items:center; justify-content:center;}
 #pt-live-confirm-overlay.open{display:flex;}
-#pt-live-confirm-box{width:min(340px, 90vw); background:var(--bg-1); color:var(--text-primary); border:2px solid var(--neg); border-radius:10px; padding:var(--space-5); font:var(--fs-sm)/1.5 inherit; box-shadow:var(--shadow-lg);}
-#pt-live-confirm-box h5{margin:0 0 10px; font-size:var(--fs-base); color:var(--neg); display:flex; align-items:center; gap:var(--space-2);}
-#pt-live-confirm-body{background:rgba(255,255,255,.04); border:1px solid var(--border); border-radius:6px; padding:8px 10px; margin-bottom:var(--space-4); font-size:var(--fs-sm); line-height:1.6;}
+#pt-live-confirm-box{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:flex;flex-direction:column;width:min(420px, calc(100vw - 24px));max-height:calc(100vh - 24px);box-sizing:border-box;overflow:hidden;background:var(--bg-1);color:var(--text-primary);border:2px solid var(--neg);border-radius:10px;padding:var(--space-5);font:var(--fs-sm)/1.5 inherit;box-shadow:var(--shadow-lg);}
+#pt-live-confirm-box h5{flex:0 0 auto;margin:0 0 10px;font-size:var(--fs-base);color:var(--neg);display:flex;align-items:center;gap:var(--space-2);cursor:move;touch-action:none;user-select:none;}
+#pt-live-confirm-body{min-height:0;overflow-y:auto;background:rgba(255,255,255,.04);border:1px solid var(--border);border-radius:6px;padding:8px 10px;margin-bottom:var(--space-4);font-size:var(--fs-sm);line-height:1.6;}
 #pt-live-confirm-body b{color:var(--text-primary);}
-#pt-live-confirm-btns{display:flex; gap:var(--space-3);}
+#pt-live-confirm-btns{display:flex;flex:0 0 auto;gap:var(--space-3);}
 #pt-live-confirm-btns button{flex:1; border:none; border-radius:5px; padding:9px 0; font-weight:800; font-size:var(--fs-sm); cursor:pointer; color:#fff;}
 #pt-live-confirm-yes{background:var(--neg);}
 #pt-live-confirm-yes:hover{background:#c0392b;}
@@ -380,6 +391,28 @@
 }
 .pt-collapsible[open]>.pt-details-summary::before{content:'▾';}
 .pt-details-summary>span:first-child{display:flex;align-items:center;}
+
+/* Live Orders — All / Pending / Completed filter chips in the section
+   summary row. Compact sibling of .pt-view-tab. */
+.pt-order-filter{display:inline-flex;gap:4px;align-items:center;}
+.pt-order-filter-btn{
+  font-size:9px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;
+  padding:2px 7px;border-radius:4px;border:1px solid var(--border,#333);
+  background:var(--bg-2,#555);color:var(--text-muted,#888);cursor:pointer;
+}
+.pt-order-filter-btn:hover{color:var(--text-primary,#fff);}
+.pt-order-filter-btn.active{
+  color:#5bc0ae;border-color:rgba(91,192,174,.5);background:rgba(91,192,174,.12);
+}
+.pt-live-order-action{
+  padding:3px 7px;border:1px solid var(--border,#444);border-radius:4px;
+  background:var(--bg-2,#333);color:var(--text-primary,#fff);font-size:10px;
+  font-weight:700;cursor:pointer;margin:1px 3px 1px 0;
+}
+.pt-live-modify{display:inline-block;vertical-align:middle;font-size:10px;}
+.pt-live-modify summary{display:inline-block;cursor:pointer;color:#5bc0ae;font-weight:700;padding:3px;}
+.pt-live-modify label{display:inline-flex;align-items:center;gap:3px;margin:2px;color:var(--text-muted,#aaa);}
+.pt-live-modify input{width:72px;padding:3px 4px;border:1px solid var(--border,#444);border-radius:4px;background:var(--bg-1,#111);color:var(--text-primary,#fff);font-size:10px;}
 
 /* Live summary tiles that expand their section on click — the tiles
    themselves moved into the right-hand context pane as

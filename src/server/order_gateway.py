@@ -122,10 +122,17 @@ class LiveOrderGateway:
             )
         if not self.rate_limit_allows():
             return f"rate limit exceeded ({self.max_orders_per_minute}/min)"
-        if intent.symbol not in self._lot_sizes:
-            # No verified lot size = refusing to guess on a live order. Add
-            # the symbol to paper_trading.LOT_SIZES (after confirming
-            # against NSE's current circular) before trading it live.
+        # LOT_SIZES is a dict-like resolver: indexing an unseen symbol
+        # asks the current broker instrument master for its lot size and
+        # caches the verified result. Membership checks bypass __missing__
+        # on dict subclasses, which made valid MCX symbols look unknown
+        # and rejected them before the broker was ever called.
+        try:
+            lot_size = int(self._lot_sizes[intent.symbol])
+            if lot_size <= 0:
+                raise ValueError("lot size must be positive")
+            self._lot_sizes[intent.symbol] = lot_size
+        except (KeyError, TypeError, ValueError, RuntimeError):
             return f"no verified lot size for {intent.symbol} — refusing to guess on a live order"
         tripped, trip_reason = self._guard.is_tripped()
         if tripped:

@@ -42,6 +42,7 @@ class CommodityPricesView {
     this._restoreCachedSymbolView(this.symbol);
     this._bindInventoryToggle();
     this.renderDashboard();
+    this._loadCommoditySymbols();
     if (this.timer !== null) window.clearInterval(this.timer);
     if (this.chainTimer !== null) window.clearInterval(this.chainTimer);
     if (this.chainRetryTimer !== null) window.clearTimeout(this.chainRetryTimer);
@@ -58,6 +59,34 @@ class CommodityPricesView {
     this.inventoryTimer = window.setInterval(() => this.refreshInventory(), 1800000);
     this.refreshBenchmarks();
     this.benchmarkTimer = window.setInterval(() => this.refreshBenchmarks(), 60000);
+  }
+
+  async _loadCommoditySymbols() {
+    try {
+      const response = await fetch('/api/commodities/symbols', { cache: 'no-store' });
+      if (!response.ok) return;
+      const payload = await response.json();
+      const symbols = Array.isArray(payload.symbols)
+        ? payload.symbols.map(value => String(value || '').trim().toUpperCase()).filter(Boolean)
+        : [];
+      if (!symbols.length) return;
+      COMMODITY_SYMBOLS.splice(0, COMMODITY_SYMBOLS.length, ...Array.from(new Set(symbols)).sort());
+      if (window.dashboardInstrumentMode === 'commodity') {
+        const picker = document.getElementById('symbolSelect');
+        if (picker) {
+          const selected = this.symbol;
+          const group = document.createElement('optgroup');
+          group.label = 'Commodities';
+          COMMODITY_SYMBOLS.forEach(value => {
+            const option = new Option(value, value);
+            option.selected = value === selected;
+            group.appendChild(option);
+          });
+          picker.replaceChildren(group);
+          if (Array.from(picker.options).some(option => option.value === selected)) picker.value = selected;
+        }
+      }
+    } catch (_) {}
   }
 
   _bindInventoryToggle() {
@@ -629,7 +658,10 @@ class CommodityPricesView {
           timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit',
         })
         : '';
-      pill.title = `${key} crude oil (delayed ~10m) — ${fmtUsd(price)}`
+      const source = quote.feed === 'OilPriceAPI'
+        ? `OilPriceAPI${quote.source ? ` · ${quote.source}` : ''}`
+        : 'Yahoo Finance (delayed ~10m)';
+      pill.title = `${key} crude oil reference (${source}) — ${fmtUsd(price)}`
         + (hasChange ? ` · ${dayChange >= 0 ? '+' : ''}${dayChange.toFixed(2)} (${dayPct >= 0 ? '+' : ''}${dayPct.toFixed(2)}%)` : '')
         + (asOf ? ` · as of ${asOf} IST` : '');
     });
@@ -1171,8 +1203,35 @@ class CommodityPricesView {
     const modalBody = document.getElementById('option-chain-modal-body');
     const modalTable = modalBody && modalBody.querySelector('#option-chain-table');
     if (modal && modal.classList.contains('open') && modalTable && freshTable) {
+      const scroll = modalTable.querySelector('.oc-native-scroll');
+      const oldRow = scroll && Array.from(scroll.querySelectorAll('[data-strike]'))
+        .find((row) => row.getBoundingClientRect().bottom > scroll.getBoundingClientRect().top);
+      const anchorStrike = oldRow ? oldRow.dataset.strike : null;
+      const anchorOffset = oldRow && scroll
+        ? oldRow.getBoundingClientRect().top - scroll.getBoundingClientRect().top
+        : 0;
+      const focusedStrike = modalTable.querySelector('[data-strike].focused')?.dataset.strike;
+      const oldScrollTop = scroll ? scroll.scrollTop : 0;
       freshTable.hidden = false;
-      modalTable.replaceWith(freshTable.cloneNode(true));
+      const replacement = freshTable.cloneNode(true);
+      if (focusedStrike) {
+        Array.from(replacement.querySelectorAll('[data-strike]'))
+          .find((row) => row.dataset.strike === focusedStrike)?.classList.add('focused');
+      }
+      modalTable.replaceWith(replacement);
+      requestAnimationFrame(() => {
+        const newScroll = replacement.querySelector('.oc-native-scroll');
+        if (!newScroll) return;
+        const newRow = anchorStrike == null ? null
+          : Array.from(newScroll.querySelectorAll('[data-strike]'))
+            .find((row) => row.dataset.strike === anchorStrike);
+        if (newRow) {
+          const offset = newRow.getBoundingClientRect().top - newScroll.getBoundingClientRect().top;
+          newScroll.scrollTop += offset - anchorOffset;
+        } else {
+          newScroll.scrollTop = oldScrollTop;
+        }
+      });
       freshTable.remove();
     }
     host.replaceChildren(template.content);

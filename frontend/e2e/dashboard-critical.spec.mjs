@@ -404,7 +404,8 @@ test('Trade panel places a compact Order action in its header', async ({ page })
 
   await orderButton.click();
   await expect(page.locator('#pt-order-panel')).toHaveClass(/open/);
-  await expect(page.locator('#pt-mode-toggle')).toHaveText(/PAPER/);
+  await expect(page.locator('#pt-mode-label')).toHaveText('PAPER TRADING');
+  await expect(page.locator('#pt-mode-toggle')).toHaveText('Switch to Live');
 });
 
 test('selected option-chain range survives a page refresh', async ({ page }) => {

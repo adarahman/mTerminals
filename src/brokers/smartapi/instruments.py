@@ -131,6 +131,7 @@ class InstrumentResolver:
         self._chain_index: dict = {}
         # underlying (upper) -> lot size, sourced from FUTSTK/FUTIDX only
         self._lot_size_map: dict = {}
+        self._commodity_lot_size_map: dict = {}
         # Public F&O symbol universe, split by the master's actual FUT type.
         self._fno_indices: set = set()
         self._fno_stocks: set = set()
@@ -199,6 +200,7 @@ class InstrumentResolver:
         self._option_index.clear()
         self._chain_index.clear()
         self._lot_size_map.clear()
+        self._commodity_lot_size_map.clear()
         self._fno_indices.clear()
         self._fno_stocks.clear()
         self._commodity_option_index.clear()
@@ -207,6 +209,14 @@ class InstrumentResolver:
             itype = inst.get("instrumenttype") or ""
             exch = inst.get("exch_seg") or ""
             name = (inst.get("name") or "").strip().upper()
+
+            if exch == "MCX" and itype == "FUTCOM" and name:
+                try:
+                    commodity_lot = int(float(inst.get("lotsize") or 0))
+                except (TypeError, ValueError):
+                    commodity_lot = 0
+                if commodity_lot > 0:
+                    self._commodity_lot_size_map.setdefault(name, commodity_lot)
 
             # ── Lot size from futures alone ────────────────────────────
             # Prefer NFO/BFO equity-index futures; skip currency/commodity
@@ -233,7 +243,6 @@ class InstrumentResolver:
             if (
                 exch == "MCX"
                 and itype in _COMMODITY_OPTION_TYPES
-                and name in _COMMODITY_UNDERLYINGS
             ):
                 symbol = str(inst.get("symbol", "")).upper()
                 option_type = symbol[-2:] if symbol.endswith(("CE", "PE")) else None
@@ -324,6 +333,8 @@ class InstrumentResolver:
         underlying = (underlying or "").upper()
         lot = self._lot_size_map.get(underlying)
         if lot is None:
+            lot = self._commodity_lot_size_map.get(underlying)
+        if lot is None:
             raise KeyError(
                 f"No FUT-derived lot size for '{underlying}' — call .load() "
                 f"first, or check the name is a live NFO/BFO F&O underlying."
@@ -332,7 +343,7 @@ class InstrumentResolver:
 
     def get_all_lot_sizes(self) -> dict:
         """Full underlying -> lot size map (copy) for /api/lot-sizes etc."""
-        return dict(self._lot_size_map)
+        return {**self._lot_size_map, **self._commodity_lot_size_map}
 
     def get_fno_underlyings(self) -> dict:
         """Live public FUTIDX/FUTSTK universe for the symbol picker."""
@@ -346,9 +357,6 @@ class InstrumentResolver:
     ) -> Optional[dict]:
         """Resolve a supported MCX commodity's nearest live FUTCOM contract."""
         requested = (underlying or "").strip().upper()
-        if requested not in _COMMODITY_UNDERLYINGS:
-            return None
-
         candidates = []
         for row in self._instruments:
             if (
@@ -375,6 +383,24 @@ class InstrumentResolver:
             len(live) - 1,
         )
         return live[index][0]
+
+    def get_commodity_underlyings(self) -> list[str]:
+        """Return MCX underlyings with a non-expired futures contract."""
+        today = datetime.combine(date.today(), datetime.min.time())
+        symbols = set()
+        for row in self._instruments:
+            if row.get("exch_seg") != "MCX" or row.get("instrumenttype") != "FUTCOM":
+                continue
+            name = str(row.get("name") or "").strip().upper()
+            if not name:
+                continue
+            try:
+                expiry = datetime.strptime(row.get("expiry", ""), "%d%b%Y")
+            except (TypeError, ValueError):
+                continue
+            if expiry >= today:
+                symbols.add(name)
+        return sorted(symbols)
 
     def get_currency_futures_contract(
         self, underlying: str, which: str = "NEAR"
@@ -469,8 +495,6 @@ class InstrumentResolver:
     def get_commodity_option_expiries(self, underlying: str) -> list[str]:
         """Return sorted, non-expired MCX commodity option expiries."""
         requested = (underlying or "").strip().upper()
-        if requested not in _COMMODITY_UNDERLYINGS:
-            return []
         today = date.today()
         expiries = []
         for name, expiry in self._commodity_option_index:
@@ -493,8 +517,6 @@ class InstrumentResolver:
     ) -> list[dict]:
         """Return CE/PE contracts for the available strikes nearest the future price."""
         requested = (underlying or "").strip().upper()
-        if requested not in _COMMODITY_UNDERLYINGS:
-            return []
         try:
             normalized_expiry = datetime.strptime(expiry, "%d%b%Y").strftime(
                 "%d%b%Y"
@@ -523,6 +545,38 @@ class InstrumentResolver:
             for option_type in ("CE", "PE")
             if (row := contracts.get((strike, option_type))) is not None
         ]
+
+    def get_commodity_execution_contract(self, underlying, instrument_type, expiry, strike=None):
+        """Resolve an exact MCX FUTCOM or CE/PE contract for order routing."""
+        requested = str(underlying or "").strip().upper()
+        try:
+            target_expiry = datetime.strptime(str(expiry or "").upper(), "%d-%b-%Y").strftime("%d%b%Y")
+        except ValueError:
+            try:
+                target_expiry = datetime.strptime(str(expiry or "").upper(), "%d%b%Y").strftime("%d%b%Y")
+            except ValueError:
+                return None
+        kind = str(instrument_type or "").strip().upper()
+        for row in self._instruments:
+            if row.get("exch_seg") != "MCX" or str(row.get("name") or "").strip().upper() != requested:
+                continue
+            try:
+                row_expiry = datetime.strptime(str(row.get("expiry") or "").upper(), "%d%b%Y").strftime("%d%b%Y")
+            except ValueError:
+                continue
+            if row_expiry != target_expiry:
+                continue
+            symbol = str(row.get("symbol") or "").upper()
+            if kind == "FUT" and row.get("instrumenttype") == "FUTCOM":
+                return row
+            if kind in {"CE", "PE"} and row.get("instrumenttype") in _COMMODITY_OPTION_TYPES:
+                try:
+                    row_strike = float(row.get("strike") or 0) / 100.0
+                except (TypeError, ValueError):
+                    continue
+                if symbol.endswith(kind) and abs(row_strike - float(strike or 0)) < 0.01:
+                    return row
+        return None
 
     def build_ws_subscription_list(self, underlying: str, expiry: str) -> list:
         """
@@ -589,6 +643,23 @@ def get_commodity_futures_contract(
     if refresh or _default_resolver is None:
         _default_resolver = InstrumentResolver().load(force_refresh=refresh)
     return _default_resolver.get_commodity_futures_contract(underlying, which)
+
+
+def get_commodity_underlyings(refresh: bool = False) -> list[str]:
+    """Return live MCX futures underlyings from the daily instrument master."""
+    global _default_resolver
+    if refresh or _default_resolver is None:
+        _default_resolver = InstrumentResolver().load(force_refresh=refresh)
+    return _default_resolver.get_commodity_underlyings()
+
+
+def get_commodity_execution_contract(underlying, instrument_type, expiry, strike=None):
+    global _default_resolver
+    if _default_resolver is None:
+        _default_resolver = InstrumentResolver().load()
+    return _default_resolver.get_commodity_execution_contract(
+        underlying, instrument_type, expiry, strike
+    )
 
 
 def get_currency_futures_contract(

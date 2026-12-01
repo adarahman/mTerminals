@@ -17,6 +17,10 @@
 // no live symbol to prefill from yet).
 let _ptSymbolTouched = false;
 let _ptSymbolUniverseSig = '';
+let _ptSymbolFilter = 'equity';
+let PT_COMMODITY_SYMBOLS = [];
+const PT_MCX_DATA = new Map();
+let PT_MCX_REFRESH_TIMER = null;
 
 // Mirrors the main dashboard symbol picker: consume the backend-supplied
 // complete F&O universe, group indices and stocks, and preserve whichever
@@ -33,6 +37,7 @@ function ptPopulateOrderSymbols(fnoSymbols, preferredSymbol){
   const signature = normalizedIndices.join('|') + '::' + stocks.join('|');
   if(signature === _ptSymbolUniverseSig){
     if(preferred && Array.from(select.options).some(o=>o.value===preferred)) select.value=preferred;
+    ptSetOrderSymbolFilter(_ptSymbolFilter, false);
     return;
   }
   _ptSymbolUniverseSig = signature;
@@ -46,8 +51,36 @@ function ptPopulateOrderSymbols(fnoSymbols, preferredSymbol){
   };
   appendGroup('Indices', normalizedIndices);
   appendGroup('Stocks', stocks);
+  appendGroup('MCX Commodities', PT_COMMODITY_SYMBOLS);
   if(preferred && Array.from(select.options).some(o=>o.value===preferred)) select.value=preferred;
+  ptSetOrderSymbolFilter(_ptSymbolFilter, false);
 }
+
+function ptSetOrderSymbolFilter(filter, selectVisibleScript = true){
+  if (!['equity', 'commodities'].includes(filter)) return;
+  _ptSymbolFilter = filter;
+  const select = $i('pt-symbol');
+  const buttons = document.querySelectorAll('#pt-symbol-filters [data-symbol-filter]');
+  buttons.forEach(button => {
+    const active = button.dataset.symbolFilter === filter;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+  if (!select) return;
+  Array.from(select.querySelectorAll('optgroup')).forEach(group => {
+    group.hidden = filter === 'commodities'
+      ? group.label !== 'MCX Commodities'
+      : group.label === 'MCX Commodities';
+  });
+  if (selectVisibleScript && select.selectedOptions[0]?.parentElement?.hidden) {
+    const firstVisible = Array.from(select.options).find(option => !option.parentElement?.hidden);
+    if (firstVisible) {
+      select.value = firstVisible.value;
+      select.dispatchEvent(new Event('change'));
+    }
+  }
+}
+window.ptSetOrderSymbolFilter = ptSetOrderSymbolFilter;
 
 // Builds #pt-order-panel's DOM and wires every control inside it. Called
 // once by portfolio-tracker.js's ptMountPanel() orchestrator (which also
@@ -67,8 +100,13 @@ function ptMountOrderPanel(){
   const orderPanel = document.createElement('div');
   orderPanel.id = 'pt-order-panel';
   orderPanel.innerHTML = `
-    <h4 class="pt-order-header"><span id="pt-panel-title">Order Entry</span> <button type="button" id="pt-mode-toggle" class="pt-mode-toggle paper" onclick="ptToggleLiveMode()" title="Switch between Paper and Live trading">📝 PAPER</button> <button type="button" class="pt-close" onclick="ptClosePanel('pt-order-panel','pt-order-toggle-btn')" aria-label="Close order panel">✕</button></h4>
+    <h4 class="pt-order-header"><span id="pt-panel-title">Order Entry</span> <span class="pt-mode-control"><span id="pt-mode-label" class="pt-mode-label">PAPER TRADING</span><button type="button" id="pt-mode-toggle" class="pt-mode-toggle paper" onclick="ptToggleLiveMode()" title="Enable live trading mode" aria-label="Switch to live trading">Switch to Live</button></span> <button type="button" class="pt-close" onclick="ptClosePanel('pt-order-panel','pt-order-toggle-btn')" aria-label="Close order panel">✕</button></h4>
+    <div class="pt-mode-notice" id="pt-mode-notice" role="status">Paper trading · simulated orders only</div>
     <div class="pt-section pt-order-form">
+      <div class="pt-symbol-filters" id="pt-symbol-filters" role="group" aria-label="Filter scripts">
+        <button type="button" class="pt-symbol-filter active" data-symbol-filter="equity" aria-pressed="true" onclick="ptSetOrderSymbolFilter('equity')">Equity</button>
+        <button type="button" class="pt-symbol-filter" data-symbol-filter="commodities" aria-pressed="false" onclick="ptSetOrderSymbolFilter('commodities')">Commodities</button>
+      </div>
       <div class="pt-row">
         <select id="pt-symbol"></select>
         <div class="pt-toggle-group pt-asset-toggle" id="pt-asset-toggle" role="group" aria-label="Instrument class">
@@ -130,6 +168,7 @@ function ptMountOrderPanel(){
       </div>
       <div id="pt-ltp-hint" class="pt-order-hint pt-order-ltp">LTP: —</div>
       <div class="pt-row" id="pt-submit-row">
+        <button type="button" class="mt-btn-primary" id="pt-submit-btn" style="flex:2" onclick="ptSubmitOrder()">Place Order</button>
       </div>
       <div id="pt-err"></div>
     </div>
@@ -138,6 +177,13 @@ function ptMountOrderPanel(){
 
   ptPopulateOrderSymbols(AppState.wsState && AppState.wsState.fnoSymbols,
     AppState.wsState && AppState.wsState.symbol);
+  fetch('/api/commodities/symbols', { cache: 'no-store' }).then(response => response.ok ? response.json() : null)
+    .then(payload => {
+      if (!Array.isArray(payload?.symbols)) return;
+      PT_COMMODITY_SYMBOLS = payload.symbols.map(value => String(value).toUpperCase()).sort();
+      _ptSymbolUniverseSig = '';
+      ptPopulateOrderSymbols(AppState.wsState && AppState.wsState.fnoSymbols, $i('pt-symbol')?.value);
+    }).catch(() => {});
 
   // Each order type needs a different subset of the four extra fields
   // (limit price / trigger price / trail value / GTT expiry). Rather than
@@ -214,7 +260,9 @@ function ptMountOrderPanel(){
     const symbol = $i('pt-symbol').value;
     ptRefreshExpiryStrikeOptions();
     ptUpdateLotSizeHint();
-    if(AppState.wsState && AppState.wsState.symbol !== symbol && typeof onSymbolPicked === 'function'){
+    if(PT_COMMODITY_SYMBOLS.includes(symbol)){
+      ptLoadMcxOrderData(symbol);
+    } else if(AppState.wsState && AppState.wsState.symbol !== symbol && typeof onSymbolPicked === 'function'){
       const ltpHint = $i('pt-ltp-hint');
       if(ltpHint) ltpHint.textContent = 'LTP: Loading ' + symbol + '…';
       onSymbolPicked(symbol);
@@ -223,19 +271,6 @@ function ptMountOrderPanel(){
     }
   };
   $i('pt-qty').addEventListener('input', ptUpdateLotSizeHint);
-
-  // First live call site for MTButton (components/mt-button.js) — see
-  // DESIGN_SYSTEM.md section 20. Replaces the static `<button
-  // id="pt-submit-btn">` that used to sit in the innerHTML template
-  // above; #pt-submit-row is the empty slot left for it. Kept the same
-  // id and the same flex:2 sizing so nothing else in this file (or
-  // paper-trading.css) needs to change. setError() below gives failed
-  // submits a real button-level state instead of only the small #pt-err
-  // line underneath — see ptSubmitOrder()/_ptSendOrderNow()'s new `btn`
-  // param.
-  const submitBtn = MTButton({ id: 'pt-submit-btn', label: 'Place Order', onClick: ptSubmitOrder });
-  submitBtn.style.flex = '2';
-  $i('pt-submit-row').prepend(submitBtn);
 
   // Prefill symbol/expiry/ATM strike from whatever the dashboard is
   // currently showing, so the common case (order the ATM strike on the
@@ -253,6 +288,31 @@ function ptMountOrderPanel(){
 function toggleOrderPanel(){
   const orderPanel = document.getElementById('pt-order-panel');
   const portfolioPanel = document.getElementById('pt-portfolio-panel');
+  if (orderPanel && !orderPanel.classList.contains('open')) {
+    const dashboardPicker = document.getElementById('symbolSelect');
+    const commodityDashboard = window.dashboardInstrumentMode === 'commodity';
+    const selectedSymbol = String(
+      commodityDashboard
+        ? (window.commodityActiveSymbol || dashboardPicker?.value || '')
+        : (dashboardPicker?.value || AppState.wsState?.symbol || '')
+    ).trim().toUpperCase();
+    ptSetOrderSymbolFilter(commodityDashboard ? 'commodities' : 'equity', false);
+    const orderPicker = document.getElementById('pt-symbol');
+    if (selectedSymbol && orderPicker) {
+      if (commodityDashboard && !PT_COMMODITY_SYMBOLS.includes(selectedSymbol)) {
+        PT_COMMODITY_SYMBOLS.push(selectedSymbol);
+      }
+      if (!Array.from(orderPicker.options).some(option => option.value === selectedSymbol)) {
+        orderPicker.add(new Option(selectedSymbol, selectedSymbol));
+      }
+      orderPicker.value = selectedSymbol;
+      _ptSymbolTouched = true;
+      ptRefreshExpiryStrikeOptions();
+      ptRefreshLotSizes();
+      ptUpdateLotSizeHint();
+      ptUpdateLtpHint();
+    }
+  }
 
   ptTogglePanelNear('pt-order-panel', 'pt-order-toggle-btn');
 
@@ -311,6 +371,11 @@ function ptRefreshExpiryStrikeOptions(){
   const needsExpiry = instype === 'CE' || instype === 'PE' || instype === 'FUT';
   const needsStrike = instype === 'CE' || instype === 'PE';
 
+  if (PT_COMMODITY_SYMBOLS.includes(symbol)) {
+    ptLoadMcxOrderData(symbol, instype);
+    return;
+  }
+
   const sameSymbol = AppState.wsState && AppState.wsState.symbol === symbol;
   const chainStore = (sameSymbol && AppState.wsState.chains) || {};
   let expiries = Object.keys(chainStore);
@@ -337,8 +402,109 @@ function ptRefreshExpiryStrikeOptions(){
   ptRefreshStrikeOptions();
 }
 
+async function ptLoadMcxOrderData(symbol, requestedType = $i('pt-instype')?.value){
+  if (!symbol || !PT_COMMODITY_SYMBOLS.includes(symbol)) return;
+  const data = PT_MCX_DATA.get(symbol) || { quotes: {}, chains: {} };
+  PT_MCX_DATA.set(symbol, data);
+  const expirySelect = $i('pt-expiry');
+  const strikeSelect = $i('pt-strike');
+  const hint = $i('pt-ltp-hint');
+  if (hint) hint.textContent = `LTP: Loading ${symbol} MCX…`;
+  try {
+    const contracts = await Promise.all(['NEAR','NEXT','FAR'].map(async which => {
+      const response = await fetch(`/api/commodities/quote?symbol=${encodeURIComponent(symbol)}&which=${which}`, { cache: 'no-store' });
+      if (!response.ok) return null;
+      const payload = await response.json();
+      const quote = payload.quote;
+      return quote?.Expiry ? { expiry: quote.Expiry, which, quote } : null;
+    }));
+    data.contracts = contracts.filter(Boolean);
+    contracts.filter(Boolean).forEach(contract => { data.quotes[contract.expiry] = contract.quote; });
+    let expiries = Array.from(new Set(contracts.filter(Boolean).map(contract => contract.expiry)));
+    if (requestedType === 'CE' || requestedType === 'PE') {
+      const response = await fetch(`/api/commodities/option-chain?symbol=${encodeURIComponent(symbol)}`, { cache: 'no-store' });
+      if (response.ok) {
+        const firstChain = await response.json();
+        expiries = firstChain.expiries || [];
+        if (firstChain.expiry) data.chains[firstChain.expiry] = firstChain;
+      }
+    }
+    expirySelect.replaceChildren(...(requestedType === 'INDEX' ? [new Option('N/A','')] : expiries.map(expiry => new Option(expiry, expiry))));
+    expirySelect.disabled = requestedType === 'INDEX' || !expiries.length;
+    if (expiries.length && !expiries.includes(expirySelect.value)) expirySelect.value = expiries[0];
+    if (requestedType === 'CE' || requestedType === 'PE') {
+      const expiry = expirySelect.value;
+      if (!data.chains[expiry]) {
+        const response = await fetch(`/api/commodities/option-chain?symbol=${encodeURIComponent(symbol)}&expiry=${encodeURIComponent(expiry)}`, { cache: 'no-store' });
+        if (response.ok) data.chains[expiry] = await response.json();
+      }
+      const rows = data.chains[expiry]?.chain?.rows || [];
+      const strikes = Array.from(new Set(rows.map(row => Number(row.strike)).filter(Number.isFinite))).sort((a,b)=>a-b);
+      strikeSelect.replaceChildren(...strikes.map(strike => new Option(String(strike), String(strike))));
+      strikeSelect.disabled = !strikes.length;
+      if (strikes.length && !strikes.includes(Number(strikeSelect.value))) {
+        const near = data.quotes[expiry]?.LTP;
+        strikeSelect.value = String(near ? strikes.reduce((a,b)=>Math.abs(b-near)<Math.abs(a-near)?b:a) : strikes[0]);
+      }
+    } else {
+      strikeSelect.replaceChildren(new Option('N/A',''));
+      strikeSelect.disabled = true;
+    }
+  } catch (_) {
+    if (hint) hint.textContent = `LTP: MCX data unavailable for ${symbol}`;
+  }
+  ptUpdateLotSizeHint();
+  ptUpdateLtpHint();
+  if (PT_MCX_REFRESH_TIMER === null) {
+    PT_MCX_REFRESH_TIMER = window.setInterval(async () => {
+      const symbolNow = $i('pt-symbol')?.value;
+      if (!PT_COMMODITY_SYMBOLS.includes(symbolNow)) return;
+      const current = PT_MCX_DATA.get(symbolNow);
+      const expiryNow = $i('pt-expiry')?.value;
+      const quote = current?.quotes?.[expiryNow];
+      if (quote) {
+        const which = current.contracts?.find(item => item.expiry === expiryNow)?.which || 'NEAR';
+        try {
+          const response = await fetch(`/api/commodities/quote?symbol=${encodeURIComponent(symbolNow)}&which=${which}`, { cache: 'no-store' });
+          if (response.ok) {
+            const payload = await response.json();
+            if (payload.quote && current.quotes[expiryNow]) {
+              current.quotes[expiryNow] = payload.quote;
+              ptUpdateLtpHint();
+            }
+          }
+        } catch (_) {}
+      }
+      const panel = $i('pt-order-panel');
+      const instrumentType = $i('pt-instype')?.value;
+      if (panel?.classList.contains('open')
+          && (instrumentType === 'CE' || instrumentType === 'PE')
+          && Date.now() - (current.chainUpdatedAt || 0) >= 10000
+          && !current.chainRefreshPending) {
+        current.chainRefreshPending = true;
+        try {
+          const response = await fetch(`/api/commodities/option-chain?symbol=${encodeURIComponent(symbolNow)}&expiry=${encodeURIComponent(expiryNow)}`, { cache: 'no-store' });
+          if (response.ok && $i('pt-symbol')?.value === symbolNow && $i('pt-expiry')?.value === expiryNow) {
+            current.chains[expiryNow] = await response.json();
+            current.chainUpdatedAt = Date.now();
+            ptUpdateLtpHint();
+          }
+        } catch (_) {
+        } finally {
+          current.chainRefreshPending = false;
+        }
+      }
+    }, 1500);
+  }
+}
+
 function ptRefreshStrikeOptions(){
   const instype = $i('pt-instype').value;
+  const symbol = $i('pt-symbol').value;
+  if (PT_COMMODITY_SYMBOLS.includes(symbol)) {
+    ptLoadMcxOrderData(symbol, instype);
+    return;
+  }
   const strikeSel = $i('pt-strike');
   if(instype !== 'CE' && instype !== 'PE'){
     strikeSel.innerHTML = '';
@@ -346,7 +512,6 @@ function ptRefreshStrikeOptions(){
     ptUpdateLtpHint();
     return;
   }
-  const symbol = $i('pt-symbol').value;
   const expiry = $i('pt-expiry').value;
   const sameSymbol = AppState.wsState && AppState.wsState.symbol === symbol;
   let rows = [];
@@ -383,6 +548,17 @@ let _ptLastAutoLimit = null;
 // hand). Centralizing this means every order path checks price
 // availability the same way instead of each guessing independently.
 function ptResolveLtp(symbol, instrument_type, expiry, strike){
+  if (PT_COMMODITY_SYMBOLS.includes(symbol)) {
+    const data = PT_MCX_DATA.get(symbol);
+    if (!data) return null;
+    if (instrument_type === 'FUT') return Number(data.quotes[expiry]?.LTP) || null;
+    const optionType = String(instrument_type || '').toUpperCase();
+    const contract = (data.chains[expiry]?.chain?.rows || []).find(item =>
+      Number(item.strike) === Number(strike)
+      && String(item.type || '').toUpperCase() === optionType
+    );
+    return Number(contract?.ltp) > 0 ? Number(contract.ltp) : null;
+  }
   if(!AppState.wsState) return null;
   const sameSymbol = AppState.wsState.symbol === symbol;
   if(instrument_type === 'INDEX'){

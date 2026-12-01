@@ -266,6 +266,21 @@ class CommodityPricesApi:
     # feed glitch), never a real trade. Held quotes are served instead.
     _MCX_MAX_TICK_PCT = 5.0
 
+    @staticmethod
+    def supported_symbols():
+        try:
+            from brokers.smartapi.instruments import get_commodity_underlyings
+
+            symbols = get_commodity_underlyings()
+            if symbols:
+                return sorted(set(symbols) | set(COMMODITY_SYMBOLS))
+        except Exception as error:
+            logger.warning("Could not load MCX commodity symbols: %s", error)
+        return list(COMMODITY_SYMBOLS)
+
+    async def symbols(self, _request):
+        return web.json_response({"symbols": await asyncio.to_thread(self.supported_symbols)})
+
     def __init__(self, *, market_data=None, active_provider=None):
         self._market_data = (
             market_data if market_data is not None else self._active_market_data
@@ -725,7 +740,7 @@ class CommodityPricesApi:
 
     async def quote(self, request):
         symbol = request.query.get("symbol", "CRUDEOIL").strip().upper()
-        if symbol not in COMMODITY_SYMBOLS:
+        if symbol not in self.supported_symbols():
             return web.json_response(
                 {"error": "Unsupported commodity symbol."}, status=400
             )
@@ -776,7 +791,7 @@ class CommodityPricesApi:
 
     async def option_chain(self, request):
         symbol = request.query.get("symbol", "CRUDEOIL").strip().upper()
-        if symbol not in COMMODITY_SYMBOLS:
+        if symbol not in self.supported_symbols():
             return web.json_response(
                 {"error": "Unsupported commodity symbol."}, status=400
             )
@@ -918,7 +933,7 @@ class CommodityPricesApi:
 
     async def news(self, request):
         symbol = request.query.get("symbol", "CRUDEOIL").strip().upper()
-        if symbol not in COMMODITY_SYMBOLS:
+        if symbol not in self.supported_symbols():
             return web.json_response(
                 {"error": "Unsupported commodity symbol."}, status=400
             )
@@ -1007,15 +1022,67 @@ class CommodityPricesApi:
     async def _fetch_benchmarks(self):
         timeout = aiohttp.ClientTimeout(total=8)
         headers = {"User-Agent": "Mozilla/5.0 (mTerminals)"}
+        oilpriceapi_key = os.getenv("OILPRICEAPI_API_KEY", "").strip()
         async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
-            results = await asyncio.gather(*[
-                self._fetch_yahoo_benchmark(session, name, ticker)
-                for name, ticker in BENCHMARK_TICKERS.items()
-            ])
+            if oilpriceapi_key:
+                results = await self._fetch_oilpriceapi_benchmarks(session, oilpriceapi_key)
+                if any(not quote for _, quote in results):
+                    fallback_by_name = dict(await asyncio.gather(*[
+                        self._fetch_yahoo_benchmark(session, name, ticker)
+                        for name, ticker in BENCHMARK_TICKERS.items()
+                    ]))
+                    results = [(name, quote or fallback_by_name.get(name)) for name, quote in results]
+            else:
+                results = await asyncio.gather(*[
+                    self._fetch_yahoo_benchmark(session, name, ticker)
+                    for name, ticker in BENCHMARK_TICKERS.items()
+                ])
         quotes = {name: quote for name, quote in results if quote}
         if not quotes:
             return None
         return {"benchmarks": quotes, "updated_at": time.time()}
+
+    @staticmethod
+    async def _fetch_oilpriceapi_benchmarks(session, api_key):
+        """Fetch latest international crude reference prices (not MCX ticks)."""
+        try:
+            async with session.get(
+                "https://api.oilpriceapi.com/v1/prices/latest",
+                params={"by_code": "WTI_USD,BRENT_CRUDE_USD"},
+                headers={"Authorization": f"Token {api_key}"},
+            ) as response:
+                if response.status != 200:
+                    logger.warning("OilPriceAPI benchmark request returned HTTP %s", response.status)
+                    return [("WTI", None), ("BRENT", None)]
+                payload = await response.json(content_type=None)
+        except Exception as error:
+            logger.warning("OilPriceAPI benchmark request failed: %s", error)
+            return [("WTI", None), ("BRENT", None)]
+
+        data = payload.get("data") or {}
+        records = data.get("prices") if isinstance(data, dict) else None
+        if not isinstance(records, list):
+            records = [data] if isinstance(data, dict) else []
+        by_code = {str(row.get("code") or "").upper(): row for row in records if isinstance(row, dict)}
+        results = []
+        for name, code in (("WTI", "WTI_USD"), ("BRENT", "BRENT_CRUDE_USD")):
+            row = by_code.get(code)
+            try:
+                price = float(row.get("price")) if row else None
+                if price is None or not math.isfinite(price) or price <= 0:
+                    raise ValueError("invalid price")
+            except (TypeError, ValueError):
+                results.append((name, None))
+                continue
+            results.append((name, {
+                "price": price,
+                "change": None,
+                "change_pct": None,
+                "as_of": row.get("observed_at") or row.get("created_at"),
+                "source": row.get("source"),
+                "feed": "OilPriceAPI",
+            }))
+        return results
 
     @staticmethod
     async def _fetch_yahoo_benchmark(session, name, ticker):
