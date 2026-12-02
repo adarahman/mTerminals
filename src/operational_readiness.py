@@ -24,7 +24,11 @@ REQUIRED_SMARTAPI_VARS = (
 def load_deployment_environment():
     """Load the same supported .env locations as the application."""
     project_root = Path(__file__).resolve().parents[1]
-    for candidate in (project_root / "backend" / ".env", project_root / ".env"):
+    for candidate in (
+        project_root / "src" / ".env",
+        project_root / ".env",
+        project_root / "backend" / ".env",
+    ):
         if candidate.is_file():
             load_dotenv(candidate, override=False)
             return str(candidate)

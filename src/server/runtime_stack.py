@@ -193,6 +193,7 @@ def build_runtime_stack(
         reconcile=market.reconciliation.run,
         live_trading_enabled=live_trading_config.enabled,
         get_fno_symbols=get_fno_symbols,
+        kill_switch_active=getattr(getattr(live, "orders", None), "kill_switch_active", None),
     )
     configure_feed_orchestration(
         broadcast=core_runtime.broadcast,

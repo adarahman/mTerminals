@@ -99,3 +99,24 @@ def test_portfolio_broadcast_skips_unchanged_ticks_and_forces_actions():
     assert len(messages) == 2
     asyncio.run(service.broadcast_after_action(prices))
     assert len(messages) == 4
+
+
+def test_portfolio_snapshot_uses_active_symbol_spot_price():
+    payload = {"symbol": "BANKNIFTY", "spot": 58100.0}
+    engine = _Engine()
+
+    async def broadcast(_message):
+        return None
+
+    service = PaperPortfolioService(
+        engine=engine,
+        price_book=PaperPriceBook(
+            {_instrument_key("NIFTY", "", None, "INDEX"): 25000.0},
+            _instrument_key,
+        ),
+        instrument_key=_instrument_key,
+        broadcast=broadcast,
+        last_payload=lambda: payload,
+    )
+    portfolio, _ = service.handshake_snapshot()
+    assert portfolio["funds"]["spot"] == 58100.0

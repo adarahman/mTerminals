@@ -9,6 +9,7 @@ import logging
 import math
 import os
 from pathlib import Path
+import re
 import tempfile
 import time
 import weakref
@@ -51,8 +52,12 @@ COMMODITY_NEWS_TERMS = {
 }
 GDELT_DOC_API = "https://api.gdeltproject.org/api/v2/doc/doc"
 YAHOO_CHART_API = "https://query1.finance.yahoo.com/v8/finance/chart"
+TRADINGVIEW_CHART_WS_URL = "wss://data.tradingview.com/socket.io/websocket"
+TRADINGVIEW_CFD_SCAN_API = "https://scanner.tradingview.com/cfd/scan"
 BENCHMARK_TICKERS = {"WTI": "CL=F", "BRENT": "BZ=F"}
-BENCHMARK_CACHE_SECONDS = 60
+BENCHMARK_CHART_TICKERS = {"WTI": "TVC:USOIL", "BRENT": "TVC:UKOIL"}
+BENCHMARK_CFD_TICKERS = {"WTI": "FX:USOIL", "BRENT": "FX:UKOIL"}
+BENCHMARK_CACHE_SECONDS = 5
 GOOGLE_NEWS_RSS_API = "https://news.google.com/rss/search"
 EIA_CRUDE_STOCKS_API = "https://api.eia.gov/v2/seriesid/PET.WCESTUS1.W"
 EIA_NATURAL_GAS_STORAGE_API = "https://api.eia.gov/v2/natural-gas/stor/wkly/data/"
@@ -1024,23 +1029,169 @@ class CommodityPricesApi:
         headers = {"User-Agent": "Mozilla/5.0 (mTerminals)"}
         oilpriceapi_key = os.getenv("OILPRICEAPI_API_KEY", "").strip()
         async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
-            if oilpriceapi_key:
-                results = await self._fetch_oilpriceapi_benchmarks(session, oilpriceapi_key)
-                if any(not quote for _, quote in results):
-                    fallback_by_name = dict(await asyncio.gather(*[
-                        self._fetch_yahoo_benchmark(session, name, ticker)
-                        for name, ticker in BENCHMARK_TICKERS.items()
-                    ]))
-                    results = [(name, quote or fallback_by_name.get(name)) for name, quote in results]
-            else:
-                results = await asyncio.gather(*[
-                    self._fetch_yahoo_benchmark(session, name, ticker)
-                    for name, ticker in BENCHMARK_TICKERS.items()
+            # Prefer TradingView's free real-time chart feed (TVC:USOIL / TVC:UKOIL),
+            # then TradingView CFD scanner, then Yahoo (~10m), then OilPriceAPI (~15m).
+            by_name = dict(await self._fetch_tradingview_chart_benchmarks(session))
+            if any(not by_name.get(name) for name in BENCHMARK_TICKERS):
+                for name, quote in await self._fetch_tradingview_cfd_benchmarks(session):
+                    if quote and not by_name.get(name):
+                        by_name[name] = quote
+            missing = [name for name in BENCHMARK_TICKERS if not by_name.get(name)]
+            if missing:
+                yahoo_results = await asyncio.gather(*[
+                    self._fetch_yahoo_benchmark(session, name, BENCHMARK_TICKERS[name])
+                    for name in missing
                 ])
-        quotes = {name: quote for name, quote in results if quote}
+                for name, quote in yahoo_results:
+                    if quote:
+                        by_name[name] = quote
+            still_missing = [name for name in BENCHMARK_TICKERS if not by_name.get(name)]
+            if still_missing and oilpriceapi_key:
+                oilprice_results = await self._fetch_oilpriceapi_benchmarks(session, oilpriceapi_key)
+                for name, quote in oilprice_results:
+                    if quote and not by_name.get(name):
+                        by_name[name] = quote
+        quotes = {name: by_name[name] for name in BENCHMARK_TICKERS if by_name.get(name)}
         if not quotes:
             return None
         return {"benchmarks": quotes, "updated_at": time.time()}
+
+    @staticmethod
+    def _build_tv_quote(price_raw, pct_raw, abs_raw, *, as_of, source, feed):
+        try:
+            price = float(price_raw)
+            if not math.isfinite(price) or price <= 0:
+                return None
+        except (TypeError, ValueError):
+            return None
+        try:
+            pct = float(pct_raw) if pct_raw is not None else None
+            change_pct = round(pct, 2) if pct is not None and math.isfinite(pct) else None
+        except (TypeError, ValueError):
+            change_pct = None
+        try:
+            abs_chg = float(abs_raw) if abs_raw is not None else None
+            change = round(abs_chg, 2) if abs_chg is not None and math.isfinite(abs_chg) else None
+        except (TypeError, ValueError):
+            change = None
+        return {
+            "price": price,
+            "change": change,
+            "change_pct": change_pct,
+            "as_of": as_of,
+            "source": source,
+            "feed": feed,
+        }
+
+    @classmethod
+    async def _fetch_tradingview_chart_benchmarks(cls, session):
+        """Fetch live chart quotes (TVC:USOIL, TVC:UKOIL) over TradingView's public WS."""
+        def frame(method, params):
+            body = json.dumps({"m": method, "p": params})
+            return f"~m~{len(body)}~m~{body}"
+
+        name_by_ticker = {ticker: name for name, ticker in BENCHMARK_CHART_TICKERS.items()}
+        tickers = list(BENCHMARK_CHART_TICKERS.values())
+        collected = {}
+        try:
+            async with session.ws_connect(
+                TRADINGVIEW_CHART_WS_URL,
+                headers={"Origin": "https://www.tradingview.com"},
+            ) as ws:
+                await ws.send_str(frame("set_auth_token", ["unauthorized_user_token"]))
+                await ws.send_str(frame("quote_create_session", ["qs_mterminals"]))
+                await ws.send_str(
+                    frame("quote_set_fields", ["qs_mterminals", "lp", "ch", "chp", "lp_time", "update_mode"])
+                )
+                await ws.send_str(frame("quote_add_symbols", ["qs_mterminals", *tickers]))
+                deadline = time.monotonic() + 3.0
+                while time.monotonic() < deadline and not all(
+                    collected.get(ticker, {}).get("lp") is not None for ticker in tickers
+                ):
+                    msg = await ws.receive(timeout=max(0.1, deadline - time.monotonic()))
+                    if msg.type != aiohttp.WSMsgType.TEXT:
+                        break
+                    for chunk in re.split(r"~m~\d+~m~", msg.data):
+                        if not chunk or chunk.startswith("~h~"):
+                            continue
+                        try:
+                            payload = json.loads(chunk)
+                        except ValueError:
+                            continue
+                        if payload.get("m") != "qsd":
+                            continue
+                        params = payload.get("p") or []
+                        entry = params[1] if len(params) > 1 and isinstance(params[1], dict) else {}
+                        symbol = str(entry.get("n") or "").upper()
+                        values = entry.get("v")
+                        if symbol in name_by_ticker and isinstance(values, dict):
+                            collected.setdefault(symbol, {}).update(values)
+        except Exception as error:
+            logger.warning("TradingView chart WebSocket benchmark request failed: %s", error)
+            return [(name, None) for name in BENCHMARK_CHART_TICKERS]
+
+        results = []
+        now_iso = datetime.now(ZoneInfo("UTC")).isoformat()
+        for name, ticker in BENCHMARK_CHART_TICKERS.items():
+            values = collected.get(ticker) or {}
+            lp_time = values.get("lp_time")
+            try:
+                as_of = (
+                    datetime.fromtimestamp(float(lp_time), tz=ZoneInfo("UTC")).isoformat()
+                    if lp_time is not None else now_iso
+                )
+            except (TypeError, ValueError, OSError):
+                as_of = now_iso
+            quote = cls._build_tv_quote(
+                values.get("lp"),
+                values.get("chp"),
+                values.get("ch"),
+                as_of=as_of,
+                source=ticker,
+                feed="TradingView Chart",
+            )
+            results.append((name, quote))
+        return results
+
+    @classmethod
+    async def _fetch_tradingview_cfd_benchmarks(cls, session):
+        """Fetch near-real-time CFD benchmark quotes (no exchange delay)."""
+        name_by_ticker = {ticker: name for name, ticker in BENCHMARK_CFD_TICKERS.items()}
+        payload_body = {
+            "symbols": {"tickers": list(BENCHMARK_CFD_TICKERS.values())},
+            "columns": ["name", "close", "change", "change_abs", "update_mode"],
+        }
+        try:
+            async with session.post(TRADINGVIEW_CFD_SCAN_API, json=payload_body) as response:
+                if response.status != 200:
+                    logger.warning("TradingView CFD benchmark request returned HTTP %s", response.status)
+                    return [(name, None) for name in BENCHMARK_CFD_TICKERS]
+                payload = await response.json(content_type=None)
+        except Exception as error:
+            logger.warning("TradingView CFD benchmark request failed: %s", error)
+            return [(name, None) for name in BENCHMARK_CFD_TICKERS]
+
+        by_name = {}
+        observed_at = datetime.now(ZoneInfo("UTC")).isoformat()
+        for row in (payload.get("data") or []):
+            if not isinstance(row, dict):
+                continue
+            name = name_by_ticker.get(str(row.get("s") or "").upper())
+            values = row.get("d")
+            if not name or not isinstance(values, list) or len(values) < 4:
+                continue
+            update_mode = str(values[4]).strip() if len(values) > 4 and values[4] else "streaming"
+            quote = cls._build_tv_quote(
+                values[1],
+                values[2],
+                values[3],
+                as_of=observed_at,
+                source=update_mode,
+                feed="TradingView CFD",
+            )
+            if quote:
+                by_name[name] = quote
+        return [(name, by_name.get(name)) for name in BENCHMARK_CFD_TICKERS]
 
     @staticmethod
     async def _fetch_oilpriceapi_benchmarks(session, api_key):

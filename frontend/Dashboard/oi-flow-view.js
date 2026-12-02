@@ -209,7 +209,7 @@ class OiFlowView {
   ctx.fillStyle=ce;ctx.fillRect(L,T-14,9,9);ctx.fillStyle=txt;ctx.textAlign='left';ctx.fillText('CE',L+13,T-6);ctx.fillStyle=pe;ctx.fillRect(L+42,T-14,9,9);ctx.fillStyle=txt;ctx.fillText('PE',L+55,T-6);
 }
 
-  buildCapitalFlowSnapshotHtml(chain, dashboardData, initiallyOpen=false){
+  getCapitalFlowSnapshotSummary(chain, dashboardData){
   const valueFor = (row, side) => {
     const prefix = side === 'ce' ? 'ce' : 'pe';
     const suppliedRaw = row[`${prefix}CapitalFlow`];
@@ -243,6 +243,12 @@ class OiFlowView {
     : refreshDelta ? 'OI change since previous option-chain refresh × LTP · visible strike range'
     : 'Day-session ΔOI × LTP · visible strike range';
   const tone = netFlow == null ? 'neutral' : netFlow > 0 ? 'bullish' : netFlow < 0 ? 'bearish' : 'neutral';
+  return {ceFlow, peFlow, netFlow, hasData, baselineUnavailable, refreshDelta, flowScopeTitle, tone};
+  }
+
+  buildCapitalFlowSnapshotHtml(chain, dashboardData, initiallyOpen=false){
+  const {ceFlow, peFlow, netFlow, hasData, baselineUnavailable, flowScopeTitle, tone} =
+    this.getCapitalFlowSnapshotSummary(chain, dashboardData);
   const fmtCapital = (value, signed=true) => {
     if(value == null || !Number.isFinite(value)) return '—';
     const amount = Math.abs(value), sign = signed ? value > 0 ? '+' : value < 0 ? '−' : '' : '';
@@ -282,11 +288,11 @@ class OiFlowView {
   const emptyMessage = baselineUnavailable ? 'Previous-close OI baseline required'
     : 'Awaiting capital-flow data';
   return `
-  <${tag} class="oi-snap-card capital-flow-snap ${tone}${hasData?'':' oi-snap-card--empty'}" ${hasData?`${initiallyOpen?'open':''} ontoggle="window._marketDisclosureState.oiSummary=this.open;document.querySelectorAll('#chain-summary-card details.oi-snap-card:not(.oi-snap-card--empty)').forEach(card=>{if(card!==this&&card.open!==this.open)card.open=this.open})"`:''}>
+  <${tag} class="oi-snap-card capital-flow-snap ${tone}${hasData?'':' oi-snap-card--empty'}" data-capital-flow-available="${hasData}" ${hasData?`${initiallyOpen?'open':''} ontoggle="window._marketDisclosureState.oiSummary=this.open;document.querySelectorAll('#chain-summary-card details.oi-snap-card:not(.oi-snap-card--empty)').forEach(card=>{if(card!==this&&card.open!==this.open)card.open=this.open})"`:''}>
     <${summaryTag} class="oi-snap-card-top" ${hasData?'aria-label="Toggle Capital Flow details"':''}>
       <div class="oi-snap-icon capital"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-9"/><path d="M15 6h6v6"/></svg></div>
       <div class="oi-snap-title" title="${flowScopeTitle}">Capital Flow</div>
-      <span class="oi-snap-head-net" title="${flowScopeTitle}"><small>Net ΔCapital · PE−CE</small><strong style="color:${hasData?netFlow>0?'var(--pos)':netFlow<0?'var(--neg)':'var(--text-primary)':'var(--text-tertiary)'}">${hasData?fmtCapital(netFlow):'Unavailable'}</strong></span>
+      <span class="oi-snap-head-net" title="${flowScopeTitle}"><small>Net ΔCapital · PE−CE</small><strong data-live-capital-flow style="color:${hasData?netFlow>0?'var(--pos)':netFlow<0?'var(--neg)':'var(--text-primary)':'var(--text-tertiary)'}">${hasData?fmtCapital(netFlow):'Unavailable'}</strong></span>
       ${hasData?'<span class="oi-snap-expand-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></span>':''}
     </${summaryTag}>
     ${hasData?`<div class="oi-snap-details-body capital-flow-snapshot-body">

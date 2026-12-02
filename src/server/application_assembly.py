@@ -81,6 +81,7 @@ def build_server_application(
     reconcile: Callable[..., Any],
     live_trading_enabled: bool,
     get_fno_symbols: Callable[[], Any],
+    kill_switch_active: Callable[[], bool] | None = None,
 ) -> ServerApplication:
     history_api = MarketHistoryApi(
         state=lambda: {
@@ -110,6 +111,10 @@ def build_server_application(
         symbols=get_fno_symbols,
         commodity_prices=CommodityPricesApi(),
         currency_rates=CurrencyRatesApi(),
+        live_trading_enabled=live_trading_enabled,
+        kill_switch_active=kill_switch_active or (
+            lambda: bool(getattr(runtime_state, "LIVE_TRADING_KILL_SWITCH_ACTIVE", False))
+        ),
     )
     runtime_state.HTTP_ROUTE_HANDLERS = handlers
     http = build_http_runtime(

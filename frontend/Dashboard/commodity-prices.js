@@ -66,7 +66,7 @@ class CommodityPricesView {
     this.refreshBenchmarks();
     this.benchmarkTimer = window.setInterval(() => {
       if (!document.hidden) this.refreshBenchmarks();
-    }, 60000);
+    }, 5000);
   }
 
   async _loadCommoditySymbols() {
@@ -666,9 +666,13 @@ class CommodityPricesView {
           timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit',
         })
         : '';
-      const source = quote.feed === 'OilPriceAPI'
-        ? `OilPriceAPI${quote.source ? ` · ${quote.source}` : ''}`
-        : 'Yahoo Finance (delayed ~10m)';
+      const source = quote.feed === 'TradingView Chart'
+        ? `TradingView Chart (${quote.source || 'TVC'} · real-time)`
+        : quote.feed === 'TradingView CFD'
+          ? `TradingView CFD (${quote.source === 'streaming' ? 'real-time' : quote.source || 'live'})`
+          : quote.feed === 'OilPriceAPI'
+            ? `OilPriceAPI${quote.source ? ` · ${quote.source}` : ''} (delayed ~15m)`
+            : 'Yahoo Finance (delayed ~10m)';
       pill.title = `${key} crude oil reference (${source}) — ${fmtUsd(price)}`
         + (hasChange ? ` · ${dayChange >= 0 ? '+' : ''}${dayChange.toFixed(2)} (${dayPct >= 0 ? '+' : ''}${dayPct.toFixed(2)}%)` : '')
         + (asOf ? ` · as of ${asOf} IST` : '');

@@ -78,9 +78,13 @@ class PaperPortfolioService:
 
     def snapshot(self, current_prices: dict[str, float]) -> tuple[dict, list]:
         portfolio = self._engine.get_portfolio_summary(current_prices)
+        payload = self._last_payload() or {}
+        symbol = payload.get("symbol") or "NIFTY"
         spot = current_prices.get(
-            self._instrument_key("NIFTY", "", None, "INDEX")
+            self._instrument_key(symbol, "", None, "INDEX")
         )
+        if spot is None:
+            spot = payload.get("spot")
         portfolio["funds"] = self._engine.get_fund_summary(
             spot_price=spot,
             current_prices=current_prices,

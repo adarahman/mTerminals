@@ -51,6 +51,8 @@ class HttpRouteHandlers:
         symbols,
         commodity_prices=None,
         currency_rates=None,
+        live_trading_enabled: bool = False,
+        kill_switch_active: Callable[[], bool] | None = None,
     ):
         self._history_api = history_api
         self._backtest_response = backtest_response
@@ -64,6 +66,8 @@ class HttpRouteHandlers:
         self._symbols = symbols
         self._commodity_prices = commodity_prices
         self._currency_rates = currency_rates
+        self._live_trading_enabled = bool(live_trading_enabled)
+        self._kill_switch_active = kill_switch_active or (lambda: False)
 
     async def currency_quote(self, request):
         from aiohttp import web
@@ -359,6 +363,11 @@ class HttpRouteHandlers:
         import asyncio
         from aiohttp import web
         from server import broker_services
+
+        if not self._live_trading_enabled:
+            return web.json_response({"error": "Live trading is disabled on this server"}, status=403)
+        if self._kill_switch_active():
+            return web.json_response({"error": "Live trading kill switch is active"}, status=403)
 
         try:
             data = await request.json()

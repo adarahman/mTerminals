@@ -109,3 +109,37 @@ def test_mutating_routes_require_an_allowed_origin():
     assert asyncio.run(
         middleware(request("/api/broker/orders/action", "GET", "https://evil.example"), handler)
     ) == "allowed"
+
+
+def test_broker_order_action_requires_live_trading_and_inactive_kill_switch():
+    import asyncio
+    from server.routes import HttpRouteHandlers
+
+    class _BadJsonRequest:
+        async def json(self):
+            raise ValueError("not json")
+
+    def make_handlers(*, live_trading_enabled, kill_switch_active):
+        return HttpRouteHandlers(
+            history_api=object(),
+            backtest_response=lambda *_args: None,
+            default_symbol=lambda: "NIFTY",
+            run_backtest=lambda *_args: None,
+            health_response=lambda *_args: None,
+            health_snapshot=lambda: {},
+            record_health_transition=lambda *_args: None,
+            metrics_response=lambda *_args: None,
+            metrics=object(),
+            symbols=lambda: {},
+            live_trading_enabled=live_trading_enabled,
+            kill_switch_active=kill_switch_active,
+        )
+
+    disabled = make_handlers(live_trading_enabled=False, kill_switch_active=lambda: False)
+    assert asyncio.run(disabled.broker_order_action(_BadJsonRequest())).status == 403
+
+    killed = make_handlers(live_trading_enabled=True, kill_switch_active=lambda: True)
+    assert asyncio.run(killed.broker_order_action(_BadJsonRequest())).status == 403
+
+    enabled = make_handlers(live_trading_enabled=True, kill_switch_active=lambda: False)
+    assert asyncio.run(enabled.broker_order_action(_BadJsonRequest())).status == 400

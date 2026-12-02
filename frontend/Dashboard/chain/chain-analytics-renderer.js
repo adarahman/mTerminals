@@ -137,6 +137,16 @@ ChainView.prototype.renderIvSurfaceModal = function() {
   connectWebSocket(newUrl);
 };
 
+function _replaceSnapshotCard(targetCard, html, selector = null) {
+  const template = document.createElement('template');
+  template.innerHTML = html.trim();
+  const freshCard = selector
+    ? template.content.querySelector(selector)
+    : template.content.firstElementChild;
+  if (freshCard) targetCard.replaceWith(freshCard);
+  return Boolean(freshCard);
+}
+
 function patchChainSummaryHeadlines(card, chain) {
   if (!card) return;
   const totals = computeRangeChainTotals(chain);
@@ -154,20 +164,26 @@ function patchChainSummaryHeadlines(card, chain) {
     : null;
   const pcrChange = hasOiChange ? pcr - previousPcr : null;
 
-  const pcrEl = card.querySelector('[data-live-chain-pcr]');
-  if (pcrEl) pcrEl.textContent = fmtN(pcr, 2);
-  const pcrWrap = card.querySelector('.oi-snap-head-range-pcr');
-  if (pcrWrap) pcrWrap.setAttribute('aria-label', `Range PCR ${fmtN(pcr, 2)}, ${positioningLabel}`);
-  const positionEl = card.querySelector('[data-live-chain-position]');
-  if (positionEl) {
-    positionEl.textContent = positioningLabel;
-    positionEl.className = `oi-snap-positioning ${positioningClass}`;
-  }
+  const oiSummaryCard = card.querySelector('.oi-snap-card.pos');
+  const hadOiData = !(oiSummaryCard?.classList.contains('oi-snap-card--empty') ?? false);
+  if (oiSummaryCard && hadOiData !== hasOi && _data) {
+    _replaceSnapshotCard(oiSummaryCard, app.chain.buildChainSummaryHtml(_data), '.oi-snap-card.pos');
+  } else {
+    const pcrEl = card.querySelector('[data-live-chain-pcr]');
+    if (pcrEl) pcrEl.textContent = fmtN(pcr, 2);
+    const pcrWrap = card.querySelector('.oi-snap-head-range-pcr');
+    if (pcrWrap) pcrWrap.setAttribute('aria-label', `Range PCR ${fmtN(pcr, 2)}, ${positioningLabel}`);
+    const positionEl = card.querySelector('[data-live-chain-position]');
+    if (positionEl) {
+      positionEl.textContent = positioningLabel;
+      positionEl.className = `oi-snap-positioning ${positioningClass}`;
+    }
 
-  const netOiEl = card.querySelector('[data-live-chain-net-oi]');
-  if (netOiEl) {
-    netOiEl.textContent = hasOi ? `${netOi > 0 ? '+' : ''}${fmtCrLK(netOi)}` : '—';
-    netOiEl.style.color = hasOi ? signColor(netOi) : 'var(--text-tertiary)';
+    const netOiEl = card.querySelector('[data-live-chain-net-oi]');
+    if (netOiEl) {
+      netOiEl.textContent = hasOi ? `${netOi > 0 ? '+' : ''}${fmtCrLK(netOi)}` : '—';
+      netOiEl.style.color = hasOi ? signColor(netOi) : 'var(--text-tertiary)';
+    }
   }
   const pcrChangeEl = card.querySelector('[data-live-chain-pcr-change]');
   if (pcrChangeEl) {
@@ -183,6 +199,43 @@ function patchChainSummaryHeadlines(card, chain) {
       ? `${netChgOi > 0 ? '+' : ''}${fmtCrLK(netChgOi)}`
       : 'Unavailable';
     netChgOiEl.style.color = hasOiChange ? signColor(netChgOi) : 'var(--text-tertiary)';
+  }
+
+  const capitalCard = card.querySelector('.capital-flow-snap');
+  const capital = app.oiFlow.getCapitalFlowSnapshotSummary(chain, _data);
+  const hadCapitalData = capitalCard?.dataset.capitalFlowAvailable === 'true';
+  if (capitalCard && hadCapitalData !== capital.hasData) {
+    _replaceSnapshotCard(
+      capitalCard,
+      app.oiFlow.buildCapitalFlowSnapshotHtml(
+        chain, _data, Boolean(window._marketDisclosureState?.oiSummary),
+      ),
+    );
+    return;
+  }
+  if (capitalCard) {
+    const capitalValue = capitalCard.querySelector('[data-live-capital-flow]');
+    if (capitalValue) {
+      const amount = Math.abs(capital.netFlow);
+      const sign = capital.netFlow > 0 ? '+' : capital.netFlow < 0 ? '−' : '';
+      let formatted = '—';
+      if (capital.netFlow != null && Number.isFinite(capital.netFlow)) {
+        formatted = amount >= 1e12 ? `${sign}₹${(amount / 1e12).toFixed(2)} lakh Cr`
+          : amount >= 1e7 ? `${sign}₹${(amount / 1e7).toFixed(2)}Cr`
+          : amount >= 1e5 ? `${sign}₹${(amount / 1e5).toFixed(1)}L`
+          : amount >= 1e3 ? `${sign}₹${(amount / 1e3).toFixed(1)}K`
+          : `${sign}₹${Math.round(amount)}`;
+      }
+      capitalValue.textContent = capital.hasData ? formatted : 'Unavailable';
+      capitalValue.style.color = !capital.hasData ? 'var(--text-tertiary)'
+        : capital.netFlow > 0 ? 'var(--pos)'
+        : capital.netFlow < 0 ? 'var(--neg)' : 'var(--text-primary)';
+    }
+    capitalCard.className = `oi-snap-card capital-flow-snap ${capital.tone}${capital.hasData ? '' : ' oi-snap-card--empty'}`;
+    capitalCard.dataset.capitalFlowAvailable = String(capital.hasData);
+    capitalCard.querySelectorAll('.oi-snap-title, .oi-snap-head-net').forEach((el) => {
+      el.title = capital.flowScopeTitle;
+    });
   }
 }
 
@@ -553,6 +606,46 @@ const _lazyAnalyticsCards = {
   'scenario-analysis-card': () => app.chain.buildScenarioAnalysisHtml(_data),
   'advanced-analytics-card': () => app.chain.buildAdvancedAnalyticsHtml(_data),
 };
+
+function _refreshOpenedSnapshotCard(card) {
+  if (!card || !card.open || !_data) return;
+  const selector = card.classList.contains('capital-flow-snap')
+    ? '.capital-flow-snap'
+    : card.classList.contains('info') ? '.oi-snap-card--change' : '.oi-snap-card.pos';
+  const template = document.createElement('template');
+  template.innerHTML = app.chain.buildChainSummaryHtml(_data).trim();
+  const freshCard = template.content.querySelector(selector);
+  if (!freshCard) return;
+
+  const wasOpen = card.open;
+  if (card.tagName !== freshCard.tagName) {
+    freshCard.open = wasOpen;
+    card.replaceWith(freshCard);
+    return;
+  }
+  card.className = freshCard.className;
+  card.innerHTML = freshCard.innerHTML;
+  if (freshCard.hasAttribute('data-capital-flow-available')) {
+    card.dataset.capitalFlowAvailable = freshCard.dataset.capitalFlowAvailable;
+  }
+  if (freshCard.hasAttribute('ontoggle')) card.setAttribute('ontoggle', freshCard.getAttribute('ontoggle'));
+  else card.removeAttribute('ontoggle');
+  card.open = wasOpen;
+}
+
+let _snapshotToggleRefreshScheduled = false;
+document.addEventListener('toggle', (event) => {
+  const card = event.target;
+  if (!card?.matches?.('#chain-summary-card .oi-snap-card[open]')) return;
+  if (window._marketDisclosureState) window._marketDisclosureState.oiSummary = true;
+  if (_snapshotToggleRefreshScheduled) return;
+  _snapshotToggleRefreshScheduled = true;
+  requestAnimationFrame(() => {
+    _snapshotToggleRefreshScheduled = false;
+    document.querySelectorAll('#chain-summary-card .oi-snap-card[open]')
+      .forEach(_refreshOpenedSnapshotCard);
+  });
+}, true);
 
 function _refreshOpenedAnalyticsCard(card) {
   const buildHtml = _lazyAnalyticsCards[card.id];

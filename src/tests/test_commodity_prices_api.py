@@ -394,3 +394,152 @@ def test_commodity_option_chain_attaches_black76_greeks():
     assert abs(response_chain["atm_iv"] - 30) < 0.5
     assert [g["strike"] for g in response_chain["greeks"]] == [5900, 6000, 6100]
     assert all("iv" in row for row in response_chain["rows"])
+
+
+def test_commodity_benchmarks_prefer_chart_ws_then_cfd_yahoo_oilpriceapi(monkeypatch):
+    api = CommodityPricesApi(market_data=lambda: _Provider())
+    monkeypatch.setenv("OILPRICEAPI_API_KEY", "test-key")
+
+    async def fake_chart(_session):
+        return [
+            ("WTI", {"price": 87.58, "change": 1.26, "change_pct": 1.46, "feed": "TradingView Chart", "source": "TVC:USOIL"}),
+            ("BRENT", None),
+        ]
+
+    async def fake_cfd(_session):
+        return [("WTI", {"price": 87.65, "feed": "TradingView CFD"}), ("BRENT", None)]
+
+    yahoo_calls = []
+
+    async def fake_yahoo(_session, name, ticker):
+        yahoo_calls.append((name, ticker))
+        return name, None
+
+    oil_calls = []
+
+    async def fake_oil(_session, api_key):
+        oil_calls.append(api_key)
+        return [
+            ("WTI", {"price": 87.10, "feed": "OilPriceAPI"}),
+            ("BRENT", {"price": 95.80, "feed": "OilPriceAPI"}),
+        ]
+
+    monkeypatch.setattr(api, "_fetch_tradingview_chart_benchmarks", fake_chart)
+    monkeypatch.setattr(api, "_fetch_tradingview_cfd_benchmarks", fake_cfd)
+    monkeypatch.setattr(api, "_fetch_yahoo_benchmark", fake_yahoo)
+    monkeypatch.setattr(api, "_fetch_oilpriceapi_benchmarks", fake_oil)
+
+    result = asyncio.run(api._fetch_benchmarks())
+    assert result["benchmarks"]["WTI"]["feed"] == "TradingView Chart"
+    assert result["benchmarks"]["WTI"]["price"] == 87.58
+    assert result["benchmarks"]["BRENT"]["feed"] == "OilPriceAPI"
+    assert result["benchmarks"]["BRENT"]["price"] == 95.80
+    assert yahoo_calls == [("BRENT", "BZ=F")]
+    assert oil_calls == ["test-key"]
+
+
+def test_commodity_benchmarks_use_yahoo_before_oilpriceapi_when_tv_missing(monkeypatch):
+    api = CommodityPricesApi(market_data=lambda: _Provider())
+    monkeypatch.setenv("OILPRICEAPI_API_KEY", "test-key")
+
+    async def fake_chart(_session):
+        return [("WTI", None), ("BRENT", None)]
+
+    async def fake_tv(_session):
+        return [("WTI", None), ("BRENT", None)]
+
+    async def fake_yahoo(_session, name, _ticker):
+        return name, {"price": 88.0 if name == "WTI" else 96.0, "change": 1.0, "change_pct": 1.1}
+
+    oil_called = False
+
+    async def fake_oil(_session, _api_key):
+        nonlocal oil_called
+        oil_called = True
+        return []
+
+    monkeypatch.setattr(api, "_fetch_tradingview_chart_benchmarks", fake_chart)
+    monkeypatch.setattr(api, "_fetch_tradingview_cfd_benchmarks", fake_tv)
+    monkeypatch.setattr(api, "_fetch_yahoo_benchmark", fake_yahoo)
+    monkeypatch.setattr(api, "_fetch_oilpriceapi_benchmarks", fake_oil)
+
+    result = asyncio.run(api._fetch_benchmarks())
+    assert result["benchmarks"]["WTI"]["price"] == 88.0
+    assert result["benchmarks"]["BRENT"]["price"] == 96.0
+    assert oil_called is False
+
+
+def test_tradingview_chart_ws_parser_extracts_live_lp_and_timestamp():
+    import aiohttp
+
+    def frame(obj):
+        raw = json.dumps(obj)
+        return f"~m~{len(raw)}~m~{raw}"
+
+    payload = (
+        frame({"m": "qsd", "p": ["qs_mterminals", {"n": "TVC:USOIL", "v": {"lp": 87.58, "ch": 1.26, "chp": 1.46, "lp_time": 1796225514}}]})
+        + frame({"m": "qsd", "p": ["qs_mterminals", {"n": "TVC:UKOIL", "v": {"lp": 95.87, "ch": 1.1, "chp": 1.16, "lp_time": 1796225515}}]})
+    )
+
+    class _FakeWs:
+        def __init__(self):
+            self.sent = []
+            self._done = False
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def send_str(self, data):
+            self.sent.append(data)
+
+        async def receive(self, timeout=None):
+            self._done = True
+            return type("Msg", (), {"type": aiohttp.WSMsgType.TEXT, "data": payload})()
+
+    class _FakeSession:
+        def ws_connect(self, _url, headers=None):
+            return _FakeWs()
+
+    results = dict(asyncio.run(CommodityPricesApi._fetch_tradingview_chart_benchmarks(_FakeSession())))
+    assert results["WTI"]["price"] == 87.58
+    assert results["WTI"]["change"] == 1.26
+    assert results["WTI"]["change_pct"] == 1.46
+    assert results["WTI"]["feed"] == "TradingView Chart"
+    assert results["WTI"]["source"] == "TVC:USOIL"
+    assert results["WTI"]["as_of"].startswith("2026-12-02T15:31:54")
+    assert results["BRENT"]["price"] == 95.87
+    assert results["BRENT"]["source"] == "TVC:UKOIL"
+
+
+def test_tradingview_cfd_benchmark_parser_handles_streaming_rows():
+    class _Response:
+        status = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def json(self, content_type=None):
+            return {
+                "data": [
+                    {"s": "FX:USOIL", "d": ["USOIL", 87.683, 1.58607, 1.369, "streaming"]},
+                    {"s": "FX:UKOIL", "d": ["UKOIL", -1, 0.0, 0.0, "streaming"]},
+                ]
+            }
+
+    class _Session:
+        def post(self, _url, json=None):
+            return _Response()
+
+    results = dict(asyncio.run(CommodityPricesApi._fetch_tradingview_cfd_benchmarks(_Session())))
+    assert results["WTI"]["price"] == 87.683
+    assert results["WTI"]["change"] == 1.37
+    assert results["WTI"]["change_pct"] == 1.59
+    assert results["WTI"]["feed"] == "TradingView CFD"
+    assert results["WTI"]["source"] == "streaming"
+    assert results["BRENT"] is None

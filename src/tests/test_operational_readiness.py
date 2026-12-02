@@ -22,6 +22,21 @@ def test_preflight_warns_when_live_trading_is_enabled(tmp_path):
     assert result["ok"] is True and "live trading is enabled" in result["warnings"][0]
 
 
+def test_preflight_environment_search_matches_application_precedence(tmp_path, monkeypatch):
+    source_dir = tmp_path / "src"
+    source_dir.mkdir()
+    (source_dir / ".env").write_text("SOURCE_ENV=1")
+    (tmp_path / ".env").write_text("ROOT_ENV=1")
+    monkeypatch.setattr(readiness, "__file__", str(source_dir / "operational_readiness.py"))
+    loaded = []
+    monkeypatch.setattr(readiness, "load_dotenv", lambda path, **_kwargs: loaded.append(path))
+
+    selected = readiness.load_deployment_environment()
+
+    assert selected == str(source_dir / ".env")
+    assert loaded == [source_dir / ".env"]
+
+
 def test_smoke_health_accepts_only_healthy_200(monkeypatch):
     class Response:
         status = 200

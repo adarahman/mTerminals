@@ -147,7 +147,7 @@ test('Commodities workspace shows a live compact price chart', async ({ page }) 
     window.setDashboardInstrumentMode('commodity');
   });
   await expect(page.locator('#commodity-option-chain')).toBeHidden();
-  await expect(page.locator('#commodity-market-overview-host .market-overview')).toBeVisible();
+  await expect(page.locator('#commodity-market-overview-host .market-overview')).toBeHidden();
   await page.locator('button[data-primary-nav="market"]').click();
   await expect(page.locator('#commodity-market-overview-host .market-overview')).toBeVisible();
   await expect(page.locator('#commodity-option-chain')).toBeVisible();
@@ -502,14 +502,8 @@ test('Escape closes dashboard flyouts one at a time', async ({ page }) => {
 
 test('Backtest modal uses the shared accessible modal contract', async ({ page }) => {
   await openDashboard(page);
-  // The rail #backtest-toggle-btn is intentionally hidden by
-  // organizeDesktopDestinationOwnership(); Analytics surfaces the
-  // contextual #strategy-backtest-action launcher inside the collapsed
-  // Strategy & Risk disclosure, so expand it before clicking.
-  await page.locator('button[data-primary-nav="analytics"]').click();
-  await page.locator('.analytics-segment-nav [data-segment-key="validation"]').click();
-  await page.locator('#strategy-simulator-card > summary').click();
-  const trigger = page.locator('#strategy-backtest-action');
+  await page.locator('#rail-tools-toggle').click();
+  const trigger = page.locator('#backtest-toggle-btn');
   await trigger.click();
 
   const modal = page.locator('#backtest-modal');
@@ -630,7 +624,7 @@ test('Currency Market snapshot shows live chain and marks session capital flow u
   await expect(capitalFlow).toContainText('Capital Flow');
   await expect(capitalFlow).toContainText('Unavailable');
   await expect(capitalFlow.locator('.oi-snap-head-net'))
-    .toHaveAttribute('title', /provider does not supply previous-close option OI/);
+    .toHaveAttribute('title', /OI change since previous option-chain refresh × LTP/);
 
   // Equity ticks continue arriving on the shared transport while CDS data
   // is polled separately. They must not repaint currency chain or flow cards.
@@ -645,12 +639,12 @@ test('Currency Market snapshot shows live chain and marks session capital flow u
   });
   await expect(page.locator('#topbar-spot')).toContainText('83.42');
   await expect(capitalFlow.locator('.oi-snap-head-net'))
-    .toHaveAttribute('title', /Currency session flow requires a previous-close OI baseline/);
+    .toHaveAttribute('title', /OI change since previous option-chain refresh × LTP/);
 
   await page.locator('#chain-summary-card .oi-snap-center-actions button[aria-label="Open the full Option Chain"]').click();
   const ledger = page.locator('#option-chain-table');
   await expect(ledger).toBeVisible();
-  await expect(ledger.getByRole('columnheader', { name: /Capital Flow.*unavailable/ })).toBeVisible();
+  await expect(ledger.getByRole('columnheader', { name: /Capital Flow.*since update/ })).toBeVisible();
   await expect(ledger.locator('.oc-ledger-row').first().locator('td').nth(9)).toContainText('—');
   await expect(ledger.locator('[data-strike="83.5"]')).toBeVisible();
   await expect(ledger.locator('[data-strike="24800"]')).toHaveCount(0);

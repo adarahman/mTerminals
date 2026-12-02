@@ -217,14 +217,26 @@ check('collapsed analytics cards skip template construction until opened', () =>
 check('Option Snapshot hot headlines patch their text nodes on each tick', () => {
   const template = read('Dashboard/chain/chain-template.js');
   const renderer = read('Dashboard/chain/chain-analytics-renderer.js');
+  const oiFlow = read('Dashboard/oi-flow-view.js');
   for (const marker of [
     'data-live-chain-pcr', 'data-live-chain-net-oi',
     'data-live-chain-pcr-change', 'data-live-chain-net-chg-oi',
   ]) {
     assert.ok(template.includes(marker), `${marker} must be present in the snapshot markup`);
   }
+  for (const marker of ['data-live-capital-flow', 'data-capital-flow-available']) {
+    assert.ok(oiFlow.includes(marker), `${marker} must be present in the Capital Flow markup`);
+  }
   assert.ok(renderer.includes('function patchChainSummaryHeadlines'));
   assert.ok(renderer.includes('patchChainSummaryHeadlines(chainSummaryCard, chain)'));
+  assert.ok(renderer.includes('getCapitalFlowSnapshotSummary(chain, _data)'));
+});
+
+check('opening Option Snapshot details refreshes their bodies immediately', () => {
+  const renderer = read('Dashboard/chain/chain-analytics-renderer.js');
+  assert.ok(renderer.includes('function _refreshOpenedSnapshotCard(card)'));
+  assert.ok(renderer.includes("document.addEventListener('toggle'"));
+  assert.ok(renderer.includes("document.querySelectorAll('#chain-summary-card .oi-snap-card[open]')"));
 });
 
 check('gen_html.mjs replaces every bundled CSS and JS tag from DashboardPro.html', () => {

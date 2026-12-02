@@ -53,7 +53,7 @@ function ptMountPortfolioPanel(){
       </div>
       <details id="pt-live-sec-positions" class="pt-section pt-collapsible" open>
         <summary class="pt-details-summary">
-          <span style="font-size:10px;font-weight:700;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.05em;">Positions (live) · P&amp;L</span>
+          <span style="font-size:12px;font-weight:700;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.05em;">Positions (live) · P&amp;L</span>
           <span>
           <span class="pt-section-count">Open <b id="pt-live-pos-count-header">—</b></span>
           <span class="pt-section-count">Net P&amp;L <b id="pt-live-net-pnl-header">—</b></span>
@@ -62,9 +62,9 @@ function ptMountPortfolioPanel(){
           <span class="pt-section-count">Unrealised <b id="pt-live-pnl-header">—</b></span>
           <span class="pt-section-count">Notional <b id="pt-live-notional-header">—</b></span>
           <button type="button" onclick="event.preventDefault();ptRefreshLiveView()" title="Reload positions, orders and trades"
-            style="font-size:10px;font-weight:700;padding:2px 7px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">Refresh</button>
+            style="font-size:11px;font-weight:700;padding:3px 9px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">Refresh</button>
           <button type="button" onclick="event.preventDefault();ptCollapseLiveSection('positions')" title="Collapse"
-            style="font-size:10px;font-weight:700;padding:2px 7px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">–</button>
+            style="font-size:11px;font-weight:700;padding:3px 9px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">–</button>
           </span>
         </summary>
         <div class="pt-table-scroll">
@@ -75,7 +75,7 @@ function ptMountPortfolioPanel(){
       </details>
       <details id="pt-live-sec-orders" class="pt-section pt-collapsible" open>
         <summary class="pt-details-summary">
-          <span style="font-size:10px;font-weight:700;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.05em;">Orders (live)</span>
+          <span style="font-size:12px;font-weight:700;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.05em;">Orders (live)</span>
           <span>
           <span class="pt-section-count">Count: <b id="pt-live-order-count-header">—</b></span>
           <span class="pt-section-count">Turnover: <b id="pt-live-order-turnover-header">—</b></span>
@@ -87,9 +87,9 @@ function ptMountPortfolioPanel(){
             <button type="button" class="pt-order-filter-btn" data-order-filter="cancelled" onclick="event.preventDefault();ptSetLiveOrdersFilter('cancelled')">Cancelled</button>
           </span>
           <button type="button" onclick="event.preventDefault();ptRefreshLiveView()" title="Reload positions, orders and trades"
-            style="font-size:10px;font-weight:700;padding:2px 7px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">Refresh</button>
+            style="font-size:11px;font-weight:700;padding:3px 9px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">Refresh</button>
           <button type="button" onclick="event.preventDefault();ptCollapseLiveSection('orders')" title="Collapse"
-            style="font-size:10px;font-weight:700;padding:2px 7px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">–</button>
+            style="font-size:11px;font-weight:700;padding:3px 9px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">–</button>
           </span>
         </summary>
         <div class="pt-table-scroll">
@@ -100,16 +100,16 @@ function ptMountPortfolioPanel(){
       </details>
       <details id="pt-live-sec-trades" class="pt-section pt-collapsible">
         <summary class="pt-details-summary">
-          <span style="font-size:10px;font-weight:700;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.05em;" title="Executed trades from your Angel One account (tradeBook). Charges are estimated statutory rates — Angel One only reports them on the contract note;">Trades (live)</span>
+          <span style="font-size:12px;font-weight:700;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.05em;" title="Executed trades from your Angel One account (tradeBook). Charges are estimated statutory rates — Angel One only reports them on the contract note;">Trades (live)</span>
           <span>
           <span class="pt-section-count">Trades <b id="pt-live-trade-count-header">—</b></span>
           <span class="pt-section-count">Avg buy <b id="pt-live-avg-buy">—</b></span>
           <span class="pt-section-count">Avg sell <b id="pt-live-avg-sell">—</b></span>
           <span class="pt-section-count">Bias <b id="pt-live-flow-bias">—</b></span>
           <button type="button" onclick="event.preventDefault();ptRefreshLiveView()" title="Reload positions, orders and trades"
-            style="font-size:10px;font-weight:700;padding:2px 7px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">Refresh</button>
+            style="font-size:11px;font-weight:700;padding:3px 9px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">Refresh</button>
           <button type="button" onclick="event.preventDefault();ptCollapseLiveSection('trades')" title="Collapse"
-            style="font-size:10px;font-weight:700;padding:2px 7px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">–</button>
+            style="font-size:11px;font-weight:700;padding:3px 9px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">–</button>
           </span>
         </summary>
         <div class="pt-table-scroll">
@@ -125,14 +125,14 @@ function ptMountPortfolioPanel(){
     </div>
     <div class="pt-section" style="display:flex;gap:8px;align-items:center;">
       <button type="button" onclick="ptImportBrokerTrades()" title="Wipe this paper book and import every executed AngelOne trade as FILLED paper orders at actual fill prices"
-        style="font-size:10px;font-weight:700;padding:4px 10px;border:none;border-radius:4px;background:#5bc0ae;color:#06231f;cursor:pointer;">⇩ Import AngelOne trades</button>
-      <span id="pt-import-status" style="font-size:10px;color:var(--text-muted,#888);"></span>
+        style="font-size:12px;font-weight:700;padding:5px 12px;border:none;border-radius:4px;background:#5bc0ae;color:#06231f;cursor:pointer;">⇩ Import AngelOne trades</button>
+      <span id="pt-import-status" style="font-size:12px;color:var(--text-muted,#888);"></span>
     </div>
     <div class="pt-section">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-        <span style="font-size:10px;font-weight:700;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.05em;">Positions</span>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+        <span style="font-size:12px;font-weight:700;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.05em;">Positions</span>
         <button id="pt-squareoff-all-btn" onclick="ptSquareOffAll()" title="Send an opposite-side MARKET order to flatten every open position"
-          style="font-size:10px;font-weight:700;padding:3px 8px;border:none;border-radius:4px;background:var(--neg,#e74c3c);color:#fff;cursor:pointer;">Square Off All</button>
+          style="font-size:11px;font-weight:700;padding:4px 10px;border:none;border-radius:4px;background:var(--neg,#e74c3c);color:#fff;cursor:pointer;">Square Off All</button>
       </div>
       <div class="pt-table-scroll">
       <table id="pt-positions-table" class="pt-table"><thead><tr>
@@ -141,10 +141,10 @@ function ptMountPortfolioPanel(){
       </div>
     </div>
     <div class="pt-section">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-        <span style="font-size:10px;font-weight:700;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.05em;">Order / Trade Log</span>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+        <span style="font-size:12px;font-weight:700;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.05em;">Order / Trade Log</span>
         <button id="pt-reset-log-btn" onclick="ptResetOrderLog()" title="Clear the order/trade log shown below (does not affect open positions or P&amp;L)"
-          style="font-size:10px;font-weight:700;padding:3px 8px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">Reset</button>
+          style="font-size:11px;font-weight:700;padding:4px 10px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">Reset</button>
       </div>
       <div class="pt-table-scroll">
       <table id="pt-orders-table" class="pt-table"><thead><tr>
@@ -513,7 +513,7 @@ function ptRenderPositionsTable(view){
     const exitBtn = '<button type="button" '+(_ptLiveMode?'disabled ':'')+'onclick="ptSquareOffPosition(\''+p.symbol+'\',\''+(p.expiry||'')+'\','
       + (p.strike==null?'null':p.strike) + ',\''+p.instrument_type+'\','+p.net_qty_lots+')" '
       + 'title="'+(_ptLiveMode?'Disabled: this is a paper position, not a broker position':'Exit this paper position (opposite-side MARKET order)')+'" '
-      + 'style="cursor:pointer;font-size:9px;font-weight:800;padding:1px 6px;border-radius:4px;'
+      + 'style="cursor:pointer;font-size:11px;font-weight:800;padding:3px 8px;border-radius:4px;'
       + 'background:var(--neg,#e74c3c);color:#fff;border:0;opacity:'+(_ptLiveMode?'.35':'1')+';" aria-label="Exit this position">✕</button>';
     return '<tr><td>'+p.symbol+'</td><td title="'+(p.expiry||'')+'">'+expCell+'</td><td>'+label+'</td><td>'+p.net_qty_lots+'</td>'
       + '<td>'+ptFmtN(p.avg_price)+'</td><td>'+ptFmtN(p.last_price)+(p._live?' <span title="live" style="color:var(--pos,#2ecc71);">●</span>':'')+'</td>'
@@ -899,12 +899,12 @@ function ptRenderBrokerPositions(positions, realisedTotal){
     const canExit = !closed && !!c.instrumentType && !!c.expiry && Number.isFinite(lotSize)
       && lotSize > 0 && Math.abs(qty) % lotSize === 0;
     return '<tr'+(closed?' style="opacity:.55"':'')+'><td title="'+ptEscAttr(c.sym)+'"><div style="font-weight:600">'+ptEscAttr(c.desc)+'</div>'
-      +'<div style="font-size:9px;opacity:.55">'+ptEscAttr(c.sym)
+      +'<div style="font-size:11px;opacity:.65">'+ptEscAttr(c.sym)
       +(p.exchange ? ' · '+ptEscAttr(String(p.exchange)) : '')+'</div></td>'
       +'<td><span class="pt-side-badge '+sideCls+'">'+sideTxt+'</span></td>'
       +'<td>'+(closed?'—':((qty>0?'+':'')+ptFmtN(qty,0)))+'</td><td>'+ptFmtN(p.avg_price,2)+'</td><td>'+ptFmtN(p.ltp,2)+'</td>'
       +'<td class="'+pnlCls+'" title="'+(closed?'Realised':'Unrealised')+' P&L">'
-      +(pnl==null?'—':ptFmtN(pnl,2))+'</td><td>'+(closed?'':('<div style="display:flex;gap:4px;align-items:center;flex-wrap:wrap"><select data-live-exit-type="'+list.indexOf(p)+'" style="max-width:68px;font-size:10px"><option value="MARKET">Market</option><option value="LIMIT">Limit</option></select><input data-live-exit-price="'+list.indexOf(p)+'" type="number" min="0.01" step="0.05" placeholder="Price" disabled style="width:64px;font-size:10px"><button type="button" data-live-exit-index="'+list.indexOf(p)+'" '+(canExit?'':'disabled')+' title="'+(canExit?'Review and place a confirmed '+ 'Market or Limit exit order':'Contract or lot size could not be resolved safely')+'" style="padding:3px 8px;border:0;border-radius:4px;background:var(--neg,#e74c3c);color:#fff;font-size:10px;font-weight:800;cursor:'+(canExit?'pointer':'default')+';opacity:'+(canExit?'1':'.4')+'">Exit</button></div>'))+'</td></tr>';
+      +(pnl==null?'—':ptFmtN(pnl,2))+'</td><td>'+(closed?'':('<div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap"><select data-live-exit-type="'+list.indexOf(p)+'" style="max-width:78px;font-size:12px"><option value="MARKET">Market</option><option value="LIMIT">Limit</option></select><input data-live-exit-price="'+list.indexOf(p)+'" type="number" min="0.01" step="0.05" placeholder="Price" disabled style="width:74px;font-size:12px"><button type="button" data-live-exit-index="'+list.indexOf(p)+'" '+(canExit?'':'disabled')+' title="'+(canExit?'Review and place a confirmed '+ 'Market or Limit exit order':'Contract or lot size could not be resolved safely')+'" style="padding:4px 10px;border:0;border-radius:4px;background:var(--neg,#e74c3c);color:#fff;font-size:12px;font-weight:800;cursor:'+(canExit?'pointer':'default')+';opacity:'+(canExit?'1':'.4')+'">Exit</button></div>'))+'</td></tr>';
   }).join('') || '<tr><td colspan="7" style="text-align:center;opacity:.5">No positions</td></tr>';
   setHtmlIfChanged(tbody, rows);
 
@@ -1048,7 +1048,7 @@ function ptRenderBrokerOrders(orders, canManage){
       : '—';
     return '<tr><td title="'+ptEscAttr(timeText)+'">'+ptEscAttr(timeText)+'</td>'
       +'<td title="'+ptEscAttr(String(o.symbol||''))+'">'+ptEscAttr(String(o.symbol||'—'))
-      +(o.exchange ? ' <span style="opacity:.5;font-size:9px">'+ptEscAttr(String(o.exchange))+'</span>' : '')+'</td>'
+      +(o.exchange ? ' <span style="opacity:.6;font-size:11px">'+ptEscAttr(String(o.exchange))+'</span>' : '')+'</td>'
       +'<td><span class="pt-side-badge '+sideCls+'">'+ptEscAttr(side || '—')+'</span></td>'
       +'<td>'+ptFmtN(o.qty,0)+'</td><td>'+ptFmtN(o.price,2)+'</td>'
       +'<td>'+ptEscAttr(String(o.order_type || '—'))+'</td>'
@@ -1183,7 +1183,7 @@ function ptRenderBrokerTrades(trades){
     const tc = ptParseContract(t.symbol, {});
     return '<tr><td title="'+ptEscAttr(timeText)+'">'+ptEscAttr(timeText)+'</td>'
       +'<td title="'+ptEscAttr(tc.sym)+'"><div style="font-weight:600">'+ptEscAttr(tc.desc)+'</div>'
-      +'<div style="font-size:9px;opacity:.55">'+ptEscAttr(tc.sym)
+      +'<div style="font-size:11px;opacity:.65">'+ptEscAttr(tc.sym)
       +(t.exchange ? ' · '+ptEscAttr(String(t.exchange)) : '')+'</div></td>'
       +'<td><span class="pt-side-badge '+sideCls+'">'+ptEscAttr(side || '—')+'</span></td>'
       +'<td>'+ptFmtN(qty,0)+'</td><td>'+ptFmtN(price,2)+'</td><td>'+ptFmtN(turnover,2)+'</td>'
