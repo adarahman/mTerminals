@@ -9,10 +9,14 @@ _INDICATIVE_CLOSE_KEYS = {
     "indicativecloseprice",
     "indicativeclosevalue",
     "indicativeclose",
+    "indicativeprice",
     "indicativeequilibriumprice",
+    "indicativeequilibriumvalue",
+    "iepr",
     "equilibriumprice",
     "iep",
 }
+_REFERENCE_LIMIT_PRICE_KEYS = {"referencelimitprice", "referencelimitpoint", "referenceprice"}
 
 
 def extract_indicative_close_price(quote: dict | None) -> float | None:
@@ -22,6 +26,23 @@ def extract_indicative_close_price(quote: dict | None) -> float | None:
     for key, raw in quote.items():
         normalized = "".join(char for char in str(key).lower() if char.isalnum())
         if normalized not in _INDICATIVE_CLOSE_KEYS:
+            continue
+        try:
+            value = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(value) and value > 0:
+            return value
+    return None
+
+
+def extract_reference_limit_price(quote: dict | None) -> float | None:
+    """Read Angel One's fixed CAS reference limit price when supplied."""
+    if not isinstance(quote, dict):
+        return None
+    for key, raw in quote.items():
+        normalized = "".join(char for char in str(key).lower() if char.isalnum())
+        if normalized not in _REFERENCE_LIMIT_PRICE_KEYS:
             continue
         try:
             value = float(raw)
@@ -56,6 +77,7 @@ def build_ticker_entry(symbol: str, quote: dict | None) -> dict | None:
         "High": quote.get("high"),
         "Low": quote.get("low"),
         "Indicative Close Price": quote.get("indicative_close_price"),
+        "Reference Limit Price": quote.get("reference_limit_price"),
     }
 
 
@@ -83,6 +105,9 @@ def build_ticker_payload(
                 ),
                 "indicative_close_price": safe_number(
                     extract_indicative_close_price(raw_quote)
+                ),
+                "reference_limit_price": safe_number(
+                    extract_reference_limit_price(raw_quote)
                 ),
             }
             if raw_quote

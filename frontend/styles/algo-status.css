@@ -122,3 +122,10 @@
 .recon-toast-err{
   background:rgba(231,76,60,.18); border:1px solid var(--neg); color:var(--neg); font-weight:700;
 }
+.recon-toast-sticky{opacity:1!important;transition:none!important;}
+/* A tripped reconciliation kill switch must stay visible, but the fixed
+   notice should not cover the market cards or their live values. */
+#recon-toast-wrap:has(.recon-toast-sticky){
+  right:50%;bottom:16px;transform:translateX(50%);width:min(560px,calc(100vw - 32px));align-items:stretch;
+}
+.recon-toast-sticky{max-width:none;padding:7px 11px;font-size:11px;line-height:1.3;}

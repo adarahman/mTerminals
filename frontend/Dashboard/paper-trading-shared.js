@@ -432,22 +432,16 @@ window.ptIsLiveMode = ptIsLiveMode;
 
 function ptToggleLiveMode(){
   if(!_ptLiveMode){
-    // Turning ON live mode is itself a deliberate step, separate from the
-    // per-order confirm modal below — this is "arm the mechanism", the
-    // per-order modal is "fire it". A native confirm() is enough friction
-    // here since the actual money-movement gate is the per-order modal.
-    const ok = confirm(
-      '⚠ You are about to enable LIVE trading mode.\n\n' +
-      'While enabled, every order you place will show a confirmation ' +
-      'asking whether to send it as a REAL order to your AngelOne account.\n\n' +
-      'Continue?'
-    );
-    if(!ok) return;
+    const serverStatus = AppState.wsState && AppState.wsState.algoStatus;
+    if(serverStatus && !serverStatus.liveTradingEnabled){
+      ptToast('Live orders are disabled by the server. Enable LIVE_TRADING_ENABLED and restart the trading service.', 'err');
+      return;
+    }
   }
   _ptLiveMode = !_ptLiveMode;
-  const pill = $i('pt-mode-toggle');
+  const pills = [$i('pt-mode-toggle'), $i('pt-qp-mode-toggle')].filter(Boolean);
   const panel = $i('pt-order-panel');
-  if(pill){
+  for(const pill of pills){
     pill.textContent = _ptLiveMode ? 'Switch to Paper' : 'Switch to Live';
     pill.title = _ptLiveMode ? 'Switch back to paper trading' : 'Enable live trading mode';
     pill.setAttribute('aria-label', _ptLiveMode ? 'Switch to paper trading' : 'Switch to live trading');
@@ -458,6 +452,8 @@ function ptToggleLiveMode(){
   if(title) title.textContent = _ptLiveMode ? 'Live Trading' : 'Paper Trading';
   const label = $i('pt-mode-label');
   if(label) label.textContent = _ptLiveMode ? 'LIVE TRADING' : 'PAPER TRADING';
+  const quickLabel = $i('pt-qp-mode-label');
+  if(quickLabel) quickLabel.textContent = _ptLiveMode ? 'LIVE TRADING' : 'PAPER TRADING';
   const notice = $i('pt-mode-notice');
   if(notice){
     notice.textContent = _ptLiveMode
@@ -466,6 +462,7 @@ function ptToggleLiveMode(){
     notice.classList.toggle('live', _ptLiveMode);
   }
   if(panel) panel.classList.toggle('live-mode', _ptLiveMode);
+  $i('pt-quick-popover')?.classList.toggle('live-mode', _ptLiveMode);
   ptToast(_ptLiveMode ? 'LIVE trading mode enabled' : 'Back to Paper trading mode', _ptLiveMode ? 'err' : 'ok');
   // Directs the socket to start/stop real funds polling, the same way
   // switching the top-bar symbol dropdown directs it to switch feeds —
@@ -521,13 +518,10 @@ function ptClosePanel(panelId, btnId){
 }
 window.ptClosePanel = ptClosePanel;
 
-function ptTogglePanelNear(panelId, btnId){
+function ptPositionPanelNear(panelId, btnId){
   const el = $i(panelId);
-  if(!el) return;
-  const opening = !el.classList.contains('open');
-  el.classList.toggle('open');
-  ptSyncToggleBtnActive(panelId, btnId);
-  if(opening){
+  if(!el || !el.classList.contains('open')) return;
+  {
     const proxyBtn = $i(btnId);
     const btn = proxyBtn && proxyBtn.offsetParent ? proxyBtn : $i('rail-tools-toggle');
     if(btn){
@@ -535,12 +529,12 @@ function ptTogglePanelNear(panelId, btnId){
       const vw = window.innerWidth, vh = window.innerHeight;
       const EDGE_MARGIN = 16;
       let left = Math.max(r.right + 8, EDGE_MARGIN);
-      let top  = r.top;
+      let top  = Math.max(EDGE_MARGIN, r.top);
       requestAnimationFrame(()=>{
         const pw = el.offsetWidth || 660;
         const ph = el.offsetHeight || 400;
-        if(left + pw > vw - 8) left = Math.max(EDGE_MARGIN, vw - pw - 8);
-        if(top + ph > vh - 8) top = Math.max(EDGE_MARGIN, vh - ph - 8);
+        left = Math.min(left, Math.max(EDGE_MARGIN, vw - pw - EDGE_MARGIN));
+        top = Math.min(top, Math.max(EDGE_MARGIN, vh - ph - EDGE_MARGIN));
         el.style.left = left + 'px';
         el.style.top  = top + 'px';
       });
@@ -549,6 +543,18 @@ function ptTogglePanelNear(panelId, btnId){
     }
   }
 }
+window.ptPositionPanelNear = ptPositionPanelNear;
+
+function ptTogglePanelNear(panelId, btnId){
+  const el = $i(panelId);
+  if(!el) return;
+  el.classList.toggle('open');
+  ptSyncToggleBtnActive(panelId, btnId);
+  if(el.classList.contains('open')) ptPositionPanelNear(panelId, btnId);
+}
+window.addEventListener('resize', () => {
+  ptPositionPanelNear('pt-order-panel', 'pt-order-toggle-btn');
+});
 
 // ── Pending-order tracking + order dispatch pipeline ────────────────────
 // Both panels feed into this: the order form/basket/quick-popover/strategy
@@ -688,6 +694,12 @@ function _ptSendOrderNow(payload, errEl, btn){
 // at all — not even a paper order — since the person's intent was to
 // place a live order and back out, not to silently fall back to paper.
 function ptDispatchOrder(payload, errEl, btn){
+  const serverStatus = AppState.wsState && AppState.wsState.algoStatus;
+  if((_ptLiveMode || payload.forceLive) && serverStatus && !serverStatus.liveTradingEnabled){
+    ptToast('Live order not sent: live trading is disabled by the server.', 'err');
+    if(errEl) errEl.textContent = 'Live trading is disabled by the server.';
+    return false;
+  }
   if(!_ptLiveMode && !payload.forceLive){
     return _ptSendOrderNow(payload, errEl, btn);
   }
@@ -790,7 +802,8 @@ function ptMountSharedHosts(){
   document.body.appendChild(qp);
   document.addEventListener('click', (e)=>{
     const pop = $i('pt-quick-popover');
-    if(pop && pop.style.display !== 'none' && !pop.contains(e.target) && !e.target.classList.contains('pt-ltp-click')){
+    const ltpButton = e.target.closest && e.target.closest('.pt-ltp-click');
+    if(pop && pop.style.display !== 'none' && !pop.contains(e.target) && !ltpButton){
       pop.style.display = 'none';
     }
   });

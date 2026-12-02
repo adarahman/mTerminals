@@ -251,6 +251,53 @@ class ModalManager {
   const allColumns=typeof app!=='undefined' && app.chain && app.chain.chainLedgerView==='all';
   layout.classList.toggle('dense-all',allColumns);
   host.innerHTML=this._focusContextCardsHtml(d);
+  const tradeHost=document.getElementById('pt-live-market-context');
+  if(tradeHost){
+    const esc=v=>String(v==null?'—':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const num=(v,digits=2)=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))?Number(v).toLocaleString('en-IN',{maximumFractionDigits:digits}):'—';
+    const signed=v=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))?`${Number(v)>=0?'+':''}${num(v,2)}`:'—';
+    if(!tradeHost.querySelector('[data-trade-spot]')) tradeHost.innerHTML=`<section class="focus-context-card focus-context-primary">
+      <div class="focus-context-head"><div><span class="focus-context-label" data-trade-symbol></span><strong class="focus-context-price" data-trade-spot></strong></div>
+      <div class="focus-context-decision" data-trade-decision><span class="focus-context-label">Decision engine</span><strong></strong></div></div>
+      <div class="focus-context-price-row"><small class="focus-context-change" data-trade-change></small></div>
+    </section>
+    <section class="focus-context-card"><span class="focus-context-label">Option flow · capital</span>
+      <div class="focus-context-row"><span>PE capital flow</span><b class="positive" data-trade-pe-flow></b></div>
+      <div class="focus-context-row"><span>CE capital flow</span><b class="negative" data-trade-ce-flow></b></div>
+      <div class="focus-context-row"><span>Net capital flow</span><b data-trade-net-flow></b></div>
+      <div class="focus-context-row"><span>Chain bias</span><b data-trade-chain-bias></b></div>
+    </section>`;
+    const dec=d.decision||{};
+    const bias=String(dec.bias||d.compositeBias||'WAIT').toUpperCase();
+    const tone=bias.includes('BULL')?'bull':bias.includes('BEAR')?'bear':'neutral';
+    const symbolEl=tradeHost.querySelector('[data-trade-symbol]');
+    const spotEl=tradeHost.querySelector('[data-trade-spot]');
+    const changeEl=tradeHost.querySelector('[data-trade-change]');
+    const decisionEl=tradeHost.querySelector('[data-trade-decision]');
+    if(symbolEl) symbolEl.textContent=`${d.symbol||'—'} · ${d.instrument==='MCX_FUT'?'FUTURES':'SPOT'}`;
+    if(spotEl){
+      const spot=Number(d.spot);
+      const formatted=Number.isFinite(spot)?`₹${spot.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}`:'—';
+      if(spotEl.textContent!==formatted) spotEl.textContent=formatted;
+    }
+    if(changeEl){
+      changeEl.textContent=`${signed(d.spotChange)} · ${signed(d.spotChgPct)}%`;
+      changeEl.classList.toggle('positive',Number(d.spotChgPct)>=0);
+      changeEl.classList.toggle('negative',Number(d.spotChgPct)<0);
+    }
+    if(decisionEl){
+      decisionEl.classList.remove('bull','bear','neutral');
+      decisionEl.classList.add(tone);
+      const label=decisionEl.querySelector('strong');
+      if(label) label.textContent=`${dec.bias||d.compositeBias||'WAIT'} · ${num(dec.confidence,0)}%`;
+    }
+    const crore=v=>{
+      const value=Number(v);
+      return Number.isFinite(value)?`₹${num(value/10000000,2)} Cr`:'—';
+    };
+    const values=[['[data-trade-pe-flow]',crore(d.totalPeCapitalFlow)],['[data-trade-ce-flow]',crore(d.totalCeCapitalFlow)],['[data-trade-net-flow]',crore(d.netCapitalFlow)],['[data-trade-chain-bias]',d.compositeBias||'—']];
+    values.forEach(([selector,value])=>{const el=tradeHost.querySelector(selector);if(el&&el.textContent!==value)el.textContent=value;});
+  }
   const meta=document.getElementById('option-chain-expiry-meta');
   if(meta){
     const chainRange=(typeof _chainRange!=='undefined')?_chainRange:null;

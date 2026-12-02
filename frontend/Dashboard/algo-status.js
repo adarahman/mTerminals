@@ -138,6 +138,7 @@ function buildAlgoStatusHtml(status){
 
   const liveOn = !!status.liveTradingEnabled;
   const killActive = !!status.killSwitchActive;
+  if(!killActive) _reconClearKillToast();
   const guard = status.accountGuard || {};
   const exec = status.autoExecutor || {};
   const guardTripped = !!guard.tripped;
@@ -297,24 +298,46 @@ function reconMountToastHost(){
   document.body.appendChild(wrap);
 }
 
-function _reconToast(message, kind){
+let _reconToastTimer = null;
+let _reconKillToastTimer = null;
+function _reconToast(message, kind, sticky = false){
   const wrap = $i('recon-toast-wrap');
   if(!wrap) return;
-  const el = document.createElement('div');
+  if(sticky){
+    let alert=$i('recon-kill-switch-alert');
+    if(!alert){
+      alert=document.createElement('div');
+      alert.id='recon-kill-switch-alert';
+      alert.className='recon-toast recon-toast-err recon-toast-sticky';
+      wrap.appendChild(alert);
+    }
+    alert.textContent=message;
+    clearTimeout(_reconKillToastTimer);
+    _reconKillToastTimer=setTimeout(() => _reconClearKillToast(), 12000);
+    return;
+  }
+  // Keep one transient reconciliation notice only. Repeated polling used
+  // to append identical warnings until they covered the dashboard context.
+  let el=$i('recon-status-toast');
+  if(!el){
+    el=document.createElement('div');
+    el.id='recon-status-toast';
+    wrap.appendChild(el);
+  }
+  clearTimeout(_reconToastTimer);
   el.className = 'recon-toast ' + (kind === 'err' ? 'recon-toast-err' : 'recon-toast-warn');
+  el.style.opacity='1';
+  el.style.transition='none';
   el.textContent = message;
-  wrap.appendChild(el);
-  // Trip alerts (kill switch actually fired) stay up longer than a plain
-  // below-threshold mismatch — the latter is a "just so you know", the
-  // former is the thing account_guard trips also require a human to
-  // manually clear (delete the kill-switch file), so it deserves more
-  // than a quick flash.
-  const ttl = kind === 'err' ? 9000 : 5000;
-  setTimeout(() => {
+  _reconToastTimer=setTimeout(() => {
     el.style.opacity = '0';
     el.style.transition = 'opacity .2s';
-    setTimeout(() => el.remove(), 220);
-  }, ttl);
+    setTimeout(() => { if(el.style.opacity==='0') el.remove(); }, 220);
+  }, kind === 'err' ? 9000 : 5000);
+}
+
+function _reconClearKillToast(){
+  $i('recon-kill-switch-alert')?.remove();
 }
 
 function _reconFmtMismatch(m){
@@ -323,32 +346,39 @@ function _reconFmtMismatch(m){
        + `(order book ${sign(m.orderBookLots)} vs positions ${sign(m.positionLots)})`;
 }
 
-// Dedupe by ts — algo_status-style periodic broadcasts share the same
-// payload shape every cycle, and ts (server-side time.time()) is unique
-// per check, so a client that's had this alert in wsState since before
-// this tab was open (initial-connection replay) doesn't re-toast on
-// every render pass. Same "seen key" pattern as paper-trading.js's
-// ptNotifyNewRejections().
-const _reconSeenTs = new Set();
+// Dedupe by warning content, not timestamp: periodic checks have a fresh
+// timestamp even when the same mismatch persists, which otherwise caused
+// the same toast to return on every cycle.
+const _reconSeenKeys = new Set();
 function renderReconciliationAlerts(wsState){
   if(!wsState) return;
   const alert = wsState.reconciliationAlert;
-  if(!alert || _reconSeenTs.has(alert.ts)) return;
-  _reconSeenTs.add(alert.ts);
+  if(!alert) {
+    _reconClearKillToast();
+    return;
+  }
+  const mismatches=alert.mismatches||[];
+  const unparseable=alert.unparseableSymbols||[];
+  if(!mismatches.length && !unparseable.length){
+    _reconClearKillToast();
+    return;
+  }
+  const key=JSON.stringify({source:alert.source,tripped:!!alert.tripped,mismatches,unparseable});
+  if(_reconSeenKeys.has(key)) return;
+  _reconSeenKeys.add(key);
+  if(_reconSeenKeys.size>200) _reconSeenKeys.clear();
 
   const kind = alert.tripped ? 'err' : 'warn';
   const sourceLabel = alert.source === 'post_fill' ? 'post-fill check' : 'periodic check';
 
   if(alert.tripped){
-    const worst = (alert.mismatches || []).slice().sort((a,b) => Math.abs(b.diffLots) - Math.abs(a.diffLots))[0];
-    _reconToast(`⛔ Position reconciliation TRIPPED the kill switch — ${worst ? _reconFmtMismatch(worst) : 'see server log'}`, 'err');
-  } else if(alert.mismatches && alert.mismatches.length){
-    alert.mismatches.forEach(m => {
-      _reconToast(`⚠ Reconciliation mismatch (${sourceLabel}): ${_reconFmtMismatch(m)}`, kind);
-    });
-  }
-  if(alert.unparseableSymbols && alert.unparseableSymbols.length){
-    _reconToast(`⚠ Reconciliation (${sourceLabel}) couldn't parse: ${alert.unparseableSymbols.join(', ')}`, 'warn');
+    const worst = mismatches.slice().sort((a,b) => Math.abs(b.diffLots) - Math.abs(a.diffLots))[0];
+    _reconToast(`⛔ Position reconciliation TRIPPED the kill switch — ${worst ? _reconFmtMismatch(worst) : 'see server log'}`, 'err', true);
+  } else {
+    const details=[];
+    if(mismatches.length) details.push(mismatches.map(_reconFmtMismatch).join('; '));
+    if(unparseable.length) details.push(`couldn't parse: ${unparseable.join(', ')}`);
+    if(details.length) _reconToast(`⚠ Reconciliation (${sourceLabel}) — ${details.join(' · ')}`, kind);
   }
 }
 window.renderReconciliationAlerts = renderReconciliationAlerts;

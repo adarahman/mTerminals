@@ -25,7 +25,10 @@ import logging
 
 import requests
 import pandas as pd
-from market.quotes.ticker_payload import extract_indicative_close_price
+from market.quotes.ticker_payload import (
+    extract_indicative_close_price,
+    extract_reference_limit_price,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -279,6 +282,7 @@ def parse_index_records(json_data: dict, index_label: str) -> list[dict]:
             # They are distinct from lastPrice while auction orders are
             # collected, and the ticker payload consumes this value later.
             "Indicative Close Price": extract_indicative_close_price(rec),
+            "Reference Limit Price": extract_reference_limit_price(rec),
             "Prev Close":     rec.get("previousClose"),
             "Change":         rec.get("change"),
             "% Change":       rec.get("pChange"),
@@ -351,6 +355,7 @@ def build_ticker_payload_from_df_idx(df_idx: pd.DataFrame) -> list[dict]:
             "BackendSymbol": INDEX_RENAME.get(idx.upper(), idx),
             "Last Price":    row["Last Price"],
             "Indicative Close Price": row.get("Indicative Close Price"),
+            "Reference Limit Price": row.get("Reference Limit Price"),
             "% Change":      row["% Change"],
             "Change":        row["Change"],
             "Prev Close":    row["Prev Close"],

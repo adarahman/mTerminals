@@ -197,7 +197,9 @@ def _broker_cas_quote(broker_quotes) -> float | None:
 
     LTP can remain at the last executed trade during the auction, so it must
     not be treated as an indicative price. Quote normalization preserves the
-    common IEP field names under ``Indicative Close Price``.
+    common IEP field names under ``Indicative Close Price``. An explicit IEP
+    remains valid even when it happens to equal LTP; comparing the two caused
+    real broker IEP values to be discarded during CAS.
     """
     from market.quotes.ticker_payload import extract_indicative_close_price
 
@@ -208,14 +210,21 @@ def _broker_cas_quote(broker_quotes) -> float | None:
         if value is None:
             value = extract_indicative_close_price(row)
         if value is not None:
-            ltp = _positive_number(
-                row.get("Last Price", row.get("ltp", row.get("last_price")))
-            )
-            # A provider may expose a generic indicative/close field that is
-            # only a renamed LTP. During CAS, don't let that masquerade as IEP;
-            # the constituent IEP feed below is the independent fallback.
-            if ltp is not None and math.isclose(value, ltp, rel_tol=0, abs_tol=0.005):
-                continue
+            return value
+    return None
+
+
+def _broker_cas_reference_price(broker_quotes) -> float | None:
+    """Read Angel One's fixed CAS reference limit price separately from IEP."""
+    from market.quotes.ticker_payload import extract_reference_limit_price
+
+    for row in broker_quotes or []:
+        if str(row.get("Symbol", "")).strip().upper() != "NIFTY":
+            continue
+        value = _positive_number(row.get("Reference Limit Price"))
+        if value is None:
+            value = extract_reference_limit_price(row)
+        if value is not None:
             return value
     return None
 
@@ -314,6 +323,17 @@ class NiftyCASFeed:
                 "value": round(broker_value, 2),
                 "asOf": now.isoformat(timespec="seconds"),
                 "source": _cas_source_label(),
+                "coverage": {"available": 1, "total": 1},
+                "coveragePct": 100.0,
+            }
+        broker_reference = _broker_cas_reference_price(broker_quotes)
+        if broker_reference is not None:
+            return {
+                "status": "live",
+                "value": round(broker_reference, 2),
+                "priceType": "reference",
+                "asOf": now.isoformat(timespec="seconds"),
+                "source": f"{_cas_source_label()} reference",
                 "coverage": {"available": 1, "total": 1},
                 "coveragePct": 100.0,
             }

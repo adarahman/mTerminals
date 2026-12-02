@@ -44,19 +44,29 @@ class OrderSubmissionService:
         if validation_reason:
             self._report(f"[order] REJECTED malformed intent: {validation_reason}")
             await self._portfolio_broadcast(current_prices)
-            return {"status": "rejected", "reason": validation_reason}
+            return {
+                "status": "rejected",
+                "reason": validation_reason,
+                "client_order_id": payload.get("client_order_id"),
+            }
 
         if intent.wants_live and not _live_gate_acquired:
             async with self._live_orders.order_gate():
                 return await self.handle(payload, _live_gate_acquired=True)
 
         if intent.wants_live:
-            return await self._live_orders.place_live_order(
+            result = await self._live_orders.place_live_order(
                 intent,
                 current_prices,
                 broadcast_portfolio=self._portfolio_broadcast,
                 broadcast_alert=self._reconciliation_alert,
             )
+            # The browser matches asynchronous broker results to the pending
+            # order by this ID. Several policy and preflight rejection paths
+            # used to omit it, making a rejected live order look like it hung.
+            if isinstance(result, dict):
+                result.setdefault("client_order_id", intent.client_order_id)
+            return result
 
         key = self._instrument_key(
             intent.symbol,

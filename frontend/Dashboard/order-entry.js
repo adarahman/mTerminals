@@ -813,11 +813,15 @@ window.ptRepeatOrder = ptRepeatOrder;
 function ptOpenQuickOrder(evt, strike, instrument_type, ltp){
   evt.stopPropagation();
   const pop = $i('pt-quick-popover');
-  if(!pop || !AppState.wsState) return;
-  const symbol = AppState.wsState.symbol || '';
-  const expiry = AppState.wsState._activeExpiry || _selectedExpiry || AppState.wsState.expiry || '';
+  if(!pop) return;
+  const wsState = AppState.wsState || {};
+  const chainData = typeof _data !== 'undefined' ? _data : {};
+  const symbol = wsState.symbol || chainData.symbol || $i('symbolSelect')?.value || '';
+  const expiry = wsState._activeExpiry || _selectedExpiry || chainData.expiry || wsState.expiry || '';
+  const liveMode = window.ptIsLiveMode && window.ptIsLiveMode();
   pop.innerHTML = `
     <div class="pt-qp-hdr"><span>${symbol} ${fmtI(strike)} ${instrument_type}</span><button type="button" class="pt-qp-close" onclick="$i('pt-quick-popover').style.display='none'" aria-label="Close quick order">✕</button></div>
+    <div class="pt-qp-mode-row"><span id="pt-qp-mode-label">${liveMode ? 'LIVE TRADING' : 'PAPER TRADING'}</span><button type="button" id="pt-qp-mode-toggle" class="pt-mode-toggle ${liveMode ? 'live' : 'paper'}" onclick="ptToggleLiveMode()" title="${liveMode ? 'Switch back to paper trading' : 'Enable live trading mode'}" aria-label="${liveMode ? 'Switch to paper trading' : 'Switch to live trading'}">${liveMode ? 'Switch to Paper' : 'Switch to Live'}</button></div>
     <div class="pt-qp-ltp">LTP: ${ltp!=null ? ptFmtN(ltp,2) : '—'} &nbsp;|&nbsp; ${expiry||'—'}</div>
     <div class="pt-qp-row">
       <input id="pt-qp-qty" type="number" min="1" value="1" placeholder="Lots">
@@ -832,7 +836,21 @@ function ptOpenQuickOrder(evt, strike, instrument_type, ltp){
       <button class="pt-qp-sell" onclick="ptQuickSubmit('SELL',${strike},'${instrument_type}','${expiry}')">SELL</button>
     </div>
   `;
-  $i('pt-qp-ordtype').onchange = (e)=>{ $i('pt-qp-pricerow').style.display = e.target.value==='LIMIT' ? 'flex' : 'none'; };
+  const priceRow = $i('pt-qp-pricerow');
+  const priceInput = $i('pt-qp-price');
+  // The common quick-order field rule sets width:0 for side-by-side fields.
+  // Make this single-field row explicit so LIMIT's price input can render.
+  priceRow.style.display = 'none';
+  priceRow.style.flexWrap = 'wrap';
+  priceInput.style.flex = '1 1 100%';
+  priceInput.style.width = '100%';
+  priceInput.style.minWidth = '100%';
+  $i('pt-qp-ordtype').onchange = (e)=>{
+    priceRow.style.display = e.target.value==='LIMIT' ? 'flex' : 'none';
+    // LIMIT adds a price row. Re-clamp using the expanded popup's actual
+    // height so its Buy/Sell buttons don't end up below the viewport.
+    if(pop._ptQpKeepInViewport) pop._ptQpKeepInViewport();
+  };
   // Same lot-size/total-qty hint as the main panel, keyed off the symbol
   // this popover was opened for (not the main panel's pt-symbol, which
   // may point at a different scrip).
@@ -851,12 +869,21 @@ function ptOpenQuickOrder(evt, strike, instrument_type, ltp){
   // Position near the click, clamped so it never spills off-screen.
   const pad = 12;
   let x = evt.clientX + 10, y = evt.clientY + 10;
-  const w = 190, h = 160;
-  if(x + w + pad > window.innerWidth) x = window.innerWidth - w - pad;
-  if(y + h + pad > window.innerHeight) y = window.innerHeight - h - pad;
-  pop.style.left = Math.max(pad,x) + 'px';
-  pop.style.top = Math.max(pad,y) + 'px';
+  const w = pop.offsetWidth || 210;
+  if(x + w + pad > window.innerWidth) x = evt.clientX - w - 10;
+  pop.style.left = Math.max(pad, Math.min(x, window.innerWidth - w - pad)) + 'px';
+  pop.style.top = Math.max(pad, y) + 'px';
   pop.style.display = 'block';
+  pop.classList.toggle('live-mode', !!liveMode);
+  pop._ptQpKeepInViewport = function(){
+    const rect = pop.getBoundingClientRect();
+    let left = rect.left;
+    let top = rect.top;
+    if(rect.right > window.innerWidth - pad) left = window.innerWidth - rect.width - pad;
+    if(rect.bottom > window.innerHeight - pad) top = window.innerHeight - rect.height - pad;
+    pop.style.left = Math.max(pad, left) + 'px';
+    pop.style.top = Math.max(pad, top) + 'px';
+  };
 }
 window.ptOpenQuickOrder = ptOpenQuickOrder;
 
@@ -870,12 +897,14 @@ function ptQuickSubmit(side, strike, instrument_type, expiry){
   // Same guard as the main panel: don't send a MARKET order the backend
   // has no price to fill, re-checked live (not the possibly-stale LTP the
   // popover was opened with) since some time may have passed while typing.
-  if(order_type==='MARKET' && ptResolveLtp(AppState.wsState.symbol, instrument_type, expiry, strike) == null){
+  const chainData = typeof _data !== 'undefined' ? _data : {};
+  const symbol = (AppState.wsState && AppState.wsState.symbol) || chainData.symbol || $i('symbolSelect')?.value || '';
+  if(order_type==='MARKET' && (!AppState.wsState || ptResolveLtp(symbol, instrument_type, expiry, strike) == null)){
     ptToast('No live price yet for this strike — order not sent', 'err');
     return;
   }
   const payload = {
-    symbol: AppState.wsState.symbol, instrument_type, expiry, strike, side,
+    symbol, instrument_type, expiry, strike, side,
     qty_lots, order_type, limit_price
   };
   ptDispatchOrder(payload, null);

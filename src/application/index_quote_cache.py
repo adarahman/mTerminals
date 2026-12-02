@@ -4,7 +4,10 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from market.quotes.ticker_payload import extract_indicative_close_price
+from market.quotes.ticker_payload import (
+    extract_indicative_close_price,
+    extract_reference_limit_price,
+)
 from storage.caches import TickScopedDict
 
 NSE_TICKER_SYMBOLS = ("NIFTY", "BANKNIFTY", "MIDCPNIFTY", "FINNIFTY")
@@ -40,6 +43,7 @@ class IndexQuoteCache:
             }.items()
         }
         normalized["indicative_close_price"] = extract_indicative_close_price(row)
+        normalized["reference_limit_price"] = extract_reference_limit_price(row)
         return normalized
 
     def refresh(self):

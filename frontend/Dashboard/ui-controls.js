@@ -192,6 +192,9 @@ class UiControls {
 
   requestAnimationFrame(()=>{
     updateStickyOffsets();
+    if(next === 'trade' && window.ptPositionPanelNear){
+      window.ptPositionPanelNear('pt-order-panel', 'pt-order-toggle-btn');
+    }
 
     if(
       visible.has('positioning') &&
