@@ -6,7 +6,7 @@ import pandas as pd
 import numpy as np
 from oi.pricing import DEFAULT_BASE_IV
 from oi.capital_metrics import compute_chain_metrics
-from infrastructure.json_writer import encode_json, write_json
+from infrastructure.json_writer import encode_json, write_encoded_json, write_json
 from application.payload_builders.signals import build_signals
 from application.payload_builders.common import (
     integer as _to_int,
@@ -532,23 +532,31 @@ def export_dashboard_json(
     # Measure encoding in memory, add the result to the payload, then publish
     # the canonical snapshot once. This keeps timings complete without
     # doubling dashboard file I/O on every tick.
-    _serialization_started = time.monotonic()
-    encode_json(payload, default=_json_default)
-    if pipeline_timings is not None:
+    if out_path:
+        _serialization_started = time.monotonic()
+        encoded = encode_json(payload, default=_json_default)
+        if pipeline_timings is not None:
+            _pipeline_started = pipeline_timings.pop("_pipelineStartedAt", None)
+            pipeline_timings["serialization"] = round(
+                time.monotonic() - _serialization_started, 4
+            )
+            if _pipeline_started is not None:
+                pipeline_timings["total"] = round(
+                    time.monotonic() - _pipeline_started, 4
+                )
+        write_encoded_json(out_path, encoded)
+    elif pipeline_timings is not None:
         _pipeline_started = pipeline_timings.pop("_pipelineStartedAt", None)
-        pipeline_timings["serialization"] = round(
-            time.monotonic() - _serialization_started, 4
-        )
+        pipeline_timings["serialization"] = 0.0
         if _pipeline_started is not None:
             pipeline_timings["total"] = round(
                 time.monotonic() - _pipeline_started, 4
             )
-    _write_dashboard_json(out_path, payload)
 
     vel_counts = [len(b["rows"]) for b in oi_velocity]
     vol_count = len([r for r in chain_rows if r.get("ceVolChg") != 0 or r.get("peVolChg") != 0])
     has_decision = "decision" in payload
-    logger.info(f"[export_dashboard_json] JSON exported → {out_path}  ({len(chain_rows)} strikes, "
+    logger.info(f"[export_dashboard_json] JSON exported → {out_path or 'memory'}  ({len(chain_rows)} strikes, "
                 f"{len(strategies)} strategies, {len(signals)} signals, "
                 f"vel rows 5m/15m/30m: {vel_counts[0]}/{vel_counts[1]}/{vel_counts[2]}, "
                 f"vol changes: {vol_count} strikes, decision={has_decision})")

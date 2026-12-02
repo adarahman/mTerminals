@@ -57,6 +57,11 @@ def build_runtime_stack(
     report: Callable[..., Any],
     run_backtest_call: Callable[..., Any],
 ) -> RuntimeStack:
+    async def broadcast_portfolio_after_action(prices):
+        service = core_runtime.paper_portfolio
+        publish = getattr(service, "broadcast_after_action", service.broadcast)
+        await publish(prices)
+
     live = build_live_trading_runtime(
         config=live_trading_config,
         bse_symbols=BSE_SYMBOLS,
@@ -69,7 +74,7 @@ def build_runtime_stack(
         lot_sizes=LOT_SIZES,
         paper_engine=paper_engine,
         price_book=paper_price_book,
-        portfolio_broadcast=core_runtime.paper_portfolio.broadcast,
+        portfolio_broadcast=broadcast_portfolio_after_action,
         last_payload=lambda: runtime_state.LAST_PAYLOAD,
         instrument_key=_instrument_key,
         cached_positions=lambda: runtime_state.LAST_LIVE_POSITIONS,
@@ -142,7 +147,7 @@ def build_runtime_stack(
         place_order=live.submission.handle,
         cancel_order=paper_engine.cancel_order,
         modify_order=paper_engine.modify_order,
-        portfolio_broadcast=core_runtime.paper_portfolio.broadcast,
+        portfolio_broadcast=broadcast_portfolio_after_action,
         build_current_prices=paper_price_book.build,
         start_funds_polling=market.funds.start,
         stop_funds_polling=market.funds.stop,

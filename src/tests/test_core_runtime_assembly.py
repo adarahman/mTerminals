@@ -73,3 +73,42 @@ def test_core_runtime_assembles_dashboard_analytics_feeds_and_switchers(monkeypa
     assert runtime.analytics is not None
     assert runtime.symbol_switcher is not None
     assert runtime.data_source_switcher is not None
+
+
+def test_payload_capture_throttles_disk_json_exports(monkeypatch):
+    calls = []
+    clock = [100.0]
+
+    monkeypatch.setenv("MTERMINALS_JSON_EXPORT_SECONDS", "30")
+    monkeypatch.setattr(core_runtime_assembly.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(
+        core_runtime_assembly.dashboard_serializer,
+        "export_dashboard_json",
+        lambda **kwargs: calls.append(kwargs.get("out_path")) or {"ok": True},
+    )
+
+    capture = core_runtime_assembly._build_payload_capture()
+    capture.export()
+    clock[0] = 105.0
+    capture.export()
+    clock[0] = 131.0
+    capture.export()
+
+    assert calls == ["mTerminals.json", None, "mTerminals.json"]
+
+
+def test_payload_capture_disables_disk_exports_when_interval_zero(monkeypatch):
+    calls = []
+
+    monkeypatch.setenv("MTERMINALS_JSON_EXPORT_SECONDS", "0")
+    monkeypatch.setattr(
+        core_runtime_assembly.dashboard_serializer,
+        "export_dashboard_json",
+        lambda **kwargs: calls.append(kwargs.get("out_path")) or {"ok": True},
+    )
+
+    capture = core_runtime_assembly._build_payload_capture()
+    capture.export()
+    capture.export()
+
+    assert calls == [None, None]

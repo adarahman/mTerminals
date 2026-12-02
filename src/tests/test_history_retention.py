@@ -24,7 +24,7 @@ def test_velocity_history_prunes_stale_rows_during_initial_load(tmp_path, monkey
     previous = oi_analysis.read_last_json_snapshot("NIFTY", log_path=str(path))
 
     assert previous["StrikePrice"].tolist() == [24100]
-    assert len(oi_analysis._HISTORY_MEM.df) == 1
+    assert len(oi_analysis._history_frame()) == 1
     assert oi_analysis._HISTORY_MEM.dirty is True
 
 

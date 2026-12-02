@@ -788,6 +788,62 @@ def test_chain_pipeline_routes_by_active_provider(monkeypatch):
     assert float(row["CE_pChange"]) == 4.0
 
 
+def test_smartapi_chain_resolves_contracts_from_index_without_master_scan(monkeypatch):
+    from application.market_pipeline import option_chain as spa
+    from brokers import market_data_registry
+
+    expiry = "31JUL2026"
+    chain_map = {
+        (24000, "CE"): {"token": "ce-24000", "tradingsymbol": "NIFTY26JUL24000CE"},
+        (24000, "PE"): {"token": "pe-24000", "tradingsymbol": "NIFTY26JUL24000PE"},
+        (24100, "CE"): {"token": "ce-24100", "tradingsymbol": "NIFTY26JUL24100CE"},
+        (23000, "CE"): {"token": "ce-23000", "tradingsymbol": "NIFTY26JUL23000CE"},
+    }
+    monkeypatch.setitem(
+        spa._scrip_indexes["chain"], ("NFO", "NIFTY", expiry), chain_map
+    )
+    # Loading still ensures indexes are fresh, but its 160k-row result must
+    # never be iterated by the quote-refresh path.
+    monkeypatch.setattr(spa, "_load_scrip_master", list)
+    monkeypatch.setattr(spa, "_round_to_strike", lambda _spot, _symbol: 24000)
+    monkeypatch.setattr(spa, "_get_strike_interval", lambda _symbol: 100)
+    monkeypatch.setattr(spa, "_lot_size", lambda _symbol: 75)
+    monkeypatch.setattr(spa, "_chg_oi", lambda *_args: 0.0)
+    monkeypatch.setattr(spa, "solve_iv", lambda *_args, **_kwargs: 0.2)
+    monkeypatch.setattr(market_data_registry, "get_active_provider", lambda: "SMARTAPI")
+
+    class _IndexedSmartApi:
+        requested_pairs = None
+
+        def get_spot_quote(self, _symbol):
+            return {"ltp": 24000.0}
+
+        def get_batch_quotes(self, _exchange, pairs, mode="FULL"):
+            assert mode == "FULL"
+            self.requested_pairs = pairs
+            return {
+                symbol: {
+                    "ltp": 100.0,
+                    "opnInterest": 7500,
+                    "tradeVolume": 1500,
+                    "depth": {},
+                }
+                for symbol, _token in pairs
+            }
+
+    fake = _IndexedSmartApi()
+    monkeypatch.setattr(spa, "market_data", fake)
+
+    frame = spa.fetch_option_chain_wide("NIFTY", "31-Jul-2026", strikes_around_atm=1)
+
+    assert set(frame["StrikePrice"]) == {24000, 24100}
+    assert {symbol for symbol, _token in fake.requested_pairs} == {
+        "NIFTY26JUL24000CE",
+        "NIFTY26JUL24000PE",
+        "NIFTY26JUL24100CE",
+    }
+
+
 def test_chain_pipeline_canonicalizes_full_name_underlying(monkeypatch):
     # Full-company-name inputs must be canonicalized to the exchange ticker at
     # the entry point so the DataFrame Symbol column, the _day_open_oi anchor

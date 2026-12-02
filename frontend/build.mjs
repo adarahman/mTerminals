@@ -125,8 +125,6 @@ const pages = [
         "Dashboard/dashboard-panels.js",
         "Dashboard/dashboard.js",
 
-        "Dashboard/components/mt-button.js",
-
         "Dashboard/paper-trading-shared.js",
         "Dashboard/order-entry.js",
         "Dashboard/portfolio-tracker.js",

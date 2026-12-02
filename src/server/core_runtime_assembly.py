@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -17,15 +19,34 @@ from server.feeds.orchestration import build_feed_managers
 from server.paper_portfolio import PaperPortfolioService
 
 
+def _json_export_interval_seconds() -> float:
+    raw = os.getenv("MTERMINALS_JSON_EXPORT_SECONDS", "30").strip()
+    try:
+        return max(0.0, float(raw))
+    except ValueError:
+        return 30.0
+
+
 def _build_payload_capture() -> PayloadExportCapture:
     def load_exported_payload():
         with open("mTerminals.json") as exported:
             return json.load(exported)
 
+    flush_interval = _json_export_interval_seconds()
+    last_written_at = [0.0]
+
+    def export_with_throttled_disk_write(*args, **kwargs):
+        now = time.monotonic()
+        if flush_interval > 0 and (last_written_at[0] == 0.0 or now - last_written_at[0] >= flush_interval):
+            kwargs["out_path"] = "mTerminals.json"
+            last_written_at[0] = now
+        else:
+            kwargs["out_path"] = None
+        return dashboard_serializer.export_dashboard_json(*args, **kwargs)
+
     return PayloadExportCapture(
-        exporter=dashboard_serializer.export_dashboard_json,
+        exporter=export_with_throttled_disk_write,
         fallback_loader=load_exported_payload,
-        export_overrides={"out_path": "mTerminals.json"},
     )
 
 

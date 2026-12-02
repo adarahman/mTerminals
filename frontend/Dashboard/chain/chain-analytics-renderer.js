@@ -137,6 +137,55 @@ ChainView.prototype.renderIvSurfaceModal = function() {
   connectWebSocket(newUrl);
 };
 
+function patchChainSummaryHeadlines(card, chain) {
+  if (!card) return;
+  const totals = computeRangeChainTotals(chain);
+  const pcr = Number(totals.pcr) || 0;
+  const netOi = (Number(totals.totalPe) || 0) - (Number(totals.totalCe) || 0);
+  const positioningLabel = pcr > 1.05 ? 'Put-heavy' : pcr < 0.95 ? 'Call-heavy' : 'Balanced';
+  const positioningClass = pcr > 1.05 ? 'bull' : pcr < 0.95 ? 'bear' : 'neutral';
+  const hasOi = chain.some((row) => row.ceOI != null || row.peOI != null);
+  const hasOiChange = chain.some((row) => row.ceChgOI != null || row.peChgOI != null);
+  const totalCeChange = hasOiChange ? chain.reduce((sum, row) => sum + (row.ceChgOI || 0), 0) : null;
+  const totalPeChange = hasOiChange ? chain.reduce((sum, row) => sum + (row.peChgOI || 0), 0) : null;
+  const netChgOi = hasOiChange ? totalPeChange - totalCeChange : null;
+  const previousPcr = hasOiChange
+    ? (totals.totalPe - totalPeChange) / ((totals.totalCe - totalCeChange) || 1)
+    : null;
+  const pcrChange = hasOiChange ? pcr - previousPcr : null;
+
+  const pcrEl = card.querySelector('[data-live-chain-pcr]');
+  if (pcrEl) pcrEl.textContent = fmtN(pcr, 2);
+  const pcrWrap = card.querySelector('.oi-snap-head-range-pcr');
+  if (pcrWrap) pcrWrap.setAttribute('aria-label', `Range PCR ${fmtN(pcr, 2)}, ${positioningLabel}`);
+  const positionEl = card.querySelector('[data-live-chain-position]');
+  if (positionEl) {
+    positionEl.textContent = positioningLabel;
+    positionEl.className = `oi-snap-positioning ${positioningClass}`;
+  }
+
+  const netOiEl = card.querySelector('[data-live-chain-net-oi]');
+  if (netOiEl) {
+    netOiEl.textContent = hasOi ? `${netOi > 0 ? '+' : ''}${fmtCrLK(netOi)}` : '—';
+    netOiEl.style.color = hasOi ? signColor(netOi) : 'var(--text-tertiary)';
+  }
+  const pcrChangeEl = card.querySelector('[data-live-chain-pcr-change]');
+  if (pcrChangeEl) {
+    pcrChangeEl.textContent = pcrChange == null
+      ? '—'
+      : `${pcrChange > 0 ? '+' : pcrChange < 0 ? '−' : ''}${fmtN(Math.abs(pcrChange), 3)}`;
+    const pcrChangeWrap = card.querySelector('.oi-snap-head-pcr-change');
+    if (pcrChangeWrap) pcrChangeWrap.setAttribute('aria-label', `PCR change ${pcrChangeEl.textContent}`);
+  }
+  const netChgOiEl = card.querySelector('[data-live-chain-net-chg-oi]');
+  if (netChgOiEl) {
+    netChgOiEl.textContent = hasOiChange
+      ? `${netChgOi > 0 ? '+' : ''}${fmtCrLK(netChgOi)}`
+      : 'Unavailable';
+    netChgOiEl.style.color = hasOiChange ? signColor(netChgOi) : 'var(--text-tertiary)';
+  }
+}
+
 ChainView.prototype._rerenderChainPanels = function() {
   // Commodity mode uses the same summary card and modal ledger as equities.
   // Reconcile the shared payload from the commodity adapter before any
@@ -257,6 +306,7 @@ ChainView.prototype._rerenderChainPanels = function() {
   // click has committed, same as refreshDecisionBoxGuarded.
   const chainSummaryCard = document.getElementById('chain-summary-card');
   const expandedChain = document.getElementById('option-chain-table');
+  const snapshotDetailsOpen = chainSummaryCard?.querySelector('.oi-snap-card[open]');
   if(chainSummaryCard && expandedChain && !expandedChain.hidden){
     // Never replace the physical scroll container while it is expanded.
     // A wheel/trackpad gesture targets that exact DOM node; outerHTML
@@ -288,6 +338,11 @@ ChainView.prototype._rerenderChainPanels = function() {
     const freshBadge = freshCard && freshCard.querySelector('.oi-snap-badge');
     if(currentBadge && freshBadge) currentBadge.textContent = freshBadge.textContent;
     chainSummaryCard.dataset.lastHtml = freshHtml;
+  } else if (chainSummaryCard && !snapshotDetailsOpen) {
+    // The compact Option Snapshot headlines change on every tick. Update
+    // those values directly and defer the full summary template until its
+    // expandable detail rows or chain table are open.
+    patchChainSummaryHeadlines(chainSummaryCard, chain);
   } else patchOuterHtmlIfChanged('chain-summary-card', () => app.chain.buildChainSummaryHtml(_data), {
     guardKey: 'chainSummary',
     bindGuard: true,
@@ -386,6 +441,7 @@ ChainView.prototype._rerenderChainPanels = function() {
   // survives a tick refresh instead of collapsing out from under the
   // user.
   patchOuterHtmlIfChanged('volatility-card', () => app.chain.buildVolatilityHtml(_data), {
+    shouldSkip: (el) => !el.open,
     preserveState: (el) => el.hasAttribute('open'),
     restoreState: (fresh, wasOpen) => { if(wasOpen) fresh.setAttribute('open',''); }
   });
@@ -395,6 +451,7 @@ ChainView.prototype._rerenderChainPanels = function() {
   // probability-view.js), same open-state preservation as Volatility
   // above.
   patchOuterHtmlIfChanged('probability-card', () => app.chain.buildProbabilityHtml(_data), {
+    shouldSkip: (el) => !el.open,
     preserveState: (el) => el.hasAttribute('open'),
     restoreState: (fresh, wasOpen) => { fresh.toggleAttribute('open', Boolean(wasOpen)); }
   });
@@ -404,6 +461,7 @@ ChainView.prototype._rerenderChainPanels = function() {
   // — see scenario-analysis-view.js), same open-state preservation as
   // Volatility/Probability above.
   patchOuterHtmlIfChanged('scenario-analysis-card', () => app.chain.buildScenarioAnalysisHtml(_data), {
+    shouldSkip: (el) => !el.open,
     preserveState: (el) => el.hasAttribute('open'),
     restoreState: (fresh, wasOpen) => { if(wasOpen) fresh.setAttribute('open',''); }
   });
@@ -412,19 +470,21 @@ ChainView.prototype._rerenderChainPanels = function() {
   // instance same as updateGreeksMoneynessChart below. Safe to call even
   // when the card didn't change this tick: the signature check inside
   // updateScenarioPnlChart skips the redraw when the numbers are the same.
-  if (window.updateScenarioPnlChart) window.updateScenarioPnlChart(_data);
+  const scenarioCard = document.getElementById('scenario-analysis-card');
+  if (scenarioCard?.open && window.updateScenarioPnlChart) window.updateScenarioPnlChart(_data);
   // Card is <details> collapsed-by-default (unlike Greeks by Moneyness,
   // which is always visible), so also (re)bind the toggle listener that
   // forces a resize + redraw once the person actually opens it — the
   // outerHTML swap above just replaced the element, dropping any
   // previously-bound listener. No-op if already bound this element.
-  if (window.bindScenarioPnlChartToggle) window.bindScenarioPnlChartToggle();
+  if (scenarioCard?.open && window.bindScenarioPnlChartToggle) window.bindScenarioPnlChartToggle();
 
   // Advanced Analytics — fourth Tier-3-style collapsible, same open-state
   // preservation as its siblings above (it re-derives all remaining
   // sub-cards from live data every tick, so an open panel never goes
   // stale).
   patchOuterHtmlIfChanged('advanced-analytics-card', () => app.chain.buildAdvancedAnalyticsHtml(_data), {
+    shouldSkip: (el) => !el.open,
     preserveState: (el) => el.hasAttribute('open'),
     restoreState: (fresh, wasOpen) => { if(wasOpen) fresh.setAttribute('open',''); }
   });
@@ -483,3 +543,36 @@ ChainView.prototype._rerenderChainPanels = function() {
     if(el) el.textContent = value;
   });
 };
+
+// These detailed analytics sections are collapsed by default. Don't build
+// their sizeable templates during ordinary market ticks; render the latest
+// payload on the first open, then resume normal live refreshes while open.
+const _lazyAnalyticsCards = {
+  'volatility-card': () => app.chain.buildVolatilityHtml(_data),
+  'probability-card': () => app.chain.buildProbabilityHtml(_data),
+  'scenario-analysis-card': () => app.chain.buildScenarioAnalysisHtml(_data),
+  'advanced-analytics-card': () => app.chain.buildAdvancedAnalyticsHtml(_data),
+};
+
+function _refreshOpenedAnalyticsCard(card) {
+  const buildHtml = _lazyAnalyticsCards[card.id];
+  if (!buildHtml || !card.open || !_data) return;
+  patchOuterHtmlIfChanged(card.id, buildHtml, {
+    shouldSkip: (element) => !element.open,
+    preserveState: (element) => element.open,
+    restoreState: (fresh, wasOpen) => { fresh.open = Boolean(wasOpen); },
+  });
+  if (card.id === 'scenario-analysis-card') {
+    if (window.updateScenarioPnlChart) window.updateScenarioPnlChart(_data, true);
+    if (window.bindScenarioPnlChartToggle) window.bindScenarioPnlChartToggle();
+  } else if (card.id === 'volatility-card') {
+    if (window.updateIvTermChart) window.updateIvTermChart(_data, true);
+    if (window.bindIvTermChartToggle) window.bindIvTermChartToggle();
+  }
+}
+
+document.addEventListener('toggle', (event) => {
+  const card = event.target;
+  if (!card || !_lazyAnalyticsCards[card.id] || !card.open) return;
+  requestAnimationFrame(() => _refreshOpenedAnalyticsCard(card));
+}, true);

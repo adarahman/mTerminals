@@ -1,6 +1,7 @@
 from __future__ import annotations
 from brokers.smartapi.client import (
     _load_scrip_master,
+    _scrip_indexes,
     _get_strike_interval,
     _round_to_strike,
 )
@@ -353,29 +354,19 @@ def fetch_option_chain_wide(
         atm + (i * interval) for i in range(-strikes_around_atm, strikes_around_atm + 1)
     }
 
-    data = _load_scrip_master()
+    # Loading the master also warms the client's indexes. Resolve the
+    # requested contracts from its chain map instead of rescanning all
+    # ~160k instruments on every quote refresh.
+    _load_scrip_master()
     name_u = _canon_underlying(underlying)
+    chain_map = _scrip_indexes["chain"].get((exchange, name_u, expiry_smart), {})
     strike_lookup = {}
-    for row in data:
-        if not (
-            row.get("exch_seg") == exchange
-            and row.get("name") == name_u
-            and row.get("expiry") == expiry_smart
-        ):
-            continue
-        try:
-            strike_val = int(round(float(row["strike"]) / 100))
-        except (KeyError, ValueError, TypeError):
-            continue
-        symbol = row.get("symbol", "")
-        opt_type = (
-            "CE" if symbol.endswith("CE") else "PE" if symbol.endswith("PE") else None
-        )
-        if opt_type and strike_val in strikes:
-            strike_lookup[(strike_val, opt_type)] = {
-                "token": row["token"],
-                "tradingsymbol": symbol,
-            }
+    for requested_strike in strikes:
+        strike_val = int(round(float(requested_strike)))
+        for opt_type in ("CE", "PE"):
+            info = chain_map.get((strike_val, opt_type))
+            if info:
+                strike_lookup[(strike_val, opt_type)] = info
 
     pairs = [(info["tradingsymbol"], info["token"]) for info in strike_lookup.values()]
     quotes = market_data.get_batch_quotes(

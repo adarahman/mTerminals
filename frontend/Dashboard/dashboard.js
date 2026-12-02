@@ -267,6 +267,7 @@ window._readAndRender = (...args) => app.data._readAndRender(...args);
 window.refreshDashboardFromExport = (...args) => app.data.refreshDashboardFromExport(...args);
 window.startAutoRefresh = (...args) => app.data.startAutoRefresh(...args);
 window.parseAndRender = (...args) => app.data.parseAndRender(...args);
+window.renderPayload = (...args) => app.data.renderPayload(...args);
 window.doStickyRefresh = (...args) => app.data.doStickyRefresh(...args);
 // renderDashboard / _rerenderChainPanels / patchTopBarAndDecision now
 // route through the OptionChain panel (dashboard-panels.js) instead of

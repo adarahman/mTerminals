@@ -4,6 +4,8 @@ from __future__ import annotations
 from collections.abc import Callable
 import json
 import logging
+import os
+import tempfile
 from typing import Any
 
 
@@ -15,6 +17,28 @@ except ImportError:  # pragma: no cover
     _orjson = None
 
 
+def write_encoded_json(out_path: str, encoded: bytes | str) -> None:
+    """Atomically persist pre-encoded JSON bytes or text to ``out_path``."""
+    target_dir = os.path.dirname(os.path.abspath(out_path)) or "."
+    os.makedirs(target_dir, exist_ok=True)
+    is_bytes = isinstance(encoded, bytes)
+    fd, tmp_path = tempfile.mkstemp(
+        dir=target_dir,
+        prefix=".json_tmp_",
+        suffix=".tmp",
+    )
+    try:
+        with os.fdopen(fd, "wb" if is_bytes else "w", encoding=None if is_bytes else "utf-8") as output:
+            output.write(encoded)
+        os.replace(tmp_path, out_path)
+    except BaseException:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        raise
+
+
 def write_json(
     out_path: str,
     payload: dict,
@@ -22,12 +46,7 @@ def write_json(
     default: Callable[[Any], Any],
 ) -> None:
     encoded = encode_json(payload, default=default)
-    if isinstance(encoded, bytes):
-        with open(out_path, "wb") as output:
-            output.write(encoded)
-    else:
-        with open(out_path, "w", encoding="utf-8") as output:
-            output.write(encoded)
+    write_encoded_json(out_path, encoded)
 
 
 def encode_json(

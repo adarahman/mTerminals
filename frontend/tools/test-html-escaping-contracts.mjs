@@ -198,6 +198,35 @@ check('DataService file-load and refresh methods avoid removed Phase 6 globals',
   }
 });
 
+check('live symbol changes render the parsed WebSocket payload directly', () => {
+  const ds = read('shared/services/data-service.js');
+  assert.ok(ds.includes('this.renderPayload(AppState.wsState)'));
+  assert.ok(!ds.includes('parseAndRender(JSON.stringify(AppState.wsState))'));
+  assert.ok(ds.includes('renderPayload(d)'));
+});
+
+check('collapsed analytics cards skip template construction until opened', () => {
+  const renderer = read('Dashboard/chain/chain-analytics-renderer.js');
+  for (const id of ['volatility-card', 'probability-card', 'scenario-analysis-card', 'advanced-analytics-card']) {
+    assert.ok(renderer.includes(`'${id}': () =>`), `${id} must have a lazy render builder`);
+  }
+  assert.equal((renderer.match(/shouldSkip: \(el\) => !el\.open/g) || []).length, 4);
+  assert.ok(renderer.includes("document.addEventListener('toggle'"));
+});
+
+check('Option Snapshot hot headlines patch their text nodes on each tick', () => {
+  const template = read('Dashboard/chain/chain-template.js');
+  const renderer = read('Dashboard/chain/chain-analytics-renderer.js');
+  for (const marker of [
+    'data-live-chain-pcr', 'data-live-chain-net-oi',
+    'data-live-chain-pcr-change', 'data-live-chain-net-chg-oi',
+  ]) {
+    assert.ok(template.includes(marker), `${marker} must be present in the snapshot markup`);
+  }
+  assert.ok(renderer.includes('function patchChainSummaryHeadlines'));
+  assert.ok(renderer.includes('patchChainSummaryHeadlines(chainSummaryCard, chain)'));
+});
+
 check('gen_html.mjs replaces every bundled CSS and JS tag from DashboardPro.html', () => {
   const html = read('Dashboard/DashboardPro.html');
   const gen = read('gen_html.mjs');

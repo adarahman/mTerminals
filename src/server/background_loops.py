@@ -34,21 +34,25 @@ class IndexQuoteLoop:
         symbols: Sequence[str],
         active_symbol: Callable[[], str],
         get_spot_quote: Callable[[str], Optional[dict]],
+        get_spot_quotes_batch: Optional[Callable[[Sequence[str]], dict]] = None,
         broadcast: Callable[[dict], Awaitable[None]],
         index_quotes: dict,  # mutated in place — this IS ws_server_live's INDEX_QUOTES
         poll_seconds: float,
         report: Callable[[str], None] = print,
         paused: Callable[[], bool] = lambda: False,
+        connected_count: Callable[[], int] = lambda: 1,
     ) -> None:
         self._enabled = enabled
         self._symbols = symbols
         self._active_symbol = active_symbol
         self._get_spot_quote = get_spot_quote
+        self._get_spot_quotes_batch = get_spot_quotes_batch
         self._broadcast = broadcast
         self._index_quotes = index_quotes
         self._poll_seconds = poll_seconds
         self._report = report
         self._paused = paused
+        self._connected_count = connected_count
 
     async def run(self) -> None:
         if not self._enabled:
@@ -59,24 +63,39 @@ class IndexQuoteLoop:
 
     async def tick(self) -> None:
         """One polling cycle. Public/awaitable directly for tests."""
-        if self._paused():
+        if self._paused() or not self._connected_count():
             return
         active = self._active_symbol()
         others = [s for s in self._symbols if s != active]
         updates: dict = {}
-        for sym in others:
+        if not others:
+            return
+
+        if self._get_spot_quotes_batch is not None:
             try:
-                raw = await asyncio.to_thread(self._get_spot_quote, sym)
-                if raw and raw.get("ltp") is not None:
-                    ltp = float(raw["ltp"])
-                    close = raw.get("close")
-                    chg_pct = None
-                    if close not in (None, 0, 0.0):
-                        close = float(close)
-                        chg_pct = ((ltp - close) / close) * 100.0
-                    updates[sym] = {"spot": ltp, "spotChgPct": chg_pct}
+                quotes = await asyncio.to_thread(self._get_spot_quotes_batch, others)
+                for sym in others:
+                    try:
+                        self._add_quote_update(
+                            updates, sym, quotes.get(sym) if quotes else None
+                        )
+                    except (TypeError, ValueError) as exc:
+                        self._report(f"[index-quote] {sym} broker quote failed: {exc}")
             except Exception as exc:
-                self._report(f"[index-quote] {sym} broker quote failed: {exc}")
+                self._report(f"[index-quote] batch broker quote failed: {exc}")
+        else:
+            results = await asyncio.gather(
+                *(asyncio.to_thread(self._get_spot_quote, sym) for sym in others),
+                return_exceptions=True,
+            )
+            for sym, raw in zip(others, results):
+                if isinstance(raw, Exception):
+                    self._report(f"[index-quote] {sym} broker quote failed: {raw}")
+                    continue
+                try:
+                    self._add_quote_update(updates, sym, raw)
+                except (TypeError, ValueError) as exc:
+                    self._report(f"[index-quote] {sym} broker quote failed: {exc}")
         if updates:
             self._index_quotes.update(updates)
             await self._broadcast({"type": "indexQuotes", "payload": updates})
@@ -85,6 +104,18 @@ class IndexQuoteLoop:
                     f"[index-quote] {sym} spot={quote.get('spot')} "
                     f"chg%={quote.get('spotChgPct')}"
                 )
+
+    @staticmethod
+    def _add_quote_update(updates: dict, symbol: str, raw: Optional[dict]) -> None:
+        if not raw or raw.get("ltp") is None:
+            return
+        ltp = float(raw["ltp"])
+        close = raw.get("close")
+        chg_pct = None
+        if close not in (None, 0, 0.0):
+            close = float(close)
+            chg_pct = ((ltp - close) / close) * 100.0
+        updates[symbol] = {"spot": ltp, "spotChgPct": chg_pct}
 
 
 class ProviderIndicativeQuoteLoop:

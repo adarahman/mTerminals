@@ -67,6 +67,7 @@ class DashboardBridge:
         # Trading/execution controls are never attached here.
         self._switch_data_source = None
         self._switch_symbol = None
+        self._last_run_message: str | None = None
 
     @property
     def clients(self) -> set[Any]:
@@ -226,11 +227,14 @@ class DashboardBridge:
             "trade": self._build_trade_snapshot(),
         }
 
-    async def broadcast(self, payload):
-        message = orjson.dumps(payload, default=self._json_default).decode()
+    async def _broadcast_encoded(self, message: str) -> None:
         await self._clients.broadcast(
             message, on_error=lambda error: logger.error(f"broadcast failed: {error}")
         )
+
+    async def broadcast(self, payload):
+        message = orjson.dumps(payload, default=self._json_default).decode()
+        await self._broadcast_encoded(message)
 
     def configure_trade_sources(
         self,
@@ -505,10 +509,22 @@ class DashboardBridge:
             self._clients.discard(websocket)
         return websocket
 
+    async def tick(self) -> bool:
+        """Refresh bridge caches and broadcast only when snapshot bytes change."""
+        if not self.clients:
+            self._last_run_message = None
+            return False
+        await self._refresh_all()
+        message = orjson.dumps(
+            self.snapshot(), default=self._json_default
+        ).decode()
+        if message == self._last_run_message:
+            return False
+        self._last_run_message = message
+        await self._broadcast_encoded(message)
+        return True
+
     async def run(self):
         while True:
-            if self.clients:
-                await self._refresh_all()
-                await self.broadcast(self.snapshot())
-
+            await self.tick()
             await asyncio.sleep(2)

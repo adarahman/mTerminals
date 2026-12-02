@@ -1585,8 +1585,8 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--pos)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
           </div>
           <div class="oi-snap-title">OI Summary</div>
-          <span class="oi-snap-head-range-pcr" aria-label="Range PCR ${fmtN(pcr,2)}, ${positioningLabel}"><small>Range PCR</small><strong>${fmtN(pcr,2)}</strong><em class="oi-snap-positioning ${positioningClass}">${positioningLabel}</em></span>
-          <span class="oi-snap-head-net"><small>Net OI · PE−CE</small><strong style="color:${hasOiSummaryData?signColor(netOi):'var(--text-tertiary)'}">${hasOiSummaryData?signedFmt(netOi):'—'}</strong></span>
+          <span class="oi-snap-head-range-pcr" aria-label="Range PCR ${fmtN(pcr,2)}, ${positioningLabel}"><small>Range PCR</small><strong data-live-chain-pcr>${fmtN(pcr,2)}</strong><em class="oi-snap-positioning ${positioningClass}" data-live-chain-position>${positioningLabel}</em></span>
+          <span class="oi-snap-head-net"><small>Net OI · PE−CE</small><strong data-live-chain-net-oi style="color:${hasOiSummaryData?signColor(netOi):'var(--text-tertiary)'}">${hasOiSummaryData?signedFmt(netOi):'—'}</strong></span>
           ${hasOiSummaryData?'<span class="oi-snap-expand-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></span>':''}
         </${hasOiSummaryData?'summary':'div'}>
         ${hasOiSummaryData?`<div class="oi-snap-details-body">
@@ -1614,8 +1614,8 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--info)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 15 21 5"/><polyline points="15 5 21 5 21 11"/></svg>
           </div>
           <div class="oi-snap-title">Chg OI Summary</div>
-          <span class="oi-snap-head-pcr-change" aria-label="PCR change ${signedPcrDelta(pcrShift)}"><small>PCR change</small><strong>${signedPcrDelta(pcrShift)}</strong></span>
-          <span class="oi-snap-head-net"><small>Net ΔOI · PE−CE</small><strong style="color:${hasOiChangeData?signColor(netChgOi):'var(--text-tertiary)'}">${hasOiChangeData?signedFmt(netChgOi):'Unavailable'}</strong></span>
+          <span class="oi-snap-head-pcr-change" aria-label="PCR change ${signedPcrDelta(pcrShift)}"><small>PCR change</small><strong data-live-chain-pcr-change>${signedPcrDelta(pcrShift)}</strong></span>
+          <span class="oi-snap-head-net"><small>Net ΔOI · PE−CE</small><strong data-live-chain-net-chg-oi style="color:${hasOiChangeData?signColor(netChgOi):'var(--text-tertiary)'}">${hasOiChangeData?signedFmt(netChgOi):'Unavailable'}</strong></span>
           ${hasOiChangeDetails?'<span class="oi-snap-expand-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></span>':''}
         </${hasOiChangeDetails?'summary':'div'}>
         ${hasOiChangeDetails?`<div class="oi-snap-details-body">

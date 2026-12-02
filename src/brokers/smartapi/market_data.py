@@ -97,6 +97,11 @@ class SmartApiMarketData:
 
         return get_spot_quote(underlying)
 
+    def get_index_quotes_batch(self, symbols):
+        from brokers.smartapi.client import get_index_quotes_batch
+
+        return get_index_quotes_batch(symbols)
+
     def get_futures_quote(self, underlying, which="NEAR"):
         from brokers.smartapi.instruments import get_futures_contract
 

@@ -33,6 +33,26 @@ def test_market_buy_fills_immediately(engine):
     assert order.fill_delay_ms is not None
 
 
+def test_pending_order_flag_tracks_limit_order_lifecycle(engine):
+    assert engine.has_pending_limit_orders is False
+    order = engine.place_order(
+        "NIFTY", "BUY", qty_lots=1, instrument_type="CE",
+        expiry="31-Jul-2026", strike=25000, order_type="LIMIT",
+        limit_price=100.0, current_ltp=100.0, enforce_risk_checks=False,
+    )
+    assert order.status == "PENDING"
+    assert engine.has_pending_limit_orders is True
+
+    assert engine.cancel_order(order.id) is True
+    assert engine.has_pending_limit_orders is False
+
+    # The empty fast path must not query the orders table again.
+    statements = []
+    engine._conn.set_trace_callback(statements.append)
+    assert engine.check_pending_orders({}) is False
+    assert statements == []
+
+
 def test_equity_quantity_is_shares_not_futures_lots(engine):
     engine.place_order(
         "NIFTY", "BUY", qty_lots=2, instrument_type="INDEX",

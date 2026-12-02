@@ -83,11 +83,13 @@ def build_market_runtime(
         symbols=index_symbols,
         active_symbol=lambda: runtime_state.MARKET_SELECTION.symbol,
         get_spot_quote=market_data.get_spot_quote,
+        get_spot_quotes_batch=getattr(market_data, "get_index_quotes_batch", None),
         broadcast=broadcast,
         index_quotes=runtime_state.INDEX_QUOTES,
         poll_seconds=runtime_state.INDEX_QUOTE_SECONDS,
         report=report,
         paused=lambda: runtime_state.MARKET_CYCLE_PAUSED,
+        connected_count=lambda: len(runtime_state.CONNECTED),
     )
     provider_quotes = ProviderIndicativeQuoteLoop(
         symbol=lambda: runtime_state.MARKET_SELECTION.symbol,
@@ -196,6 +198,12 @@ def build_market_runtime(
     def schedule_node_relay(payload):
         spawn_task(node_relay.post(payload), "node_relay")
 
+    def check_pending_orders(prices):
+        filled = paper_engine.check_pending_orders(prices)
+        if filled:
+            paper_portfolio.invalidate_broadcast_cache()
+        return filled
+
     engine = MarketEngineCycle(
         reset_daily_sessions=scheduler.reset_sessions,
         trigger_eod=scheduler.trigger_eod,
@@ -210,8 +218,9 @@ def build_market_runtime(
         schedule_node_relay=schedule_node_relay,
         connected_count=lambda: len(runtime_state.CONNECTED),
         build_current_prices=paper_price_book.build,
-        check_pending_orders=paper_engine.check_pending_orders,
+        check_pending_orders=check_pending_orders,
         broadcast_portfolio=paper_portfolio.broadcast,
+        has_pending_orders=lambda: paper_engine.has_pending_limit_orders,
         pace=pacer.wait,
         wait_until_running=runtime_state.MARKET_CYCLE_RESUME_EVENT.wait,
     )

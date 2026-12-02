@@ -6,17 +6,18 @@ Fully unifies column names into standard snake_case without spaces.
 """
 import logging
 import os
+from collections import deque
 from datetime import datetime, timedelta
 
 import numpy as np
 import pandas as pd
 
+from infrastructure.paths import CACHE_DIR
 from oi.pricing import (
     ANNUAL_RISK_FREE_RATE,
     DIVIDEND_YIELD,
     bs_greeks_vectorized,
 )
-from infrastructure.paths import CACHE_DIR
 from storage.caches import DirtyFrameStore
 
 logger = logging.getLogger(__name__)
@@ -350,10 +351,10 @@ def get_strike_step(strikes, default=DEFAULT_STRIKE_STEP):
 # on track to become the new compute_dte()/iterrows() bottleneck.
 #
 # Fix: since server/app.py runs this pipeline from one long-lived
-# process (not re-spawned per tick), we keep the accumulating history as
-# an in-memory DataFrame — loaded from disk once, then read/appended to
-# in memory on every tick — and only flush back to disk periodically
-# (time-based), not on every single tick. Same durability model already
+# process (not re-spawned per tick), we keep the rolling history in a
+# deque — loaded from disk once, appended/pruned at the ends on each tick —
+# and materialize a DataFrame only for velocity queries and periodic flushes.
+# Same durability model already
 # used for oi_snapshots.json (see _OI_SNAPSHOTS_MEM in mTerminals_json.py).
 # A short-lived crash can lose at most _FLUSH_INTERVAL_SECONDS of history,
 # which is an acceptable trade for removing per-tick disk I/O entirely.
@@ -369,6 +370,12 @@ VELOCITY_RETENTION_MINUTES = 35
 _FLUSH_INTERVAL_SECONDS = 60  # write to disk at most once per minute
 
 _HISTORY_MEM = DirtyFrameStore()
+_HISTORY_ROWS = deque()
+
+
+def _history_frame():
+    """Materialize the rolling rows only for readers and parquet flushes."""
+    return pd.DataFrame.from_records(_HISTORY_ROWS)
 
 
 def _ensure_history_loaded(log_path):
@@ -393,6 +400,9 @@ def _ensure_history_loaded(log_path):
         df = df[timestamps >= cutoff].copy()
 
     _HISTORY_MEM.load(df, log_path)
+    _HISTORY_ROWS.clear()
+    if not df.empty:
+        _HISTORY_ROWS.extend(df.to_dict("records"))
     if len(df) != original_len:
         # Persist the startup prune on the next periodic/graceful flush.
         _HISTORY_MEM.replace(df)
@@ -400,7 +410,7 @@ def _ensure_history_loaded(log_path):
 
 def read_last_json_snapshot(symbol, log_path=JSON_HISTORY_LOG_PATH):
     _ensure_history_loaded(log_path)
-    existing = _HISTORY_MEM.df
+    existing = _history_frame()
 
     if existing is None or existing.empty or "snapshot_time" not in existing.columns:
         return None
@@ -429,13 +439,22 @@ def append_json_history(
         return
 
     _ensure_history_loaded(log_path)
-    existing = _HISTORY_MEM.df
-    combined = pd.concat([existing, history_df], ignore_index=True) if not existing.empty else history_df
-
     cutoff = pd.Timestamp.now() - timedelta(minutes=max_age_minutes)
-    combined = combined[combined["snapshot_time"] >= cutoff]
+    if "snapshot_time" in history_df.columns:
+        incoming_times = pd.to_datetime(history_df["snapshot_time"], errors="coerce")
+        history_df = history_df[incoming_times >= cutoff]
+    if history_df.empty:
+        return
+    _HISTORY_ROWS.extend(history_df.to_dict("records"))
+    while _HISTORY_ROWS:
+        timestamp = pd.to_datetime(_HISTORY_ROWS[0].get("snapshot_time"), errors="coerce")
+        if pd.isna(timestamp) or timestamp >= cutoff:
+            break
+        _HISTORY_ROWS.popleft()
 
-    _HISTORY_MEM.replace(combined)
+    # Keep the persistence dirty flag without rebuilding/copying the growing
+    # DataFrame on every market snapshot.
+    _HISTORY_MEM.dirty = True
 
     if _HISTORY_MEM.flush_due(flush_interval_seconds):
         flush_history_to_disk(log_path)
@@ -447,10 +466,10 @@ def flush_history_to_disk(log_path=JSON_HISTORY_LOG_PATH):
     server/app.py's `finally` block) so process exit doesn't lose up
     to flush_interval_seconds of unflushed history. Safe to call even if
     nothing has changed (no-ops when not dirty)."""
-    if _HISTORY_MEM.df is None or not _HISTORY_MEM.dirty:
+    if not _HISTORY_MEM.dirty:
         return
     try:
-        _HISTORY_MEM.df.to_parquet(log_path, index=False)
+        _history_frame().to_parquet(log_path, index=False)
         _HISTORY_MEM.mark_flushed()
     except Exception as e:
         logger.warning(f"Could not write {log_path} ({e}). Snapshot was not persisted.")
@@ -585,7 +604,7 @@ def get_oi_velocity(current_df, symbol, expiry, windows=(5, 15, 30), lot_size=1,
     wildly-swinging, nonsense delta values.
     """
     _ensure_history_loaded(log_path)
-    hist = _HISTORY_MEM.df
+    hist = _history_frame()
     if hist is None or hist.empty or "Symbol" not in hist.columns:
         return pd.DataFrame()
 

@@ -1,6 +1,7 @@
 """Shared expiry gating and broadcast path for broker websocket ticks."""
 from __future__ import annotations
 
+import asyncio
 import logging
 
 logger = logging.getLogger(__name__)
@@ -15,6 +16,9 @@ from server.live_feed_state import merge_live_feed_update
 
 _BROADCAST = None
 _PORTFOLIO_BROADCASTER = None
+_COALESCE_WINDOW_SECONDS = 0.075
+_PENDING_UPDATES = {}
+_COALESCE_TASKS = {}
 
 
 def configure(*, broadcast, portfolio_broadcaster):
@@ -54,13 +58,78 @@ def matches_current_expiry(provider, payload_expiry_str):
 
 
 async def sync_and_broadcast(provider, message):
-    """Merge and broadcast a normalized tick only for the active provider."""
+    """Coalesce short tick bursts, then merge and broadcast one delta."""
     if not feed_manager._feed_allowed(provider):
         return
-    async with runtime_state.MARKET_STREAM_LOCK:
-        await _sync_and_broadcast_locked(
-            message, lambda expiry: matches_current_expiry(provider, expiry)
-        )
+    loop = asyncio.get_running_loop()
+    future = loop.create_future()
+    pending = _PENDING_UPDATES.get(provider)
+    if pending is None:
+        _PENDING_UPDATES[provider] = {"message": message, "waiters": [future]}
+    else:
+        pending["message"] = _merge_tick_messages(pending["message"], message)
+        pending["waiters"].append(future)
+    task = _COALESCE_TASKS.get(provider)
+    if task is None or task.done():
+        _COALESCE_TASKS[provider] = loop.create_task(_flush_coalesced(provider))
+    await future
+
+
+def _merge_tick_messages(previous, latest):
+    """Keep the latest scalar values and union keyed chain-row changes."""
+    if not isinstance(previous, dict) or not isinstance(latest, dict):
+        return latest
+    old_payload = previous.get("payload")
+    new_payload = latest.get("payload")
+    if not isinstance(old_payload, dict) or not isinstance(new_payload, dict):
+        return latest
+
+    payload = {**old_payload, **new_payload}
+    old_chain = old_payload.get("chain")
+    new_chain = new_payload.get("chain")
+    if (isinstance(old_chain, dict) and old_chain.get("_keyed")
+            and isinstance(new_chain, dict) and new_chain.get("_keyed")):
+        key_field = new_chain.get("_key_field") or old_chain.get("_key_field") or "strike"
+        rows = {}
+        for row in (*old_chain.get("changed", ()), *new_chain.get("changed", ())):
+            if isinstance(row, dict) and key_field in row:
+                rows.setdefault(row[key_field], {}).update(row)
+        payload["chain"] = {
+            **old_chain,
+            **new_chain,
+            "_keyed": True,
+            "_key_field": key_field,
+            "changed": list(rows.values()),
+        }
+    return {**previous, **latest, "payload": payload}
+
+
+async def _flush_coalesced(provider):
+    await asyncio.sleep(_COALESCE_WINDOW_SECONDS)
+    pending = _PENDING_UPDATES.pop(provider, None)
+    current_task = asyncio.current_task()
+    if _COALESCE_TASKS.get(provider) is current_task:
+        _COALESCE_TASKS.pop(provider, None)
+    if pending is None:
+        return
+    try:
+        if feed_manager._feed_allowed(provider):
+            async with runtime_state.MARKET_STREAM_LOCK:
+                await _sync_and_broadcast_locked(
+                    pending["message"],
+                    lambda expiry: matches_current_expiry(provider, expiry),
+                )
+    except Exception as exc:
+        for waiter in pending["waiters"]:
+            if not waiter.done():
+                waiter.set_exception(exc)
+    else:
+        for waiter in pending["waiters"]:
+            if not waiter.done():
+                waiter.set_result(None)
+    finally:
+        if _COALESCE_TASKS.get(provider) is current_task:
+            _COALESCE_TASKS.pop(provider, None)
 
 
 async def smartapi(message):

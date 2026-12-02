@@ -171,6 +171,15 @@ class PaperTradingEngine:
         # An RLock (not Lock) because check_pending_orders() calls _fill()
         # -> _apply_fill_to_position() while already holding it.
         self._write_lock = threading.RLock()
+        # Avoid polling SQLite on every market tick when there are no LIMIT
+        # orders waiting to cross. Seed from disk so restarts remain correct.
+        self._has_pending_limit_orders = self._conn.execute(
+            "SELECT 1 FROM orders WHERE status='PENDING' AND order_type='LIMIT' LIMIT 1"
+        ).fetchone() is not None
+
+    @property
+    def has_pending_limit_orders(self) -> bool:
+        return self._has_pending_limit_orders
 
     def _init_schema(self):
         self._conn.executescript("""
@@ -338,6 +347,8 @@ class PaperTradingEngine:
                 self._fill(order, current_ltp)
             else:
                 self._save_order(order)
+                if order.status == "PENDING":
+                    self._has_pending_limit_orders = True
 
             return order
 
@@ -402,7 +413,12 @@ class PaperTradingEngine:
                 "UPDATE orders SET status='CANCELLED' WHERE id=? AND status='PENDING'",
                 (order_id,))
             self._conn.commit()
-            return cur.rowcount > 0
+            changed = cur.rowcount > 0
+            if changed:
+                self._has_pending_limit_orders = self._conn.execute(
+                    "SELECT 1 FROM orders WHERE status='PENDING' AND order_type='LIMIT' LIMIT 1"
+                ).fetchone() is not None
+            return changed
 
     def modify_order(self, order_id: str, qty_lots: int, limit_price: float,
                      current_prices: dict[str, float] | None = None,
@@ -476,11 +492,16 @@ class PaperTradingEngine:
     def check_pending_orders(self, current_prices: dict[str, float]):
         """current_prices: {instrument_key: ltp} built from this tick's
         option chain / futures / spot data using _instrument_key()."""
+        if not self._has_pending_limit_orders:
+            return False
         with self._write_lock:
+            if not self._has_pending_limit_orders:
+                return False
             pending = self._conn.execute(
                 "SELECT * FROM orders WHERE status='PENDING' AND order_type='LIMIT'"
             ).fetchall()
 
+            filled = False
             for row in pending:
                 key = _instrument_key(row["symbol"], row["expiry"], row["strike"],
                                        row["instrument_type"])
@@ -493,6 +514,11 @@ class PaperTradingEngine:
                 if crosses:
                     order = Order(**{k: row[k] for k in row.keys()})
                     self._fill(order, ltp)
+                    filled = True
+            self._has_pending_limit_orders = self._conn.execute(
+                "SELECT 1 FROM orders WHERE status='PENDING' AND order_type='LIMIT' LIMIT 1"
+            ).fetchone() is not None
+            return filled
 
     # ── Broker-trade import ─────────────────────────────────────────
     def reset(self):
@@ -502,6 +528,7 @@ class PaperTradingEngine:
             self._conn.execute("DELETE FROM orders")
             self._conn.execute("DELETE FROM positions")
             self._conn.commit()
+            self._has_pending_limit_orders = False
 
     def import_fill(self, *, fill_key: str, symbol: str, side: str,
                     qty_lots: int, fill_price: float,

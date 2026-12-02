@@ -151,6 +151,7 @@ class MarketEngineCycle:
         build_current_prices,
         check_pending_orders,
         broadcast_portfolio,
+        has_pending_orders=None,
         pace,
         wait_until_running=None,
     ):
@@ -166,6 +167,7 @@ class MarketEngineCycle:
         self._connected_count = connected_count
         self._build_current_prices = build_current_prices
         self._check_pending_orders = check_pending_orders
+        self._has_pending_orders = has_pending_orders or (lambda: True)
         self._broadcast_portfolio = broadcast_portfolio
         self._pace = pace
         self._wait_until_running = wait_until_running
@@ -204,7 +206,8 @@ class MarketEngineCycle:
                     f"(pipeline {pipeline_elapsed:.2f}s)"
                 )
             current_prices = self._build_current_prices(payload)
-            self._check_pending_orders(current_prices)
+            if self._has_pending_orders():
+                self._check_pending_orders(current_prices)
             await self._broadcast_portfolio(current_prices)
         await self._pace(tick_started_at, pipeline_elapsed)
 

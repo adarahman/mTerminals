@@ -862,7 +862,7 @@ class DataService {
         && source.symbol !== this.lastRenderedSymbol;
       this.lastRenderedSymbol = source.symbol || this.lastRenderedSymbol;
       if (notYetBuilt || sourceSymbolChanged) {
-        renderDashboard(currencyData);
+        this.renderPayload(currencyData);
         if (dashEl) dashEl.style.display = 'block';
         const loader = $i('loader');
         if (loader) loader.style.display = 'none';
@@ -893,7 +893,7 @@ class DataService {
     const symbolChanged = AppState.wsState.symbol && this.lastRenderedSymbol && AppState.wsState.symbol !== this.lastRenderedSymbol;
     if (notYetBuilt || symbolChanged) {
       this.lastRenderedSymbol = AppState.wsState.symbol || this.lastRenderedSymbol;
-      parseAndRender(JSON.stringify(AppState.wsState));
+      this.renderPayload(AppState.wsState);
       if (window.renderPaperTradingPanel) window.renderPaperTradingPanel(AppState.wsState);
       if (window.renderAlgoStatusPanel) window.renderAlgoStatusPanel(AppState.wsState);
       if (window.renderReconciliationAlerts) renderReconciliationAlerts(AppState.wsState);
@@ -1035,8 +1035,20 @@ class DataService {
     return;
   }
   d=_fixMojibakeDeep(d);
-  if(!d.spot){ err('Missing: spot'); return; }
-  if(!d.chain || !d.chain.length){ err('Missing: chain'); return; }
+  return this.renderPayload(d);
+}
+
+  // Render an already-parsed live payload without serializing and parsing
+  // the complete WebSocket state or recursively normalizing every field.
+  // File/paste imports continue through parseAndRender() above, where
+  // mojibake repair is still needed for user-provided exports.
+  renderPayload(d){
+  if(!d || typeof d !== 'object'){
+    err('Invalid dashboard data.');
+    return false;
+  }
+  if(!d.spot){ err('Missing: spot'); return false; }
+  if(!d.chain || !d.chain.length){ err('Missing: chain'); return false; }
   try{
     renderDashboard(d);
     if (window.updateGreeksMoneynessChart) window.updateGreeksMoneynessChart(d);
@@ -1046,7 +1058,9 @@ class DataService {
   }catch(e){
     err('Render error: '+e.message);
     Logger.error('DataService', 'renderDashboard failed', e);
+    return false;
   }
+  return true;
 }
 
   async doStickyRefresh(){

@@ -7,6 +7,8 @@ from typing import Any
 
 
 class PaperPriceBook:
+    MAX_CACHED_INSTRUMENTS = 2048
+
     def __init__(
         self,
         last_known: MutableMapping[str, Any],
@@ -41,7 +43,13 @@ class PaperPriceBook:
                             symbol, chain_expiry, strike, option_type
                         )
                         prices[key] = row[field]
-        self._last_known.update(prices)
+        # Refresh insertion order for active instruments and cap historical
+        # symbol/expiry entries accumulated over this process lifetime.
+        for key, value in prices.items():
+            self._last_known.pop(key, None)
+            self._last_known[key] = value
+        while len(self._last_known) > self.MAX_CACHED_INSTRUMENTS:
+            self._last_known.pop(next(iter(self._last_known)))
         return dict(self._last_known)
 
 
@@ -62,6 +70,8 @@ class PaperPortfolioService:
         self._instrument_key = instrument_key
         self._broadcast = broadcast
         self._last_payload = last_payload
+        self._last_broadcast_prices = None
+        self._last_broadcast_snapshot = None
 
     def current_prices(self) -> dict[str, float]:
         return self._price_book.build(self._last_payload())
@@ -80,12 +90,28 @@ class PaperPortfolioService:
     def handshake_snapshot(self) -> tuple[dict, list]:
         return self.snapshot(self.current_prices())
 
-    async def broadcast(self, current_prices: dict[str, float]) -> None:
+    async def broadcast(
+        self, current_prices: dict[str, float], *, force: bool = False
+    ) -> None:
+        if (not force and self._last_broadcast_prices == current_prices
+                and self._last_broadcast_snapshot is not None):
+            return
         portfolio, orders = self.snapshot(current_prices)
-        await self._broadcast({"type": "portfolio", "payload": portfolio})
-        await self._broadcast({"type": "orders", "payload": orders})
+        snapshot = (portfolio, orders)
+        if force or snapshot != self._last_broadcast_snapshot:
+            await self._broadcast({"type": "portfolio", "payload": portfolio})
+            await self._broadcast({"type": "orders", "payload": orders})
+        self._last_broadcast_prices = dict(current_prices)
+        self._last_broadcast_snapshot = snapshot
 
     async def broadcast_from_feed(self, payload: dict[str, Any]) -> None:
         current_prices = self._price_book.build(payload)
-        self._engine.check_pending_orders(current_prices)
-        await self.broadcast(current_prices)
+        order_filled = self._engine.check_pending_orders(current_prices)
+        await self.broadcast(current_prices, force=bool(order_filled))
+
+    async def broadcast_after_action(self, current_prices: dict[str, float]) -> None:
+        """Publish immediately after an explicit order/import action."""
+        await self.broadcast(current_prices, force=True)
+
+    def invalidate_broadcast_cache(self) -> None:
+        self._last_broadcast_prices = None

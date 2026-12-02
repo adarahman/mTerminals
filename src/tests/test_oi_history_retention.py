@@ -40,7 +40,7 @@ def test_live_velocity_history_is_bounded_to_recent_window(tmp_path, monkeypatch
         flush_interval_seconds=3600,
     )
 
-    retained = oi_analysis._HISTORY_MEM.df
+    retained = oi_analysis._history_frame()
     assert len(retained) == 1
     assert retained.iloc[0]["StrikePrice"] == 24550
 

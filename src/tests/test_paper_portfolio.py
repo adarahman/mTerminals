@@ -1,6 +1,6 @@
-from execution.paper_trading import _instrument_key
 import asyncio
 
+from execution.paper_trading import _instrument_key
 from server.paper_portfolio import PaperPortfolioService, PaperPriceBook
 
 
@@ -24,6 +24,16 @@ def test_price_book_preserves_other_symbols_across_ticks():
     )
     assert len(prices) == 2
     assert prices[_instrument_key("BANKNIFTY", "", None, "INDEX")] == 58000.0
+
+
+def test_price_book_bounds_historical_instrument_cache():
+    book = PaperPriceBook({}, _instrument_key)
+    book.MAX_CACHED_INSTRUMENTS = 2
+    for symbol, spot in (("NIFTY", 1), ("BANKNIFTY", 2), ("SENSEX", 3)):
+        book.build({"symbol": symbol, "spot": spot})
+    assert len(book._last_known) == 2
+    assert _instrument_key("NIFTY", "", None, "INDEX") not in book._last_known
+    assert _instrument_key("SENSEX", "", None, "INDEX") in book._last_known
 
 
 class _Engine:
@@ -66,3 +76,26 @@ def test_portfolio_service_reuses_snapshot_for_handshake_and_broadcast():
     assert orders == [{"id": "order-1"}]
     assert engine.checked
     assert [message["type"] for message in messages] == ["portfolio", "orders"]
+
+
+def test_portfolio_broadcast_skips_unchanged_ticks_and_forces_actions():
+    payload = {"symbol": "NIFTY", "spot": 25000.0}
+    engine = _Engine()
+    messages = []
+
+    async def broadcast(message):
+        messages.append(message)
+
+    service = PaperPortfolioService(
+        engine=engine,
+        price_book=PaperPriceBook({}, _instrument_key),
+        instrument_key=_instrument_key,
+        broadcast=broadcast,
+        last_payload=lambda: payload,
+    )
+    prices = service.current_prices()
+    asyncio.run(service.broadcast(prices))
+    asyncio.run(service.broadcast(prices))
+    assert len(messages) == 2
+    asyncio.run(service.broadcast_after_action(prices))
+    assert len(messages) == 4

@@ -138,3 +138,38 @@ def test_shared_http_port_authenticates_mobile_and_delivers_snapshots(monkeypatc
                 assert response['error'] == 'access token expired'
 
     asyncio.run(scenario())
+
+
+def test_bridge_tick_skips_unchanged_snapshot_broadcasts():
+    import asyncio
+
+    bridge = _bridge(Mock())
+    snapshot_state = {"spot": 25000}
+    bridge._refresh_all = lambda: asyncio.sleep(0)
+    bridge.snapshot = lambda: {"market": dict(snapshot_state)}
+
+    sent = []
+
+    class _FakeClient:
+        async def send_str(self, message):
+            sent.append(message)
+
+    async def exercise():
+        client = _FakeClient()
+        bridge._clients.add(client)
+
+        assert await bridge.tick() is True
+        assert await bridge.tick() is False
+        assert len(sent) == 1
+
+        snapshot_state["spot"] = 25015
+        assert await bridge.tick() is True
+        assert len(sent) == 2
+
+        bridge._clients.discard(client)
+        assert await bridge.tick() is False
+        bridge._clients.add(client)
+        assert await bridge.tick() is True
+        assert len(sent) == 3
+
+    asyncio.run(exercise())
