@@ -1,15 +1,17 @@
 """Dependency-injected aiohttp application bootstrap."""
 from __future__ import annotations
 
-from dataclasses import dataclass
 import ipaddress
 import os
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from aiohttp import web
 
 from server.routes import ServerRoutes
+from server.websocket_security import build_allowed_origins
 
 
 @dataclass(frozen=True)
@@ -43,9 +45,38 @@ def mobile_enabled() -> bool:
     return os.getenv("MTERMINALS_MOBILE_WS_ENABLED", "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+def same_origin_mutations(allowed_origins):
+    """Reject cross-origin browser requests to state-changing HTTP routes."""
+    protected_paths = {
+        "/api/broker/orders/action",
+        "/api/paper/import-broker",
+    }
+
+    @web.middleware
+    async def check_origin(request, handler):
+        if request.method in {"POST", "PUT", "PATCH", "DELETE"} and request.path in protected_paths:
+            origin = request.headers.get("Origin")
+            if origin not in allowed_origins:
+                return web.json_response({"error": "Request origin is not allowed"}, status=403)
+        return await handler(request)
+
+    return check_origin
+
+
 def create_app(routes: ServerRoutes, config: ServerConfig) -> web.Application:
     """Build the HTTP application without importing runtime state."""
-    app = web.Application(middlewares=[local_dashboard_only, config.middleware])
+    allowed_origins = build_allowed_origins(
+        config.host,
+        config.port,
+        os.getenv("ALLOWED_ORIGINS", "").split(","),
+    )
+    app = web.Application(
+        middlewares=[
+            local_dashboard_only,
+            same_origin_mutations(allowed_origins),
+            config.middleware,
+        ]
+    )
     if mobile_enabled() and routes.mobile_websocket is not None:
         if not os.getenv("MTERMINALS_MOBILE_TOKEN", "").strip():
             raise RuntimeError("Mobile access requires MTERMINALS_MOBILE_TOKEN")

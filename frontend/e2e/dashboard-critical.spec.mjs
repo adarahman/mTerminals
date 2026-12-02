@@ -2,10 +2,18 @@ import { test, expect } from '@playwright/test';
 
 async function openDashboard(page) {
   const pageErrors = [];
+  const assetErrors = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
+  page.on('response', (response) => {
+    const url = response.url();
+    if (url.startsWith('http://127.0.0.1:5500/') && !url.includes('/api/') && response.status() >= 400) {
+      assetErrors.push(`${response.status()} ${url}`);
+    }
+  });
   await page.goto('');
   await expect(page.locator('#sec-nav-bar')).toBeVisible();
   await expect(page.locator('.market-detail-link')).toHaveCount(0);
+  expect(assetErrors).toEqual([]);
   return pageErrors;
 }
 

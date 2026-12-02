@@ -460,7 +460,7 @@ ChainView.prototype.renderDashboard = function(d) {
       if(recommendedIdx >= 0) _selStratIdx = recommendedIdx;
     }
     if(_selStratIdx>=strats.length) _selStratIdx=0;
-    const stratOpts = strats.map((s,i)=>`<option value="${i}"${i===_selStratIdx?' selected':''}>${s.name||('Strategy '+(i+1))}</option>`).join('');
+    const stratOpts = strats.map((s,i)=>`<option value="${i}"${i===_selStratIdx?' selected':''}>${escapeHtml(s.name||('Strategy '+(i+1)))}</option>`).join('');
 
     // == INSTITUTIONAL F&O SIMULATOR SECTION ==
   // Always inject it - uses live greeks data + simulation sliders

@@ -930,9 +930,9 @@ class DataService {
   if(window.showOpenFilePicker){
     try{
       const [h]=await window.showOpenFilePicker({types:[{description:'JSON',accept:{'application/json':['.json']}}],multiple:false});
-      _fsaHandle=h;_legacyFile=null;err('');
-      await _readAndRender();
-      startAutoRefresh(_timerMins);
+      this.fsaHandle=h;this.legacyFile=null;err('');
+      await this._readAndRender();
+      this.startAutoRefresh(this.timerMins);
     }catch(e){
       if(e.name!=='AbortError') err('File open error: '+e.message);
     }
@@ -944,9 +944,9 @@ class DataService {
   handleFile(e){
   const f=e.target.files[0];
   if(!f)return;
-  _legacyFile=f;_fsaHandle=null;err('');
+  this.legacyFile=f;this.fsaHandle=null;err('');
   const r=new FileReader();
-  r.onload=ev=>{parseAndRender(ev.target.result);startAutoRefresh(_timerMins);};
+  r.onload=ev=>{this.parseAndRender(ev.target.result);this.startAutoRefresh(this.timerMins);};
   r.onerror=()=>err('File read error.');
   r.readAsText(f,'utf-8');
 }
@@ -959,17 +959,17 @@ class DataService {
 }
 
   loadFromPaste(){
-  parseAndRender($i('paste-area').value.trim());
+  this.parseAndRender($i('paste-area').value.trim());
 }
 
   async _readAndRender(){
   try{
     let txt='';
-    if(_fsaHandle){
-      const file=await _fsaHandle.getFile();
+    if(this.fsaHandle){
+      const file=await this.fsaHandle.getFile();
       txt=await file.text();
-    }else if(_legacyFile){
-      txt=await _legacyFile.text();
+    }else if(this.legacyFile){
+      txt=await this.legacyFile.text();
     }else{
       err('No file loaded — use Open file first.');
       return;
@@ -978,7 +978,7 @@ class DataService {
       err('File is empty.');
       return;
     }
-    parseAndRender(txt);
+    this.parseAndRender(txt);
     err('');
   }catch(e){
     err('Read error: '+e.message);
@@ -986,16 +986,16 @@ class DataService {
 }
 
   async refreshDashboardFromExport(){
-  if(!_fsaHandle && !_legacyFile){
-    await triggerFile();
+  if(!this.fsaHandle && !this.legacyFile){
+    await this.triggerFile();
     return;
   }
-  await _readAndRender();
+  await this._readAndRender();
 }
 
   startAutoRefresh(mins=5){
-  if(_autoRefreshTimer) clearInterval(_autoRefreshTimer);
-  if(_countdownTimer) clearInterval(_countdownTimer);
+  if(this.autoRefreshTimer) clearInterval(this.autoRefreshTimer);
+  if(this.countdownTimer) clearInterval(this.countdownTimer);
   
   const intervalMs = mins * 60 * 1000;
   let remaining = intervalMs;
@@ -1012,11 +1012,11 @@ class DataService {
   }
   
   tick();
-  _countdownTimer = setInterval(tick, 1000);
+  this.countdownTimer = setInterval(tick, 1000);
   
-  _autoRefreshTimer = setInterval(async() => {
-    if((_fsaHandle || _legacyFile) && document.getElementById('dashboard').style.display === 'block'){
-      await _readAndRender();
+  this.autoRefreshTimer = setInterval(async() => {
+    if((this.fsaHandle || this.legacyFile) && document.getElementById('dashboard')?.style.display === 'block'){
+      await this._readAndRender();
       remaining = intervalMs;
     }
   }, intervalMs);
@@ -1054,18 +1054,18 @@ class DataService {
   if(btn){btn.classList.add('running');btn.textContent='🔄 Running…';}
   
   const cd=document.getElementById('countdown-range');
-  if(cd) cd.textContent=_timerMins+':00';
+  if(cd) cd.textContent=this.timerMins+':00';
   
-  if(window._autoRefreshTimer){clearInterval(window._autoRefreshTimer);window._autoRefreshTimer=null;}
-  if(window._countdownTimer){clearInterval(window._countdownTimer);window._countdownTimer=null;}
+  if(this.autoRefreshTimer){clearInterval(this.autoRefreshTimer);this.autoRefreshTimer=null;}
+  if(this.countdownTimer){clearInterval(this.countdownTimer);this.countdownTimer=null;}
   
   try{
-    await _readAndRender();
+    await this._readAndRender();
   }catch(e){
     const em=document.getElementById('err-msg');
     if(em) em.textContent='Refresh error: '+e.message;
   }finally{
-    startAutoRefresh(_timerMins);
+    this.startAutoRefresh(this.timerMins);
     if(btn){btn.classList.remove('running');btn.textContent='🔄 Refresh';}
   }
 }

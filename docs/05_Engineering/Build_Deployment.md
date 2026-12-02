@@ -82,6 +82,7 @@ PYTHONPATH=src .venv/bin/python -m pytest
 cd frontend
 npm run test:health-status
 npm run test:feed-recovery
+npm run test:html-escaping
 npm run build
 cd ..
 ```

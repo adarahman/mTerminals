@@ -41,6 +41,7 @@ jobs:
           npm run test:design-system
           npm run test:health-status
           npm run test:feed-recovery
+          npm run test:html-escaping
           npm run test:ci-supply-chain
           npm run test:system-architecture
           npm run test:ui-system

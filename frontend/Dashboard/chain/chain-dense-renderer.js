@@ -115,18 +115,22 @@ ChainDenseView.prototype.renderExpiryOptions = function(payload) {
 ChainDenseView.prototype.buildRowsHtml = function(rows) {
     const tbody = document.getElementById("tbody");
     if (!tbody) return; // dense chain markup not on this page — no-op
-    const maxOI = Math.max(1, ...rows.map((r) => Math.max(r.ce.oi || 0, r.pe.oi || 0)));
+    // Avoid allocating an intermediate array for every live refresh.
+    let maxOI = 1;
+    for (const row of rows) {
+      maxOI = Math.max(maxOI, row.ce.oi || 0, row.pe.oi || 0);
+    }
     // Per-strike Greeks lookup, kept in sync by refreshView()/selectDepthStrike()
     // via AppState.lastGreeks — same payload shape the mini chain panel uses.
     const greeksByStrike = {};
     (AppState.lastGreeks || []).forEach((g) => { greeksByStrike[g.strike] = g; });
-    let html = "";
+    const rowHtml = [];
     rows.forEach((r) => {
       const g = greeksByStrike[r.strike] || {};
       const rowVm = buildChainRowViewModel(r, g, maxOI, AppState.selectedDepthStrike);
-      html += renderChainRowTemplate(rowVm);
+      rowHtml.push(renderChainRowTemplate(rowVm));
     });
-    tbody.innerHTML = html;
+    tbody.innerHTML = rowHtml.join("");
 };
 
 ChainDenseView.prototype.refreshView = function(payload) {

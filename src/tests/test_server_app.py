@@ -65,6 +65,7 @@ def test_shared_mobile_route_requires_token(monkeypatch, tmp_path):
 def test_lan_access_is_limited_to_mobile_route():
     import asyncio
     from types import SimpleNamespace
+
     from server.http_app import local_dashboard_only
 
     async def handler(_request):
@@ -76,3 +77,35 @@ def test_lan_access_is_limited_to_mobile_route():
         response = asyncio.run(local_dashboard_only(SimpleNamespace(remote='192.168.1.10', path=path), handler))
         assert response.status == 403
     assert asyncio.run(local_dashboard_only(SimpleNamespace(remote='192.168.1.10', path='/mobile-ws'), handler)) == 'allowed'
+
+
+def test_mutating_routes_require_an_allowed_origin():
+    import asyncio
+    from types import SimpleNamespace
+
+    from server.http_app import same_origin_mutations
+
+    middleware = same_origin_mutations({"http://127.0.0.1:5500"})
+
+    async def handler(_request):
+        return "allowed"
+
+    def request(path, method, origin):
+        headers = {} if origin is None else {"Origin": origin}
+        return SimpleNamespace(path=path, method=method, headers=headers)
+
+    for origin in (None, "null", "https://evil.example"):
+        response = asyncio.run(
+            middleware(request("/api/broker/orders/action", "POST", origin), handler)
+        )
+        assert response.status == 403
+
+    assert asyncio.run(
+        middleware(
+            request("/api/paper/import-broker", "POST", "http://127.0.0.1:5500"),
+            handler,
+        )
+    ) == "allowed"
+    assert asyncio.run(
+        middleware(request("/api/broker/orders/action", "GET", "https://evil.example"), handler)
+    ) == "allowed"

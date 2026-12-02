@@ -457,6 +457,8 @@ async function ptLoadMcxOrderData(symbol, requestedType = $i('pt-instype')?.valu
   ptUpdateLtpHint();
   if (PT_MCX_REFRESH_TIMER === null) {
     PT_MCX_REFRESH_TIMER = window.setInterval(async () => {
+      const panel = $i('pt-order-panel');
+      if (document.hidden || !panel?.classList.contains('open')) return;
       const symbolNow = $i('pt-symbol')?.value;
       if (!PT_COMMODITY_SYMBOLS.includes(symbolNow)) return;
       const current = PT_MCX_DATA.get(symbolNow);
@@ -475,10 +477,8 @@ async function ptLoadMcxOrderData(symbol, requestedType = $i('pt-instype')?.valu
           }
         } catch (_) {}
       }
-      const panel = $i('pt-order-panel');
       const instrumentType = $i('pt-instype')?.value;
-      if (panel?.classList.contains('open')
-          && (instrumentType === 'CE' || instrumentType === 'PE')
+      if ((instrumentType === 'CE' || instrumentType === 'PE')
           && Date.now() - (current.chainUpdatedAt || 0) >= 10000
           && !current.chainRefreshPending) {
         current.chainRefreshPending = true;

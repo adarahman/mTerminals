@@ -44,7 +44,6 @@ const pages = [
 
     css: [
       "styles/theme.css",
-      "styles/backtest-view.css",
       "styles/components.css",
       "styles/animations.css",
       "styles/layout.css",
@@ -53,6 +52,7 @@ const pages = [
       "styles/panels.css",
       "styles/paper-trading.css",
       "styles/algo-status.css",
+      "styles/backtest-view.css",
       "styles/responsive.css",
       "PriceChart/price-chart-components.css",
       "PriceChart/pc-order-panel.css",
@@ -124,7 +124,6 @@ const pages = [
         "Dashboard/panel-manager.js",
         "Dashboard/dashboard-panels.js",
         "Dashboard/dashboard.js",
-        "Dashboard/commodity-prices.js",
 
         "Dashboard/components/mt-button.js",
 
@@ -133,6 +132,7 @@ const pages = [
         "Dashboard/portfolio-tracker.js",
         "Dashboard/algo-status.js",
         "Dashboard/backtest-view.js",
+        "Dashboard/commodity-prices.js",
       ],
     ],
   },

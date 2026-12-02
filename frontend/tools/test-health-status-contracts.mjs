@@ -21,7 +21,7 @@ const checks = [
   ['dashboard renders a visible feed status', template.includes('id="feed-status-pill"') && template.includes('class="feed-row"')],
   ['data-source dropdown sits below the feed status', template.includes('feed-status-pill" id="feed-status-pill"') && template.includes('id="dataSourceSelect"')],
   ['provider indicative quotes still refresh the picker', template.includes('patchProviderIndicativeQuotes') && template.includes('indicativePrice') && dataService.includes("messageType === 'providerIndicativeQuotes'")],
-  ['futures reference disappears at 15:15 IST', marketContext.includes("timeZone: 'Asia/Kolkata'") && marketContext.includes('minute < 15') && marketContext.includes('isFuturesReferenceVisible') && template.includes('isFuturesReferenceVisible()') && marketContext.includes('setInterval(refreshFuturesReferenceVisibility, 30000)')],
+  ['futures reference disappears at 15:15 IST', marketContext.includes("timeZone: 'Asia/Kolkata'") && marketContext.includes('minute < 15') && marketContext.includes('isFuturesReferenceVisible') && template.includes('isFuturesReferenceVisible()') && /setInterval\(\(\) => \{[^}]*refreshFuturesReferenceVisibility\(\);[^}]*\}, 30000\)/.test(marketContext)],
   ['provider status is a tiny borderless readout', styles.includes('.data-source-status-pill') && styles.includes('border:0;background:transparent;padding:0')],
   ['feed capsule has stable two-column rows', styles.includes('.feed-row{display:grid;grid-template-columns:1fr auto') && styles.includes('.feed-health-pill{min-width:150px;}')],
   ['feed capsule keeps its reserved height', styles.includes('min-height:58px')],

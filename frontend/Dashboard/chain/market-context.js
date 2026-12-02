@@ -128,10 +128,10 @@ function renderIndexTicker(d) {
     .map(idx => {
       const pChange = parseFloat(idx["% Change"]) || 0;
       const up = pChange >= 0;
-      const backendSymbol = idx.BackendSymbol || idx.Symbol;
-      const displayName = idx.Symbol;
+      const backendSymbol = escapeHtml(idx.BackendSymbol || idx.Symbol || '');
+      const displayName = escapeHtml(idx.Symbol || '');
 
-      return `<button type="button" class="idx-pill" data-index-symbol="${backendSymbol}" onclick="switchActiveIndex('${backendSymbol}')" title="Switch to ${displayName}">
+      return `<button type="button" class="idx-pill" data-index-symbol="${backendSymbol}" onclick="switchActiveIndex(this.dataset.indexSymbol)" title="Switch to ${displayName}">
         <span class="idx-pill-sym">${displayName}</span>
         <span class="idx-pill-val">${fmtI(idx["Last Price"])}</span>
         <span class="idx-pill-chg ${up ? 'up' : 'down'}">${up ? '▲' : '▼'}${Math.abs(pChange).toFixed(2)}%</span>
@@ -179,9 +179,10 @@ function patchIndexTicker(d) {
     }
   }
 
+  const indexPills = Array.from(ticker.querySelectorAll('[data-index-symbol]'));
   indices.forEach((idx) => {
-    const symbol = idx.BackendSymbol || idx.Symbol;
-    const pill = ticker.querySelector(`[data-index-symbol="${symbol}"]`);
+    const symbol = String(idx.BackendSymbol || idx.Symbol || '');
+    const pill = indexPills.find((el) => el.dataset.indexSymbol === symbol);
     if (!pill) return;
     const value = pill.querySelector('.idx-pill-val');
     const change = pill.querySelector('.idx-pill-chg');
@@ -414,6 +415,10 @@ async function refreshDataSourceStatus(){
   // Commodity status is based on the MCX quote adapter response, not the
   // NSE/BSE broker-health probe used for equity feed diagnostics.
   if (window.dashboardInstrumentMode === 'commodity') return;
+  // Skip hidden tabs, and never stack a request on one still in flight.
+  const timers = window.__marketContextTimers || (window.__marketContextTimers = {});
+  if (document.hidden || timers.statusInFlight) return;
+  timers.statusInFlight = true;
   try {
     const response = await fetch('/api/broker-health', { cache: 'no-store' });
     if (!response.ok) return;
@@ -439,6 +444,8 @@ async function refreshDataSourceStatus(){
   } catch (_error) {
     // The market WebSocket remains authoritative; a transient status request
     // must never interrupt it or replace an already-visible state.
+  } finally {
+    timers.statusInFlight = false;
   }
 }
 window.refreshDataSourceStatus = refreshDataSourceStatus;
@@ -451,7 +458,6 @@ function refreshFuturesReferenceVisibility() {
 }
 
 window.refreshFuturesReferenceVisibility = refreshFuturesReferenceVisibility;
-setInterval(refreshFuturesReferenceVisibility, 30000);
 
 function applyDataSourceStatus(status, error){
   const pill = document.querySelector('.data-source-status-pill');
@@ -465,7 +471,51 @@ function applyDataSourceStatus(status, error){
 
 window.applyDataSourceStatus = applyDataSourceStatus;
 
-setInterval(refreshDataSourceStatus, 1000);
+// Background timers. Keep handles on window so module re-evaluation replaces
+// the pollers instead of stacking duplicates, and page teardown can stop them.
+var _marketContextTimers = window.__marketContextTimers || (window.__marketContextTimers = {});
+
+function stopMarketContextTimers() {
+  if (_marketContextTimers.reference) clearInterval(_marketContextTimers.reference);
+  if (_marketContextTimers.status) clearInterval(_marketContextTimers.status);
+  _marketContextTimers.reference = null;
+  _marketContextTimers.status = null;
+}
+
+function startMarketContextTimers() {
+  stopMarketContextTimers();
+  _marketContextTimers.reference = setInterval(() => {
+    if (!document.hidden) refreshFuturesReferenceVisibility();
+  }, 30000);
+  // Backend provider health is cached for 30 s; polling every second only
+  // re-read identical data. Five seconds keeps the status pill responsive.
+  _marketContextTimers.status = setInterval(refreshDataSourceStatus, 5000);
+}
+
+if (_marketContextTimers.onVisibility) {
+  document.removeEventListener('visibilitychange', _marketContextTimers.onVisibility);
+}
+_marketContextTimers.onVisibility = () => {
+  if (!document.hidden) refreshDataSourceStatus();
+};
+document.addEventListener('visibilitychange', _marketContextTimers.onVisibility);
+
+// pagehide fires on close and when entering the back/forward cache; pageshow
+// restarts polling only when the cached page is restored.
+if (_marketContextTimers.onPageHide) {
+  window.removeEventListener('pagehide', _marketContextTimers.onPageHide);
+  window.removeEventListener('pageshow', _marketContextTimers.onPageShow);
+}
+_marketContextTimers.onPageHide = stopMarketContextTimers;
+_marketContextTimers.onPageShow = (event) => {
+  if (event.persisted) startMarketContextTimers();
+};
+window.addEventListener('pagehide', _marketContextTimers.onPageHide);
+window.addEventListener('pageshow', _marketContextTimers.onPageShow);
+
+window.stopMarketContextTimers = stopMarketContextTimers;
+window.startMarketContextTimers = startMarketContextTimers;
+startMarketContextTimers();
 
 function onDataSourcePicked(val){
   switchDataSource(val);

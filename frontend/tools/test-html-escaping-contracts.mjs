@@ -1,0 +1,217 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+
+const root = path.resolve(import.meta.dirname, '..');
+const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
+
+let passed = 0;
+let total = 0;
+function check(name, fn) {
+  total++;
+  try {
+    fn();
+    console.log(`PASS  ${name}`);
+    passed++;
+  } catch (error) {
+    console.log(`FAIL  ${name}\n      ${error.message}`);
+    process.exitCode = 1;
+  }
+}
+
+const PAYLOAD = '<img src=x onerror=alert(1)>"\'';
+const HOSTILE_CLASS = 'up" onmouseover="alert(1)';
+
+// --- FII/DII renderer: backend payload must never become markup ----------
+function loadFiiDii() {
+  const hosts = {};
+  const context = vm.createContext({
+    document: {
+      readyState: 'complete',
+      getElementById(id) { return (hosts[id] ||= { innerHTML: '' }); },
+      querySelector: () => null,
+      addEventListener() {},
+      documentElement: {},
+    },
+    getComputedStyle() { return { getPropertyValue: () => '#fff' }; },
+    window: { addEventListener() {} },
+    addEventListener() {},
+    console,
+  });
+  vm.runInContext(read('shared/utils/formatters.js'), context);
+  vm.runInContext(read('Dashboard/fiidii-report.js'), context);
+  return { context, hosts };
+}
+
+check('FII/DII OI rows escape names and trends and sanitise class suffixes', () => {
+  const { context, hosts } = loadFiiDii();
+  context.fdRenderOI([
+    { name: PAYLOAD, pct: 40, colorVar: '--green', trend: PAYLOAD, dir: HOSTILE_CLASS },
+  ]);
+  const html = hosts.fdOiRows.innerHTML;
+  assert.ok(!html.includes('<img'), 'raw <img> reached the markup');
+  assert.ok(!html.includes('" onmouseover'), 'class attribute was broken out of');
+  assert.ok(html.includes('&lt;img'), 'payload should appear escaped');
+});
+
+check('FII/DII sector heatmap escapes sector, tag and stock fields', () => {
+  const { context, hosts } = loadFiiDii();
+  context.fdRenderSectors([
+    {
+      name: PAYLOAD, tag: PAYLOAD, cls: HOSTILE_CLASS,
+      stocks: [{ n: PAYLOAD, v: PAYLOAD, dir: HOSTILE_CLASS }],
+    },
+  ]);
+  const html = hosts.fdHeatGrid.innerHTML;
+  assert.ok(!html.includes('<img'), 'raw <img> reached the markup');
+  assert.ok(!html.includes('" onmouseover'), 'class attribute was broken out of');
+});
+
+check('FII/DII renderers still show ordinary values unchanged', () => {
+  const { context, hosts } = loadFiiDii();
+  context.fdRenderOI([{ name: 'FII', pct: 50, colorVar: '--green', trend: '+1.2%', dir: 'up' }]);
+  assert.ok(hosts.fdOiRows.innerHTML.includes('>FII<'));
+  assert.ok(hosts.fdOiRows.innerHTML.includes('fd-up'));
+  assert.ok(hosts.fdOiRows.innerHTML.includes('+1.2%'));
+});
+
+// --- Other templates: guard against raw interpolations returning ---------
+check('backend strings in algo-status and strategy picker are escaped', () => {
+  const algo = read('Dashboard/algo-status.js');
+  assert.ok(algo.includes('escapeHtml(guard.trip_reason)'));
+  assert.ok(algo.includes("escapeHtml(status.symbol || '—')"));
+  const renderer = read('Dashboard/chain/chain-dashboard-renderer.js');
+  assert.ok(renderer.includes("escapeHtml(s.name||('Strategy '+(i+1)))"));
+});
+
+// --- market-context timers: idempotent, stoppable, hidden-tab aware -------
+function loadMarketContext(window, intervals) {
+  const listeners = window.__listeners || (window.__listeners = []);
+  const document = {
+    hidden: false,
+    getElementById: () => null,
+    querySelector: () => null,
+    addEventListener(type, fn) { listeners.push(['document', type, fn]); },
+    removeEventListener(type, fn) {
+      const i = listeners.findIndex((l) => l[0] === 'document' && l[1] === type && l[2] === fn);
+      if (i >= 0) listeners.splice(i, 1);
+    },
+  };
+  window.addEventListener = (type, fn) => listeners.push(['window', type, fn]);
+  window.removeEventListener = (type, fn) => {
+    const i = listeners.findIndex((l) => l[0] === 'window' && l[1] === type && l[2] === fn);
+    if (i >= 0) listeners.splice(i, 1);
+  };
+  const context = vm.createContext({
+    window, document, console,
+    setInterval(fn, ms) { const id = intervals.nextId++; intervals.live.set(id, { fn, ms }); return id; },
+    clearInterval(id) { intervals.live.delete(id); },
+    fetch: async () => ({ ok: false }),
+    escapeHtml: (v) => String(v),
+  });
+  vm.runInContext(read('Dashboard/chain/market-context.js'), context);
+  return { context, listeners };
+}
+
+check('market-context timers do not stack when the module loads twice', () => {
+  const window = {};
+  const intervals = { live: new Map(), nextId: 1 };
+  const first = loadMarketContext(window, intervals);
+  assert.equal(intervals.live.size, 2, 'expected two pollers after first load');
+  loadMarketContext(window, intervals);
+  assert.equal(intervals.live.size, 2, 'second load must replace, not add');
+  assert.equal(
+    first.listeners.filter((l) => l[1] === 'pagehide').length, 1,
+    'pagehide handler should be registered once');
+});
+
+check('market-context timers stop on pagehide and resume from the page cache', () => {
+  const window = {};
+  const intervals = { live: new Map(), nextId: 1 };
+  const { listeners } = loadMarketContext(window, intervals);
+  const pagehide = listeners.find((l) => l[1] === 'pagehide')[2];
+  const pageshow = listeners.find((l) => l[1] === 'pageshow')[2];
+  pagehide();
+  assert.equal(intervals.live.size, 0, 'pollers must stop on pagehide');
+  pageshow({ persisted: false });
+  assert.equal(intervals.live.size, 0, 'a fresh load handles its own start');
+  pageshow({ persisted: true });
+  assert.equal(intervals.live.size, 2, 'bfcache restore restarts both pollers');
+});
+
+check('broker-health poll is 5 s and skips hidden tabs', () => {
+  const window = {};
+  const intervals = { live: new Map(), nextId: 1 };
+  loadMarketContext(window, intervals);
+  const periods = [...intervals.live.values()].map((t) => t.ms).sort((a, b) => a - b);
+  assert.deepEqual(periods, [5000, 30000]);
+  const src = read('Dashboard/chain/market-context.js');
+  assert.ok(/document\.hidden \|\| timers\.statusInFlight/.test(src));
+});
+
+check('renderIndexTicker escapes symbol markup and avoids inline JS string interpolation', () => {
+  const window = {};
+  const intervals = { live: new Map(), nextId: 1 };
+  const { context } = loadMarketContext(window, intervals);
+  vm.runInContext(read('shared/utils/formatters.js'), context);
+  context.requestAnimationFrame = () => {};
+  context.isFuturesReferenceVisible = () => false;
+  const html = context.renderIndexTicker({
+    symbol: 'NIFTY',
+    allIndices: [{ BackendSymbol: "BAD'\"<img>", Symbol: PAYLOAD, 'Last Price': 100, '% Change': 1.2 }],
+  });
+  assert.ok(!html.includes('<img'), 'raw <img> reached index ticker markup');
+  assert.ok(!html.includes("switchActiveIndex('BAD"), 'symbol must not interpolate into inline JS string');
+  assert.ok(html.includes('switchActiveIndex(this.dataset.indexSymbol)'));
+});
+
+check('algo-status renders Auto-trade feed and escapes dynamic fields', () => {
+  const algoSrc = read('Dashboard/algo-status.js');
+  assert.ok(algoSrc.includes('return banner + rowsHtml + guardDetail + execDetail + historyDetail + caps;'));
+  const context = vm.createContext({
+    window: { addEventListener() {} },
+    document: { addEventListener() {}, getElementById: () => null },
+    escapeHtml: (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
+    ptEscAttr: (v) => context.escapeHtml(v),
+    _reconClearKillToast: () => {},
+  });
+  vm.runInContext(algoSrc, context);
+  const html = context.buildAlgoStatusHtml({
+    symbol: PAYLOAD,
+    liveTradingEnabled: false,
+    killSwitchActive: true,
+    accountGuard: { trip_reason: PAYLOAD, consecutive_drawdowns: 1, max_consecutive_drawdowns: 3 },
+    autoExecutor: {
+      enabled: true,
+      history: [{ ts: Date.now() / 1000, symbol: PAYLOAD, side: 'BUY', strike: 25000, instrument_type: 'CE', qty_lots: 1, status: 'rejected', reason: PAYLOAD }],
+    },
+  });
+  assert.ok(html.includes('Auto-trade feed'), 'historyDetail section must be rendered');
+  assert.ok(!html.includes('<img'), 'raw <img> reached algo-status markup');
+});
+
+check('DataService file-load and refresh methods avoid removed Phase 6 globals', () => {
+  const ds = read('shared/services/data-service.js');
+  for (const removed of ['_timerMins', '_fsaHandle', '_legacyFile', '_autoRefreshTimer', '_countdownTimer']) {
+    assert.ok(!ds.includes(removed), `data-service.js must not reference removed global ${removed}`);
+  }
+});
+
+check('gen_html.mjs replaces every bundled CSS and JS tag from DashboardPro.html', () => {
+  const html = read('Dashboard/DashboardPro.html');
+  const gen = read('gen_html.mjs');
+  const cssBlock = gen.match(/cssBlock:\s*(\/[\s\S]*?\/),/)[1];
+  const jsBlock = gen.match(/jsBlock:\s*(\/[\s\S]*?\/),/)[1];
+  const cssRegex = eval(cssBlock);
+  const jsRegex = eval(jsBlock);
+  const out = html
+    .replace(cssRegex, '<link rel="stylesheet" href="dashboard.bundle.css">')
+    .replace(jsRegex, '<script defer src="dashboard.bundle.1.js"></script><script defer src="dashboard.bundle.2.js"></script>');
+  assert.ok(!out.includes('../styles/'), 'no unbundled stylesheet links may remain in generated HTML');
+  assert.ok(!out.includes('commodity-prices.js'), 'no unbundled local script tags may remain in generated HTML');
+  assert.ok(out.includes('<title>Qderiv SFatima</title>'), 'page title must survive CSS bundle replacement');
+});
+
+console.log(`\n${passed}/${total} HTML-escaping and timer contract checks passed.`);
+if (process.exitCode) process.exit(process.exitCode);

@@ -37,8 +37,8 @@ class CurrencyRatesView {
     if (this.chainTimer !== null) window.clearInterval(this.chainTimer);
     this.refresh();
     this.refreshChain();
-    this.timer = window.setInterval(() => this.refresh(), 2000);
-    this.chainTimer = window.setInterval(() => this.refreshChain(), 10000);
+    this.timer = window.setInterval(() => { if (!document.hidden) this.refresh(); }, 2000);
+    this.chainTimer = window.setInterval(() => { if (!document.hidden) this.refreshChain(); }, 10000);
   }
 
   close() {

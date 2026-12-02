@@ -16,7 +16,7 @@ const packageJson = JSON.parse(read('frontend/package.json'));
 
 const suites = [
   'option-chain','strike-detail','capital-flow','decision','scenario',
-  'paper-trading','price-chart','design-system','health-status','feed-recovery',
+  'paper-trading','price-chart','design-system','health-status','feed-recovery','html-escaping',
   'currency-rates',
   'ci-supply-chain','system-architecture','ui-system','data-model','engineering',
   'diagrams','audits','release','manifest',

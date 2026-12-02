@@ -116,16 +116,17 @@ function buildAutoTradeHistoryHtml(history){
     const statusLabel = executed ? 'EXECUTED' : 'REJECTED';
     const legLabel = [h.side, h.strike, h.instrument_type].filter(Boolean).join(' ')
       || h.symbol || '—';
-    const qty = h.qty_lots != null ? `${h.qty_lots} lot${h.qty_lots===1?'':'s'}` : '';
+    const qtyNum = Number(h.qty_lots);
+    const qty = Number.isFinite(qtyNum) ? `${qtyNum} lot${qtyNum === 1 ? '' : 's'}` : '';
     return `
       <div class="algo-history-item ${statusCls}">
         <div class="algo-history-top">
-          <span class="algo-history-leg">${ptEscAttr(legLabel)}${qty ? ' · ' + qty : ''}</span>
+          <span class="algo-history-leg">${ptEscAttr(legLabel)}${qty ? ' · ' + escapeHtml(qty) : ''}</span>
           <span class="algo-history-badge">${statusLabel}</span>
         </div>
         <div class="algo-history-meta">
           <span class="algo-history-symbol">${ptEscAttr(h.symbol || '')}</span>
-          <span class="algo-history-time">${_algoFmtAgo(h.ts)}</span>
+          <span class="algo-history-time">${escapeHtml(_algoFmtAgo(h.ts))}</span>
         </div>
         <div class="algo-history-reason">${ptEscAttr(h.reason || '')}</div>
       </div>
@@ -151,7 +152,7 @@ function buildAlgoStatusHtml(status){
   // expensive signal prominently).
   let banner = '';
   if(killActive || guardTripped){
-    const reason = guard.trip_reason ? ` — ${guard.trip_reason}` : '';
+    const reason = guard.trip_reason ? ` — ${escapeHtml(guard.trip_reason)}` : '';
     banner = `<div class="algo-alert">⛔ Live trading kill switch is ACTIVE${reason}</div>`;
   }
 
@@ -185,29 +186,29 @@ function buildAlgoStatusHtml(status){
       <span class="algo-limit">limit ${_algoFmtRupees(-(guard.daily_loss_limit_rupees ?? 0))}</span>
     </div>
     <div class="algo-row"><span class="algo-label">Drawdown streak</span>
-      <span>${guard.consecutive_drawdowns ?? '—'}</span>
-      <span class="algo-limit">limit ${guard.max_consecutive_drawdowns ?? '—'}</span>
+      <span>${escapeHtml(guard.consecutive_drawdowns ?? '—')}</span>
+      <span class="algo-limit">limit ${escapeHtml(guard.max_consecutive_drawdowns ?? '—')}</span>
     </div>
     <div class="algo-row"><span class="algo-label">Open lots</span>
-      <span class="${lotsCls}">${openLots ?? '—'}</span>
-      <span class="algo-limit">limit ${maxLots ?? '—'}</span>
+      <span class="${lotsCls}">${escapeHtml(openLots ?? '—')}</span>
+      <span class="algo-limit">limit ${escapeHtml(maxLots ?? '—')}</span>
     </div>
   `;
 
   const execDetail = `
-    <div class="algo-section-title">Auto-executor (${status.symbol || '—'})</div>
+    <div class="algo-section-title">Auto-executor (${escapeHtml(status.symbol || '—')})</div>
     <div class="algo-row"><span class="algo-label">Trades today</span>
-      <span>${exec.trades_today ?? 0}</span>
-      <span class="algo-limit">cap ${exec.max_trades_per_symbol_per_day ?? '—'}/day</span>
+      <span>${escapeHtml(exec.trades_today ?? 0)}</span>
+      <span class="algo-limit">cap ${escapeHtml(exec.max_trades_per_symbol_per_day ?? '—')}/day</span>
     </div>
     <div class="algo-row"><span class="algo-label">Confidence floor</span>
-      <span class="algo-limit">${exec.min_confidence ?? '—'}</span>
+      <span class="algo-limit">${escapeHtml(exec.min_confidence ?? '—')}</span>
     </div>
     <div class="algo-row"><span class="algo-label">Cooldown</span>
-      <span class="algo-limit">${exec.cooldown_seconds ?? '—'}s</span>
+      <span class="algo-limit">${escapeHtml(exec.cooldown_seconds ?? '—')}s</span>
     </div>
     <div class="algo-row"><span class="algo-label">Last execution</span>
-      <span class="algo-limit">${_algoFmtAgo(exec.last_execution_ts)}</span>
+      <span class="algo-limit">${escapeHtml(_algoFmtAgo(exec.last_execution_ts))}</span>
     </div>
     <div class="algo-last-decision ${exec.last_decision_should_execute ? 'algo-pos' : ''}">
       ${exec.last_decision_reason ? '“' + ptEscAttr(exec.last_decision_reason) + '”' : 'No decision evaluated yet.'}
@@ -229,14 +230,14 @@ function buildAlgoStatusHtml(status){
   const caps = `
     <div class="algo-section-title">Per-order caps</div>
     <div class="algo-row"><span class="algo-label">Max lots/order</span>
-      <span class="algo-limit">${status.maxLotsPerOrder ?? '—'}</span>
+      <span class="algo-limit">${escapeHtml(status.maxLotsPerOrder ?? '—')}</span>
     </div>
     <div class="algo-row"><span class="algo-label">Max orders/min</span>
-      <span class="algo-limit">${status.maxOrdersPerMinute ?? '—'}</span>
+      <span class="algo-limit">${escapeHtml(status.maxOrdersPerMinute ?? '—')}</span>
     </div>
   `;
 
-  return banner + rowsHtml + guardDetail + execDetail + caps;
+  return banner + rowsHtml + guardDetail + execDetail + historyDetail + caps;
 }
 
 // Called from data-service.js's scheduleRender() the same way

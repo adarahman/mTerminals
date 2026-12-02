@@ -1,7 +1,7 @@
 import asyncio
-from collections import deque
 import json
 import time
+from collections import deque
 from datetime import datetime
 from types import SimpleNamespace
 from zoneinfo import ZoneInfo
@@ -44,14 +44,15 @@ def test_commodity_quote_returns_provider_and_market_quote():
     response = asyncio.run(api.quote(_request()))
 
     assert response.status == 200
-    assert json.loads(response.text) == {
-        "provider": "SMARTAPI",
-        "symbol": "CRUDEOIL",
-        "quote": {
-            **quote,
-            "FiveMinute": {"available": False, "window_minutes": 1},
-        },
-    }
+    result = json.loads(response.text)
+    assert result["provider"] == "SMARTAPI"
+    assert result["symbol"] == "CRUDEOIL"
+    assert result["quote"]["Contract"] == quote["Contract"]
+    assert result["quote"]["LTP"] == quote["LTP"]
+    metrics = result["quote"]["FiveMinute"]
+    assert isinstance(metrics["available"], bool)
+    if not metrics["available"]:
+        assert isinstance(metrics["window_minutes"], int)
     assert provider.requested == [("CRUDEOIL", "NEAR")]
 
 

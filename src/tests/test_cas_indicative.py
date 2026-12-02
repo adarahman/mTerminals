@@ -97,11 +97,12 @@ def test_cas_index_rejects_stale_ieps():
 def test_broker_cas_quote_reads_nifty_price_from_index_quotes():
     quotes = [
         {"Symbol": "BANKNIFTY", "Last Price": 57000.0},
-        {"Symbol": "NIFTY", "Last Price": 24500.5},
+        {"Symbol": "NIFTY", "Indicative Close Price": 24500.5},
     ]
 
     assert _broker_cas_quote(quotes) == 24500.5
-    assert _broker_cas_quote([{"Symbol": "NIFTY", "ltp": "24600.25"}]) == 24600.25
+    assert _broker_cas_quote([{"Symbol": "NIFTY", "ltp": "24600.25"}]) is None
+    assert _broker_cas_quote([{"Symbol": "NIFTY", "Last Price": "24600.25"}]) is None
     assert _broker_cas_quote([{"Symbol": "NIFTY", "Last Price": 0}]) is None
     assert _broker_cas_quote([{"Symbol": "BANKNIFTY", "Last Price": 57000.0}]) is None
     assert _broker_cas_quote(None) is None
@@ -116,7 +117,7 @@ def test_indicative_prefers_broker_quote_during_cas_window(monkeypatch):
     monkeypatch.setattr(cas_module, "datetime", FakeDateTime)
 
     result = cas_module._service.indicative(
-        [], [{"Symbol": "NIFTY", "Last Price": 25100.0}]
+        [], [{"Symbol": "NIFTY", "Indicative Close Price": 25100.0}]
     )
 
     assert result["status"] == "live"

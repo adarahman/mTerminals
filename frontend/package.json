@@ -17,6 +17,7 @@
     "test:design-system": "node tools/test-design-system-contracts.mjs",
     "test:health-status": "node tools/test-health-status-contracts.mjs",
     "test:feed-recovery": "node tools/test-feed-recovery.mjs",
+    "test:html-escaping": "node tools/test-html-escaping-contracts.mjs",
     "test:ci-supply-chain": "node tools/test-ci-supply-chain.mjs",
     "test:system-architecture": "node tools/test-system-architecture-contracts.mjs",
     "test:ui-system": "node tools/test-ui-system-contracts.mjs",

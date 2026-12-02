@@ -52,13 +52,21 @@ class CommodityPricesView {
     if (this.benchmarkTimer !== null) window.clearInterval(this.benchmarkTimer);
     this.refresh();
     this.timer = window.setInterval(() => this._refreshQuote(this.symbol), 1000);
-    this.chainTimer = window.setInterval(() => this._refreshOptionChain(this.symbol), 10000);
+    this.chainTimer = window.setInterval(() => {
+      if (!document.hidden) this._refreshOptionChain(this.symbol);
+    }, 10000);
     this.refreshNews();
-    this.newsTimer = window.setInterval(() => this.refreshNews(), 300000);
+    this.newsTimer = window.setInterval(() => {
+      if (!document.hidden) this.refreshNews();
+    }, 300000);
     this.refreshInventory();
-    this.inventoryTimer = window.setInterval(() => this.refreshInventory(), 1800000);
+    this.inventoryTimer = window.setInterval(() => {
+      if (!document.hidden) this.refreshInventory();
+    }, 1800000);
     this.refreshBenchmarks();
-    this.benchmarkTimer = window.setInterval(() => this.refreshBenchmarks(), 60000);
+    this.benchmarkTimer = window.setInterval(() => {
+      if (!document.hidden) this.refreshBenchmarks();
+    }, 60000);
   }
 
   async _loadCommoditySymbols() {
@@ -838,12 +846,25 @@ class CommodityPricesView {
     const fragment = document.createDocumentFragment();
     items.forEach((item) => {
       const row = document.createElement('li');
-      const link = document.createElement('a');
-      link.href = item.url;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.textContent = item.title || 'Open news article';
-      row.appendChild(link);
+      let safeHref = '';
+      try {
+        const parsed = new URL(String(item.url || ''), window.location.origin);
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+          safeHref = parsed.href;
+        }
+      } catch (_) {}
+      if (safeHref) {
+        const link = document.createElement('a');
+        link.href = safeHref;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = item.title || 'Open news article';
+        row.appendChild(link);
+      } else {
+        const span = document.createElement('span');
+        span.textContent = item.title || 'News article';
+        row.appendChild(span);
+      }
 
       const meta = document.createElement('small');
       const date = item.published_at
@@ -898,6 +919,7 @@ class CommodityPricesView {
 
   async _refreshQuote(symbol) {
     if (window.dashboardInstrumentMode !== 'commodity' || symbol !== this.symbol) return;
+    if (document.hidden) return;
     if (this.quoteLoadingSymbols.has(symbol)) {
       this.quoteRefreshPendingSymbols.add(symbol);
       return;

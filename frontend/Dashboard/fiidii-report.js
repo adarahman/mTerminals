@@ -98,15 +98,21 @@ function fdRenderRatioBar(input) {
   }
 }
 
+// Backend-supplied values used as CSS class suffixes: only allow class-safe
+// characters so a value cannot break out of the class attribute.
+function fdClassToken(value) {
+  return String(value == null ? '' : value).replace(/[^A-Za-z0-9_-]/g, '');
+}
+
 // ============ RENDER: OI breakdown (ASCII bars) ============
 function fdRenderOI(data) {
   const el = document.getElementById('fdOiRows');
   if (!el) return;
   el.innerHTML = data.map(o => `
     <div class="fd-oi-row">
-      <span class="fd-oi-name">${o.name}</span>
+      <span class="fd-oi-name">${escapeHtml(o.name)}</span>
       <span class="fd-ascii-bar fd-small">${fdBlockBar(o.pct, 16, _fdCssVar(o.colorVar))}</span>
-      <span class="fd-oi-trend fd-${o.dir}">${o.trend}</span>
+      <span class="fd-oi-trend fd-${fdClassToken(o.dir)}">${escapeHtml(o.trend)}</span>
     </div>
   `).join('');
 }
@@ -118,14 +124,14 @@ function fdRenderSectors(data) {
   el.innerHTML = data.map(s => `
     <div class="fd-sector">
       <div class="fd-sector-head">
-        <span>${s.name}</span>
-        <span class="fd-sector-tag ${s.cls}">${s.tag}</span>
+        <span>${escapeHtml(s.name)}</span>
+        <span class="fd-sector-tag ${fdClassToken(s.cls)}">${escapeHtml(s.tag)}</span>
       </div>
       <div class="fd-sector-body">
         ${s.stocks.map(st => `
           <div class="fd-stock">
-            <span class="fd-stock-name">${st.n}</span>
-            <span class="fd-stock-chg fd-${st.dir}">${st.v}</span>
+            <span class="fd-stock-name">${escapeHtml(st.n)}</span>
+            <span class="fd-stock-chg fd-${fdClassToken(st.dir)}">${escapeHtml(st.v)}</span>
           </div>
         `).join('')}
       </div>
