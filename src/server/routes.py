@@ -29,7 +29,6 @@ class ServerRoutes:
     broker_positions: Callable[..., Any] | None = None
     broker_orders: Callable[..., Any] | None = None
     broker_order_action: Callable[..., Any] | None = None
-    broker_order_action: Callable[..., Any] | None = None
     paper_import_broker: Callable[..., Any] | None = None
     currency_quote: Callable[..., Any] | None = None
     currency_option_chain: Callable[..., Any] | None = None

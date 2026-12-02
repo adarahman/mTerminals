@@ -19,6 +19,8 @@ def test_build_ticker_entry_calculates_change_fields():
         "Open": None,
         "High": None,
         "Low": None,
+        "Indicative Close Price": None,
+        "Reference Limit Price": None,
     }
 
 

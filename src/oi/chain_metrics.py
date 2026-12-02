@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 
+import numpy as np
 import pandas as pd
 
 from oi.pricing import (
@@ -255,18 +256,29 @@ def _build_vol_oi_ratios(df: pd.DataFrame) -> dict:
     has_pe_vol = 'PE_Volume' in df.columns
     if not has_ce_vol and not has_pe_vol:
         return out
-    for _, row in df.iterrows():
-        k   = str(int(_safe_num(row.get('StrikePrice', 0))))
-        ce_oi  = _safe_num(row.get('CE_OI', 0))
-        pe_oi  = _safe_num(row.get('PE_OI', 0))
-        ce_vol = _safe_num(row.get('CE_Volume', 0)) if has_ce_vol else 0.0
-        pe_vol = _safe_num(row.get('PE_Volume', 0)) if has_pe_vol else 0.0
-        out[k] = {
-            'ce': round(ce_vol / ce_oi, 4) if ce_oi > 0 else 0.0,
-            'pe': round(pe_vol / pe_oi, 4) if pe_oi > 0 else 0.0,
-            'ce_vol': int(ce_vol),
-            'pe_vol': int(pe_vol),
-        }
+    n = len(df)
+
+    def _col(name: str, present: bool = True) -> np.ndarray:
+        if not present or name not in df.columns:
+            return np.zeros(n)
+        arr = np.array(pd.to_numeric(df[name], errors='coerce'), dtype=float)
+        arr[~np.isfinite(arr)] = 0.0  # same contract as _safe_num
+        return arr
+
+    strike = _col('StrikePrice')
+    ce_oi, pe_oi = _col('CE_OI'), _col('PE_OI')
+    ce_vol, pe_vol = _col('CE_Volume', has_ce_vol), _col('PE_Volume', has_pe_vol)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        ce_ratio = np.round(np.where(ce_oi > 0, ce_vol / ce_oi, 0.0), 4)
+        pe_ratio = np.round(np.where(pe_oi > 0, pe_vol / pe_oi, 0.0), 4)
+    for k, ce, pe, cv, pv in zip(
+        strike.astype(np.int64).tolist(),
+        ce_ratio.tolist(),
+        pe_ratio.tolist(),
+        ce_vol.astype(np.int64).tolist(),
+        pe_vol.astype(np.int64).tolist(),
+    ):
+        out[str(k)] = {'ce': ce, 'pe': pe, 'ce_vol': cv, 'pe_vol': pv}
     return out
 
 
