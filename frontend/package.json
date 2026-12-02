@@ -31,7 +31,7 @@
     "test:e2e:headed": "playwright test --headed"
   },
   "devDependencies": {
-    "@playwright/test": "^1.63.0",
+    "@playwright/test": "^1.65.1",
     "esbuild": "^0.28.2",
     "postcss": "^8.5.28"
   }
