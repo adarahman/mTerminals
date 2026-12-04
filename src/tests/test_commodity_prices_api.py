@@ -406,6 +406,15 @@ def test_commodity_benchmarks_prefer_chart_ws_then_cfd_yahoo_oilpriceapi(monkeyp
             ("NATGAS", None),
             ("GOLD", {"price": 3756.63, "change": 92.68, "change_pct": 2.53, "feed": "TradingView Chart", "source": "TVC:GOLD"}),
             ("SILVER", {"price": 46.44, "change": 1.88, "change_pct": 4.22, "feed": "TradingView Chart", "source": "TVC:SILVER"}),
+            ("DOW", {"price": 51162.13, "change": -100.01, "change_pct": -0.2, "feed": "TradingView Chart", "source": "TVC:DJI"}),
+            ("SPX", {"price": 7405.98, "change": 4.72, "change_pct": 0.06, "feed": "TradingView Chart", "source": "TVC:SPX"}),
+            ("NASDAQ", {"price": 24773.02, "change": 84.01, "change_pct": 0.34, "feed": "TradingView Chart", "source": "TVC:IXIC"}),
+            ("DAX", {"price": 25973.9, "change": 101.5, "change_pct": 0.39, "feed": "TradingView Chart", "source": "OANDA:DE30EUR"}),
+            ("FTSE", {"price": 11011.49, "change": 84.96, "change_pct": 0.78, "feed": "TradingView Chart", "source": "TVC:UKX"}),
+            ("CAC", {"price": 8389.56, "change": 23.96, "change_pct": 0.29, "feed": "TradingView Chart", "source": "TVC:CAC40"}),
+            ("SX5E", {"price": 6228.08, "change": 7.06, "change_pct": 0.11, "feed": "TradingView Chart", "source": "TVC:SX5E"}),
+            ("NIKKEI", {"price": 59944.51, "change": -1665.17, "change_pct": -2.7, "feed": "TradingView Chart", "source": "TVC:NI225"}),
+            ("HSI", {"price": 22272.53, "change": -264.1, "change_pct": -1.17, "feed": "TradingView Chart", "source": "TVC:HSI"}),
         ]
 
     async def fake_cfd(_session):
@@ -415,6 +424,15 @@ def test_commodity_benchmarks_prefer_chart_ws_then_cfd_yahoo_oilpriceapi(monkeyp
             ("NATGAS", {"price": 3.171, "change": -0.019, "change_pct": -0.6, "feed": "TradingView CFD"}),
             ("GOLD", {"price": 3753.19, "feed": "TradingView CFD"}),
             ("SILVER", {"price": 46.42, "feed": "TradingView CFD"}),
+            ("DOW", {"price": 51362.3, "feed": "TradingView CFD"}),
+            ("SPX", {"price": 7353.4, "feed": "TradingView CFD"}),
+            ("NASDAQ", {"price": 24773.02, "feed": "TradingView CFD"}),
+            ("DAX", {"price": 25973.9, "feed": "TradingView CFD"}),
+            ("FTSE", {"price": 11009.3, "feed": "TradingView CFD"}),
+            ("CAC", {"price": 8389.56, "feed": "TradingView CFD"}),
+            ("SX5E", {"price": 6228.08, "feed": "TradingView CFD"}),
+            ("NIKKEI", {"price": 59944.51, "feed": "TradingView CFD"}),
+            ("HSI", {"price": 22272.53, "feed": "TradingView CFD"}),
         ]
 
     yahoo_calls = []
@@ -447,6 +465,15 @@ def test_commodity_benchmarks_prefer_chart_ws_then_cfd_yahoo_oilpriceapi(monkeyp
     assert result["benchmarks"]["BRENT"]["price"] == 95.80
     assert result["benchmarks"]["GOLD"]["price"] == 3756.63
     assert result["benchmarks"]["SILVER"]["price"] == 46.44
+    assert result["benchmarks"]["DOW"]["price"] == 51162.13
+    assert result["benchmarks"]["SPX"]["price"] == 7405.98
+    assert result["benchmarks"]["NASDAQ"]["price"] == 24773.02
+    assert result["benchmarks"]["DAX"]["price"] == 25973.9
+    assert result["benchmarks"]["FTSE"]["price"] == 11011.49
+    assert result["benchmarks"]["CAC"]["price"] == 8389.56
+    assert result["benchmarks"]["SX5E"]["price"] == 6228.08
+    assert result["benchmarks"]["NIKKEI"]["price"] == 59944.51
+    assert result["benchmarks"]["HSI"]["price"] == 22272.53
     assert yahoo_calls == [("BRENT", "BZ=F")]
     assert oil_calls == ["test-key"]
 
@@ -456,13 +483,25 @@ def test_commodity_benchmarks_use_yahoo_before_oilpriceapi_when_tv_missing(monke
     monkeypatch.setenv("OILPRICEAPI_API_KEY", "test-key")
 
     async def fake_chart(_session):
-        return [("WTI", None), ("BRENT", None), ("NATGAS", None), ("GOLD", None), ("SILVER", None)]
+        return [
+            ("WTI", None), ("BRENT", None), ("NATGAS", None), ("GOLD", None), ("SILVER", None),
+            ("DOW", None), ("SPX", None), ("NASDAQ", None), ("DAX", None), ("FTSE", None),
+            ("CAC", None), ("SX5E", None), ("NIKKEI", None), ("HSI", None),
+        ]
 
     async def fake_tv(_session):
-        return [("WTI", None), ("BRENT", None), ("NATGAS", None), ("GOLD", None), ("SILVER", None)]
+        return [
+            ("WTI", None), ("BRENT", None), ("NATGAS", None), ("GOLD", None), ("SILVER", None),
+            ("DOW", None), ("SPX", None), ("NASDAQ", None), ("DAX", None), ("FTSE", None),
+            ("CAC", None), ("SX5E", None), ("NIKKEI", None), ("HSI", None),
+        ]
 
     async def fake_yahoo(_session, name, _ticker):
-        prices = {"WTI": 88.0, "BRENT": 96.0, "NATGAS": 3.511, "GOLD": 3784.0, "SILVER": 46.47}
+        prices = {
+            "WTI": 88.0, "BRENT": 96.0, "NATGAS": 3.511, "GOLD": 3784.0, "SILVER": 46.47,
+            "DOW": 51156.87, "SPX": 7405.98, "NASDAQ": 24773.02, "DAX": 25904.18, "FTSE": 10998.86,
+            "CAC": 8402.36, "SX5E": 6240.17, "NIKKEI": 59944.73, "HSI": 22272.52,
+        }
         return name, {"price": prices[name], "change": 1.0, "change_pct": 1.1}
 
     oil_called = False
@@ -483,6 +522,15 @@ def test_commodity_benchmarks_use_yahoo_before_oilpriceapi_when_tv_missing(monke
     assert result["benchmarks"]["NATGAS"]["price"] == 3.511
     assert result["benchmarks"]["GOLD"]["price"] == 3784.0
     assert result["benchmarks"]["SILVER"]["price"] == 46.47
+    assert result["benchmarks"]["DOW"]["price"] == 51156.87
+    assert result["benchmarks"]["SPX"]["price"] == 7405.98
+    assert result["benchmarks"]["NASDAQ"]["price"] == 24773.02
+    assert result["benchmarks"]["DAX"]["price"] == 25904.18
+    assert result["benchmarks"]["FTSE"]["price"] == 10998.86
+    assert result["benchmarks"]["CAC"]["price"] == 8402.36
+    assert result["benchmarks"]["SX5E"]["price"] == 6240.17
+    assert result["benchmarks"]["NIKKEI"]["price"] == 59944.73
+    assert result["benchmarks"]["HSI"]["price"] == 22272.52
     assert oil_called is False
 
 

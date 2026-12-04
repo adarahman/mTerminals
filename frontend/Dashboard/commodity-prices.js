@@ -69,10 +69,23 @@ class CommodityPricesView {
     this.inventoryTimer = window.setInterval(() => {
       if (!document.hidden) this.refreshInventory(true);
     }, 1800000);
+    this.startBenchmarkPolling(1000);
+  }
+
+  startBenchmarkPolling(intervalMs = 3000) {
+    if (window.dashboardInstrumentMode === 'currency') return;
+    if (this.benchmarkTimer !== null) window.clearInterval(this.benchmarkTimer);
     this.refreshBenchmarks();
     this.benchmarkTimer = window.setInterval(() => {
       if (!document.hidden) this.refreshBenchmarks();
-    }, 1000);
+    }, intervalMs);
+  }
+
+  stopBenchmarkPolling() {
+    if (this.benchmarkTimer !== null) {
+      window.clearInterval(this.benchmarkTimer);
+      this.benchmarkTimer = null;
+    }
   }
 
   async _loadCommoditySymbols() {
@@ -147,9 +160,10 @@ class CommodityPricesView {
       window.clearInterval(this.inventoryTimer);
       this.inventoryTimer = null;
     }
-    if (this.benchmarkTimer !== null) {
-      window.clearInterval(this.benchmarkTimer);
-      this.benchmarkTimer = null;
+    if (window.dashboardInstrumentMode === 'currency') {
+      this.stopBenchmarkPolling();
+    } else {
+      this.startBenchmarkPolling(3000);
     }
     // Rescue the persistent expiry pickers before the equity top-bar
     // rebuild. They only exist as single DOM nodes (created once in
@@ -712,7 +726,7 @@ class CommodityPricesView {
   }
 
   async refreshBenchmarks() {
-    if (window.dashboardInstrumentMode !== 'commodity' || this.benchmarksLoading) return;
+    if (window.dashboardInstrumentMode === 'currency' || this.benchmarksLoading) return;
     this.benchmarksLoading = true;
     try {
       const response = await fetch('/api/commodities/benchmarks', { cache: 'no-store' });
@@ -720,6 +734,7 @@ class CommodityPricesView {
       if (!response.ok) return;
       const benchmarks = payload.benchmarks || {};
       this.latestBenchmarks = benchmarks;
+      window._globalBenchmarks = benchmarks;
       this._renderBenchmark(benchmarks);
       const modal = document.getElementById('price-chart-modal');
       const ctx = window.priceChart?._getContext?.();
@@ -740,58 +755,9 @@ class CommodityPricesView {
   }
 
   _renderBenchmark(benchmarks) {
-    const ticker = document.getElementById('commodity-benchmark-ticker');
-    if (!ticker) return;
-    const labelMap = {
-      WTI: 'WTI crude oil',
-      BRENT: 'Brent crude oil',
-      NATGAS: 'Natural Gas',
-      GOLD: 'Gold',
-      SILVER: 'Silver',
-    };
-    const fmtUsd = (value, decimals = 2) => value == null || value === ''
-      ? '—'
-      : `$${Number(value).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`;
-    ['WTI', 'BRENT', 'NATGAS', 'GOLD', 'SILVER'].forEach((key) => {
-      const quote = benchmarks[key];
-      const pill = ticker.querySelector(`[data-benchmark="${key}"]`);
-      const value = document.getElementById(`benchmark-${key.toLowerCase()}-val`);
-      const change = document.getElementById(`benchmark-${key.toLowerCase()}-chg`);
-      if (!pill || !value || !change) return;
-      const decimals = key === 'NATGAS' ? 3 : 2;
-      const label = labelMap[key] || key;
-      const price = quote && Number(quote.price);
-      if (!Number.isFinite(price) || price <= 0) {
-        value.textContent = '—';
-        change.textContent = '—';
-        change.className = 'idx-pill-chg na';
-        pill.title = `${label} — benchmark unavailable`;
-        return;
-      }
-      const dayChange = Number(quote.change);
-      const dayPct = Number(quote.change_pct);
-      value.textContent = fmtUsd(price, decimals);
-      const hasChange = Number.isFinite(dayChange) && Number.isFinite(dayPct);
-      change.className = `idx-pill-chg ${hasChange ? (dayPct >= 0 ? 'up' : 'down') : 'na'}`;
-      change.textContent = hasChange
-        ? `${dayPct >= 0 ? '▲' : '▼'}${Math.abs(dayPct).toFixed(2)}%`
-        : '—';
-      const asOf = quote.as_of
-        ? new Date(quote.as_of).toLocaleTimeString('en-IN', {
-          timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit',
-        })
-        : '';
-      const source = quote.feed === 'TradingView Chart'
-        ? `TradingView Chart (${quote.source || 'TVC'} · real-time)`
-        : quote.feed === 'TradingView CFD'
-          ? `TradingView CFD (${quote.source === 'streaming' ? 'real-time' : quote.source || 'live'})`
-          : quote.feed === 'OilPriceAPI'
-            ? `OilPriceAPI${quote.source ? ` · ${quote.source}` : ''} (delayed ~15m)`
-            : 'Yahoo Finance (delayed ~10m)';
-      pill.title = `${label} reference (${source}) — ${fmtUsd(price, decimals)}`
-        + (hasChange ? ` · ${dayChange >= 0 ? '+' : ''}${dayChange.toFixed(decimals)} (${dayPct >= 0 ? '+' : ''}${dayPct.toFixed(2)}%)` : '')
-        + (asOf ? ` · as of ${asOf} IST` : '');
-    });
+    if (typeof applyGlobalBenchmarksToTicker !== 'function') return;
+    applyGlobalBenchmarksToTicker(document.getElementById('commodity-benchmark-ticker'), benchmarks);
+    applyGlobalBenchmarksToTicker(document.getElementById('index-ticker-bar'), benchmarks);
   }
 
   async refreshNews() {
@@ -1787,3 +1753,6 @@ class CommodityPricesView {
 }
 
 window.commodityPrices = new CommodityPricesView();
+if (window.dashboardInstrumentMode === 'equity') {
+  window.commodityPrices.startBenchmarkPolling(3000);
+}

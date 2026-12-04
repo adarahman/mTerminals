@@ -125,6 +125,187 @@ function startIndexTickerMotion(ticker) {
   requestAnimationFrame(step);
 }
 
+const GLOBAL_BENCHMARK_SPECS = {
+  WTI:    { sym: 'WTI',    label: 'WTI Crude Oil',   unit: 'USD',   decimals: 2, modalTitle: '📈 WTI Crude Oil (USD)' },
+  BRENT:  { sym: 'BRENT',  label: 'Brent Crude Oil', unit: 'USD',   decimals: 2, modalTitle: '📈 Brent Crude Oil (USD)' },
+  NATGAS: { sym: 'NATGAS', label: 'Natural Gas',     unit: 'USD',   decimals: 3, modalTitle: '📈 Natural Gas (USD)' },
+  GOLD:   { sym: 'GOLD',   label: 'Gold',            unit: 'USD',   decimals: 2, modalTitle: '📈 Gold (USD)' },
+  SILVER: { sym: 'SILVER', label: 'Silver',          unit: 'USD',   decimals: 2, modalTitle: '📈 Silver (USD)' },
+  DOW:    { sym: 'DOW',    label: 'Dow Jones',       unit: 'INDEX', decimals: 2, modalTitle: '📈 Dow Jones (DJIA)' },
+  SPX:    { sym: 'SPX',    label: 'S&P 500',         unit: 'INDEX', decimals: 2, modalTitle: '📈 S&P 500' },
+  NASDAQ: { sym: 'NASDAQ', label: 'Nasdaq',          unit: 'INDEX', decimals: 2, modalTitle: '📈 Nasdaq Composite' },
+  DAX:    { sym: 'DAX',    label: 'DAX 40',          unit: 'INDEX', decimals: 2, modalTitle: '📈 DAX 40 (Germany)' },
+  FTSE:   { sym: 'FTSE',   label: 'FTSE 100',        unit: 'INDEX', decimals: 2, modalTitle: '📈 FTSE 100 (UK)' },
+  CAC:    { sym: 'CAC',    label: 'CAC 40',          unit: 'INDEX', decimals: 2, modalTitle: '📈 CAC 40 (France)' },
+  SX5E:   { sym: 'SX5E',   label: 'EURO STOXX 50',   unit: 'INDEX', decimals: 2, modalTitle: '📈 EURO STOXX 50' },
+  NIKKEI: { sym: 'NIKKEI', label: 'Nikkei 225',      unit: 'INDEX', decimals: 2, modalTitle: '📈 Nikkei 225 (Japan)' },
+  HSI:    { sym: 'HSI',    label: 'Hang Seng',       unit: 'INDEX', decimals: 2, modalTitle: '📈 Hang Seng (Hong Kong)' },
+};
+const COMMODITY_BENCHMARK_KEYS = ['WTI', 'BRENT', 'NATGAS', 'GOLD', 'SILVER'];
+const WORLD_INDEX_KEYS = ['DOW', 'SPX', 'NASDAQ', 'DAX', 'FTSE', 'CAC', 'SX5E', 'NIKKEI', 'HSI'];
+const ALL_BENCHMARK_KEYS = COMMODITY_BENCHMARK_KEYS.concat(WORLD_INDEX_KEYS);
+const WORLD_INDEX_PIN_STORAGE_KEY = 'dashboard.worldIndexPin';
+const _worldIndexPinMemory = window.__worldIndexPinState || (window.__worldIndexPinState = { key: null });
+
+function getWorldIndexPin() {
+  if (_worldIndexPinMemory.key && WORLD_INDEX_KEYS.includes(_worldIndexPinMemory.key)) {
+    return _worldIndexPinMemory.key;
+  }
+  let stored = WORLD_INDEX_KEYS[0];
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const candidate = String(localStorage.getItem(WORLD_INDEX_PIN_STORAGE_KEY) || '').toUpperCase();
+      if (WORLD_INDEX_KEYS.includes(candidate)) stored = candidate;
+    }
+  } catch (_) {}
+  _worldIndexPinMemory.key = stored;
+  return stored;
+}
+
+function setWorldIndexPin(value) {
+  const candidate = String(value || '').trim().toUpperCase();
+  const next = WORLD_INDEX_KEYS.includes(candidate) ? candidate : WORLD_INDEX_KEYS[0];
+  _worldIndexPinMemory.key = next;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(WORLD_INDEX_PIN_STORAGE_KEY, next);
+    }
+  } catch (_) {}
+
+  const benchmarks = window._globalBenchmarks
+    || (window.commodityPrices && window.commodityPrices.latestBenchmarks)
+    || {};
+  const commodityTicker = document.getElementById('commodity-benchmark-ticker');
+  if (commodityTicker) {
+    commodityTicker.innerHTML = renderCommodityBenchmarkTickerInner(benchmarks);
+  }
+  const equityTicker = document.getElementById('index-ticker-bar');
+  if (equityTicker) {
+    const fresh = renderIndexTicker(window.AppState?.wsState || {});
+    const start = fresh.indexOf('>') + 1;
+    equityTicker.innerHTML = fresh.slice(start, fresh.lastIndexOf('</div>'));
+  }
+}
+
+function formatBenchmarkPrice(key, value, { compactIndex = false } = {}) {
+  const spec = GLOBAL_BENCHMARK_SPECS[key];
+  const n = Number(value);
+  if (value == null || value === '' || !Number.isFinite(n) || n <= 0) return '—';
+  const isIndex = spec?.unit === 'INDEX';
+  const decimals = isIndex && compactIndex ? 0 : (spec ? spec.decimals : 2);
+  const formatted = n.toLocaleString('en-US', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals,
+  });
+  return isIndex ? formatted : `$${formatted}`;
+}
+
+function benchmarkSourceLabel(quote) {
+  if (!quote) return '';
+  if (quote.feed === 'TradingView Chart') {
+    return `TradingView Chart (${quote.source || 'TVC'} · real-time)`;
+  }
+  if (quote.feed === 'TradingView CFD') {
+    return `TradingView CFD (${quote.source === 'streaming' ? 'real-time' : quote.source || 'live'})`;
+  }
+  if (quote.feed === 'OilPriceAPI') {
+    return `OilPriceAPI${quote.source ? ` · ${quote.source}` : ''} (delayed ~15m)`;
+  }
+  return 'Yahoo Finance (delayed ~10m)';
+}
+
+function formatBenchmarkPillState(key, quote) {
+  const spec = GLOBAL_BENCHMARK_SPECS[key] || { sym: key, label: key, unit: 'USD', decimals: 2 };
+  const price = quote && Number(quote.price);
+  if (!Number.isFinite(price) || price <= 0) {
+    return {
+      priceText: '—',
+      changeText: '—',
+      changeClass: 'idx-pill-chg na',
+      title: `${spec.label} — benchmark unavailable`,
+    };
+  }
+  const dayChange = Number(quote.change);
+  const dayPct = Number(quote.change_pct);
+  const hasChange = Number.isFinite(dayChange) && Number.isFinite(dayPct);
+  const asOf = quote.as_of
+    ? new Date(quote.as_of).toLocaleTimeString('en-IN', {
+      timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit',
+    })
+    : '';
+  const fullPrice = formatBenchmarkPrice(key, price, { compactIndex: false });
+  const decimals = spec.decimals ?? 2;
+  const title = `${spec.label} reference (${benchmarkSourceLabel(quote)}) — ${fullPrice}`
+    + (hasChange ? ` · ${dayChange >= 0 ? '+' : ''}${dayChange.toFixed(decimals)} (${dayPct >= 0 ? '+' : ''}${dayPct.toFixed(2)}%)` : '')
+    + (asOf ? ` · as of ${asOf} IST` : '');
+  return {
+    priceText: formatBenchmarkPrice(key, price, { compactIndex: true }),
+    changeText: hasChange ? `${dayPct >= 0 ? '▲' : '▼'}${Math.abs(dayPct).toFixed(2)}%` : '—',
+    changeClass: `idx-pill-chg ${hasChange ? (dayPct >= 0 ? 'up' : 'down') : 'na'}`,
+    title,
+  };
+}
+
+function renderGlobalBenchmarkPills(keys, benchmarks = {}, idPrefix = '') {
+  return (Array.isArray(keys) ? keys : []).map((key) => {
+    const spec = GLOBAL_BENCHMARK_SPECS[key];
+    if (!spec) return '';
+    const state = formatBenchmarkPillState(key, benchmarks[key]);
+    const lower = key.toLowerCase();
+    const valId = idPrefix ? ` id="${escapeHtml(idPrefix)}-${lower}-val"` : '';
+    const chgId = idPrefix ? ` id="${escapeHtml(idPrefix)}-${lower}-chg"` : '';
+    return `<button type="button" class="idx-pill idx-pill-benchmark" data-benchmark="${escapeHtml(key)}" onclick="openBenchmarkChartModal('${escapeHtml(key)}')" title="${escapeHtml(state.title)}">
+      <span class="idx-pill-sym">${escapeHtml(spec.sym)}</span>
+      <span class="idx-pill-val"${valId}>${escapeHtml(state.priceText)}</span>
+      <span class="${state.changeClass}"${chgId}>${escapeHtml(state.changeText)}</span>
+    </button>`;
+  }).join('');
+}
+
+function applyGlobalBenchmarksToTicker(ticker, benchmarks = {}) {
+  if (!ticker) return;
+  ticker.querySelectorAll('[data-benchmark]').forEach((pill) => {
+    const key = pill.dataset.benchmark;
+    if (!key) return;
+    const state = formatBenchmarkPillState(key, benchmarks[key]);
+    const valueEl = pill.querySelector('.idx-pill-val');
+    const changeEl = pill.querySelector('.idx-pill-chg');
+    if (valueEl) valueEl.textContent = state.priceText;
+    if (changeEl) {
+      changeEl.className = state.changeClass;
+      changeEl.textContent = state.changeText;
+    }
+    pill.title = state.title;
+  });
+}
+
+function renderWorldIndexControl(benchmarks = {}, idPrefix = '') {
+  const selected = getWorldIndexPin();
+  const pillHtml = renderGlobalBenchmarkPills([selected], benchmarks, idPrefix);
+  const optionHtml = WORLD_INDEX_KEYS.map((key) => {
+    const spec = GLOBAL_BENCHMARK_SPECS[key];
+    return `<option value="${escapeHtml(key)}"${key === selected ? ' selected' : ''}>${escapeHtml(spec.label)} (${escapeHtml(spec.sym)})</option>`;
+  }).join('');
+  return `<span class="world-index-control">${pillHtml}<select class="ticker-pin-select" aria-label="Select world market index" title="Select world index to display" onchange="setWorldIndexPin(this.value)">${optionHtml}</select></span>`;
+}
+
+function renderCommodityBenchmarkTickerInner(benchmarks = {}) {
+  const commodityPills = renderGlobalBenchmarkPills(COMMODITY_BENCHMARK_KEYS, benchmarks, 'benchmark');
+  return `${commodityPills}${renderWorldIndexControl(benchmarks, 'benchmark')}`;
+}
+
+window.GLOBAL_BENCHMARK_SPECS = GLOBAL_BENCHMARK_SPECS;
+window.COMMODITY_BENCHMARK_KEYS = COMMODITY_BENCHMARK_KEYS;
+window.WORLD_INDEX_KEYS = WORLD_INDEX_KEYS;
+window.ALL_BENCHMARK_KEYS = ALL_BENCHMARK_KEYS;
+window.getWorldIndexPin = getWorldIndexPin;
+window.setWorldIndexPin = setWorldIndexPin;
+window.formatBenchmarkPrice = formatBenchmarkPrice;
+window.renderGlobalBenchmarkPills = renderGlobalBenchmarkPills;
+window.renderWorldIndexControl = renderWorldIndexControl;
+window.renderCommodityBenchmarkTickerInner = renderCommodityBenchmarkTickerInner;
+window.applyGlobalBenchmarksToTicker = applyGlobalBenchmarksToTicker;
+
 function renderIndexTicker(d) {
   if (!d) d = {};
   if (window.dashboardInstrumentMode === 'currency') return '';
@@ -136,49 +317,32 @@ function renderIndexTicker(d) {
   // The futures reference (NEAR/NEXT/FAR dropdown + price/change/basis)
   // moved out of this ticker into the top-bar spot meta row — same
   // "contract selector + facts" arrangement the commodity top-bar uses
-  // (see renderTopBarHtml's spot-meta-row). This ticker now carries only
-  // VIX + the index pills.
-
-  const vix = Number(d.indiaVix) || 0;
-  const vixPct = Number(d.indiaVixChgPct) || 0;
-  const vixUp = vixPct >= 0;
-  const vixPill = `<div class="idx-pill idx-pill-vix" data-index-symbol="VIX" title="India VIX — market volatility index">
-    <span class="idx-pill-sym">INDIA VIX</span>
-    <span class="idx-pill-val">${vix > 0 ? fmtN(vix, 2) : '—'}</span>
-    <span class="idx-pill-chg ${vixUp ? 'up' : 'down'}">${vixUp ? '▲' : '▼'}${Math.abs(vixPct).toFixed(2)}%</span>
-  </div>`;
-
-  // Map display names to backend symbols (matches market_api.py INDEX_RENAME)
-  // Backend now sends renamed symbols (NIFTY, BANKNIFTY) directly
-  const symbolMap = {
-    'NIFTY': 'NIFTY',
-    'NIFTY BANKNIFTY': 'BANKNIFTY',
-    'FINNIFTY': 'FINNIFTY',
-    'MIDCPNIFTY': 'MIDCPNIFTY',
-    'SENSEX': 'SENSEX'
-  };
-
-  // Map the new unified index list directly to pills
+  // (see renderTopBarHtml's spot-meta-row). India VIX lives in the
+  // Decision Engine popup, and world indices use a single selectable pill.
   const pills = indices
-    .filter(idx => (idx.BackendSymbol || idx.Symbol) !== active) // Match your rename_index mapping
+    .filter(idx => (idx.BackendSymbol || idx.Symbol) !== active)
     .map(idx => {
-      const pChange = parseFloat(idx["% Change"]) || 0;
+      const pChange = parseFloat(idx['% Change']) || 0;
       const up = pChange >= 0;
       const backendSymbol = escapeHtml(idx.BackendSymbol || idx.Symbol || '');
       const displayName = escapeHtml(idx.Symbol || '');
-
-      return `<button type="button" class="idx-pill" data-index-symbol="${backendSymbol}" data-index-price="${Number(idx["Last Price"]) || 0}" data-change-pct="${pChange}" onclick="openEquityTickerChart(this.dataset.indexSymbol, Number(this.dataset.indexPrice), Number(this.dataset.changePct))" title="Open ${displayName} live chart">
+      return `<button type="button" class="idx-pill" data-index-symbol="${backendSymbol}" data-index-price="${Number(idx['Last Price']) || 0}" data-change-pct="${pChange}" onclick="openEquityTickerChart(this.dataset.indexSymbol, Number(this.dataset.indexPrice), Number(this.dataset.changePct))" title="Open ${displayName} live chart">
         <span class="idx-pill-sym">${displayName}</span>
-        <span class="idx-pill-val">${fmtI(idx["Last Price"])}</span>
+        <span class="idx-pill-val">${fmtI(idx['Last Price'])}</span>
         <span class="idx-pill-chg ${up ? 'up' : 'down'}">${up ? '▲' : '▼'}${Math.abs(pChange).toFixed(2)}%</span>
       </button>`;
     }).join('');
+
+  const latestBenchmarks = window._globalBenchmarks
+    || (window.commodityPrices && window.commodityPrices.latestBenchmarks)
+    || {};
+  const worldControlHtml = renderWorldIndexControl(latestBenchmarks, 'eq-benchmark');
 
   requestAnimationFrame(() => {
     const ticker = document.getElementById('index-ticker-bar');
     if (ticker) startIndexTickerMotion(ticker);
   });
-  return `<div class="index-ticker" id="index-ticker-bar">${vixPill}${pills}</div>`;
+  return `<div class="index-ticker" id="index-ticker-bar">${pills}${worldControlHtml}</div>`;
 }
 
 // Patch the frequently-changing quote values without replacing ticker buttons.
@@ -191,27 +355,18 @@ function patchIndexTicker(d) {
   const active = d.symbol || 'NIFTY';
   const indices = uniqueTickerIndices(d.allIndices)
     .filter((idx) => (idx.BackendSymbol || idx.Symbol) !== active);
-  const expected = ['VIX'].concat(indices.map((idx) => idx.BackendSymbol || idx.Symbol));
-  const existing = Array.from(ticker.querySelectorAll('[data-index-symbol]'))
-    .map((el) => el.dataset.indexSymbol);
+  const selectedWorld = getWorldIndexPin();
+  const expected = indices.map((idx) => `IDX:${idx.BackendSymbol || idx.Symbol}`)
+    .concat([`BM:${selectedWorld}`]);
+  const existing = Array.from(ticker.querySelectorAll('[data-index-symbol],[data-benchmark]'))
+    .map((el) => (el.dataset.indexSymbol ? `IDX:${el.dataset.indexSymbol}` : `BM:${el.dataset.benchmark}`));
+  const select = ticker.querySelector('.ticker-pin-select');
+  const selectBusy = Boolean(select && typeof document !== 'undefined' && document.activeElement === select);
 
-  if (expected.join('|') !== existing.join('|')) {
+  if (!selectBusy && (expected.join('|') !== existing.join('|') || (select && select.value !== selectedWorld))) {
     const fresh = renderIndexTicker(d);
     const start = fresh.indexOf('>') + 1;
     ticker.innerHTML = fresh.slice(start, fresh.lastIndexOf('</div>'));
-  }
-
-  const vix = ticker.querySelector('[data-index-symbol="VIX"]');
-  if (vix) {
-    const value = vix.querySelector('.idx-pill-val');
-    const change = vix.querySelector('.idx-pill-chg');
-    const vixValue = Number(d.indiaVix) || 0;
-    const vixPct = Number(d.indiaVixChgPct) || 0;
-    if (value) value.textContent = vixValue > 0 ? fmtN(vixValue, 2) : '—';
-    if (change) {
-      change.className = 'idx-pill-chg ' + (vixPct >= 0 ? 'up' : 'down');
-      change.textContent = `${vixPct >= 0 ? '▲' : '▼'}${Math.abs(vixPct).toFixed(2)}%`;
-    }
   }
 
   const indexPills = Array.from(ticker.querySelectorAll('[data-index-symbol]'));
@@ -230,6 +385,11 @@ function patchIndexTicker(d) {
       change.textContent = `${pct >= 0 ? '▲' : '▼'}${Math.abs(pct).toFixed(2)}%`;
     }
   });
+  const latestBenchmarks = window._globalBenchmarks
+    || (window.commodityPrices && window.commodityPrices.latestBenchmarks);
+  if (latestBenchmarks) {
+    applyGlobalBenchmarksToTicker(ticker, latestBenchmarks);
+  }
 
   const chartModal = document.getElementById('price-chart-modal');
   const chartContext = window.priceChart?._getContext?.();
@@ -371,6 +531,10 @@ function setDashboardInstrumentMode(mode){
     if(window.commodityPrices) window.commodityPrices.close();
     if(nextMode === 'currency' && window.currencyRates) window.currencyRates.open(window.currencyActiveSymbol || 'USDINR');
     else if(window.currencyRates) window.currencyRates.close();
+    if(window.commodityPrices){
+      if(nextMode === 'currency') window.commodityPrices.stopBenchmarkPolling();
+      else window.commodityPrices.startBenchmarkPolling(3000);
+    }
     if(slot){ slot.hidden = true; document.body.append(slot); }
     const current = window.AppState && AppState.wsState;
     if(current && typeof app !== 'undefined' && app.chain){

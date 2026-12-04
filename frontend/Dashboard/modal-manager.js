@@ -579,16 +579,10 @@ class ModalManager {
 
   openBenchmarkChartModal(benchmarkKey){
   const key = String(benchmarkKey || '').trim().toUpperCase();
-  if(!['WTI','BRENT','NATGAS','GOLD','SILVER'].includes(key))return;
+  const specs = window.GLOBAL_BENCHMARK_SPECS || {};
+  if(!specs[key])return;
   const modal=document.getElementById('price-chart-modal');
   if(!modal)return;
-  const meta={
-    WTI:'📈 WTI Crude Oil (USD)',
-    BRENT:'📈 Brent Crude Oil (USD)',
-    NATGAS:'📈 Natural Gas (USD)',
-    GOLD:'📈 Gold (USD)',
-    SILVER:'📈 Silver (USD)',
-  };
   const context={symbol:key,instrument:'BENCHMARK',expiry:''};
   priceChart.setContext(context);
   this._openModal(modal,()=>this.closePriceChartModal());
@@ -596,8 +590,8 @@ class ModalManager {
   const orderPanel=document.getElementById('pc-order-panel');
   if(orderPanel) orderPanel.hidden=true;
   const title=modal.querySelector('.oc-modal-title');
-  if(title) title.textContent=meta[key]||'📈 World Market Chart';
-  const benchmarks=(window.commodityPrices&&window.commodityPrices.latestBenchmarks)||{};
+  if(title) title.textContent=specs[key].modalTitle||'📈 World Market Chart';
+  const benchmarks=window._globalBenchmarks||(window.commodityPrices&&window.commodityPrices.latestBenchmarks)||{};
   const quote=benchmarks[key];
   const livePrice=quote&&Number(quote.price);
   if(Number.isFinite(livePrice)&&livePrice>0){
@@ -615,50 +609,48 @@ class ModalManager {
   const host=document.getElementById('price-chart-context-grid');
   if(!host)return;
   const map=benchmarks||{};
-  const titles={
-    WTI:'WTI Crude Oil',
-    BRENT:'Brent Crude Oil',
-    NATGAS:'Natural Gas',
-    GOLD:'Gold',
-    SILVER:'Silver',
-  };
+  const specs=window.GLOBAL_BENCHMARK_SPECS||{};
+  const activeSpec=specs[activeKey]||{label:activeKey,unit:'USD',decimals:2};
   const esc=v=>String(v==null?'—':v).replace(/[&<>"']/g,c=>({
     '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
   })[c]);
-  const fmtUsd=(v,digits=2)=>v!=null&&v!==''&&Number.isFinite(Number(v))
-    ? `$${Number(v).toLocaleString('en-US',{minimumFractionDigits:digits,maximumFractionDigits:digits})}`
+  const fmtVal=(k,v)=>typeof formatBenchmarkPrice==='function'
+    ? formatBenchmarkPrice(k,v,{compactIndex:false})
     : '—';
   const fmtSigned=(v,digits=2)=>v!=null&&v!==''&&Number.isFinite(Number(v))
     ? `${Number(v)>=0?'+':''}${Number(v).toFixed(digits)}`
     : '—';
   const q=map[activeKey]||{};
-  const dec=activeKey==='NATGAS'?3:2;
+  const dec=activeSpec.decimals??2;
   const pct=Number(q.change_pct);
   const tone=!Number.isFinite(pct)?'':pct>=0?'positive':'negative';
   const asOf=q.as_of
     ? new Date(q.as_of).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit'})
     : '—';
   const feedText=q.feed?`${q.feed}${q.source?` · ${q.source}`:''}`:'Benchmark feed';
-  const switcherHtml=['WTI','BRENT','NATGAS','GOLD','SILVER'].map((k)=>{
+  const refreshLabel=window.dashboardInstrumentMode==='commodity'?'Every 1s':'Every 3s';
+  const switcherKeys=window.ALL_BENCHMARK_KEYS||Object.keys(specs);
+  const switcherHtml=switcherKeys.map((k)=>{
     const item=map[k];
-    const d=k==='NATGAS'?3:2;
+    const itemSpec=specs[k]||{label:k};
     const active=k===activeKey?' active':'';
-    const priceTxt=fmtUsd(item&&item.price,d);
+    const priceTxt=fmtVal(k,item&&item.price);
     const pctNum=item&&Number(item.change_pct);
     const pctTxt=Number.isFinite(pctNum)?`${pctNum>=0?'+':''}${pctNum.toFixed(2)}%`:'—';
     const pctCls=!Number.isFinite(pctNum)?'':pctNum>=0?'positive':'negative';
-    return `<button type="button" class="benchmark-switch-btn${active}" onclick="openBenchmarkChartModal('${k}')"><span>${esc(titles[k])}</span><span><b>${priceTxt}</b> <small class="${pctCls}">${pctTxt}</small></span></button>`;
+    return `<button type="button" class="benchmark-switch-btn${active}" onclick="openBenchmarkChartModal('${k}')"><span>${esc(itemSpec.label)}</span><span><b>${priceTxt}</b> <small class="${pctCls}">${pctTxt}</small></span></button>`;
   }).join('');
+  const categoryLabel=activeSpec.unit==='INDEX'?'Global Equity Index':'World Benchmark (USD)';
   host.innerHTML=`
     <section class="focus-context-card focus-context-primary" data-fc="primary">
       <div class="focus-context-head">
         <div>
-          <span class="focus-context-label">World Benchmark (USD)</span>
-          <strong>${esc(titles[activeKey]||activeKey)} <em>${esc(activeKey)}</em></strong>
+          <span class="focus-context-label">${categoryLabel}</span>
+          <strong>${esc(activeSpec.label||activeKey)} <em>${esc(activeKey)}</em></strong>
         </div>
       </div>
       <div class="focus-context-price-row">
-        <div class="focus-context-price">${fmtUsd(q.price,dec)}</div>
+        <div class="focus-context-price">${fmtVal(activeKey,q.price)}</div>
         <small class="focus-context-change ${tone}">${fmtSigned(q.change,dec)} · ${fmtSigned(q.change_pct,2)}%</small>
       </div>
     </section>
@@ -666,7 +658,7 @@ class ModalManager {
       <span class="focus-context-label">Feed Status</span>
       <div class="focus-context-row"><span>Source</span><b>${esc(feedText)}</b></div>
       <div class="focus-context-row"><span>Updated</span><b>${esc(asOf)} IST</b></div>
-      <div class="focus-context-row"><span>Refresh</span><b>Every 1s</b></div>
+      <div class="focus-context-row"><span>Refresh</span><b>${refreshLabel}</b></div>
     </section>
     <section class="focus-context-card">
       <span class="focus-context-label">World Market</span>

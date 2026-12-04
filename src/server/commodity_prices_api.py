@@ -60,6 +60,15 @@ BENCHMARK_TICKERS = {
     "NATGAS": "NG=F",
     "GOLD": "GC=F",
     "SILVER": "SI=F",
+    "DOW": "^DJI",
+    "SPX": "^GSPC",
+    "NASDAQ": "^IXIC",
+    "DAX": "^GDAXI",
+    "FTSE": "^FTSE",
+    "CAC": "^FCHI",
+    "SX5E": "^STOXX50E",
+    "NIKKEI": "^N225",
+    "HSI": "^HSI",
 }
 BENCHMARK_CHART_TICKERS = {
     "WTI": "TVC:USOIL",
@@ -67,6 +76,15 @@ BENCHMARK_CHART_TICKERS = {
     "NATGAS": "OANDA:NATGASUSD",
     "GOLD": "TVC:GOLD",
     "SILVER": "TVC:SILVER",
+    "DOW": "TVC:DJI",
+    "SPX": "TVC:SPX",
+    "NASDAQ": "TVC:IXIC",
+    "DAX": "OANDA:DE30EUR",
+    "FTSE": "TVC:UKX",
+    "CAC": "TVC:CAC40",
+    "SX5E": "TVC:SX5E",
+    "NIKKEI": "TVC:NI225",
+    "HSI": "TVC:HSI",
 }
 BENCHMARK_CFD_TICKERS = {
     "WTI": "FX:USOIL",
@@ -74,6 +92,15 @@ BENCHMARK_CFD_TICKERS = {
     "NATGAS": "OANDA:NATGASUSD",
     "GOLD": "TVC:GOLD",
     "SILVER": "TVC:SILVER",
+    "DOW": "OANDA:US30USD",
+    "SPX": "OANDA:SPX500USD",
+    "NASDAQ": "TVC:IXIC",
+    "DAX": "OANDA:DE30EUR",
+    "FTSE": "TVC:UKX",
+    "CAC": "TVC:CAC40",
+    "SX5E": "TVC:SX5E",
+    "NIKKEI": "TVC:NI225",
+    "HSI": "TVC:HSI",
 }
 BENCHMARK_OILPRICEAPI_CODES = {
     "WTI": "WTI_USD",

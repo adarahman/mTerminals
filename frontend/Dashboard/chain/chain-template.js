@@ -237,31 +237,7 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
           <div class="commodity-topbar-contract-row"><span id="commodity-futures-expiry-slot" class="commodity-topbar-contract-slot"></span><span class="commodity-topbar-lot">Lot size <b id="commodity-price-lot-size">—</b></span></div>
         </div>
         <div class="index-ticker commodity-benchmark-ticker" id="commodity-benchmark-ticker">
-          <div class="idx-pill idx-pill-benchmark" data-benchmark="WTI" role="button" tabindex="0" onclick="openBenchmarkChartModal('WTI')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openBenchmarkChartModal('WTI');}" title="WTI crude oil — click to open live chart">
-            <span class="idx-pill-sym">WTI</span>
-            <span class="idx-pill-val" id="benchmark-wti-val">—</span>
-            <span class="idx-pill-chg" id="benchmark-wti-chg">—</span>
-          </div>
-          <div class="idx-pill idx-pill-benchmark" data-benchmark="BRENT" role="button" tabindex="0" onclick="openBenchmarkChartModal('BRENT')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openBenchmarkChartModal('BRENT');}" title="Brent crude oil — click to open live chart">
-            <span class="idx-pill-sym">BRENT</span>
-            <span class="idx-pill-val" id="benchmark-brent-val">—</span>
-            <span class="idx-pill-chg" id="benchmark-brent-chg">—</span>
-          </div>
-          <div class="idx-pill idx-pill-benchmark" data-benchmark="NATGAS" role="button" tabindex="0" onclick="openBenchmarkChartModal('NATGAS')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openBenchmarkChartModal('NATGAS');}" title="Natural Gas — click to open live chart">
-            <span class="idx-pill-sym">NATGAS</span>
-            <span class="idx-pill-val" id="benchmark-natgas-val">—</span>
-            <span class="idx-pill-chg" id="benchmark-natgas-chg">—</span>
-          </div>
-          <div class="idx-pill idx-pill-benchmark" data-benchmark="GOLD" role="button" tabindex="0" onclick="openBenchmarkChartModal('GOLD')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openBenchmarkChartModal('GOLD');}" title="Gold — click to open live chart">
-            <span class="idx-pill-sym">GOLD</span>
-            <span class="idx-pill-val" id="benchmark-gold-val">—</span>
-            <span class="idx-pill-chg" id="benchmark-gold-chg">—</span>
-          </div>
-          <div class="idx-pill idx-pill-benchmark" data-benchmark="SILVER" role="button" tabindex="0" onclick="openBenchmarkChartModal('SILVER')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openBenchmarkChartModal('SILVER');}" title="Silver — click to open live chart">
-            <span class="idx-pill-sym">SILVER</span>
-            <span class="idx-pill-val" id="benchmark-silver-val">—</span>
-            <span class="idx-pill-chg" id="benchmark-silver-chg">—</span>
-          </div>
+          ${typeof renderCommodityBenchmarkTickerInner === 'function' ? renderCommodityBenchmarkTickerInner(window._globalBenchmarks || window.commodityPrices?.latestBenchmarks || {}) : ''}
         </div>
       </div>
       <div class="expiry-strip commodity-expiry-strip">
@@ -1140,6 +1116,17 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
           </div>`;
         }).join('')
       : `<div class="decision-flow-line"><span class="decision-flow-dot">·</span><span>${explainVal(vrd.pcr) || explainVal(vrd.vix) || 'No strong confirming signal yet.'}</span></div>`;
+    const vixNum = Number(d.indiaVix);
+    const hasVix = Number.isFinite(vixNum) && vixNum > 0;
+    const vixPctNum = Number(d.indiaVixChgPct);
+    const hasVixPct = hasVix && Number.isFinite(vixPctNum);
+    const vixUp = vixPctNum >= 0;
+    const vixPopupTitle = vrd.vix && vrd.vix !== '—'
+      ? vrd.vix
+      : 'India VIX — market volatility index';
+    const vixPopupHtml = hasVix
+      ? `${fmtN(vixNum, 2)}${hasVixPct ? ` <em class="decision-vix-chg ${vixUp ? 'up' : 'down'}">${vixUp ? '▲' : '▼'}${Math.abs(vixPctNum).toFixed(2)}%</em>` : ''}`
+      : escapeHtml(shortVal(vrd.vix));
     const decisionEvidenceHtml = `<div class="decision-evidence-top"><div class="decision-flow-content">${heroWhyHtml}</div></div>`;
     const decisionEvidenceDetailsHtml = `<div id="decision-engine-evidence" class="decision-engine-evidence" role="tooltip">
         <div class="decision-engine-evidence-title">Decision Evidence</div>
@@ -1150,7 +1137,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
         </div>
         <div class="decision-engine-evidence-meta">
           <div><span>PCR</span><strong>${shortVal(vrd.pcr)}</strong></div>
-          <div><span>VIX</span><strong>${shortVal(vrd.vix)}</strong></div>
+          <div title="${escapeHtml(vixPopupTitle)}"><span>INDIA VIX</span><strong class="decision-vix-value">${vixPopupHtml}</strong></div>
           <div><span>Grade</span><strong style="color:${gradeColor};">${risk.tradeGrade || '—'}</strong></div>
           <div><span>IV</span><strong style="color:${ivRgColor};">${risk.ivRegime || '—'}</strong></div>
           <div class="decision-engine-evidence-execution"><span>Execution</span><strong>${isCommodity

@@ -77,15 +77,18 @@ body.currency-mode #dashboard{display:block!important;}
 .commodity-topbar .commodity-option-expiry-pill #commodity-expiry{max-width:118px;}
 .commodity-topbar .data-source-select{max-width:110px;text-overflow:ellipsis;}
 @media (max-width:1380px){
+  .commodity-topbar .commodity-benchmark-ticker{gap:3px;}
   .commodity-topbar .commodity-benchmark-ticker .idx-pill{padding:2px 4px;gap:2px;}
+  .commodity-topbar .commodity-benchmark-ticker .idx-pill-sym,.commodity-topbar .commodity-benchmark-ticker .idx-pill-val,.commodity-topbar .commodity-benchmark-ticker .idx-pill-chg{font-size:9.5px;}
   .commodity-topbar .commodity-benchmark-ticker .idx-pill-chg{gap:1px;}
+  .commodity-topbar .commodity-benchmark-ticker .ticker-pin-select{width:18px;min-width:18px;padding:2px 18px 2px 0;}
   .commodity-topbar .active-symbol-pill .symbol-select{width:11ch;min-width:11ch;max-width:11ch;}
   .commodity-topbar .data-source-select{max-width:94px;}
   .commodity-topbar-contract-slot #commodity-futures-expiry{max-width:168px;text-overflow:ellipsis;}
 }
-.idx-pill-benchmark[role="button"]{cursor:pointer;transition:border-color .15s ease,background .15s ease;}
-.idx-pill-benchmark[role="button"]:hover{border-color:var(--info);background:color-mix(in srgb,var(--info) 10%,var(--bg-2));}
-.idx-pill-benchmark[role="button"]:focus-visible{outline:2px solid var(--info);outline-offset:2px;}
+.idx-pill-benchmark{cursor:pointer;transition:border-color .15s ease,background .15s ease;}
+.idx-pill-benchmark:hover{border-color:var(--info);background:color-mix(in srgb,var(--info) 10%,var(--bg-2));}
+.idx-pill-benchmark:focus-visible{outline:2px solid var(--info);outline-offset:2px;}
 .benchmark-switch-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-1);color:var(--text-primary);font:600 var(--fs-xs)/1.3 var(--font-sans);cursor:pointer;}
 .benchmark-switch-btn:hover{border-color:var(--info);}
 .benchmark-switch-btn.active{border-color:var(--info);background:color-mix(in srgb,var(--info) 12%,var(--bg-1));}

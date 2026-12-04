@@ -285,6 +285,10 @@
 .decision-engine-evidence-meta>div{display:flex;justify-content:space-between;align-items:baseline;gap:8px;min-width:0;font-size:var(--fs-xs);}
 .decision-engine-evidence-meta>div>span{color:var(--text-tertiary);}
 .decision-engine-evidence-meta>div>strong{overflow:hidden;color:var(--text-primary);font-size:var(--fs-xs);text-align:right;text-overflow:ellipsis;}
+.decision-vix-value{display:inline-flex;align-items:baseline;gap:5px;white-space:nowrap;}
+.decision-vix-chg{font-style:normal;font-family:var(--font-mono);font-size:var(--fs-2xs);font-weight:700;font-variant-numeric:tabular-nums;}
+.decision-vix-chg.up{color:var(--pos);}
+.decision-vix-chg.down{color:var(--neg);}
 .decision-engine-evidence-meta>.decision-engine-evidence-execution{grid-column:1/-1;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;}
 .decision-engine-evidence-meta>.decision-engine-evidence-execution>strong{white-space:normal;text-align:left;}
 .decision-engine-evidence-list{

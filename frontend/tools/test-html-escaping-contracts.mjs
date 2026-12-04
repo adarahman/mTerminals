@@ -175,6 +175,17 @@ check('renderIndexTicker escapes symbol markup and avoids inline JS string inter
     ],
   });
   assert.ok(filteredHtml.includes('data-index-symbol="SENSEX"'), 'SENSEX pill must remain in equity ticker');
+  assert.ok(filteredHtml.includes('data-benchmark="DOW"') && !filteredHtml.includes('data-benchmark="DAX"'), 'equity ticker shows a single selected world index pill');
+  assert.ok(['DOW', 'SPX', 'NASDAQ', 'DAX', 'FTSE', 'CAC', 'SX5E', 'NIKKEI', 'HSI'].every((k) => filteredHtml.includes(`value="${k}"`)), 'world index selector must include all major indices');
+  context.setWorldIndexPin('DAX');
+  const pinnedDaxHtml = context.renderIndexTicker({
+    symbol: 'BANKNIFTY',
+    allIndices: [{ BackendSymbol: 'SENSEX', Symbol: 'SENSEX', 'Last Price': 80000, '% Change': 0.2 }],
+  });
+  assert.ok(pinnedDaxHtml.includes('data-index-symbol="SENSEX"') && pinnedDaxHtml.includes('data-benchmark="DAX"') && !pinnedDaxHtml.includes('data-benchmark="DOW"'), 'selecting DAX replaces only the world index slot while keeping Indian indices');
+  const commodityWithDaxHtml = context.renderCommodityBenchmarkTickerInner({ WTI: { price: 87.5 }, DAX: { price: 25973.9, change: 101.5, change_pct: 0.39 } });
+  assert.ok(commodityWithDaxHtml.includes('data-benchmark="WTI"') && commodityWithDaxHtml.includes('data-benchmark="DAX"') && !commodityWithDaxHtml.includes('data-benchmark="DOW"'), 'commodity ticker keeps all commodity benchmarks and shows only the selected world index');
+  context.setWorldIndexPin('DOW');
   assert.ok(!filteredHtml.includes('BANKEX'), 'BANKEX must be omitted from equity ticker');
   assert.ok(!filteredHtml.includes('FINNIFTY'), 'FINNIFTY must be omitted from equity ticker');
   assert.ok(!filteredHtml.includes('SENSEX50') && !filteredHtml.includes('SENSEX 50'), 'SENSEX50 must be omitted from equity ticker');

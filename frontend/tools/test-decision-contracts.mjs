@@ -17,6 +17,9 @@ assert.match(source, /dec\.missingInputs/, 'decision view must expose missing in
 assert.match(source, /dec\.tradeability/, 'decision view must consume backend tradeability');
 assert.match(source, /dec\.tradeabilityReason/, 'decision view must consume backend tradeability reason');
 assert.match(source, /dec\.confirmationLevels/, 'decision view must consume backend confirmation levels');
+assert.match(source, /INDIA VIX<\/span><strong class="decision-vix-value">\$\{vixPopupHtml\}/,
+  'decision evidence popup must display India VIX value and change info');
+assert.match(source, /d\.indiaVixChgPct/, 'decision evidence popup must read indiaVixChgPct');
 assert.doesNotMatch(dashboardRenderer, /renderDecisionActionBarHtml|decision-sticky-plan/, 'Home must not repeat the decision as a second summary block');
 assert.match(source, /cas-unavailable/, 'NIFTY CAS must remain visible when the indicative value is unavailable');
 assert.match(source, /casCoverageLabel/, 'unavailable CAS state must expose received constituent coverage');
