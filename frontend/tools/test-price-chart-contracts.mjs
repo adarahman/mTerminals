@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import vm from 'node:vm';
 
 const chart = fs.readFileSync(new URL('../PriceChart/price-chart-engine.js', import.meta.url), 'utf8');
 const history = fs.readFileSync(new URL('../PriceChart/history-loader.js', import.meta.url), 'utf8');
@@ -60,4 +61,101 @@ assert.match(orderCss, /\.pc-order-body select\{[^}]*min-width:64px/,
 assert.match(orderCss, /\.price-chart-order-host\{[^}]*flex:1 1 500px/,
   'order controls must receive the remaining width of the outer modal header');
 
-console.log('Price chart contracts: 24/24 passed');
+const rendererSrc = fs.readFileSync(
+  new URL('../PriceChart/chart-renderer.js', import.meta.url),
+  'utf8',
+);
+assert.match(chart, /id="pc-draw-rail"/,
+  'price chart engine must render the drawing tool rail');
+for (const tool of ['trend', 'hline', 'fib']) {
+  assert.match(chart, new RegExp(`data-tool="${tool}"`),
+    `price chart drawing rail must include ${tool} tool`);
+}
+assert.match(chart, /id="pc-draw-undo"/,
+  'price chart drawing rail must include undo control');
+assert.match(chart, /id="pc-draw-clear"/,
+  'price chart drawing rail must include clear control');
+assert.match(chart, /this\.chartRenderer\.drawAnnotations\(/,
+  'price chart engine must pass annotations and hover state to chartRenderer.drawAnnotations');
+assert.match(rendererSrc, /drawAnnotations\(/,
+  'chart renderer must implement drawAnnotations overlay rendering');
+assert.match(chart, /'4h':\s*\{\s*bucketMs:\s*4 \* 60 \* 60 \* 1000/,
+  'PRICE_CHART_RANGES must define 4h candle interval');
+assert.match(chart, /\['1m','5m','15m','1h','4h','1d','all'\]/,
+  'pc-range-select must expose 4h timeframe option');
+assert.match(rendererSrc, /'4h':\s*24 \* 60 \* 60 \* 1000/,
+  'chart renderer axis label steps must support 4h interval');
+assert.match(rendererSrc, /return\s*\{[\s\S]*vWindowStart[\s\S]*vSpan/,
+  'chart renderer render() must return vWindowStart and vSpan so hover time labels never format NaN');
+assert.match(rendererSrc, /vRightPad[\s\S]*ctx\.clip\(\)/,
+  'chart renderer must reserve right-edge breathing room and clip bars inside the plot area');
+assert.match(chart, /this\._followLiveEdge[\s\S]*this\._ensureRolloverTimer/,
+  'price chart must keep the live right edge following newly completed candles and refresh on rollover');
+assert.doesNotMatch(rendererSrc, /robustPriceExtent/,
+  'main interactive chart must auto-fit true extreme highs and lows rather than trimming top/bottom percentiles');
+assert.match(chart, /id="pc-candle-timer"[\s\S]*_formatCandleCountdown/,
+  'price chart must display a live candle countdown timer');
+assert.match(chart, /id="pc-vol-toggle"[\s\S]*id="pc-ohlc-v"/,
+  'price chart must expose volume readout and settings toggle');
+assert.match(rendererSrc, /_drawVolume\(/,
+  'chart renderer must plot bottom volume histogram bars');
+assert.match(chart, /id="pc-vwap-quick"[\s\S]*id="pc-ohlc-vwap"[\s\S]*_applySessionVwap\(/,
+  'price chart must expose VWAP quick toggle, header readout, and session VWAP estimation across instruments');
+assert.match(chart, /type:\s*'candle'[\s\S]*this\._yZoomFactor[\s\S]*this\._yDrag/,
+  'price chart must default to candlesticks and support right-axis vertical drag scaling');
+assert.match(rendererSrc, /axisBorder[\s\S]*_drawTimeLabels\([^\n]*showGrid[\s\S]*drawLastPriceMarker\([^)]*directionColor/,
+  'chart renderer must draw TradingView axis borders, vertical time gridlines, and directional live-price pills');
+
+{
+  const rendererCtx = vm.createContext({
+    window: { matchMedia: () => ({ matches: true }) },
+    document: {},
+    sizeCanvasIfChanged: () => ({}),
+  });
+  vm.runInContext(`${rendererSrc}\nthis.ChartRenderer = ChartRenderer;`, rendererCtx);
+  const renderer = new rendererCtx.ChartRenderer();
+  const hour = 3600 * 1000;
+  const t0 = Date.UTC(2026, 11, 3, 9, 45); // 15:15 IST
+  const t1 = Date.UTC(2026, 11, 4, 3, 45); // 09:15 IST next day
+  const t2 = t1 + hour;                    // 10:15 IST
+  const tmap = renderer.buildSeriesTimeMap(
+    [{ t: t0 }, { t: t1 }, { t: t2 }],
+    t0 - 18 * hour,
+    t2 + 6 * hour,
+    hour,
+  );
+  assert.equal(tmap.toVirtual(t1) - tmap.toVirtual(t0), hour,
+    'overnight gap between 1h sessions must preserve one candle slot');
+  assert.equal(tmap.toVirtual(t2) - tmap.toVirtual(t1), hour,
+    'consecutive 1h bars must preserve one candle slot');
+  assert.equal(tmap.toVirtual(t0) - tmap.toVirtual(t0 - 18 * hour), 0,
+    'leading empty window edge before first bar must collapse to zero');
+}
+assert.match(rendererSrc, /maxCandleW\s*=\s*Math\.max\(26,\s*Math\.min\(96,\s*PW \* 0\.12\)\)/,
+  'chart renderer must scale wide-slot candles such as 1h proportionally instead of capping at 26px');
+
+const orderEntrySrc = fs.readFileSync(
+  new URL('../Dashboard/order-entry.js', import.meta.url),
+  'utf8',
+);
+const chartDataSrc = fs.readFileSync(
+  new URL('../PriceChart/chart-data.js', import.meta.url),
+  'utf8',
+);
+assert.match(orderEntrySrc, /openOptionChartModal\(/,
+  'quick-order popover must provide an option chart action on option LTP click');
+assert.match(modal, /openOptionChartModal\([\s\S]*instrument:\s*'OPT'[\s\S]*hydrateRange/,
+  'modal manager must open Price Chart for individual option contracts');
+assert.match(dataService, /activeChartCtx\.instrument === 'OPT'/,
+  'data service must feed live option LTP ticks to an open option chart');
+{
+  const dataCtx = vm.createContext({});
+  vm.runInContext(`${chartDataSrc}\nthis.ChartData = ChartData;`, dataCtx);
+  const cd = new dataCtx.ChartData();
+  cd.setHistoryBars('5m', [{ t: 1, o: 10, h: 12, l: 9, c: 11 }], 'NIFTY', 'OPT', '10-DEC-2026', 25800, 'CE');
+  cd.setHistoryBars('5m', [{ t: 1, o: 20, h: 22, l: 19, c: 21 }], 'NIFTY', 'OPT', '10-DEC-2026', 25800, 'PE');
+  assert.equal(cd.getHistoryBars('5m', 'NIFTY', 'OPT', '10-DEC-2026', 25800, 'CE')[0].c, 11);
+  assert.equal(cd.getHistoryBars('5m', 'NIFTY', 'OPT', '10-DEC-2026', 25800, 'PE')[0].c, 21);
+}
+
+console.log('Price chart contracts: 52/52 passed');

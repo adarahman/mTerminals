@@ -16,6 +16,7 @@
 // and candle volume. BSE indices without either source remain unavailable.
 
 const PRICE_CHART_SETTINGS_KEY = 'priceChartSettings.v2';
+const PRICE_CHART_DRAWINGS_KEY = 'priceChartDrawings.v1';
 const INDIA_UTC_OFFSET_MS = 330 * 60 * 1000;
 
 function isIndianTradingTimestamp(epochMs){
@@ -26,12 +27,20 @@ function isIndianTradingTimestamp(epochMs){
 }
 
 function indianSessionBounds(epochMs){
-  const shifted = new Date(Number(epochMs) + INDIA_UTC_OFFSET_MS);
-  const midnightUtc = Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate());
-  return {
-    start: midnightUtc + (9 * 60 + 15) * 60 * 1000 - INDIA_UTC_OFFSET_MS,
-    end: midnightUtc + (15 * 60 + 30) * 60 * 1000 - INDIA_UTC_OFFSET_MS,
-  };
+  const target = Number(epochMs);
+  const shifted = new Date(target + INDIA_UTC_OFFSET_MS);
+  let midnightUtc = Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate());
+  let start = midnightUtc + (9 * 60 + 15) * 60 * 1000 - INDIA_UTC_OFFSET_MS;
+  let end = midnightUtc + (15 * 60 + 30) * 60 * 1000 - INDIA_UTC_OFFSET_MS;
+  if(Number.isFinite(target) && target < start){
+    midnightUtc -= 86400000;
+    const prevDay = new Date(midnightUtc).getUTCDay();
+    if(prevDay === 0) midnightUtc -= 2 * 86400000;
+    else if(prevDay === 6) midnightUtc -= 86400000;
+    start = midnightUtc + (9 * 60 + 15) * 60 * 1000 - INDIA_UTC_OFFSET_MS;
+    end = midnightUtc + (15 * 60 + 30) * 60 * 1000 - INDIA_UTC_OFFSET_MS;
+  }
+  return { start, end };
 }
 
 // Fallback symbol used ONLY until AppState.wsState.symbol is populated by a
@@ -62,6 +71,7 @@ const PRICE_CHART_RANGES = {
   '5m':  { bucketMs: 5 * 60 * 1000,         candles: 75 },       // 5-minute candles,  last ~6.25hr (one NSE session)
   '15m': { bucketMs: 15 * 60 * 1000,        candles: 25 },       // 15-minute candles, last ~6.25hr (one NSE session)
   '1h':  { bucketMs: 60 * 60 * 1000,        candles: 32 },       // 1-hour candles,    last ~5 sessions
+  '4h':  { bucketMs: 4 * 60 * 60 * 1000,    candles: 90 },       // 4-hour candles,    last ~15 sessions
   '1d':  { bucketMs: 24 * 60 * 60 * 1000,   candles: 90 },       // daily candles,     last ~90 days
   'all': { bucketMs: 15 * 60 * 1000,        candles: Infinity }, // 15m candles, everything the buffer has
 };
@@ -109,9 +119,16 @@ class PriceChartEngine {
     // Zoom/pan state
     this._zoomStart = null;
     this._zoomEnd = null;
+    this._yZoomFactor = 1;
+    this._yDrag = null;
+    this._followLiveEdge = true;
+    this._lastDataMaxT = null;
     this._defaultWindowApplied = false;
     this._chartContext = null;
     this._lastHydratedContext = null;
+    this._lastRolloverHydrateAt = 0;
+    this._lastRolloverBucket = null;
+    this._rolloverTimer = null;
     this._lastRenderedSeries = null;
     this._lastRenderedXScale = null;
     
@@ -126,20 +143,69 @@ class PriceChartEngine {
     
     // Interaction controller (initialized later when canvas is available)
     this.interactionController = null;
+    this._activeTool = 'pan';
+    this._draftDrawing = null;
+    this._drawingsByContext = this._loadDrawings();
+    this._hoverRenderFrame = 0;
+  }
+
+  _loadDrawings(){
+    try{
+      const raw = localStorage.getItem(PRICE_CHART_DRAWINGS_KEY);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    }catch(e){ return {}; }
+  }
+
+  _saveDrawings(){
+    try{ localStorage.setItem(PRICE_CHART_DRAWINGS_KEY, JSON.stringify(this._drawingsByContext)); }
+    catch(e){ /* storage unavailable */ }
+  }
+
+  _getDrawings(){
+    const key = this._contextKey(this._getContext());
+    if(!Array.isArray(this._drawingsByContext[key])) this._drawingsByContext[key] = [];
+    return this._drawingsByContext[key];
+  }
+
+  _setActiveTool(tool){
+    this._activeTool = tool || 'pan';
+    this._draftDrawing = null;
+    const rail = $i('pc-draw-rail');
+    if(rail){
+      rail.querySelectorAll('.pc-draw-btn[data-tool]').forEach((btn) => {
+        btn.classList.toggle('pc-active', btn.dataset.tool === this._activeTool);
+      });
+    }
+    const canvas = $i('price-chart-canvas');
+    if(canvas){
+      canvas.style.cursor = this._activeTool === 'pan' ? 'grab' : 'crosshair';
+    }
+  }
+
+  _canvasPointToData(x, y, rc){
+    if(!rc || !rc.PW || !rc.PH) return null;
+    const clampedX = Math.max(rc.PAD.l, Math.min(rc.PAD.l + rc.PW, x));
+    const clampedY = Math.max(rc.PAD.t, Math.min(rc.PAD.t + rc.PH, y));
+    const vAtX = rc.vWindowStart + ((clampedX - rc.PAD.l) / rc.PW) * rc.vSpan;
+    const t = rc.tmap.toReal(vAtX);
+    const p = rc.y0 + ((rc.PAD.t + rc.PH - clampedY) / rc.PH) * (rc.y1 - rc.y0);
+    return Number.isFinite(t) && Number.isFinite(p) ? { t, p } : null;
   }
 
   _loadSettings(){
     const defaults = {
-      type: 'line',            // 'line' | 'candle'
+      type: 'candle',          // TradingView-style candlesticks default; toggleable to Line/Area
       range: '1m',             // one-minute candles for the default 1D session
       windowKey: '1D',         // last named window shortcut
       ohlcField: 'c',          // 'o'|'h'|'l'|'c' — which OHLC field line mode plots
       smaPeriods: [20],        // moving-average periods, in candles/points
       emaPeriods: [],
       showVwap: true,
+      showVolume: true,
       showGrid: true,
       glow: true,
-      lineColor: '#339AF0',
+      lineColor: '#2962FF',
       upColor: '#26A69A',      // TradingView-style teal/coral candle palette
       downColor: '#EF5350',
       vwapColor: '#FF8C42',
@@ -161,7 +227,7 @@ class PriceChartEngine {
     const incomingContext = sourceContext
       ? {
         symbol: String(sourceContext.symbol || '').trim().toUpperCase(),
-        instrument: ['MCX_FUT', 'CDS_FUT'].includes(sourceContext.instrument) ? sourceContext.instrument : 'EQ',
+        instrument: ['MCX_FUT', 'CDS_FUT', 'BENCHMARK'].includes(sourceContext.instrument) ? sourceContext.instrument : 'EQ',
         expiry: ['MCX_FUT', 'CDS_FUT'].includes(sourceContext.instrument)
           ? String(sourceContext.expiry || '').trim().toUpperCase()
           : '',
@@ -185,30 +251,36 @@ class PriceChartEngine {
 
   _getContext(){
     const stateSymbol = AppState.wsState && AppState.wsState.symbol;
-    if(this._chartContext && ['MCX_FUT', 'CDS_FUT'].includes(this._chartContext.instrument)){
+    if(this._chartContext && ['EQ', 'OPT', 'MCX_FUT', 'CDS_FUT', 'BENCHMARK'].includes(this._chartContext.instrument)){
       return this._chartContext;
     }
     return {
       symbol: stateSymbol || (this._chartContext && this._chartContext.symbol) || PRICE_CHART_DEFAULT_SYMBOL,
       instrument: 'EQ',
       expiry: '',
+      strike: '',
+      optType: '',
     };
   }
 
   _contextKey(context){
-    return [context.symbol, context.instrument, context.expiry].join('|');
+    return context.instrument === 'OPT'
+      ? [context.symbol, context.instrument, context.expiry, context.strike, context.optType].join('|')
+      : [context.symbol, context.instrument, context.expiry].join('|');
   }
 
   setContext(context){
     const previousKey = this._contextKey(this._getContext());
-    const instrument = context && ['MCX_FUT', 'CDS_FUT'].includes(context.instrument)
+    const instrument = context && ['OPT', 'MCX_FUT', 'CDS_FUT', 'BENCHMARK'].includes(context.instrument)
       ? context.instrument : 'EQ';
     const next = {
       symbol: String(context && context.symbol || PRICE_CHART_DEFAULT_SYMBOL).trim().toUpperCase(),
       instrument,
-      expiry: ['MCX_FUT', 'CDS_FUT'].includes(instrument)
+      expiry: ['OPT', 'MCX_FUT', 'CDS_FUT'].includes(instrument)
         ? String(context && context.expiry || '').trim().toUpperCase()
         : '',
+      strike: instrument === 'OPT' && context && context.strike != null ? Number(context.strike) : '',
+      optType: instrument === 'OPT' ? String(context && context.optType || '').trim().toUpperCase() : '',
     };
     this._chartContext = next;
     if(previousKey !== this._contextKey(this._getContext())){
@@ -220,6 +292,9 @@ class PriceChartEngine {
       };
       this._zoomStart = null;
       this._zoomEnd = null;
+      this._followLiveEdge = true;
+      this._lastDataMaxT = null;
+      this._lastRolloverBucket = null;
       this._defaultWindowApplied = false;
     }
     this._lastHydratedContext = this._contextKey(this._getContext());
@@ -270,13 +345,15 @@ class PriceChartEngine {
       && price >= minimumPrice && price <= maximumPrice);
   }
 
-  _applyCommoditySessionVwap(series){
+  _applySessionVwap(series, offsetMs = INDIA_UTC_OFFSET_MS){
     let sessionDate = null;
     let tradedVolume = 0;
     let weightedPrice = 0;
     let lastVwap = null;
-    return series.map(point => {
-      const localDate = new Date(Number(point.t) + INDIA_UTC_OFFSET_MS)
+    let hasFeedVwap = false;
+    let hasEstimatedVwap = false;
+    const enriched = series.map(point => {
+      const localDate = new Date(Number(point.t) + offsetMs)
         .toISOString().slice(0, 10);
       if(localDate !== sessionDate){
         sessionDate = localDate;
@@ -285,20 +362,31 @@ class PriceChartEngine {
         lastVwap = null;
       }
 
+      if(point.vw != null && Number.isFinite(Number(point.vw)) && Number(point.vw) > 0 && point._vwEst !== true){
+        lastVwap = Number(point.vw);
+        hasFeedVwap = true;
+        return point;
+      }
+
       const volume = Number(point.v);
-      const high = Number(point.h);
-      const low = Number(point.l);
-      const close = Number(point.c);
+      const high = Number(point.h ?? point.p);
+      const low = Number(point.l ?? point.p);
+      const close = Number(point.c ?? point.p);
       if(Number.isFinite(volume) && volume > 0
           && Number.isFinite(high) && Number.isFinite(low) && Number.isFinite(close)){
         weightedPrice += ((high + low + close) / 3) * volume;
         tradedVolume += volume;
         lastVwap = weightedPrice / tradedVolume;
-      } else if(point.vw != null && Number.isFinite(Number(point.vw))){
-        lastVwap = Number(point.vw);
+        hasEstimatedVwap = true;
       }
-      return {...point, vw: lastVwap};
+      return lastVwap == null ? point : {...point, vw: lastVwap, _vwEst: true};
     });
+    this._lastVwapEstimated = hasEstimatedVwap || !hasFeedVwap;
+    return enriched;
+  }
+
+  _applyCommoditySessionVwap(series){
+    return this._applySessionVwap(series, INDIA_UTC_OFFSET_MS);
   }
 
   async hydrateRange(range, force){
@@ -307,8 +395,9 @@ class PriceChartEngine {
     // charts scoped to their live quote series instead of fetching candles
     // under an equity symbol.
     if(context.instrument === 'CDS_FUT') return;
+    this._lastRolloverHydrateAt = Date.now();
     await this.historyLoader.hydrateRange(
-      range, force, context.symbol, context.instrument, context.expiry
+      range, force, context.symbol, context.instrument, context.expiry, context.strike, context.optType
     );
   }
 
@@ -329,9 +418,9 @@ class PriceChartEngine {
     const lastTick = this.chartData.getLastTick();
     const bars = this.chartData.getHistoryBars(
       this._windowHistoryRange || this.settings.range,
-      context.symbol, context.instrument, context.expiry
+      context.symbol, context.instrument, context.expiry, context.strike, context.optType
     ) || this.chartData.getHistoryBars(
-      this.settings.range, context.symbol, context.instrument, context.expiry
+      this.settings.range, context.symbol, context.instrument, context.expiry, context.strike, context.optType
     );
     const lastTickT = lastTick ? lastTick.t : null;
     const lastBarT = (bars && bars.length) ? bars[bars.length - 1].t : null;
@@ -375,7 +464,61 @@ class PriceChartEngine {
       window.addEventListener('resize', this._resizeBound);
       this._resizeAttached = true;
     }
+    this._ensureRolloverTimer();
     this.mounted = true;
+  }
+
+  _ensureRolloverTimer(){
+    if(this._rolloverTimer) return;
+    this._rolloverTimer = window.setInterval(() => {
+      if(document.hidden) return;
+      const modal = document.getElementById('price-chart-modal');
+      if(!modal || !modal.classList.contains('open')) return;
+      this._updateCandleTimerDisplay();
+      const ctx = this._getContext();
+      if(!['EQ', 'OPT', 'MCX_FUT', 'BENCHMARK'].includes(ctx.instrument)) return;
+      const rangeKey = this._windowHistoryRange || this.settings.range;
+      const cfg = PRICE_CHART_RANGES[rangeKey] || PRICE_CHART_RANGES[this.settings.range];
+      const step = cfg && cfg.bucketMs;
+      if(!Number.isFinite(step) || step <= 0 || step === Infinity) return;
+      const now = Date.now();
+      const currentBucket = Math.floor(now / step) * step;
+      if(this._lastRolloverBucket == null){
+        this._lastRolloverBucket = currentBucket;
+        return;
+      }
+      if(currentBucket > this._lastRolloverBucket && now - (this._lastRolloverHydrateAt || 0) >= 15000){
+        this._lastRolloverBucket = currentBucket;
+        this.hydrateRange(rangeKey, true);
+      }
+    }, 1000);
+  }
+
+  _formatCandleCountdown(rangeKey = this.settings.range, nowMs = Date.now()){
+    if(rangeKey === 'all') return '';
+    const cfg = PRICE_CHART_RANGES[rangeKey] || PRICE_CHART_RANGES[this.settings.range];
+    const step = cfg && cfg.bucketMs;
+    if(!Number.isFinite(step) || step <= 0 || step === Infinity) return '';
+    const series = this._lastRenderedSeries;
+    const lastBarT = series && series.length ? Number(series[series.length - 1].t) : null;
+    const bucketEnd = Number.isFinite(lastBarT) && lastBarT <= nowMs && lastBarT + step > nowMs
+      ? lastBarT + step
+      : (Math.floor(nowMs / step) + 1) * step;
+    const remainingSec = Math.max(0, Math.ceil((bucketEnd - nowMs) / 1000));
+    const hrs = Math.floor(remainingSec / 3600);
+    const mins = Math.floor((remainingSec % 3600) / 60);
+    const secs = remainingSec % 60;
+    const pad = n => String(n).padStart(2, '0');
+    return step >= 3600 * 1000
+      ? `${pad(hrs)}:${pad(mins)}:${pad(secs)}`
+      : `${pad(mins)}:${pad(secs)}`;
+  }
+
+  _updateCandleTimerDisplay(){
+    const el = $i('pc-candle-timer');
+    if(!el) return;
+    const text = this._formatCandleCountdown();
+    el.textContent = text ? `⏳ ${text}` : '—';
   }
 
   // Styling for .pc-panel/.pc-toolbar/.pc-btn/etc. now lives in
@@ -394,10 +537,11 @@ class PriceChartEngine {
         <div class="pc-toolbar">
           <span class="pc-title">Live Price</span>
           <label class="pc-field pc-interval-field">
-            <select id="pc-range-select">${['1m','5m','15m','1h','1d','all'].map(rangeOpt).join('')}</select>
+            <select id="pc-range-select">${['1m','5m','15m','1h','4h','1d','all'].map(rangeOpt).join('')}</select>
           </label>
           ${typeBtn('line','Line')}
           ${typeBtn('candle','Candles')}
+          <button type="button" class="pc-btn pc-vwap-quick${s.showVwap?' pc-active':''}" id="pc-vwap-quick" title="Toggle VWAP overlay">VWAP</button>
           <span class="pc-spacer"></span>
           <button class="pc-btn pc-settings-btn" id="pc-settings-toggle" title="Chart settings">⚙</button>
         </div>
@@ -419,6 +563,9 @@ class PriceChartEngine {
             <input type="checkbox" id="pc-vwap-toggle" ${s.showVwap?'checked':''}/> VWAP
           </label>
           <label class="pc-field">
+            <input type="checkbox" id="pc-vol-toggle" ${s.showVolume!==false?'checked':''}/> Vol
+          </label>
+          <label class="pc-field">
             <input type="checkbox" id="pc-grid-toggle" ${s.showGrid?'checked':''}/> Grid
           </label>
           <label class="pc-field">
@@ -432,13 +579,31 @@ class PriceChartEngine {
           <span class="pc-ohlc-item">H<b id="pc-ohlc-h">—</b></span>
           <span class="pc-ohlc-item">L<b id="pc-ohlc-l">—</b></span>
           <span class="pc-ohlc-item">C<b id="pc-ohlc-c">—</b></span>
+          <span class="pc-ohlc-item">V<b id="pc-ohlc-v">—</b></span>
+          <span class="pc-ohlc-item">VWAP<b id="pc-ohlc-vwap" style="color:${s.vwapColor};">—</b></span>
           <span class="pc-ohlc-chg" id="pc-ohlc-chg">—</span>
+          <span class="pc-candle-timer" id="pc-candle-timer" title="Time remaining until the current candle closes">—</span>
         </div>
         <div class="pc-history-warning" id="pc-history-warning" role="status" aria-live="polite" hidden></div>
 
-        <div class="pc-chart-wrap">
-          <div class="pc-watermark" id="pc-watermark">—</div>
-          <canvas id="price-chart-canvas" role="img" aria-label="Price history chart in Indian rupees over time" style="width:100%;display:block;" height="800">Price history is unavailable without canvas support.</canvas>
+        <div class="pc-workspace-row">
+          <div class="pc-draw-rail" id="pc-draw-rail" role="toolbar" aria-label="Chart drawing tools">
+            <button type="button" class="pc-draw-btn pc-active" data-tool="pan" title="Pan &amp; Inspect (Drag to pan, Scroll to zoom)">✥</button>
+            <button type="button" class="pc-draw-btn" data-tool="crosshair" title="Crosshair">✛</button>
+            <button type="button" class="pc-draw-btn" data-tool="trend" title="Trendline (Click start &amp; end)">╱</button>
+            <button type="button" class="pc-draw-btn" data-tool="hline" title="Horizontal Price Line">─</button>
+            <button type="button" class="pc-draw-btn" data-tool="fib" title="Fibonacci Retracement">☰</button>
+            <button type="button" class="pc-draw-btn" data-tool="box" title="Zone Box">▭</button>
+            <button type="button" class="pc-draw-btn" data-tool="measure" title="Price &amp; Time Measure">↔</button>
+            <span class="pc-draw-sep" aria-hidden="true"></span>
+            <button type="button" class="pc-draw-btn" id="pc-draw-undo" title="Undo last drawing">↩</button>
+            <button type="button" class="pc-draw-btn" id="pc-draw-clear" title="Clear all drawings">✕</button>
+          </div>
+          <div class="pc-chart-wrap">
+            <div class="pc-watermark" id="pc-watermark">—</div>
+            <canvas id="price-chart-canvas" role="img" aria-label="Price history chart in Indian rupees over time" style="width:100%;display:block;" height="800">Price history is unavailable without canvas support.</canvas>
+            <canvas id="price-chart-overlay" role="img" aria-label="Interactive crosshair price and time overlay" aria-hidden="true"></canvas>
+          </div>
         </div>
 
         <div class="pc-win-bar" id="pc-win-bar">
@@ -470,13 +635,17 @@ class PriceChartEngine {
             <option value="1" data-label="OTM 1">OTM 1</option>
             <option value="2" data-label="OTM 2">OTM 2</option>
           </select>
-          <input class="pc-order-qty" id="pc-order-lots" type="number" value="1" min="1" />
-          <span class="pc-order-lbl">Lots</span>
+          <input class="pc-order-qty" id="pc-order-qty" type="number" value="1" min="1" step="1" />
+          <span class="pc-order-lbl">Units</span>
           <button class="pc-seg pc-toggle pc-order-type-toggle" id="pc-order-type"
             type="button" data-order-type="LIMIT" aria-label="Order type: LIMIT; click to switch to MARKET"
             aria-pressed="false">LIMIT</button>
           <input class="pc-order-price" id="pc-order-price" type="text" value="" />
           <button class="pc-order-submit" id="pc-order-submit">BUY</button>
+          <div class="pc-order-depth-wrap">
+            <button class="pc-seg pc-order-depth-btn" id="pc-order-depth-btn" type="button" aria-expanded="false" title="Toggle live Market Depth">Depth —</button>
+            <div class="pc-order-depth-pop" id="pc-order-depth-pop" hidden></div>
+          </div>
         </div>
       </div>`;
   }
@@ -487,10 +656,27 @@ class PriceChartEngine {
     const rangeSelect = $i('pc-range-select');
     if(rangeSelect){
       rangeSelect.onchange = () => {
-        this.settings.range = rangeSelect.value;
-        this._windowHistoryRange = rangeSelect.value;
+        const nextRange = rangeSelect.value;
+        this.settings.range = nextRange;
+        this._windowHistoryRange = nextRange;
+        this._followLiveEdge = true;
+        this._lastRolloverBucket = null;
+        const nextCfg = PRICE_CHART_RANGES[nextRange];
+        if(
+          nextCfg
+          && Number.isFinite(nextCfg.bucketMs)
+          && this._zoomStart != null
+          && this._zoomEnd != null
+          && (this._zoomEnd - this._zoomStart) < nextCfg.bucketMs * 12
+        ){
+          this._zoomStart = null;
+          this._zoomEnd = null;
+          this.settings.windowKey = null;
+          const winBar = $i('pc-win-bar');
+          if(winBar) winBar.querySelectorAll('.pc-win-btn').forEach(x => x.classList.remove('pc-active'));
+        }
         this._saveSettings();
-        this.hydrateRange(rangeSelect.value);
+        this.hydrateRange(nextRange);
         this.render(true);
       };
     }
@@ -504,13 +690,24 @@ class PriceChartEngine {
     const smaToggle = $i('pc-sma-toggle'), smaPeriod = $i('pc-sma-period');
     const emaToggle = $i('pc-ema-toggle'), emaPeriod = $i('pc-ema-period');
     const vwapToggle = $i('pc-vwap-toggle');
+    const volToggle = $i('pc-vol-toggle');
     const gridToggle = $i('pc-grid-toggle');
     const lineColor = $i('pc-line-color');
     const syncSma = () => { this.settings.smaPeriods = smaToggle.checked ? [parseInt(smaPeriod.value,10)||20] : []; this._saveSettings(); this.render(); };
     const syncEma = () => { this.settings.emaPeriods = emaToggle.checked ? [parseInt(emaPeriod.value,10)||9] : []; this._saveSettings(); this.render(); };
     if(smaToggle){ smaToggle.onchange = syncSma; smaPeriod.onchange = syncSma; }
     if(emaToggle){ emaToggle.onchange = syncEma; emaPeriod.onchange = syncEma; }
-    if(vwapToggle) vwapToggle.onchange = () => { this.settings.showVwap = vwapToggle.checked; this._saveSettings(); this.render(); };
+    const vwapQuick = $i('pc-vwap-quick');
+    const syncVwap = (enabled) => {
+      this.settings.showVwap = Boolean(enabled);
+      if(vwapToggle) vwapToggle.checked = this.settings.showVwap;
+      if(vwapQuick) vwapQuick.classList.toggle('pc-active', this.settings.showVwap);
+      this._saveSettings();
+      this.render();
+    };
+    if(vwapToggle) vwapToggle.onchange = () => syncVwap(vwapToggle.checked);
+    if(vwapQuick) vwapQuick.onclick = () => syncVwap(!this.settings.showVwap);
+    if(volToggle) volToggle.onchange = () => { this.settings.showVolume = volToggle.checked; this._saveSettings(); this.render(); };
     if(gridToggle) gridToggle.onchange = () => { this.settings.showGrid = gridToggle.checked; this._saveSettings(); this.render(); };
     if(lineColor) lineColor.onchange = () => { this.settings.lineColor = lineColor.value; this._saveSettings(); this.render(); };
 
@@ -543,10 +740,11 @@ class PriceChartEngine {
           // window may therefore legitimately contain 1m, 5m or 15m bars.
           this._windowHistoryRange = this.settings.range;
           this.settings.windowKey = w.key;
+          this._followLiveEdge = true;
           this._saveSettings();
           if(w.ms === Infinity){
             this._zoomStart = null; this._zoomEnd = null;
-          } else if(w.session && !['MCX_FUT', 'CDS_FUT'].includes(this._getContext().instrument)){
+          } else if(w.session && !['MCX_FUT', 'CDS_FUT', 'BENCHMARK'].includes(this._getContext().instrument)){
             const now = this._lastDataAnchor();
             const session = indianSessionBounds(now);
             this._zoomStart = session.start;
@@ -571,20 +769,54 @@ class PriceChartEngine {
         this.settings.windowKey = null;
         this._windowHistoryRange = null;
         this._zoomStart = null; this._zoomEnd = null;
+        this._yZoomFactor = 1;
+        this._followLiveEdge = true;
         if(winBar) winBar.querySelectorAll('.pc-win-btn').forEach(x => x.classList.remove('pc-active'));
         this._saveSettings();
         this.render();
       };
     }
 
-    // ── Zoom (wheel) / pan (drag) / reset (double-click) ──
-    // Uses this._lastRenderCtx (set at the end of render()) to convert
-    // mouse pixel positions into chart time coordinates — avoids
-    // recomputing the window/series logic outside render().
+    const drawRail = $i('pc-draw-rail');
+    if(drawRail && !drawRail._pcDrawWired){
+      drawRail._pcDrawWired = true;
+      drawRail.querySelectorAll('.pc-draw-btn[data-tool]').forEach((btn) => {
+        btn.onclick = () => {
+          this._setActiveTool(btn.dataset.tool);
+          this.render();
+        };
+      });
+      const undoBtn = $i('pc-draw-undo');
+      if(undoBtn){
+        undoBtn.onclick = () => {
+          if(this._draftDrawing){
+            this._draftDrawing = null;
+          } else {
+            const list = this._getDrawings();
+            if(list.length){
+              list.pop();
+              this._saveDrawings();
+            }
+          }
+          this.render();
+        };
+      }
+      const clearBtn = $i('pc-draw-clear');
+      if(clearBtn){
+        clearBtn.onclick = () => {
+          this._draftDrawing = null;
+          this._drawingsByContext[this._contextKey(this._getContext())] = [];
+          this._saveDrawings();
+          this.render();
+        };
+      }
+    }
+
+    // ── Zoom (wheel) / pan (drag) / drawing tools ──
     const canvas = document.getElementById('price-chart-canvas');
     if(canvas && !canvas._pcZoomWired){
       canvas._pcZoomWired = true;
-      canvas.style.cursor = 'grab';
+      canvas.style.cursor = this._activeTool === 'pan' ? 'grab' : 'crosshair';
 
       canvas.addEventListener('wheel', (e) => {
         const rc = this._lastRenderCtx;
@@ -605,20 +837,65 @@ class PriceChartEngine {
         if(newStart < rc.dataMinT){ newStart = rc.dataMinT; newEnd = newStart + newSpan; }
         if(newEnd > rc.dataMaxT){ newEnd = rc.dataMaxT; newStart = newEnd - newSpan; }
         this._zoomStart = newStart; this._zoomEnd = newEnd;
+        this._followLiveEdge = newEnd >= (rc.dataMaxT - Math.max(rc.bucketMs || 0, 1000));
         this.render();
       }, { passive: false });
 
       canvas.onmousedown = (e) => {
         const rc = this._lastRenderCtx;
         if(!rc) return;
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        if(x >= rc.PAD.l + rc.PW){
+          this._yDrag = { startY: e.clientY, startZoom: this._yZoomFactor || 1 };
+          canvas.style.cursor = 'ns-resize';
+          return;
+        }
+        if(['hline', 'trend', 'fib', 'box', 'measure'].includes(this._activeTool)){
+          const pt = this._canvasPointToData(x, y, rc);
+          if(!pt) return;
+          if(this._activeTool === 'hline'){
+            this._getDrawings().push({ type: 'hline', p: pt.p });
+            this._saveDrawings();
+            this._setActiveTool('pan');
+            this.render();
+            return;
+          }
+          if(!this._draftDrawing){
+            this._draftDrawing = { type: this._activeTool, t1: pt.t, p1: pt.p, t2: pt.t, p2: pt.p };
+            this.render();
+          } else {
+            this._getDrawings().push({ ...this._draftDrawing, t2: pt.t, p2: pt.p });
+            this._draftDrawing = null;
+            this._saveDrawings();
+            this._setActiveTool('pan');
+            this.render();
+          }
+          return;
+        }
         this._drag = {
           startX: e.clientX,
           winStart: this._zoomStart != null ? this._zoomStart : rc.windowStart,
           winEnd: this._zoomEnd != null ? this._zoomEnd : rc.windowStart + rc.span,
         };
-        canvas.style.cursor = 'grabbing';
+        canvas.style.cursor = this._activeTool === 'pan' ? 'grabbing' : 'crosshair';
       };
-      canvas.ondblclick = () => { this._zoomStart = null; this._zoomEnd = null; this.render(); };
+      canvas.ondblclick = (e) => {
+        const rc = this._lastRenderCtx;
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        if(rc && x >= rc.PAD.l + rc.PW){
+          this._yZoomFactor = 1;
+          this.render();
+          return;
+        }
+        this._zoomStart = null;
+        this._zoomEnd = null;
+        this._yZoomFactor = 1;
+        this._followLiveEdge = true;
+        this.render();
+      };
 
       // Attached once per instance (not per canvas) — canvas gets looked
       // up fresh each call so these keep working across a canvas swap
@@ -626,6 +903,12 @@ class PriceChartEngine {
       if(!this._panWired){
         this._panWired = true;
         window.addEventListener('mousemove', (e) => {
+          if(this._yDrag){
+            const dy = e.clientY - this._yDrag.startY;
+            this._yZoomFactor = Math.max(0.25, Math.min(6, this._yDrag.startZoom * Math.exp(-dy * 0.006)));
+            this.render();
+            return;
+          }
           const drag = this._drag;
           if(!drag) return;
           const rc = this._lastRenderCtx;
@@ -638,31 +921,68 @@ class PriceChartEngine {
           if(newStart < rc.dataMinT){ newStart = rc.dataMinT; newEnd = newStart + spanMs; }
           if(newEnd > rc.dataMaxT){ newEnd = rc.dataMaxT; newStart = newEnd - spanMs; }
           this._zoomStart = newStart; this._zoomEnd = newEnd;
+          this._followLiveEdge = newEnd >= (rc.dataMaxT - Math.max(rc.bucketMs || 0, 1000));
           this.render();
         });
         window.addEventListener('mouseup', () => {
+          if(this._yDrag){
+            this._yDrag = null;
+            const liveCanvas = document.getElementById('price-chart-canvas');
+            if(liveCanvas) liveCanvas.style.cursor = this._activeTool === 'pan' ? 'grab' : 'crosshair';
+          }
           if(this._drag){
             this._drag = null;
             const liveCanvas = document.getElementById('price-chart-canvas');
-            if(liveCanvas) liveCanvas.style.cursor = 'grab';
+            if(liveCanvas) liveCanvas.style.cursor = this._activeTool === 'pan' ? 'grab' : 'crosshair';
           }
         });
       }
 
-      // Hover updates the readout without repainting the full chart.
       canvas.onmousemove = (e) => {
         const rect = canvas.getBoundingClientRect();
         const x = e.clientX - rect.left;
         const y = e.clientY - rect.top;
+        const rc = this._lastRenderCtx;
+        if(!this._drag && !this._yDrag){
+          canvas.style.cursor = (rc && x >= rc.PAD.l + rc.PW)
+            ? 'ns-resize'
+            : (this._activeTool === 'pan' ? 'crosshair' : 'crosshair');
+        }
         if(!this._hover || this._hover.x !== x || this._hover.y !== y){
           this._hover = { x, y };
+          if(this._draftDrawing && rc){
+            const pt = this._canvasPointToData(x, y, rc);
+            if(pt){
+              this._draftDrawing.t2 = pt.t;
+              this._draftDrawing.p2 = pt.p;
+            }
+          }
           this._updateHoverReadout();
+          const needsCanvasHover = this._activeTool !== 'pan' || Boolean(this._draftDrawing);
+          if(needsCanvasHover && !this._drag && !this._yDrag && !this._hoverRenderFrame){
+            this._hoverRenderFrame = requestAnimationFrame(() => {
+              this._hoverRenderFrame = 0;
+              this.render();
+            });
+          } else if(!needsCanvasHover && !this._drag && !this._yDrag && !this._hoverRenderFrame){
+            this._hoverRenderFrame = requestAnimationFrame(() => {
+              this._hoverRenderFrame = 0;
+              this._renderHoverOverlay();
+            });
+          }
         }
       };
       canvas.onmouseleave = () => {
-        if(!this._hover) return; // Already cleared
+        if(this._hoverRenderFrame){
+          cancelAnimationFrame(this._hoverRenderFrame);
+          this._hoverRenderFrame = 0;
+        }
+        if(!this._hover) return;
+        const needsCanvasClear = this._activeTool !== 'pan' || Boolean(this._draftDrawing);
         this._hover = null;
         this._updateHoverReadout();
+        this._renderHoverOverlay();
+        if(needsCanvasClear) this.render();
       };
     }
 
@@ -712,6 +1032,10 @@ class PriceChartEngine {
 
     const priceInput = $i('pc-order-price');
     const orderType = $i('pc-order-type');
+    const quantityInput = $i('pc-order-qty');
+    if(quantityInput){
+      quantityInput.addEventListener('input', () => { quantityInput.dataset.touched = '1'; });
+    }
     priceInput.oninput = () => this._refreshOrderSubmit();
     orderType.onclick = () => {
       const isMarket = orderType.dataset.orderType !== 'MARKET';
@@ -740,7 +1064,7 @@ class PriceChartEngine {
         expiry: contract.expiry,
         strike: contract.strike,
         ltp: contract.ltp,
-        lots: parseInt($i('pc-order-lots').value, 10) || 1,
+        quantity: Number($i('pc-order-qty').value),
         orderType: orderType.dataset.orderType,
         price: orderType.dataset.orderType === 'MARKET' ? null : parseFloat(priceInput.value) || null,
       };
@@ -755,7 +1079,91 @@ class PriceChartEngine {
       setTimeout(() => { this._refreshOrderSubmit(); }, 900);
     };
 
+    const depthBtn = $i('pc-order-depth-btn');
+    const depthPop = $i('pc-order-depth-pop');
+    if(depthBtn && depthPop){
+      depthBtn.onclick = (e) => {
+        e.stopPropagation();
+        const open = !depthPop.hidden;
+        depthPop.hidden = open;
+        depthBtn.setAttribute('aria-expanded', String(!open));
+        if(!open) this._renderOrderDepthPop(this._lastOrderTick);
+      };
+      depthPop.onclick = (e) => {
+        const pxBtn = e.target.closest('[data-depth-price]');
+        if(!pxBtn) return;
+        priceInput.value = pxBtn.dataset.depthPrice || '';
+        priceInput.dataset.touched = '1';
+        if(orderType.dataset.orderType === 'MARKET'){
+          orderType.dataset.orderType = 'LIMIT';
+          orderType.textContent = 'LIMIT';
+          orderType.setAttribute('aria-pressed', 'false');
+          priceInput.disabled = false;
+        }
+        depthPop.hidden = true;
+        depthBtn.setAttribute('aria-expanded', 'false');
+        this._refreshOrderSubmit();
+      };
+      if(!document._pcDepthOutsideWired){
+        document._pcDepthOutsideWired = true;
+        document.addEventListener('click', (e) => {
+          const wrap = e.target.closest && e.target.closest('.pc-order-depth-wrap');
+          const pop = $i('pc-order-depth-pop');
+          const btn = $i('pc-order-depth-btn');
+          if(!wrap && pop && !pop.hidden){
+            pop.hidden = true;
+            if(btn) btn.setAttribute('aria-expanded', 'false');
+          }
+        });
+      }
+    }
+
+    this._renderOrderDepthControl(lastTick, contract);
     this._refreshOrderSubmit();
+  }
+
+  _resolveChartDepth(contract){
+    const ctx = this._getContext();
+    const ws = (window.AppState && AppState.wsState) || (typeof _data !== 'undefined' ? _data : null) || {};
+    if(ctx && ctx.instrument === 'OPT' && typeof window.ptResolveOptionDepth === 'function'){
+      const exp = ctx.expiry || ws._activeExpiry || ws.expiry || '';
+      const rows = (exp && ws.chains && ws.chains[exp]) || (Array.isArray(ws.chain) ? ws.chain : []);
+      const match = rows.find(r => Number(r.strike) === Number(ctx.strike)) || null;
+      return {
+        label: `${ctx.strike || ''} ${ctx.optType || 'CE'}`.trim(),
+        depth: window.ptResolveOptionDepth(match, ctx.optType || 'CE'),
+      };
+    }
+    const futDepth = typeof window.ptNormalizeDepth === 'function' ? window.ptNormalizeDepth(ws.futureDepth) : null;
+    return {
+      label: ws.futureContract ? `${ws.futureContract}` : 'FUT',
+      depth: futDepth,
+    };
+  }
+
+  _renderOrderDepthPop(lastTick, preResolvedContract){
+    const pop = $i('pc-order-depth-pop');
+    if(!pop || pop.hidden || typeof window.ptRenderMarketDepthHtml !== 'function') return;
+    const contract = preResolvedContract || this._resolveOrderContract(lastTick);
+    const primary = this._resolveChartDepth(contract);
+    const esc = (v) => typeof escapeHtml === 'function' ? escapeHtml(v) : String(v ?? '');
+    let html = `<div class="pc-depth-sec-title">${esc(primary.label)} Depth</div>`
+      + window.ptRenderMarketDepthHtml(primary.depth, { compact: true, clickablePrices: true });
+    if(contract && contract.depth && this._getContext().instrument !== 'OPT'){
+      html += `<div class="pc-depth-sec-title" style="margin-top:8px;">${esc(contract.strike + ' ' + contract.instrumentType)} Depth</div>`
+        + window.ptRenderMarketDepthHtml(contract.depth, { compact: true, clickablePrices: true });
+    }
+    pop.innerHTML = html;
+  }
+
+  _renderOrderDepthControl(lastTick, contract){
+    const btn = $i('pc-order-depth-btn');
+    if(!btn) return;
+    const primary = this._resolveChartDepth(contract);
+    const sum = typeof window.ptFormatDepthSummary === 'function' ? window.ptFormatDepthSummary(primary.depth) : 'Bid — / Ask —';
+    const prefix = this._getContext().instrument === 'OPT' ? 'OPT' : 'FUT';
+    btn.textContent = `${prefix} ${sum}`;
+    this._renderOrderDepthPop(lastTick, contract);
   }
 
   _refreshOrderSubmit(){
@@ -778,10 +1186,25 @@ class PriceChartEngine {
     const priceInput = $i('pc-order-price');
     if(!strikeSelect || !lastTick) return;
     const contract = this._resolveOrderContract(lastTick);
+    const quantityInput = $i('pc-order-qty');
     Array.from(strikeSelect.options).forEach(option => {
       option.textContent = option.dataset.label || option.textContent;
     });
     const selectedOption = strikeSelect.selectedOptions[0];
+    if(quantityInput && contract && typeof window.ptUnitsPerLot === 'function'){
+      const lotSize = window.ptUnitsPerLot(contract.symbol, contract.instrumentType);
+      if(typeof window.ptSyncQuantityStep === 'function'){
+        window.ptSyncQuantityStep(quantityInput, lotSize, {
+          resetIfUntouched: true,
+          touched: Boolean(quantityInput.dataset.touched),
+        });
+      } else if(lotSize != null){
+        const step = Number.isInteger(Number(lotSize)) && Number(lotSize) > 0 ? Number(lotSize) : 1;
+        quantityInput.min = String(step);
+        quantityInput.step = String(step);
+        if(!quantityInput.dataset.touched) quantityInput.value = String(step);
+      }
+    }
     if(selectedOption && contract){
       const label = selectedOption.dataset.label || selectedOption.textContent;
       selectedOption.textContent = `${label} · ${fmtI(contract.strike)} · ${contract.expiry}`;
@@ -795,7 +1218,52 @@ class PriceChartEngine {
         priceInput.addEventListener('input', () => { priceInput.dataset.touched = '1'; });
       }
     }
+    this._renderOrderDepthControl(lastTick, contract);
     this._refreshOrderSubmit();
+  }
+
+  _resolveChartDepth(contract){
+    const ctx = this._getContext();
+    const ws = (window.AppState && AppState.wsState) || (typeof _data !== 'undefined' ? _data : null) || {};
+    if(ctx && ctx.instrument === 'OPT' && typeof window.ptResolveOptionDepth === 'function'){
+      const exp = ctx.expiry || ws._activeExpiry || ws.expiry || '';
+      const rows = (exp && ws.chains && ws.chains[exp]) || (Array.isArray(ws.chain) ? ws.chain : []);
+      const match = rows.find(r => Number(r.strike) === Number(ctx.strike)) || null;
+      return {
+        label: `${ctx.strike || ''} ${ctx.optType || 'CE'}`.trim(),
+        depth: window.ptResolveOptionDepth(match, ctx.optType || 'CE'),
+      };
+    }
+    const futDepth = typeof window.ptNormalizeDepth === 'function' ? window.ptNormalizeDepth(ws.futureDepth) : null;
+    return {
+      label: ws.futureContract ? `${ws.futureContract}` : 'FUT',
+      depth: futDepth,
+    };
+  }
+
+  _renderOrderDepthPop(lastTick, preResolvedContract){
+    const pop = $i('pc-order-depth-pop');
+    if(!pop || pop.hidden || typeof window.ptRenderMarketDepthHtml !== 'function') return;
+    const contract = preResolvedContract || this._resolveOrderContract(lastTick);
+    const primary = this._resolveChartDepth(contract);
+    const esc = (v) => typeof escapeHtml === 'function' ? escapeHtml(v) : String(v ?? '');
+    let html = `<div class="pc-depth-sec-title">${esc(primary.label)} Depth</div>`
+      + window.ptRenderMarketDepthHtml(primary.depth, { compact: true, clickablePrices: true });
+    if(contract && contract.depth && this._getContext().instrument !== 'OPT'){
+      html += `<div class="pc-depth-sec-title" style="margin-top:8px;">${esc(contract.strike + ' ' + contract.instrumentType)} Depth</div>`
+        + window.ptRenderMarketDepthHtml(contract.depth, { compact: true, clickablePrices: true });
+    }
+    pop.innerHTML = html;
+  }
+
+  _renderOrderDepthControl(lastTick, contract){
+    const btn = $i('pc-order-depth-btn');
+    if(!btn) return;
+    const primary = this._resolveChartDepth(contract);
+    const sum = typeof window.ptFormatDepthSummary === 'function' ? window.ptFormatDepthSummary(primary.depth) : 'Bid — / Ask —';
+    const prefix = this._getContext().instrument === 'OPT' ? 'OPT' : 'FUT';
+    btn.textContent = `${prefix} ${sum}`;
+    this._renderOrderDepthPop(lastTick, contract);
   }
 
   _resolveOrderContract(lastTick){
@@ -826,6 +1294,9 @@ class PriceChartEngine {
       strike: Number(row.strike),
       instrumentType: isCall ? 'CE' : 'PE',
       ltp: Number.isFinite(ltp) ? ltp : null,
+      depth: typeof window.ptResolveOptionDepth === 'function'
+        ? window.ptResolveOptionDepth(row, isCall ? 'CE' : 'PE')
+        : null,
     };
   }
 
@@ -847,6 +1318,8 @@ class PriceChartEngine {
     if(!panel) return;
     panel.querySelectorAll('.pc-type-btn').forEach(b=>b.classList.toggle('pc-active', b.dataset.type===this.settings.type));
     panel.querySelectorAll('.pc-win-btn').forEach(b=>b.classList.toggle('pc-active', b.dataset.win===this.settings.windowKey));
+    const vwapQuick = $i('pc-vwap-quick');
+    if(vwapQuick) vwapQuick.classList.toggle('pc-active', Boolean(this.settings.showVwap));
   }
 
   // Populates the #pc-ohlc-readout strip (O/H/L/C + change) from a given
@@ -858,24 +1331,42 @@ class PriceChartEngine {
   // same value `p`.
   _renderOhlcReadout(point, idx){
     const oEl = $i('pc-ohlc-o'), hEl = $i('pc-ohlc-h'), lEl = $i('pc-ohlc-l'),
-          cEl = $i('pc-ohlc-c'), chgEl = $i('pc-ohlc-chg');
+          cEl = $i('pc-ohlc-c'), vEl = $i('pc-ohlc-v'), vwEl = $i('pc-ohlc-vwap'),
+          chgEl = $i('pc-ohlc-chg');
     if(!point){
       if(oEl) oEl.textContent = '—';
       if(hEl) hEl.textContent = '—';
       if(lEl) lEl.textContent = '—';
       if(cEl) cEl.textContent = '—';
+      if(vEl) vEl.textContent = '—';
+      if(vwEl) vwEl.textContent = '—';
       if(chgEl){ chgEl.textContent = '—'; chgEl.className = 'pc-ohlc-chg'; }
+      this._updateCandleTimerDisplay();
       return;
     }
-    const fmt = v => (v == null ? '—' : v.toLocaleString('en-IN', {maximumFractionDigits:2}));
+    const fmt = v => (v == null ? '—' : v.toLocaleString('en-IN', {
+      maximumFractionDigits: Math.abs(v) < 20 ? 3 : 2,
+    }));
     const o = point.o != null ? point.o : point.p;
     const h = point.h != null ? point.h : point.p;
     const l = point.l != null ? point.l : point.p;
     const c = point.c != null ? point.c : point.p;
+    const vol = point.v != null && Number.isFinite(Number(point.v)) ? Number(point.v) : null;
+    const vwVal = this.settings.showVwap && point.vw != null && Number.isFinite(Number(point.vw))
+      ? Number(point.vw)
+      : null;
+    const toneCls = (o != null && c != null) ? (c >= o ? 'pc-up' : 'pc-down') : '';
+    [oEl, hEl, lEl, cEl].forEach((el) => {
+      if(!el) return;
+      el.classList.remove('pc-up', 'pc-down');
+      if(toneCls) el.classList.add(toneCls);
+    });
     if(oEl) oEl.textContent = fmt(o);
     if(hEl) hEl.textContent = fmt(h);
     if(lEl) lEl.textContent = fmt(l);
     if(cEl) cEl.textContent = fmt(c);
+    if(vEl) vEl.textContent = vol == null ? '—' : (vol >= 1000 && typeof fmtK === 'function' ? fmtK(vol) : vol.toLocaleString('en-IN'));
+    if(vwEl) vwEl.textContent = vwVal == null ? '—' : fmt(vwVal);
     if(chgEl){
       if(o != null && c != null){
         const chg = c - o;
@@ -887,6 +1378,17 @@ class PriceChartEngine {
         chgEl.textContent = '—';
         chgEl.className = 'pc-ohlc-chg';
       }
+    }
+  }
+
+  _renderHoverOverlay(){
+    const overlay = document.getElementById('price-chart-overlay');
+    const rc = this._lastRenderCtx;
+    if(!overlay || !rc) return;
+    const oCtx = sizeCanvasIfChanged(overlay, rc.W, rc.H);
+    oCtx.clearRect(0, 0, rc.W, rc.H);
+    if(this._activeTool === 'pan' && !this._draftDrawing && this._hover){
+      this.chartRenderer.drawCrosshair(oCtx, rc, this._hover, 'pan');
     }
   }
 
@@ -925,6 +1427,7 @@ class PriceChartEngine {
     const contextKey = this._contextKey(chartContext);
     if(symText && contextKey !== this._lastHydratedContext){
       this._lastHydratedContext = contextKey;
+      this._yZoomFactor = 1;
       this._renderCache = {
         tmap: null, seriesHash: null, windowStart: null, windowEnd: null, range: null,
       };
@@ -936,9 +1439,9 @@ class PriceChartEngine {
     const lastTick = this.chartData.getLastTick();
     const historyBars = this.chartData.getHistoryBars(
       this._windowHistoryRange || this.settings.range,
-      symText, chartContext.instrument, chartContext.expiry
+      symText, chartContext.instrument, chartContext.expiry, chartContext.strike, chartContext.optType
     ) || this.chartData.getHistoryBars(
-      this.settings.range, symText, chartContext.instrument, chartContext.expiry
+      this.settings.range, symText, chartContext.instrument, chartContext.expiry, chartContext.strike, chartContext.optType
     );
     const commodityLivePrice = this._commodityLivePrice(chartContext);
     const livePriceReference = chartContext.instrument === 'MCX_FUT'
@@ -948,7 +1451,7 @@ class PriceChartEngine {
       historyBars, chartContext, livePriceReference
     );
     const historyRange = this._windowHistoryRange || this.settings.range;
-    const bars0 = rawBars && chartContext.instrument !== 'MCX_FUT'
+    const bars0 = rawBars && !['MCX_FUT', 'BENCHMARK'].includes(chartContext.instrument)
       && historyRange !== '1d' && historyRange !== 'all'
       ? rawBars.filter(b=>isIndianTradingTimestamp(b.t)) : rawBars;
     const latestHistoryPrice = bars0 && bars0.length
@@ -979,11 +1482,14 @@ class PriceChartEngine {
     if(lastTick) this._syncOrderPanel(lastTick);
     const watermarkEl = $i('pc-watermark');
     const symEl = $i('pc-ohlc-sym');
-    if(watermarkEl) watermarkEl.textContent = symText || '—';
-    if(symEl) symEl.textContent = symText || '—';
+    const displayLabel = chartContext.instrument === 'OPT'
+      ? `${symText} ${chartContext.strike} ${chartContext.optType}`
+      : (symText || '—');
+    if(watermarkEl) watermarkEl.textContent = displayLabel;
+    if(symEl) symEl.textContent = displayLabel;
 
     let visible = this._visibleTicks().filter(t =>
-      ['MCX_FUT', 'CDS_FUT'].includes(chartContext.instrument) || isIndianTradingTimestamp(t.t)
+      ['MCX_FUT', 'CDS_FUT', 'BENCHMARK'].includes(chartContext.instrument) || isIndianTradingTimestamp(t.t)
     );
     if(invalidCommodityLivePrice){
       visible = visible.filter(t => t.p >= latestHistoryPrice * 0.5
@@ -1020,7 +1526,7 @@ class PriceChartEngine {
     // this copy drives hoverIdx/xScale for hit-testing, so it must match
     // the actual plotted layout or the crosshair/OHLC readout will
     // silently point at the wrong candle.
-    const PAD = { l: 12, r: 54, t: 12, b: 22 };
+    const PAD = { l: 12, r: 62, t: 12, b: 22 };
     const PW = W - PAD.l - PAD.r, PH = H - PAD.t - PAD.b;
 
     let series, values;
@@ -1055,7 +1561,7 @@ class PriceChartEngine {
         if(savedWin.ms===Infinity){
           this._zoomStart=null;
           this._zoomEnd=null;
-        }else if(savedWin.session && !['MCX_FUT', 'CDS_FUT'].includes(chartContext.instrument)){
+        }else if(savedWin.session && !['MCX_FUT', 'CDS_FUT', 'BENCHMARK'].includes(chartContext.instrument)){
           const session=indianSessionBounds(dataMaxT);
           this._zoomStart=session.start;
           this._zoomEnd=Math.min(dataMaxT,session.end);
@@ -1075,6 +1581,20 @@ class PriceChartEngine {
       }
     }
     const minSpan = Math.max(cfg.bucketMs * 5, 15000);
+    if(this._zoomStart != null && this._zoomEnd != null && this._followLiveEdge && this._lastDataMaxT != null && dataMaxT > this._lastDataMaxT){
+      const activeWin = PRICE_CHART_WINDOWS.find(w => w.key === this.settings.windowKey);
+      if(activeWin && activeWin.session && !['MCX_FUT', 'CDS_FUT', 'BENCHMARK'].includes(chartContext.instrument)){
+        if(dataMaxT > indianSessionBounds(this._zoomStart).end + 60000){
+          this._zoomStart = indianSessionBounds(dataMaxT).start;
+        }
+        this._zoomEnd = dataMaxT;
+      } else {
+        const prevSpan = Math.max(minSpan, this._zoomEnd - this._zoomStart);
+        this._zoomEnd = dataMaxT;
+        this._zoomStart = dataMaxT - prevSpan;
+      }
+    }
+    this._lastDataMaxT = dataMaxT;
 
     // Default (non-zoomed) window for the active range — same rolling-window
     // sizing as before zoom existed. 'all' defaults to the full data span;
@@ -1164,8 +1684,11 @@ class PriceChartEngine {
       }
       historyWarning.textContent = warnings.join(' ');
     }
-    if(chartContext.instrument === 'MCX_FUT'){
-      series = this._applyCommoditySessionVwap(series);
+    if(chartContext.instrument !== 'CDS_FUT'){
+      const sessionOffset = chartContext.instrument === 'BENCHMARK' ? 0 : INDIA_UTC_OFFSET_MS;
+      series = this._applySessionVwap(series, sessionOffset);
+    } else {
+      this._lastVwapEstimated = false;
     }
     if(!series.length) return;
 
@@ -1181,37 +1704,21 @@ class PriceChartEngine {
     // so a full day's price move (or whatever span the active window
     // covers) always fits on screen instead of the earlier part of the
     // move clipping off the top/bottom.
-    const engineExtent = robustPriceExtent(
+    const extentNums = (
       this.settings.type==='candle'
         ? series.flatMap(c => [c.l, c.h])
         : values
-    );
-    const yMin = engineExtent.min;
-    const yMax = engineExtent.max;
-    const padY = (yMax - yMin) * 0.1 || 1;
+    ).map(Number).filter(Number.isFinite);
+    const yMin = extentNums.length ? Math.min(...extentNums) : 0;
+    const yMax = extentNums.length ? Math.max(...extentNums) : 1;
+    const padY = (yMax - yMin) * 0.1 || Math.max(Math.abs(yMax) * 0.005, 0.05);
     const y0 = yMin - padY, y1 = yMax + padY;
 
-    // Fully compress non-trading gaps (overnight/weekend) to zero width —
-    // consecutive sessions sit directly back-to-back, same as any real
-    // trading platform's chart. Anything bigger than ~4 candle-widths
-    // (min 20 min) counts as "not trading hours" and gets collapsed.
-    const GAP_THRESHOLD = Math.max(cfg.bucketMs * 1.5, 20 * 60 * 1000);
-    const GAP_CAP = 0;
-    // Treat the window's own start/end as points in the same map as the
-    // candles — this is what makes pre-market dead space (windowStart up
-    // to the first real candle, e.g. a 6.25hr lookback window starting
-    // before 09:15 open) collapse exactly like an overnight gap does,
-    // instead of only compressing gaps *between* candles and leaving the
-    // leading/trailing edges as raw uncompressed real time.
-    
     // Cache time map to avoid rebuilding on every render
     const seriesHash = series.length + ':' + series[0]?.t + ':' + series[series.length-1]?.t + ':' + windowStart + ':' + windowEnd;
     let tmap = this._renderCache.tmap;
     if(!tmap || this._renderCache.seriesHash !== seriesHash || this._renderCache.range !== this.settings.range){
-      const mapPoints = series.slice();
-      if(mapPoints.length && windowStart < mapPoints[0].t) mapPoints.unshift({ t: windowStart });
-      if(mapPoints.length && windowEnd > mapPoints[mapPoints.length - 1].t) mapPoints.push({ t: windowEnd });
-      tmap = this._buildTimeMap(mapPoints, GAP_THRESHOLD, GAP_CAP);
+      tmap = this.chartRenderer.buildSeriesTimeMap(series, windowStart, windowEnd, cfg.bucketMs);
       this._renderCache.tmap = tmap;
       this._renderCache.seriesHash = seriesHash;
       this._renderCache.range = this.settings.range;
@@ -1223,45 +1730,31 @@ class PriceChartEngine {
     const xScale = t => PAD.l + ((tmap.toVirtual(t) - vWindowStart) / vSpan) * PW;
     const yScale = v => PAD.t + PH - ((v - y0)/(y1 - y0)) * PH;
 
-    // Resolve which point the OHLC readout should show: whichever
-    // candle/point is nearest the crosshair while hovering, otherwise the
-    // latest point in the visible series. This was previously never
-    // computed at all — hoverIdx stayed at its -1 placeholder and
-    // _renderOhlcReadout was never called with real data, so the readout
-    // strip stayed on '—' dashes even once the chart itself had real
-    // candles/bars to show.
-    if(this._hover){
-      let bestIdx = 0, bestDist = Infinity;
-      for(let i = 0; i < series.length; i++){
-        const d = Math.abs(xScale(series[i].t) - this._hover.x);
-        if(d < bestDist){ bestDist = d; bestIdx = i; }
-      }
-      hoverIdx = bestIdx;
-    } else {
-      hoverIdx = series.length - 1;
-    }
-    this._renderOhlcReadout(series[hoverIdx], hoverIdx);
-
     // Use ChartRenderer for main rendering
-    const zoomState = { windowStart, windowEnd };
+    const zoomState = { windowStart, windowEnd, yZoomFactor: this._yZoomFactor || 1 };
     const dataBounds = {
       minT: dataMinT,
       maxT: dataMaxT,
       livePrice: chartLivePrice,
     };
     const renderResult = this.chartRenderer.render(canvas, series, values, this.settings, cfg, zoomState, dataBounds);
+    const activeXScale = (renderResult && renderResult.xScale) || xScale;
     this._lastRenderedSeries = series;
-    this._lastRenderedXScale = renderResult && renderResult.xScale;
-    
-    // Draw indicator overlays
-    if(renderResult && this.settings.smaPeriods.length){
-      this.chartRenderer.drawOverlay(renderResult.ctx, series, values, this.settings.smaPeriods, C.sma, renderResult.xScale, renderResult.yScale, this.indicatorEngine.sma.bind(this.indicatorEngine));
-    }
-    if(renderResult && this.settings.emaPeriods.length){
-      this.chartRenderer.drawOverlay(renderResult.ctx, series, values, this.settings.emaPeriods, C.ema, renderResult.xScale, renderResult.yScale, this.indicatorEngine.ema.bind(this.indicatorEngine));
-    }
+    this._lastRenderedXScale = activeXScale;
+    this._lastRenderCtx = this.chartRenderer.getLastRenderCtx();
 
-    // VWAP overlay
+    hoverIdx = series.length - 1;
+    if(this._hover){
+      let bestIdx = 0, bestDist = Infinity;
+      for(let i = 0; i < series.length; i++){
+        const d = Math.abs(activeXScale(series[i].t) - this._hover.x);
+        if(d < bestDist){ bestDist = d; bestIdx = i; }
+      }
+      hoverIdx = bestIdx;
+    }
+    this._renderOhlcReadout(series[hoverIdx], hoverIdx);
+
+    // Draw indicator overlays clipped to plot bounds
     let lastVwap = null;
     for(let i = series.length - 1; i >= 0; i--){
       if(series[i].vw != null){
@@ -1269,17 +1762,49 @@ class PriceChartEngine {
         break;
       }
     }
-    if(renderResult && this.settings.showVwap){
-      this.chartRenderer.drawVwap(renderResult.ctx, series, renderResult.xScale, renderResult.yScale, C.vwap);
-    }
     if(renderResult){
-      this.chartRenderer.drawLastPriceMarker(renderResult, chartLivePrice);
+      const rCtx = renderResult.ctx;
+      rCtx.save();
+      rCtx.beginPath();
+      rCtx.rect(renderResult.PAD.l, renderResult.PAD.t, renderResult.PW, renderResult.PH);
+      rCtx.clip();
+      if(this.settings.smaPeriods.length){
+        this.chartRenderer.drawOverlay(rCtx, series, values, this.settings.smaPeriods, C.sma, renderResult.xScale, renderResult.yScale, this.indicatorEngine.sma.bind(this.indicatorEngine));
+      }
+      if(this.settings.emaPeriods.length){
+        this.chartRenderer.drawOverlay(rCtx, series, values, this.settings.emaPeriods, C.ema, renderResult.xScale, renderResult.yScale, this.indicatorEngine.ema.bind(this.indicatorEngine));
+      }
+      if(this.settings.showVwap){
+        this.chartRenderer.drawVwap(rCtx, series, renderResult.xScale, renderResult.yScale, C.vwap);
+      }
+      rCtx.restore();
+      const lastBar = series[series.length - 1];
+      const barOpen = lastBar && (lastBar.o != null ? lastBar.o : lastBar.p);
+      const barClose = lastBar && (lastBar.c != null ? lastBar.c : lastBar.p);
+      const liveUp = (barOpen != null && chartLivePrice != null)
+        ? chartLivePrice >= barOpen
+        : (barOpen != null && barClose != null ? barClose >= barOpen : true);
+      const markerColor = liveUp ? (this.settings.upColor || '#26A69A') : (this.settings.downColor || '#EF5350');
+      this.chartRenderer.drawLastPriceMarker(
+        renderResult,
+        chartLivePrice,
+        this._formatCandleCountdown(),
+        markerColor,
+      );
+      this.chartRenderer.drawAnnotations(
+        renderResult,
+        this._getDrawings(),
+        this._draftDrawing,
+        (this._activeTool !== 'pan' || this._draftDrawing) ? this._hover : null,
+        this._activeTool,
+      );
+      this._renderHoverOverlay();
     }
-    
+    this._updateCandleTimerDisplay();
     const footnote = document.getElementById('pc-vwap-footnote');
     if(footnote){
       footnote.textContent = lastVwap != null
-        ? `${chartContext.instrument === 'MCX_FUT' ? 'VWAP (OHLCV est.)' : 'VWAP'} ${lastVwap.toLocaleString('en-IN', {maximumFractionDigits:2})}`
+        ? `${this._lastVwapEstimated ? 'VWAP (OHLCV est.)' : 'VWAP'} ${lastVwap.toLocaleString('en-IN', {maximumFractionDigits: Math.abs(lastVwap) < 20 ? 3 : 2})}`
         : 'VWAP unavailable — volume data is missing from the loaded candles.';
     }
   }

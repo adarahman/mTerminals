@@ -139,3 +139,15 @@ def test_invalid_spot_aborts_before_history_or_export():
 
     assert completed is False
     assert exports == []
+
+
+def test_patches_nse_spot_change_from_all_indices_when_df_idx_is_missing():
+    ctx = {"spot_change": 0, "spot_chg_pct": 0}
+    AnalyticsSnapshotService._patch_bse_spot_change(
+        ctx,
+        [{"Symbol": "NIFTY", "Change": 93.0, "% Change": 0.36}],
+        "NIFTY",
+    )
+
+    assert ctx["spot_change"] == 93.0
+    assert ctx["spot_chg_pct"] == 0.36

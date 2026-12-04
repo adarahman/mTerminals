@@ -24,8 +24,8 @@
 }
 .pc-order-body>*{ flex:0 0 auto; }
 .pc-order-lbl{ color:var(--text-secondary); font-size:11px; }
-.pc-order-qty{ width:42px; text-align:center; }
-.pc-order-price{ width:72px; }
+.pc-order-qty{ width:72px; text-align:center; padding:3px 4px; }
+.pc-order-price{ width:78px; }
 .pc-order-body select{ min-width:64px; }
 .pc-order-strike{ width:210px; max-width:100%; }
 .pc-order-type-toggle{ white-space:nowrap; }
@@ -53,6 +53,23 @@
   cursor:pointer;
 }
 .pc-order-submit.pc-sell{ background:var(--neg); }
+.pc-order-depth-wrap{ position:relative; }
+.pc-order-panel .pc-seg.pc-order-depth-btn{
+  padding:4px 7px; font-size:10px; font-family:var(--font-mono);
+  color:var(--text-primary); background:var(--bg-0); cursor:pointer;
+  white-space:nowrap;
+}
+.pc-order-panel .pc-seg.pc-order-depth-btn:hover{ border-color:var(--info); }
+.pc-order-depth-pop{
+  position:absolute; right:0; top:calc(100% + 6px); z-index:calc(var(--z-modal) + 4);
+  width:min(310px, 92vw); padding:10px 12px; border-radius:8px;
+  background:var(--bg-1); border:1px solid var(--border);
+  box-shadow:var(--shadow-lg);
+}
+.pc-depth-sec-title{
+  font-size:10px; font-weight:700; text-transform:uppercase;
+  letter-spacing:.05em; color:var(--text-secondary); margin-bottom:2px;
+}
 
 @media (max-width:600px){
   .price-chart-order-host{ flex:1 1 100%; margin:4px 0 0; }

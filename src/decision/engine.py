@@ -345,6 +345,7 @@ class EngineResult:
     fut_change: float = 0.0
     fut_chg_pct: float = 0.0
     fut_ltp: float = 0.0
+    fut_depth: "dict | None" = None
 
     def to_ctx_dict(self) -> dict:
         """Adapter so existing render_*.py functions written for a plain
@@ -391,6 +392,7 @@ class EngineResult:
             "fut_oi_chg_pct": self.fut_oi_chg_pct,
             "fut_change": self.fut_change,
             "fut_chg_pct": self.fut_chg_pct,
+            "fut_depth": self.fut_depth,
         }
 
 
@@ -540,6 +542,12 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
     _fut_oi_raw = (
         df_fut["OI"].iloc[0]
         if df_fut is not None and not df_fut.empty and "OI" in df_fut.columns
+        else None
+    )
+    _fut_depth = (
+        df_fut["Depth"].iloc[0]
+        if df_fut is not None and not df_fut.empty and "Depth" in df_fut.columns
+        and isinstance(df_fut["Depth"].iloc[0], dict)
         else None
     )
     _fut_oi_tracker_result = _get_futures_oi_tracker().update(_fut_contract, _fut_oi_raw)
@@ -692,4 +700,5 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
         fut_oi=fut_oi, fut_oi_chg=fut_oi_chg, fut_oi_chg_pct=fut_oi_chg_pct,
         fut_change=fut_change, fut_chg_pct=fut_chg_pct,
         fut_ltp=float(futures_ltp or 0.0),
+        fut_depth=_fut_depth,
     )

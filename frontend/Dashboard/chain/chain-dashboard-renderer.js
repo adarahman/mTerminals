@@ -27,8 +27,12 @@ ChainView.prototype.patchTopBarAndDecision = function(d) {
     if (window.moveExpirySelectIntoTopBar) moveExpirySelectIntoTopBar();
   } else {
     const isBear = isBearBias(d);
+    const mode = window.dashboardInstrumentMode || 'equity';
+    const spotDisplay = typeof resolveEquitySpotDisplay === 'function'
+      ? resolveEquitySpotDisplay(d)
+      : { spot: d.spot, spotChange: d.spotChange, spotChgPct: d.spotChgPct, isCas: false, cas: null };
 
-    const spotNum = Number(d.spot);
+    const spotNum = Number(spotDisplay.spot);
     let spotFlashCls = '';
     if (this._lastSpot !== null && !isNaN(spotNum) && spotNum !== this._lastSpot) {
       spotFlashCls = spotNum > this._lastSpot ? 'tick-flash-up' : 'tick-flash-down';
@@ -37,25 +41,37 @@ ChainView.prototype.patchTopBarAndDecision = function(d) {
 
     const spotEl = document.getElementById('topbar-spot');
     if (spotEl) {
-      spotEl.textContent = fmtI(d.spot);
+      spotEl.textContent = fmtI(spotDisplay.spot);
       // Re-triggering the same animation class needs a reflow in between,
       // or the browser treats it as a no-op and the flash never replays.
       spotEl.className = 'spot' + (isBear ? ' bearish' : '');
+      if (spotDisplay.isCas) spotEl.setAttribute('data-cas-active', 'true');
+      else spotEl.removeAttribute('data-cas-active');
       if (spotFlashCls) { void spotEl.offsetWidth; spotEl.classList.add(spotFlashCls); }
+    }
+    const spotRowEl = spotEl && spotEl.closest('.spot-row');
+    if (spotRowEl && mode !== 'currency') {
+      const sym = d.symbol || 'NIFTY';
+      const casTitle = spotDisplay.isCas
+        ? `${spotDisplay.cas?.priceType === 'reference' ? 'CAS REF' : 'CAS'} · ${spotDisplay.cas?.source || 'CAS indicative'}${spotDisplay.cas?.asOf ? ` · As of ${spotDisplay.cas.asOf}` : ''}`
+        : '';
+      spotRowEl.title = casTitle
+        ? `${casTitle} · Click to open ${sym} live chart`
+        : `Click to open ${sym} live chart`;
     }
     const pctEl = document.getElementById('spot-chg-pct');
     const ptsEl = document.getElementById('spot-chg-pts');
-    if (d.spotChgPct != null && (pctEl || ptsEl)) {
-      const chgCls = d.spotChgPct >= 0 ? 'chg-pos' : 'chg-neg';
+    if (spotDisplay.spotChgPct != null && (pctEl || ptsEl)) {
+      const chgCls = spotDisplay.spotChgPct >= 0 ? 'chg-pos' : 'chg-neg';
       if (pctEl) {
         pctEl.className = 'chg-token ' + chgCls;
-        pctEl.textContent = `${d.spotChgPct>=0?'▲':'▼'} ${Math.abs(d.spotChgPct).toFixed(2)}%`;
+        pctEl.textContent = `${spotDisplay.spotChgPct>=0?'▲':'▼'} ${Math.abs(spotDisplay.spotChgPct).toFixed(2)}%`;
       }
       if (ptsEl) {
         ptsEl.className = 'chg-token ' + chgCls;
-        const isCurrency = window.dashboardInstrumentMode === 'currency';
-        ptsEl.textContent = isCurrency ? fmtN(d.spotChange, 4) : `${d.spotChange>=0?'+':''}${Math.round(d.spotChange||0)}`;
-        ptsEl.title = isCurrency ? 'Currency futures change' : `${d.spotChange>=0?'+':''}${Math.round(d.spotChange||0)} points`;
+        const isCurrency = mode === 'currency';
+        ptsEl.textContent = isCurrency ? fmtN(spotDisplay.spotChange, 4) : `${spotDisplay.spotChange>=0?'+':''}${Math.round(spotDisplay.spotChange||0)}`;
+        ptsEl.title = isCurrency ? 'Currency futures change' : `${spotDisplay.spotChange>=0?'+':''}${Math.round(spotDisplay.spotChange||0)} points`;
       }
     }
     const futureEl = document.getElementById('topbar-future');
@@ -72,7 +88,8 @@ ChainView.prototype.patchTopBarAndDecision = function(d) {
     }
     const futSegEl = document.getElementById('topbar-fut-segment');
     if (futSegEl && typeof isFuturesReferenceVisible === 'function') {
-      futSegEl.hidden = window.dashboardInstrumentMode !== 'currency' && !isFuturesReferenceVisible();
+      futSegEl.hidden = mode !== 'currency'
+        && (!isFuturesReferenceVisible() || spotDisplay.isCas);
     }
     const lotEl = document.getElementById('topbar-lot-size');
     if (lotEl && d.lotSize) lotEl.textContent = Number(d.lotSize).toLocaleString('en-IN');

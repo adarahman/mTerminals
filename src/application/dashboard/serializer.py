@@ -370,6 +370,7 @@ def export_dashboard_json(
         "basis":         _r(ctx_dict.get("basis", 0), 2),
         "futureChange":  _r(ctx_dict.get("fut_change", 0), 2),
         "futureChgPct":  _r(ctx_dict.get("fut_chg_pct", 0), 2),
+        "futureDepth":   ctx_dict.get("fut_depth") or None,
 
         "maxPain":       _to_int(ctx_dict.get("max_pain",      0)),
         "maxPainDist":   _r(ctx_dict.get("max_pain_dist",      0), 2),

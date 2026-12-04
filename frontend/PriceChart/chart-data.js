@@ -36,12 +36,20 @@ class ChartData {
     // timestamp, so the buffer's real last tick stays pinned to the last
     // actual price change (i.e. the real end of the last trading session).
     if (last && last.p === price && last.vw === vw) return;
-    if (last && last.t === t) {
-      // Genuine same-millisecond price move — nudge timestamp forward so
-      // it still gets its own point instead of colliding with the last.
-      t = Math.max(now, last.t + 1);
+    if (last && t < last.t) {
+      let idx = this.ticks.length - 1;
+      while (idx > 0 && this.ticks[idx - 1].t > t) idx -= 1;
+      const prev = idx > 0 ? this.ticks[idx - 1] : null;
+      if (prev && prev.p === price && prev.vw === vw) return;
+      this.ticks.splice(idx, 0, { t, p: price, vw });
+    } else {
+      if (last && last.t === t) {
+        // Genuine same-millisecond price move — nudge timestamp forward so
+        // it still gets its own point instead of colliding with the last.
+        t = Math.max(now, last.t + 1);
+      }
+      this.ticks.push({ t, p: price, vw });
     }
-    this.ticks.push({ t, p: price, vw });
     
     // Prune old ticks based on both count and age
     this._pruneTicks(now);
@@ -61,27 +69,29 @@ class ChartData {
     }
   }
 
-  // Keep symbol, instrument, and exact contract expiry in the history key.
-  _histKey(range, symbol, instrument = 'EQ', expiry = '') {
+  // Keep symbol, instrument, and exact contract identity in the history key.
+  _histKey(range, symbol, instrument = 'EQ', expiry = '', strike = '', optType = '') {
     if (!symbol) throw new Error('ChartData: symbol is required (caller must supply it explicitly)');
-    return `${symbol}::${instrument}::${expiry}::${range}`;
+    return instrument === 'OPT'
+      ? `${symbol}::OPT::${expiry}::${strike}::${optType}::${range}`
+      : `${symbol}::${instrument}::${expiry}::${range}`;
   }
 
-  setHistoryBars(range, bars, symbol, instrument = 'EQ', expiry = '') {
-    const key = this._histKey(range, symbol, instrument, expiry);
+  setHistoryBars(range, bars, symbol, instrument = 'EQ', expiry = '', strike = '', optType = '') {
+    const key = this._histKey(range, symbol, instrument, expiry, strike, optType);
     this.historyBars[key] = bars;
   }
 
-  getHistoryBars(range, symbol, instrument = 'EQ', expiry = '') {
-    return this.historyBars[this._histKey(range, symbol, instrument, expiry)];
+  getHistoryBars(range, symbol, instrument = 'EQ', expiry = '', strike = '', optType = '') {
+    return this.historyBars[this._histKey(range, symbol, instrument, expiry, strike, optType)];
   }
 
-  isHydrating(range, symbol, instrument = 'EQ', expiry = '') {
-    return this._hydratingRanges.has(this._histKey(range, symbol, instrument, expiry));
+  isHydrating(range, symbol, instrument = 'EQ', expiry = '', strike = '', optType = '') {
+    return this._hydratingRanges.has(this._histKey(range, symbol, instrument, expiry, strike, optType));
   }
 
-  setHydrating(range, symbol, isHydrating, instrument = 'EQ', expiry = '') {
-    const key = this._histKey(range, symbol, instrument, expiry);
+  setHydrating(range, symbol, isHydrating, instrument = 'EQ', expiry = '', strike = '', optType = '') {
+    const key = this._histKey(range, symbol, instrument, expiry, strike, optType);
     if (isHydrating) {
       this._hydratingRanges.add(key);
     } else {
@@ -136,10 +146,44 @@ class ChartData {
   // Merge historical bars with live ticks for real-time updates
   mergeLiveBars(bars, visibleTicks, bucketMs, windowStart, windowEnd) {
     if (!bars || !bars.length) return null;
-    const lastBarT = bars[bars.length - 1].t;
-    const liveTail = visibleTicks.filter(tk => tk.t > lastBarT);
-    const tailCandles = liveTail.length ? this.aggregateCandles(liveTail, bucketMs) : [];
-    return bars.concat(tailCandles).filter(c => c.t >= windowStart && c.t <= windowEnd);
+    const out = bars.slice();
+    const lastIdx = out.length - 1;
+    const lastBar = { ...out[lastIdx] };
+    const step = Number.isFinite(bucketMs) && bucketMs > 0 ? bucketMs : 60000;
+    const lastBarEnd = lastBar.t + step;
+    const liveTail = (visibleTicks || []).filter(tk => tk.t >= lastBar.t);
+    let forming = null;
+    for (const tk of liveTail) {
+      if (tk.t < lastBarEnd) {
+        lastBar.h = Math.max(lastBar.h, tk.p);
+        lastBar.l = Math.min(lastBar.l, tk.p);
+        lastBar.c = tk.p;
+        if (tk.vw != null) lastBar.vw = tk.vw;
+        out[lastIdx] = lastBar;
+        continue;
+      }
+      const offsetBuckets = Math.floor((tk.t - lastBarEnd) / step);
+      const bucketStart = lastBarEnd + offsetBuckets * step;
+      if (!forming || forming.t !== bucketStart) {
+        if (forming) out.push(forming);
+        forming = {
+          t: bucketStart,
+          o: tk.p,
+          h: tk.p,
+          l: tk.p,
+          c: tk.p,
+          vw: tk.vw ?? lastBar.vw ?? null,
+          v: null,
+        };
+      } else {
+        forming.h = Math.max(forming.h, tk.p);
+        forming.l = Math.min(forming.l, tk.p);
+        forming.c = tk.p;
+        if (tk.vw != null) forming.vw = tk.vw;
+      }
+    }
+    if (forming) out.push(forming);
+    return out.filter(c => c.t >= windowStart && c.t <= windowEnd);
   }
 
   getLastTick() {

@@ -6,13 +6,18 @@ class CommodityPricesView {
     this.futureExpiries = [];
     this.futureExpiryCache = new Map();
     this.futureExpiryLoads = new Map();
+    this.futureExpiryRetryAfter = new Map();
+    this.futureExpiryPartialSymbols = new Set();
     this.timer = null;
     this.chainTimer = null;
     this.chainRetryTimer = null;
     this.newsTimer = null;
     this.inventoryTimer = null;
     this.benchmarkTimer = null;
+    this.benchmarksLoading = false;
     this.inventoryLoading = false;
+    this.inventoryCache = new Map();
+    this.inventoryRenderSignature = '';
     this.quoteLoadingSymbols = new Set();
     this.quoteRefreshPendingSymbols = new Set();
     this.chainLoading = false;
@@ -24,6 +29,7 @@ class CommodityPricesView {
     this.lastLiveQuoteAt = 0;
     this.latestQuoteError = '';
     this.latestProvider = '';
+    this.latestBenchmarks = {};
     this.latestChainPayload = null;
     this.latestAnalysis = {};
     this.quoteCache = new Map();
@@ -61,12 +67,12 @@ class CommodityPricesView {
     }, 300000);
     this.refreshInventory();
     this.inventoryTimer = window.setInterval(() => {
-      if (!document.hidden) this.refreshInventory();
+      if (!document.hidden) this.refreshInventory(true);
     }, 1800000);
     this.refreshBenchmarks();
     this.benchmarkTimer = window.setInterval(() => {
       if (!document.hidden) this.refreshBenchmarks();
-    }, 5000);
+    }, 1000);
   }
 
   async _loadCommoditySymbols() {
@@ -442,6 +448,7 @@ class CommodityPricesView {
     this.latestQuote = { ...quote };
     this.latestQuoteError = '';
     this.latestProvider = payload.provider || 'SMARTAPI';
+    this._ensureFutureExpiriesFromQuote(symbol, quote);
     this._syncContractLabel(quote);
     this._setText('commodity-price-ltp', this._format(quote.LTP));
     const change = quote.Change == null ? NaN : Number(quote.Change);
@@ -488,7 +495,8 @@ class CommodityPricesView {
     };
     const priceChartModal = document.getElementById('price-chart-modal');
     const priceChartOpen = priceChartModal?.classList.contains('open');
-    if (window.priceChart && priceChartOpen) {
+    const viewingBenchmark = window.priceChart?._getContext?.().instrument === 'BENCHMARK';
+    if (window.priceChart && priceChartOpen && !viewingBenchmark) {
       // Keep the chart keyed to the selected futures contract. Otherwise a
       // quote for a newly selected expiry is rejected as belonging to the
       // previously plotted contract.
@@ -499,7 +507,7 @@ class CommodityPricesView {
       window.priceChart.addTick(chartPrice, Date.now(), null, chartContext);
     }
     const modalManager = typeof app !== 'undefined' && app.modal;
-    if (priceChartOpen && modalManager
+    if (priceChartOpen && !viewingBenchmark && modalManager
         && typeof modalManager.updatePriceChartLiveContext === 'function') {
       modalManager.updatePriceChartLiveContext(sharedData);
     }
@@ -545,18 +553,20 @@ class CommodityPricesView {
     return contract ? contract.which : 'NEAR';
   }
 
-  async _refreshFutureExpiries(symbol) {
+  async _refreshFutureExpiries(symbol, force = false) {
     const cached = this.futureExpiryCache.get(symbol);
-    if (cached && Date.now() - cached.loadedAt < 300000) {
+    if (!force && cached && Date.now() - cached.loadedAt < 300000
+        && Array.isArray(cached.contracts) && cached.contracts.length) {
+      this.futureExpiryPartialSymbols.delete(symbol);
       this._applyFutureExpiries(symbol, cached.contracts);
-      return;
+      return cached.contracts;
     }
     if (this.futureExpiryLoads.has(symbol)) return this.futureExpiryLoads.get(symbol);
 
-    const load = Promise.all(['NEAR', 'NEXT', 'FAR'].map(async (which) => {
+    const load = Promise.allSettled(['NEAR', 'NEXT', 'FAR'].map(async (which) => {
       const query = new URLSearchParams({ symbol, which });
       const controller = new AbortController();
-      const timeout = window.setTimeout(() => controller.abort(), 8000);
+      const timeout = window.setTimeout(() => controller.abort(), 15000);
       try {
         const response = await fetch(`/api/commodities/quote?${query}`, {
           cache: 'no-store', signal: controller.signal,
@@ -571,23 +581,82 @@ class CommodityPricesView {
       } finally {
         window.clearTimeout(timeout);
       }
-    })).then((results) => {
+    })).then(async (settled) => {
+      const values = settled
+        .filter((entry) => entry.status === 'fulfilled' && entry.value)
+        .map((entry) => entry.value);
+      const firstError = settled.find((entry) => entry.status === 'rejected')?.reason || null;
+      const hadSlotFailure = settled.some((entry) => entry.status === 'rejected');
+      let seededFromQuoteOnly = false;
+
+      if (!values.length) {
+        const controller = new AbortController();
+        const timeout = window.setTimeout(() => controller.abort(), 8000);
+        try {
+          const response = await fetch(
+            `/api/commodities/futures-expiries?symbol=${encodeURIComponent(symbol)}`,
+            { cache: 'no-store', signal: controller.signal },
+          );
+          if (response.ok) {
+            const payload = await response.json();
+            if (payload && Array.isArray(payload.contracts)) {
+              payload.contracts.forEach((item) => {
+                if (item && item.expiry) {
+                  values.push({ expiry: item.expiry, which: item.which || 'NEAR' });
+                }
+              });
+            }
+          }
+        } catch (_) {
+        } finally {
+          window.clearTimeout(timeout);
+        }
+      }
+
+      if (!values.length) {
+        const cachedQuote = this.quoteCache.get(symbol);
+        const fallbackQuote = (
+          symbol === this.symbol && this.latestQuote && this.latestQuote.Expiry
+          && this._quoteMatchesSelectedSymbol(this.latestQuote)
+        )
+          ? this.latestQuote
+          : (cachedQuote && Date.now() - cachedQuote.receivedAt < 300000
+              && cachedQuote.quote && cachedQuote.quote.Expiry)
+            ? cachedQuote.quote
+            : null;
+        if (fallbackQuote && fallbackQuote.Expiry) {
+          values.push({ expiry: fallbackQuote.Expiry, which: 'NEAR' });
+          seededFromQuoteOnly = true;
+        }
+      }
+
       const unique = new Map();
-      results.filter(Boolean).forEach((contract) => {
+      values.forEach((contract) => {
         const key = this._normalizeExpiry(contract.expiry);
         if (!unique.has(key)) unique.set(key, contract);
       });
       const contracts = Array.from(unique.values())
         .sort((a, b) => this._expiryTime(a.expiry) - this._expiryTime(b.expiry));
-      if (!contracts.length) throw new Error(`No live MCX futures expiries found for ${symbol}.`);
-      this.futureExpiryCache.set(symbol, { loadedAt: Date.now(), contracts });
+      if (!contracts.length) {
+        if (firstError) throw firstError;
+        throw new Error(`No live MCX futures expiries found for ${symbol}.`);
+      }
+      if (hadSlotFailure || seededFromQuoteOnly) {
+        this.futureExpiryPartialSymbols.add(symbol);
+        this.futureExpiryRetryAfter.set(symbol, Date.now() + 15000);
+      } else {
+        this.futureExpiryPartialSymbols.delete(symbol);
+        this.futureExpiryRetryAfter.delete(symbol);
+        this.futureExpiryCache.set(symbol, { loadedAt: Date.now(), contracts });
+      }
       this._applyFutureExpiries(symbol, contracts);
       return contracts;
     }).catch((error) => {
       const message = error.name === 'AbortError'
         ? `Futures lookup timed out for ${symbol}. Try another market-data source.`
         : error.message || 'Unable to load MCX futures expiries.';
-      if (symbol === this.symbol) {
+      this.futureExpiryRetryAfter.set(symbol, Date.now() + 15000);
+      if (symbol === this.symbol && !this.futureExpiries.length) {
         const picker = document.getElementById('commodity-futures-expiry');
         if (picker) {
           picker.replaceChildren(new Option('Futures unavailable', ''));
@@ -601,7 +670,25 @@ class CommodityPricesView {
     return load;
   }
 
-  _applyFutureExpiries(symbol, contracts) {
+  _ensureFutureExpiriesFromQuote(symbol, quote) {
+    if (window.dashboardInstrumentMode !== 'commodity' || symbol !== this.symbol) return;
+    if (!this.futureExpiries.length && quote && quote.Expiry) {
+      this.futureExpiryPartialSymbols.add(symbol);
+      this._applyFutureExpiries(
+        symbol,
+        [{ expiry: quote.Expiry, which: 'NEAR' }],
+        { refreshQuote: false },
+      );
+      this._syncContractLabel(quote);
+    }
+    if ((this.futureExpiries.length === 0 || this.futureExpiryPartialSymbols.has(symbol))
+        && !this.futureExpiryLoads.has(symbol)
+        && Date.now() >= (this.futureExpiryRetryAfter.get(symbol) || 0)) {
+      this._refreshFutureExpiries(symbol, true);
+    }
+  }
+
+  _applyFutureExpiries(symbol, contracts, { refreshQuote = true } = {}) {
     if (window.dashboardInstrumentMode !== 'commodity' || symbol !== this.symbol) return;
     const picker = document.getElementById('commodity-futures-expiry');
     if (!picker) return;
@@ -618,44 +705,72 @@ class CommodityPricesView {
       return option;
     }));
     picker.disabled = false;
-    if (this._normalizeExpiry(previous) !== this._normalizeExpiry(this.futureExpiry)) {
+    picker.title = 'Select futures expiry';
+    if (refreshQuote && this._normalizeExpiry(previous) !== this._normalizeExpiry(this.futureExpiry)) {
       this._refreshQuote(symbol);
     }
   }
 
   async refreshBenchmarks() {
-    if (window.dashboardInstrumentMode !== 'commodity') return;
+    if (window.dashboardInstrumentMode !== 'commodity' || this.benchmarksLoading) return;
+    this.benchmarksLoading = true;
     try {
       const response = await fetch('/api/commodities/benchmarks', { cache: 'no-store' });
       const payload = await response.json();
       if (!response.ok) return;
-      this._renderBenchmark(payload.benchmarks || {});
+      const benchmarks = payload.benchmarks || {};
+      this.latestBenchmarks = benchmarks;
+      this._renderBenchmark(benchmarks);
+      const modal = document.getElementById('price-chart-modal');
+      const ctx = window.priceChart?._getContext?.();
+      if (modal?.classList.contains('open') && ctx?.instrument === 'BENCHMARK') {
+        const activeQuote = benchmarks[ctx.symbol];
+        const livePrice = activeQuote && Number(activeQuote.price);
+        if (Number.isFinite(livePrice) && livePrice > 0) {
+          window.priceChart.addTick(livePrice, Date.now(), null, ctx);
+        }
+        if (typeof app !== 'undefined' && app.modal?.updateBenchmarkChartLiveContext) {
+          app.modal.updateBenchmarkChartLiveContext(ctx.symbol, benchmarks);
+        }
+      }
     } catch (_) {}
+    finally {
+      this.benchmarksLoading = false;
+    }
   }
 
   _renderBenchmark(benchmarks) {
     const ticker = document.getElementById('commodity-benchmark-ticker');
     if (!ticker) return;
-    const fmtUsd = (value) => value == null || value === ''
+    const labelMap = {
+      WTI: 'WTI crude oil',
+      BRENT: 'Brent crude oil',
+      NATGAS: 'Natural Gas',
+      GOLD: 'Gold',
+      SILVER: 'Silver',
+    };
+    const fmtUsd = (value, decimals = 2) => value == null || value === ''
       ? '—'
-      : `$${Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    ['WTI', 'BRENT'].forEach((key) => {
+      : `$${Number(value).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}`;
+    ['WTI', 'BRENT', 'NATGAS', 'GOLD', 'SILVER'].forEach((key) => {
       const quote = benchmarks[key];
       const pill = ticker.querySelector(`[data-benchmark="${key}"]`);
       const value = document.getElementById(`benchmark-${key.toLowerCase()}-val`);
       const change = document.getElementById(`benchmark-${key.toLowerCase()}-chg`);
       if (!pill || !value || !change) return;
+      const decimals = key === 'NATGAS' ? 3 : 2;
+      const label = labelMap[key] || key;
       const price = quote && Number(quote.price);
       if (!Number.isFinite(price) || price <= 0) {
         value.textContent = '—';
         change.textContent = '—';
         change.className = 'idx-pill-chg na';
-        pill.title = `${key} crude oil — benchmark unavailable`;
+        pill.title = `${label} — benchmark unavailable`;
         return;
       }
       const dayChange = Number(quote.change);
       const dayPct = Number(quote.change_pct);
-      value.textContent = fmtUsd(price);
+      value.textContent = fmtUsd(price, decimals);
       const hasChange = Number.isFinite(dayChange) && Number.isFinite(dayPct);
       change.className = `idx-pill-chg ${hasChange ? (dayPct >= 0 ? 'up' : 'down') : 'na'}`;
       change.textContent = hasChange
@@ -673,8 +788,8 @@ class CommodityPricesView {
           : quote.feed === 'OilPriceAPI'
             ? `OilPriceAPI${quote.source ? ` · ${quote.source}` : ''} (delayed ~15m)`
             : 'Yahoo Finance (delayed ~10m)';
-      pill.title = `${key} crude oil reference (${source}) — ${fmtUsd(price)}`
-        + (hasChange ? ` · ${dayChange >= 0 ? '+' : ''}${dayChange.toFixed(2)} (${dayPct >= 0 ? '+' : ''}${dayPct.toFixed(2)}%)` : '')
+      pill.title = `${label} reference (${source}) — ${fmtUsd(price, decimals)}`
+        + (hasChange ? ` · ${dayChange >= 0 ? '+' : ''}${dayChange.toFixed(decimals)} (${dayPct >= 0 ? '+' : ''}${dayPct.toFixed(2)}%)` : '')
         + (asOf ? ` · as of ${asOf} IST` : '');
     });
   }
@@ -715,7 +830,119 @@ class CommodityPricesView {
     }
   }
 
-  async refreshInventory() {
+  _renderInventory(symbol, payload) {
+    const summary = document.getElementById('commodity-inventory-summary');
+    const detail = document.getElementById('commodity-inventory-detail');
+    const signature = JSON.stringify([
+      symbol,
+      payload.report_date || null,
+      payload.actual ?? null,
+      payload.expected ?? null,
+      payload.previous ?? null,
+      payload.surprise ?? null,
+      payload.week_over_week_change ?? null,
+      Boolean(payload.stale),
+      payload.availability_note || null,
+      payload.error || null,
+    ]);
+    if (this.inventoryRenderSignature === signature) return;
+    this.inventoryRenderSignature = signature;
+
+    const naturalGas = symbol === 'NATURALGAS';
+    const fmt = (value) => value != null && value !== '' && Number.isFinite(Number(value))
+      ? (naturalGas
+        ? `${Number(value) > 0 ? '+' : ''}${Number(value).toFixed(1)} Bcf`
+        : `${Number(value) > 0 ? '+' : ''}${(Number(value) / 1000).toFixed(1)}M`)
+      : '—';
+    const fullFmt = (value) => {
+      const compact = fmt(value);
+      return compact === '—' ? compact : naturalGas ? compact : `${compact} barrels`;
+    };
+    const outlook = payload.outlook || 'Inventory report unavailable';
+    const hasReport = payload.actual != null;
+    const availabilityNote = /TRADING_ECONOMICS_API_KEY/.test(payload.availability_note || '')
+      ? ''
+      : payload.availability_note;
+      const fmtDate = (iso) => iso
+        ? new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', {
+          day: '2-digit', month: 'short', year: 'numeric',
+        })
+        : '';
+      const reportDate = fmtDate(payload.report_date);
+      const prevDate = fmtDate(payload.previous_date);
+    if (summary) {
+      const surprise = payload.surprise == null ? null : Number(payload.surprise);
+      const actual = Number(payload.actual);
+      const volume = surprise == null ? actual : surprise;
+      const absVolume = Math.abs(volume);
+      const strength = absVolume >= (naturalGas ? 100 : 5000) ? 'Strong'
+        : absVolume >= (naturalGas ? 40 : 2000) ? 'Mild' : '';
+      const direction = surprise == null
+        ? (volume < 0 ? 'Positive' : volume > 0 ? 'Negative' : 'Neutral')
+        : surprise < 0 ? 'Positive' : surprise > 0 ? 'Negative' : 'Neutral';
+      summary.textContent = hasReport
+        ? `${reportDate ? `${reportDate} · ` : ''}${strength ? `${strength} ` : ''}${direction}`
+        : 'Report unavailable';
+      summary.dataset.tone = direction === 'Positive' ? 'bullish'
+        : direction === 'Negative' ? 'bearish' : 'neutral';
+      summary.title = outlook;
+    }
+    if (detail) {
+      detail.replaceChildren();
+      const addRow = (label, value) => {
+        const row = document.createElement('div');
+        row.className = 'commodity-inventory-row';
+        const heading = document.createElement('span');
+        heading.className = 'commodity-inventory-label';
+        heading.textContent = label;
+        const content = document.createElement('span');
+        content.className = 'commodity-inventory-value';
+        content.textContent = value;
+        row.append(heading, content);
+        detail.appendChild(row);
+      };
+      if (hasReport) {
+        if (reportDate) addRow('Report week', reportDate);
+        addRow('Actual', fullFmt(payload.actual));
+        const forecastLabel = reportDate ? `Forecast (${reportDate})` : 'Forecast';
+        addRow(forecastLabel, payload.expected == null ? 'Not available' : fullFmt(payload.expected));
+        if (payload.expected != null && payload.expected_source) {
+          addRow('Forecast source', payload.expected_source);
+        }
+        if (payload.surprise != null && Number.isFinite(Number(payload.surprise))) {
+          addRow('Surprise', fullFmt(payload.surprise));
+        }
+        addRow(
+          prevDate ? `Previous (${prevDate})` : 'Previous',
+          fullFmt(payload.previous),
+        );
+        if (payload.week_over_week_change != null && Number.isFinite(Number(payload.week_over_week_change))) {
+          addRow('WoW delta', fullFmt(payload.week_over_week_change));
+        }
+      } else {
+        addRow('Status', availabilityNote || payload.error || 'Inventory report unavailable');
+      }
+      const sourceLine = payload.source
+        ? (payload.source.includes('Energy Information Administration') ? 'EIA' : payload.source)
+        : '';
+      if (sourceLine) addRow('Source', sourceLine);
+      if (payload.stale) addRow('Data status', 'Cached report');
+      if (availabilityNote && hasReport) addRow('Note', availabilityNote);
+      else if (payload.error && hasReport) addRow('Note', payload.error);
+      if (payload.source_url) {
+        const link = document.createElement('a');
+        link.href = payload.source_url;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = 'Open EIA report ↗';
+        detail.appendChild(link);
+      }
+      detail.hidden = document.getElementById('commodity-inventory-toggle')
+        ?.getAttribute('aria-expanded') !== 'true';
+    }
+  }
+
+  async refreshInventory(force = false) {
     if (window.dashboardInstrumentMode !== 'commodity') return;
     const card = document.getElementById('commodity-inventory-outlook');
     if (!card) return;
@@ -724,6 +951,13 @@ class CommodityPricesView {
       card.hidden = true;
       return;
     }
+    card.hidden = false;
+    const cached = this.inventoryCache.get(symbol);
+    const cacheFresh = cached && cached.payload?.actual != null && (Date.now() - cached.fetchedAt) < 300000;
+    if (cached && cached.payload) {
+      this._renderInventory(symbol, cached.payload);
+      if (!force && cacheFresh) return;
+    }
     if (this.inventoryLoading) {
       if (this.inventoryLoadingSymbol === symbol) return;
       this.inventoryRefreshPendingSymbol = symbol;
@@ -731,12 +965,11 @@ class CommodityPricesView {
     }
     this.inventoryLoading = true;
     this.inventoryLoadingSymbol = symbol;
-    card.hidden = false;
     const summary = document.getElementById('commodity-inventory-summary');
     const detail = document.getElementById('commodity-inventory-detail');
-    if (summary && !summary.textContent.trim()) summary.textContent = 'Loading latest report…';
+    if (!cached && summary && !summary.textContent.trim()) summary.textContent = 'Loading latest report…';
     const controller = new AbortController();
-    const timeout = window.setTimeout(() => controller.abort(), 15000);
+    const timeout = window.setTimeout(() => controller.abort(), 12000);
     try {
       const response = await fetch(
         `/api/commodities/inventory?symbol=${encodeURIComponent(symbol)}`,
@@ -744,94 +977,19 @@ class CommodityPricesView {
       );
       const payload = await response.json();
       if (window.dashboardInstrumentMode !== 'commodity' || this.symbol !== symbol) return;
-      const naturalGas = symbol === 'NATURALGAS';
-      const fmt = (value) => value != null && value !== '' && Number.isFinite(Number(value))
-        ? (naturalGas
-          ? `${Number(value) > 0 ? '+' : ''}${Number(value).toFixed(1)} Bcf`
-          : `${Number(value) > 0 ? '+' : ''}${(Number(value) / 1000).toFixed(1)}M`)
-        : '—';
-      const fullFmt = (value) => {
-        const compact = fmt(value);
-        return compact === '—' ? compact : naturalGas ? compact : `${compact} barrels`;
-      };
-      const outlook = payload.outlook || 'Inventory report unavailable';
-      const hasReport = payload.actual != null;
-      const availabilityNote = /TRADING_ECONOMICS_API_KEY/.test(payload.availability_note || '')
-        ? ''
-        : payload.availability_note;
-      if (summary) {
-        const surprise = payload.surprise == null ? null : Number(payload.surprise);
-        const actual = Number(payload.actual);
-        const volume = surprise == null ? actual : surprise;
-        const absVolume = Math.abs(volume);
-        const strength = absVolume >= (naturalGas ? 100 : 5000) ? 'Strong'
-          : absVolume >= (naturalGas ? 40 : 2000) ? 'Mild' : '';
-        const direction = surprise == null
-          ? (volume < 0 ? 'Positive' : volume > 0 ? 'Negative' : 'Neutral')
-          : surprise < 0 ? 'Positive' : surprise > 0 ? 'Negative' : 'Neutral';
-        const reportDate = payload.report_date
-          ? new Date(`${payload.report_date}T00:00:00`).toLocaleDateString('en-IN', {
-            day: '2-digit', month: 'short', year: 'numeric',
-          })
-          : '';
-        summary.textContent = hasReport
-          ? `${reportDate ? `${reportDate} · ` : ''}${strength ? `${strength} ` : ''}${direction}`
-          : 'Report unavailable';
-        summary.dataset.tone = direction === 'Positive' ? 'bullish'
-          : direction === 'Negative' ? 'bearish' : 'neutral';
-        summary.title = outlook;
+      if (response.ok && payload && payload.actual != null) {
+        this.inventoryCache.set(symbol, { fetchedAt: Date.now(), payload });
       }
-      if (detail) {
-        detail.replaceChildren();
-        const addRow = (label, value) => {
-          const row = document.createElement('div');
-          row.className = 'commodity-inventory-row';
-          const heading = document.createElement('span');
-          heading.className = 'commodity-inventory-label';
-          heading.textContent = label;
-          const content = document.createElement('span');
-          content.className = 'commodity-inventory-value';
-          content.textContent = value;
-          row.append(heading, content);
-          detail.appendChild(row);
-        };
-        if (hasReport) {
-          if (payload.report_date) addRow('Report week', payload.report_date);
-          addRow('Actual change', fullFmt(payload.actual));
-          addRow('Forecast', payload.expected == null ? 'Not available' : fullFmt(payload.expected));
-          addRow(
-            payload.previous_date ? `Previous (${payload.previous_date})` : 'Previous change',
-            fullFmt(payload.previous),
-          );
-        } else {
-          addRow('Status', availabilityNote || payload.error || 'Inventory report unavailable');
-        }
-        const sourceLine = payload.source
-          ? (payload.source.includes('Energy Information Administration') ? 'EIA' : payload.source)
-          : '';
-        if (sourceLine) addRow('Source', sourceLine);
-        if (payload.expected_source) addRow('Forecast source', payload.expected_source);
-        if (payload.stale) addRow('Data status', 'Cached report');
-        if (availabilityNote && hasReport) addRow('Note', availabilityNote);
-        else if (payload.error && hasReport) addRow('Note', payload.error);
-        if (payload.source_url) {
-          const link = document.createElement('a');
-          link.href = payload.source_url;
-          link.target = '_blank';
-          link.rel = 'noopener noreferrer';
-          link.textContent = ' Open EIA report';
-          detail.appendChild(link);
-        }
-        detail.hidden = document.getElementById('commodity-inventory-toggle')
-          ?.getAttribute('aria-expanded') !== 'true';
-      }
+      this._renderInventory(symbol, payload);
       if (!response.ok) throw new Error(payload.error || 'Inventory unavailable');
     } catch (error) {
-      const message = error.name === 'AbortError'
-        ? 'Inventory request timed out. Check backend internet access and try again.'
-        : error.message || 'Inventory report unavailable.';
-      if (summary) summary.textContent = 'Report unavailable';
-      if (detail) detail.textContent = message;
+      if (!cached) {
+        const message = error.name === 'AbortError'
+          ? 'Inventory request timed out. Check backend internet access and try again.'
+          : error.message || 'Inventory report unavailable.';
+        if (summary) summary.textContent = 'Report unavailable';
+        if (detail) detail.textContent = message;
+      }
     } finally {
       window.clearTimeout(timeout);
       this.inventoryLoading = false;
@@ -966,6 +1124,7 @@ class CommodityPricesView {
       // SMARTAPI_WS tick stream is validated against in applyLiveQuote,
       // even when the fresh-WS early return below keeps it off latestQuote.
       (this._restLtpByKey = this._restLtpByKey || {})[this._quoteGuardKey()] = Number(quote.LTP);
+      this._ensureFutureExpiriesFromQuote(symbol, quote);
       const liveQuoteIsFresh = this.lastLiveQuoteAt
         && Date.now() - this.lastLiveQuoteAt < 10000;
       const liveQuoteMatchesExpiry = !this.futureExpiry
@@ -1370,6 +1529,16 @@ class CommodityPricesView {
         && Number.isFinite(ltp)
         ? Number(contract.oi) * ltp
         : null;
+      const d = contract.depth && typeof contract.depth === 'object' ? contract.depth : null;
+      if (d) {
+        row[`${side}Bid`] = d.bidPrice ?? null;
+        row[`${side}BidQty`] = d.bidQty ?? null;
+        row[`${side}Ask`] = d.askPrice ?? null;
+        row[`${side}AskQty`] = d.askQty ?? null;
+        row[`${side}TotalBidQty`] = d.totalBidQty ?? null;
+        row[`${side}TotalAskQty`] = d.totalAskQty ?? null;
+        row[`${side}Depth`] = { buy: d.buy || [], sell: d.sell || [] };
+      }
       rowsByStrike.set(row.strike, row);
     });
     const chain = Array.from(rowsByStrike.values()).sort((a, b) => a.strike - b.strike);
@@ -1422,6 +1591,7 @@ class CommodityPricesView {
       instrument: 'MCX_FUT',
       futureExpiry: this.futureExpiry,
       futureContract: quote.Contract || '',
+      futureDepth: quote.Depth || null,
       capitalFlowBaseline: rawChain.flow_baseline || '',
       capitalFlowBaselineStatus: rawChain.flow_baseline_status || 'pending',
       spot: Number(quote.LTP) || Number(rawChain.spot) || 0,

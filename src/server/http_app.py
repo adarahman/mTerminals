@@ -93,6 +93,10 @@ def create_app(routes: ServerRoutes, config: ServerConfig) -> web.Application:
     app.router.add_get("/api/symbols", routes.symbols)
     if routes.commodity_quote is not None:
         app.router.add_get("/api/commodities/quote", routes.commodity_quote)
+    if routes.commodity_futures_expiries is not None:
+        app.router.add_get(
+            "/api/commodities/futures-expiries", routes.commodity_futures_expiries
+        )
     if routes.commodity_option_chain is not None:
         app.router.add_get(
             "/api/commodities/option-chain", routes.commodity_option_chain

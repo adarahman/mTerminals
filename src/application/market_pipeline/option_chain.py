@@ -26,6 +26,7 @@ from market.option_chain.oi_change import (
     PreviousCloseOiTracker,
 )
 
+from market.depth import extract_quote_depth
 from oi.pricing import solve_iv
 
 logger = logging.getLogger(__name__)
@@ -225,6 +226,9 @@ def fetch_option_chain_wide(
                 row["volume"] = q.get("volume")
                 row["net_change"] = q.get("net_change")
                 row["pct_change"] = q.get("percent_change")
+                row["depth"] = q.get("depth")
+                row["buy_quantity"] = q.get("buy_quantity")
+                row["sell_quantity"] = q.get("sell_quantity")
 
         try:
             expiry_dt = datetime.strptime(expiry_dash, "%d-%b-%Y").date()
@@ -326,15 +330,18 @@ def fetch_option_chain_wide(
                 if previous_close
                 else 0.0
             )
+            depth_info = extract_quote_depth(row)
             rec[f"{side}_LTP"] = ltp
             rec[f"{side}_Change"] = change
             rec[f"{side}_pChange"] = pct_change
-            rec[f"{side}_BidQty"] = None
-            rec[f"{side}_BidPrice"] = None
-            rec[f"{side}_AskQty"] = None
-            rec[f"{side}_AskPrice"] = None
-            rec[f"{side}_BuyQty"] = None
-            rec[f"{side}_SellQty"] = None
+            rec[f"{side}_BidQty"] = depth_info["bidQty"]
+            rec[f"{side}_BidPrice"] = depth_info["bidPrice"]
+            rec[f"{side}_AskQty"] = depth_info["askQty"]
+            rec[f"{side}_AskPrice"] = depth_info["askPrice"]
+            rec[f"{side}_BuyQty"] = depth_info["totalBidQty"]
+            rec[f"{side}_SellQty"] = depth_info["totalAskQty"]
+            rec[f"{side}_DepthBuy"] = depth_info["buy"]
+            rec[f"{side}_DepthSell"] = depth_info["sell"]
 
         return (
             pd.DataFrame(list(by_strike.values()))
@@ -412,9 +419,7 @@ def fetch_option_chain_wide(
         prev_oi = float(oi_now or 0.0) - chg_oi
 
         ltp = safe_float(q.get("ltp"))
-        depth = q.get("depth") or {}
-        buy0 = (depth.get("buy") or [{}])[0]
-        sell0 = (depth.get("sell") or [{}])[0]
+        depth_info = extract_quote_depth(q)
 
         iv = (
             solve_iv(
@@ -440,12 +445,14 @@ def fetch_option_chain_wide(
         rec[f"{side}_LTP"] = ltp
         rec[f"{side}_Change"] = q.get("netChange")
         rec[f"{side}_pChange"] = q.get("percentChange")
-        rec[f"{side}_BidQty"] = buy0.get("quantity")
-        rec[f"{side}_BidPrice"] = buy0.get("price")
-        rec[f"{side}_AskQty"] = sell0.get("quantity")
-        rec[f"{side}_AskPrice"] = sell0.get("price")
-        rec[f"{side}_BuyQty"] = q.get("totBuyQuan")
-        rec[f"{side}_SellQty"] = q.get("totSellQuan")
+        rec[f"{side}_BidQty"] = depth_info["bidQty"]
+        rec[f"{side}_BidPrice"] = depth_info["bidPrice"]
+        rec[f"{side}_AskQty"] = depth_info["askQty"]
+        rec[f"{side}_AskPrice"] = depth_info["askPrice"]
+        rec[f"{side}_BuyQty"] = depth_info["totalBidQty"]
+        rec[f"{side}_SellQty"] = depth_info["totalAskQty"]
+        rec[f"{side}_DepthBuy"] = depth_info["buy"]
+        rec[f"{side}_DepthSell"] = depth_info["sell"]
 
     if not by_strike:
         sample = (

@@ -154,6 +154,12 @@ class NseBseMarketData:
                         "volume": _safe_float(rec.get(f"{side}_Volume")),
                         "net_change": rec.get(f"{side}_Change"),
                         "pct_change": rec.get(f"{side}_pChange"),
+                        "bid_price": rec.get(f"{side}_BidPrice"),
+                        "bid_qty": rec.get(f"{side}_BidQty"),
+                        "ask_price": rec.get(f"{side}_AskPrice"),
+                        "ask_qty": rec.get(f"{side}_AskQty"),
+                        "total_buy_qty": rec.get(f"{side}_BuyQty"),
+                        "total_sell_qty": rec.get(f"{side}_SellQty"),
                     }
                 )
         rows.sort(key=lambda r: (r["strike"], r["type"]))

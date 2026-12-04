@@ -128,20 +128,14 @@ class AnalyticsSnapshotService:
         )
         timings["engine"] = round(self._clock() - engine_started, 4)
         context = engine_result.to_ctx_dict()
-        if runtime_config.symbol == "NIFTY":
-            from application.cas_indicative import get_nifty_cas_indicative
+        from application.cas_indicative import get_cas_indicative
 
-            context["casIndicative"] = get_nifty_cas_indicative(
-                indices, all_indices
-            )
-        else:
-            context["casIndicative"] = {
-                "status": "unavailable",
-                "value": None,
-                "source": "CAS indicative",
-                "coverage": {"available": 0, "total": 0},
-                "coveragePct": 0.0,
-            }
+        context["casIndicative"] = get_cas_indicative(
+            runtime_config.symbol,
+            indices,
+            all_indices,
+            fallback_spot=market_data.get("cash_spot"),
+        )
         self._patch_bse_spot_change(
             context, all_indices, runtime_config.symbol
         )
@@ -194,10 +188,23 @@ class AnalyticsSnapshotService:
 
     @staticmethod
     def _patch_bse_spot_change(context, all_indices, symbol):
-        if symbol not in {"SENSEX", "BANKEX", "SENSEX50"}:
+        is_bse = symbol in {"SENSEX", "BANKEX", "SENSEX50"}
+        has_change = bool(context.get("spot_change")) or bool(
+            context.get("spot_chg_pct")
+        )
+        if not is_bse and has_change:
             return
+        target = symbol.upper()
         quote = next(
-            (item for item in all_indices if item.get("Symbol") == symbol),
+            (
+                item
+                for item in all_indices or []
+                if target
+                in (
+                    str(item.get("Symbol", "")).strip().upper(),
+                    str(item.get("BackendSymbol", "")).strip().upper(),
+                )
+            ),
             None,
         )
         if not quote:

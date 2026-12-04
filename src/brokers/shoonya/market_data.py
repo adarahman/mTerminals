@@ -78,6 +78,8 @@ import json
 import os
 from datetime import datetime
 
+from market.depth import extract_quote_depth
+
 try:  # ws_server_live adds backend/ to sys.path; package-level tests do not.
     from infrastructure.config import settings  # noqa: F401  (imported for parity with sibling adapters; unused directly)
     from infrastructure.paths import RUNTIME_DIR
@@ -233,6 +235,7 @@ def _mapped_quote(exchange: str, token: str) -> dict | None:
         # to the lots/contracts convention _chg_oi() and build_master_table_nse()
         # expect (same fix as Upstox/Kite in fetch_option_chain_wide()).
         "lot_size": int(safe_float(row.get("ls"))) or None,
+        "depth": extract_quote_depth(row),
     }
 
 

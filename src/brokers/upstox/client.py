@@ -876,6 +876,9 @@ def get_atm_chain(
                 "close": close,
                 "net_change": net_change,
                 "pct_change": pct_change,
+                "depth": q.get("depth"),
+                "total_buy_quantity": q.get("total_buy_quantity"),
+                "total_sell_quantity": q.get("total_sell_quantity"),
             }
         )
     out_rows.sort(key=lambda x: (x["strike"], x["type"]))

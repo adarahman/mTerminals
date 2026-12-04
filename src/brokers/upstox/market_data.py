@@ -3,6 +3,7 @@ import logging
 from datetime import date, datetime
 from typing import Optional
 
+from market.depth import extract_quote_depth
 from market.providers.nse_bse import _public_futures_quote, resolve_exchange_for_symbol
 
 logger = logging.getLogger(__name__)
@@ -323,6 +324,7 @@ class UpstoxMarketData:
             "OI": q.get("oi"),
             "Spot": spot,
             "Basis": round(ltp - spot, 2) if spot and ltp else None,
+            "Depth": extract_quote_depth(q),
             "FutSource": "UPSTOX",
         }
 

@@ -136,9 +136,9 @@ function ptMountOrderPanel(){
           <button type="button" class="pt-toggle-btn pt-toggle-sell" data-value="SELL">SELL</button>
         </div>
         <select id="pt-side" style="display:none;"><option value="BUY">BUY</option><option value="SELL">SELL</option></select>
-        <input id="pt-qty" type="number" min="1" value="1" placeholder="Lots">
+        <input id="pt-qty" type="number" min="1" step="1" value="1" placeholder="Units">
       </div>
-      <div id="pt-lotsize-hint" class="pt-order-hint">Lot size: — · Total qty: —</div>
+      <div id="pt-lotsize-hint" class="pt-order-hint">Quantity in units</div>
       <div class="pt-row">
         <div class="pt-toggle-group" id="pt-ordtype-toggle" role="group" aria-label="Order type">
           <button type="button" class="pt-toggle-btn active" data-value="MARKET">MARKET</button>
@@ -270,7 +270,10 @@ function ptMountOrderPanel(){
       ptUpdateLtpHint();
     }
   };
-  $i('pt-qty').addEventListener('input', ptUpdateLotSizeHint);
+  $i('pt-qty').addEventListener('input', ()=>{
+    _ptQuantityTouched = true;
+    ptUpdateLotSizeHint();
+  });
 
   // Prefill symbol/expiry/ATM strike from whatever the dashboard is
   // currently showing, so the common case (order the ATM strike on the
@@ -584,32 +587,41 @@ function ptFindLiveLtp(){
   return ptResolveLtp(symbol, instype, expiry, strike);
 }
 
-// Shows the exchange-fixed lot size for whatever symbol is currently
-// selected, plus the actual quantity (lot size × lots) the order form
-// will submit — mirrors what NSE/BSE broker terminals show next to the
-// "Qty" field so it's clear "3 lots" of BANKNIFTY (lot 35) means 105
-// units, not 3.
+let _ptQuantityTouched = false;
+
+// The form accepts exchange units. Derivative quantities must be exact
+// multiples of the resolved lot size; the paper engine still receives lots.
 function ptUpdateLotSizeHint(){
   const hint = $i('pt-lotsize-hint');
   if(!hint) return;
   const qtyInput = $i('pt-qty');
-  const isEquity = $i('pt-instype').value === 'INDEX';
-  if(isEquity){
-    hint.style.display = 'none';
-    if(qtyInput) qtyInput.placeholder = 'Shares';
-    return;
-  }
-  hint.style.display = '';
-  if(qtyInput) qtyInput.placeholder = 'Lots';
+  const instrumentType = $i('pt-instype').value;
+  const isCash = instrumentType === 'INDEX' || instrumentType === 'EQ';
   const symbol = $i('pt-symbol').value;
-  const lot = ptGetLotSize(symbol);
-  const lots = parseInt($i('pt-qty').value, 10);
+  const lot = ptUnitsPerLot(symbol, instrumentType);
+  hint.style.display = '';
+  if(qtyInput) qtyInput.placeholder = isCash ? 'Shares / units' : 'Units';
   if(lot == null){
-    hint.textContent = 'Lot size: resolving… · Total qty: —';
+    ptSyncQuantityStep(qtyInput, null);
+    hint.textContent = 'Quantity in units · lot size resolving…';
     return;
   }
-  const totalQty = (lots > 0) ? lot * lots : null;
-  hint.textContent = 'Lot size: ' + lot + ' · Total qty: ' + (totalQty != null ? totalQty : '—');
+  ptSyncQuantityStep(qtyInput, lot, { resetIfUntouched: true, touched: _ptQuantityTouched });
+  const units = Number(qtyInput.value);
+  if(isCash){
+    hint.textContent = Number.isInteger(units) && units > 0 ? units + ' units' : 'Enter a positive whole number of units';
+    return;
+  }
+  if(!Number.isInteger(units) || units <= 0){
+    hint.textContent = 'Enter units in multiples of ' + lot;
+    return;
+  }
+  if(units % lot !== 0){
+    hint.textContent = 'Quantity must be a multiple of lot size ' + lot;
+    return;
+  }
+  const lots = units / lot;
+  hint.textContent = 'Lot size: ' + lot + ' units · ' + lots + ' lot' + (lots === 1 ? '' : 's');
 }
 
 function ptUpdateLtpHint(){
@@ -679,7 +691,10 @@ function ptGatherOrderFromForm(){
   const strikeRaw = $i('pt-strike').value;
   const strike = strikeRaw === '' ? null : parseFloat(strikeRaw);
   const side = $i('pt-side').value;
-  const qty_lots = parseInt($i('pt-qty').value, 10);
+  const qty_units = Number($i('pt-qty').value);
+  const lotSize = ptUnitsPerLot(symbol, instrument_type);
+  const qty_lots = Number.isInteger(qty_units) && lotSize != null && qty_units % lotSize === 0
+    ? qty_units / lotSize : null;
   const order_type = $i('pt-ordtype').value;
   const limitRaw = $i('pt-limitprice').value;
   const limit_price = limitRaw === '' ? null : parseFloat(limitRaw);
@@ -692,8 +707,14 @@ function ptGatherOrderFromForm(){
   if((instrument_type === 'CE' || instrument_type === 'PE') && (!expiry || strike === null)){
     return { error: 'Expiry + strike required for CE/PE' };
   }
-  if(!qty_lots || qty_lots <= 0){
-    return { error: instrument_type === 'INDEX' ? 'Qty (shares) must be > 0' : 'Qty (lots) must be > 0' };
+  if(!Number.isInteger(qty_units) || qty_units <= 0){
+    return { error: 'Quantity must be a positive whole number of units' };
+  }
+  if(lotSize == null){
+    return { error: 'Lot size is still resolving for this symbol' };
+  }
+  if(qty_lots == null){
+    return { error: 'Quantity must be a multiple of ' + lotSize + ' units (one lot)' };
   }
   if(order_type === 'LIMIT'
      && (limit_price === null || isNaN(limit_price))){
@@ -785,7 +806,13 @@ function ptRepeatOrder(orderId){
   $i('pt-side-toggle').querySelectorAll('.pt-toggle-btn').forEach(button => {
     button.classList.toggle('active', button.dataset.value === order.side);
   });
-  $i('pt-qty').value = order.qty_lots;
+  const lotSize = ptUnitsPerLot(order.symbol, order.instrument_type, order.lot_size);
+  if(lotSize == null){
+    ptToast('Cannot repeat order until its lot size is resolved', 'err');
+    return;
+  }
+  $i('pt-qty').value = Number(order.qty_lots) * lotSize;
+  _ptQuantityTouched = true;
   const orderType = String(order.order_type).toUpperCase();
   $i('pt-ordtype').value = orderType;
   $i('pt-ordtype-toggle').querySelectorAll('.pt-toggle-btn').forEach(button => {
@@ -819,18 +846,30 @@ function ptOpenQuickOrder(evt, strike, instrument_type, ltp){
   const symbol = wsState.symbol || chainData.symbol || $i('symbolSelect')?.value || '';
   const expiry = wsState._activeExpiry || _selectedExpiry || chainData.expiry || wsState.expiry || '';
   const liveMode = window.ptIsLiveMode && window.ptIsLiveMode();
+  const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const activeRows = (expiry && chainData.chains && Array.isArray(chainData.chains[expiry]))
+    ? chainData.chains[expiry]
+    : (Array.isArray(chainData.chain) ? chainData.chain : []);
+  const strikeRow = activeRows.find(r => Number(r.strike) === Number(strike)) || null;
+  const quickDepth = ptResolveOptionDepth(strikeRow, instrument_type);
+  const depthSummaryText = ptFormatDepthSummary(quickDepth);
+  const depthHtml = ptRenderMarketDepthHtml(quickDepth, { compact: true, clickablePrices: true });
   pop.innerHTML = `
-    <div class="pt-qp-hdr"><span>${symbol} ${fmtI(strike)} ${instrument_type}</span><button type="button" class="pt-qp-close" onclick="$i('pt-quick-popover').style.display='none'" aria-label="Close quick order">✕</button></div>
+    <div class="pt-qp-hdr"><span>${esc(symbol)} ${fmtI(strike)} ${esc(instrument_type)}</span><div class="pt-qp-hdr-actions"><button type="button" class="pt-qp-chart" onclick="openOptionChartModal('${esc(symbol)}','${esc(expiry)}',${Number(strike)},'${esc(instrument_type)}',${ltp!=null?Number(ltp):'null'})" title="Open option price chart">📈 Chart</button><button type="button" class="pt-qp-close" onclick="$i('pt-quick-popover').style.display='none'" aria-label="Close quick order">✕</button></div></div>
     <div class="pt-qp-mode-row"><span id="pt-qp-mode-label">${liveMode ? 'LIVE TRADING' : 'PAPER TRADING'}</span><button type="button" id="pt-qp-mode-toggle" class="pt-mode-toggle ${liveMode ? 'live' : 'paper'}" onclick="ptToggleLiveMode()" title="${liveMode ? 'Switch back to paper trading' : 'Enable live trading mode'}" aria-label="${liveMode ? 'Switch to paper trading' : 'Switch to live trading'}">${liveMode ? 'Switch to Paper' : 'Switch to Live'}</button></div>
     <div class="pt-qp-ltp">LTP: ${ltp!=null ? ptFmtN(ltp,2) : '—'} &nbsp;|&nbsp; ${expiry||'—'}</div>
     <div class="pt-qp-row">
-      <input id="pt-qp-qty" type="number" min="1" value="1" placeholder="Lots">
+      <input id="pt-qp-qty" type="number" min="1" step="1" value="1" placeholder="Units">
       <select id="pt-qp-ordtype"><option value="MARKET">MARKET</option><option value="LIMIT">LIMIT</option></select>
     </div>
-    <div id="pt-qp-lotsize-hint" style="font-size:10px;opacity:.65;margin:2px 0 4px;"></div>
+    <div id="pt-qp-lotsize-hint" class="pt-qp-lotsize-hint"></div>
     <div class="pt-qp-row" id="pt-qp-pricerow" style="display:none;">
       <input id="pt-qp-price" type="number" placeholder="Limit price" value="${ltp!=null?ltp:''}">
     </div>
+    <details class="pt-qp-depth" open>
+      <summary>Market Depth <span class="pt-qp-depth-sum">${esc(depthSummaryText)}</span></summary>
+      ${depthHtml}
+    </details>
     <div class="pt-qp-btns">
       <button class="pt-qp-buy" onclick="ptQuickSubmit('BUY',${strike},'${instrument_type}','${expiry}')">BUY</button>
       <button class="pt-qp-sell" onclick="ptQuickSubmit('SELL',${strike},'${instrument_type}','${expiry}')">SELL</button>
@@ -851,25 +890,43 @@ function ptOpenQuickOrder(evt, strike, instrument_type, ltp){
     // height so its Buy/Sell buttons don't end up below the viewport.
     if(pop._ptQpKeepInViewport) pop._ptQpKeepInViewport();
   };
-  // Same lot-size/total-qty hint as the main panel, keyed off the symbol
-  // this popover was opened for (not the main panel's pt-symbol, which
+  pop.querySelectorAll('[data-depth-price]').forEach(btn => {
+    btn.onclick = () => {
+      priceInput.value = btn.dataset.depthPrice || '';
+      $i('pt-qp-ordtype').value = 'LIMIT';
+      priceRow.style.display = 'flex';
+      if(pop._ptQpKeepInViewport) pop._ptQpKeepInViewport();
+    };
+  });
+  // Same lot-size/total-qty hint and stepping as the main panel, keyed off the
+  // symbol this popover was opened for (not the main panel's pt-symbol, which
   // may point at a different scrip).
+  const qpQty = $i('pt-qp-qty');
+  let qpQtyTouched = false;
   function ptQpUpdateLotSizeHint(){
-    const lot = ptGetLotSize(symbol);
-    const lots = parseInt($i('pt-qp-qty').value, 10);
+    const lot = ptUnitsPerLot(symbol, instrument_type);
+    ptSyncQuantityStep(qpQty, lot, { resetIfUntouched: true, touched: qpQtyTouched });
     if(lot == null){
-      $i('pt-qp-lotsize-hint').textContent = 'Lot size: resolving… · Total qty: —';
+      $i('pt-qp-lotsize-hint').textContent = 'Quantity in units · lot size resolving…';
       return;
     }
-    const totalQty = (lots > 0) ? lot * lots : null;
-    $i('pt-qp-lotsize-hint').textContent = 'Lot size: ' + lot + ' · Total qty: ' + (totalQty != null ? totalQty : '—');
+    const units = Number(qpQty.value);
+    if(!Number.isInteger(units) || units <= 0 || units % lot !== 0){
+      $i('pt-qp-lotsize-hint').textContent = 'Enter units in multiples of lot size ' + lot;
+      return;
+    }
+    const lots = units / lot;
+    $i('pt-qp-lotsize-hint').textContent = 'Lot size: ' + lot + ' units · ' + lots + ' lot' + (lots === 1 ? '' : 's');
   }
-  $i('pt-qp-qty').addEventListener('input', ptQpUpdateLotSizeHint);
+  qpQty.addEventListener('input', ()=>{
+    qpQtyTouched = true;
+    ptQpUpdateLotSizeHint();
+  });
   ptQpUpdateLotSizeHint();
   // Position near the click, clamped so it never spills off-screen.
   const pad = 12;
   let x = evt.clientX + 10, y = evt.clientY + 10;
-  const w = pop.offsetWidth || 210;
+  const w = pop.offsetWidth || 340;
   if(x + w + pad > window.innerWidth) x = evt.clientX - w - 10;
   pop.style.left = Math.max(pad, Math.min(x, window.innerWidth - w - pad)) + 'px';
   pop.style.top = Math.max(pad, y) + 'px';
@@ -888,11 +945,17 @@ function ptOpenQuickOrder(evt, strike, instrument_type, ltp){
 window.ptOpenQuickOrder = ptOpenQuickOrder;
 
 function ptQuickSubmit(side, strike, instrument_type, expiry){
-  const qty_lots = parseInt($i('pt-qp-qty').value, 10);
+  const qty_units = Number($i('pt-qp-qty').value);
+  const symbolForLot = (AppState.wsState && AppState.wsState.symbol) || (typeof _data !== 'undefined' && _data.symbol) || $i('symbolSelect')?.value || '';
+  const lotSize = ptUnitsPerLot(symbolForLot, instrument_type);
+  const qty_lots = Number.isInteger(qty_units) && lotSize != null && qty_units % lotSize === 0
+    ? qty_units / lotSize : null;
   const order_type = $i('pt-qp-ordtype').value;
   const limitRaw = $i('pt-qp-price').value;
   const limit_price = limitRaw === '' ? null : parseFloat(limitRaw);
-  if(!qty_lots || qty_lots <= 0){ ptToast('Qty (lots) must be > 0', 'err'); return; }
+  if(!Number.isInteger(qty_units) || qty_units <= 0){ ptToast('Quantity must be a positive whole number of units', 'err'); return; }
+  if(lotSize == null){ ptToast('Lot size is still resolving for this symbol', 'err'); return; }
+  if(qty_lots == null){ ptToast('Quantity must be a multiple of lot size ' + lotSize + ' units', 'err'); return; }
   if(order_type==='LIMIT' && (limit_price===null || isNaN(limit_price))){ ptToast('Limit price required', 'err'); return; }
   // Same guard as the main panel: don't send a MARKET order the backend
   // has no price to fill, re-checked live (not the possibly-stale LTP the
@@ -919,8 +982,20 @@ window.ptQuickSubmit = ptQuickSubmit;
 window.pcPlaceOrder = function(payload){
   const instrument_type = payload.instrument_type;
   const limit_price = payload.orderType === 'MARKET' ? null : payload.price;
+  const quantity = Number(payload.quantity);
+  const lotSize = ptUnitsPerLot(payload.symbol, instrument_type);
+  const qty_lots = Number.isInteger(quantity) && quantity > 0 && lotSize != null && quantity % lotSize === 0
+    ? quantity / lotSize : null;
   if(!payload.expiry || !Number.isFinite(Number(payload.strike)) || !['CE','PE'].includes(instrument_type)){
     ptToast('No valid CALL/PUT contract is selected', 'err');
+    return;
+  }
+  if(lotSize == null){
+    ptToast('Lot size is still resolving for this symbol', 'err');
+    return;
+  }
+  if(qty_lots == null){
+    ptToast('Quantity must be a positive multiple of lot size ' + lotSize + ' units', 'err');
     return;
   }
   if(payload.orderType === 'MARKET' && ptResolveLtp(payload.symbol, instrument_type, payload.expiry, Number(payload.strike)) == null){
@@ -937,7 +1012,7 @@ window.pcPlaceOrder = function(payload){
     expiry: payload.expiry,
     strike: Number(payload.strike),
     side: payload.side,
-    qty_lots: Number(payload.lots) || 1,
+    qty_lots,
     order_type: payload.orderType,
     limit_price: payload.orderType === 'MARKET' ? null : Number(limit_price),
   }, null);

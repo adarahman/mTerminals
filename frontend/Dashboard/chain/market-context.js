@@ -44,11 +44,47 @@ function isFuturesReferenceVisible(now = new Date()) {
   return hour < 15 || (hour === 15 && minute < 15);
 }
 
+// During the 15:20-15:30 IST CAS session, show the live CAS price in the same
+// normal #topbar-spot slot where brokers display it — never in a separate box.
+function resolveEquitySpotDisplay(d) {
+  const mode = window.dashboardInstrumentMode || 'equity';
+  const cas = d && d.casIndicative;
+  const casValue = Number(cas && cas.value);
+  const casActive = mode !== 'commodity'
+    && mode !== 'currency'
+    && Boolean(cas && cas.status === 'live')
+    && Number.isFinite(casValue)
+    && casValue > 0;
+  if (!casActive) {
+    return {
+      spot: d ? d.spot : null,
+      spotChange: d ? d.spotChange : null,
+      spotChgPct: d ? d.spotChgPct : null,
+      isCas: false,
+      cas: null,
+    };
+  }
+  const hasCasChange = cas.change !== null && cas.change !== undefined && Number.isFinite(Number(cas.change));
+  const hasCasChgPct = cas.chgPct !== null && cas.chgPct !== undefined && Number.isFinite(Number(cas.chgPct));
+  return {
+    spot: casValue,
+    spotChange: hasCasChange ? Number(cas.change) : (d ? d.spotChange : null),
+    spotChgPct: hasCasChgPct ? Number(cas.chgPct) : (d ? d.spotChgPct : null),
+    isCas: true,
+    cas,
+  };
+}
+window.resolveEquitySpotDisplay = resolveEquitySpotDisplay;
+
+const HIDDEN_TICKER_INDEX_RE = /\bBANKEX\b|\bFINNIFTY\b|SENSEX\s*50|NIFTY\s+FIN\s+SERVICE/i;
+
 function uniqueTickerIndices(indices) {
   const seen = new Set();
   return (Array.isArray(indices) ? indices : []).filter((idx) => {
-    const key = String(idx?.BackendSymbol || idx?.Symbol || '').trim().toUpperCase();
-    if (!key || seen.has(key)) return false;
+    const sym = String(idx?.BackendSymbol || '').trim().toUpperCase();
+    const disp = String(idx?.Symbol || '').trim().toUpperCase();
+    const key = sym || disp;
+    if (!key || HIDDEN_TICKER_INDEX_RE.test(sym) || HIDDEN_TICKER_INDEX_RE.test(disp) || seen.has(key)) return false;
     seen.add(key);
     return true;
   });
@@ -131,7 +167,7 @@ function renderIndexTicker(d) {
       const backendSymbol = escapeHtml(idx.BackendSymbol || idx.Symbol || '');
       const displayName = escapeHtml(idx.Symbol || '');
 
-      return `<button type="button" class="idx-pill" data-index-symbol="${backendSymbol}" onclick="switchActiveIndex(this.dataset.indexSymbol)" title="Switch to ${displayName}">
+      return `<button type="button" class="idx-pill" data-index-symbol="${backendSymbol}" data-index-price="${Number(idx["Last Price"]) || 0}" data-change-pct="${pChange}" onclick="openEquityTickerChart(this.dataset.indexSymbol, Number(this.dataset.indexPrice), Number(this.dataset.changePct))" title="Open ${displayName} live chart">
         <span class="idx-pill-sym">${displayName}</span>
         <span class="idx-pill-val">${fmtI(idx["Last Price"])}</span>
         <span class="idx-pill-chg ${up ? 'up' : 'down'}">${up ? '▲' : '▼'}${Math.abs(pChange).toFixed(2)}%</span>
@@ -163,7 +199,6 @@ function patchIndexTicker(d) {
     const fresh = renderIndexTicker(d);
     const start = fresh.indexOf('>') + 1;
     ticker.innerHTML = fresh.slice(start, fresh.lastIndexOf('</div>'));
-    return;
   }
 
   const vix = ticker.querySelector('[data-index-symbol="VIX"]');
@@ -187,12 +222,30 @@ function patchIndexTicker(d) {
     const value = pill.querySelector('.idx-pill-val');
     const change = pill.querySelector('.idx-pill-chg');
     const pct = parseFloat(idx['% Change']) || 0;
+    pill.dataset.indexPrice = String(Number(idx['Last Price']) || 0);
+    pill.dataset.changePct = String(pct);
     if (value) value.textContent = fmtI(idx['Last Price']);
     if (change) {
       change.className = 'idx-pill-chg ' + (pct >= 0 ? 'up' : 'down');
       change.textContent = `${pct >= 0 ? '▲' : '▼'}${Math.abs(pct).toFixed(2)}%`;
     }
   });
+
+  const chartModal = document.getElementById('price-chart-modal');
+  const chartContext = window.priceChart?._getContext?.();
+  if (chartModal?.classList.contains('open') && chartContext?.instrument === 'EQ') {
+    const quote = indices.find(idx => String(idx.BackendSymbol || idx.Symbol || '') === chartContext.symbol);
+    const price = Number(quote && quote['Last Price']);
+    const changePct = Number(quote && quote['% Change']);
+    if (price > 0) {
+      window.priceChart.addTick(price, Date.now(), null, {
+        symbol: chartContext.symbol, instrument: 'EQ', expiry: '',
+      });
+      if (typeof app !== 'undefined' && app.modal?.updateEquityTickerChartContext) {
+        app.modal.updateEquityTickerChartContext(chartContext.symbol, price, changePct);
+      }
+    }
+  }
 }
 // ── EXPIRY SELECT RE-PARENTING ──
 // #expirySelect lives once in the static DOM (see #expiry-select-holder in

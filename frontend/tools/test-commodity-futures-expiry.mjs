@@ -182,4 +182,122 @@ await chainRequest;
 assert.equal(context._data, equityData);
 assert.equal(view.latestChainPayload, null);
 
+const invCard = { hidden: true };
+const invSummary = { textContent: '', dataset: {}, title: '' };
+const invDetail = {
+  hidden: true,
+  children: [],
+  replaceChildren(...nodes) { this.children = nodes; },
+  appendChild(node) { this.children.push(node); },
+};
+const origGetEl = context.document.getElementById;
+context.document.getElementById = (id) => ({
+  'commodity-inventory-outlook': invCard,
+  'commodity-inventory-summary': invSummary,
+  'commodity-inventory-detail': invDetail,
+}[id] ?? origGetEl(id));
+context.document.createElement = () => ({
+  children: [],
+  append(...nodes) { this.children.push(...nodes); },
+});
+let inventoryFetches = 0;
+context.window.dashboardInstrumentMode = 'commodity';
+context.fetch = async () => {
+  inventoryFetches += 1;
+  return {
+    status: 200,
+    ok: true,
+    json: async () => ({
+      symbol: 'CRUDEOIL',
+      report_date: '2026-11-27',
+      actual: -2500,
+      expected: -1000,
+      previous: 1500,
+      surprise: -1500,
+      week_over_week_change: -4000,
+      source: 'U.S. Energy Information Administration',
+      outlook: 'Stocks fell more than expected',
+    }),
+  };
+};
+view.symbol = 'CRUDEOIL';
+await view.refreshInventory();
+await view.refreshInventory();
+assert.equal(inventoryFetches, 1, 'warm client cache must avoid duplicate /api/commodities/inventory fetches');
+assert.match(invSummary.textContent, /Positive/);
+await view.refreshInventory(true);
+assert.equal(inventoryFetches, 2, 'forced refresh must bypass warm client cache');
+
+// Partial failure resilience: if NEAR & NEXT succeed while FAR fails/times out,
+// keep valid contracts instead of locking the dropdown to "Futures unavailable".
+const ngView = new context.CommodityPricesView();
+ngView.symbol = 'NATURALGAS';
+ngView._refreshQuote = () => {};
+context.window.dashboardInstrumentMode = 'commodity';
+context.fetch = async (url) => {
+  const which = new URL(url, 'http://localhost').searchParams.get('which');
+  if (which === 'FAR') throw new Error('Simulated timeout');
+  const map = { NEAR: '28-Dec-2026', NEXT: '25-Jan-2027' };
+  return {
+    status: 200,
+    ok: true,
+    json: async () => ({ quote: { Expiry: map[which] } }),
+  };
+};
+await ngView._refreshFutureExpiries('NATURALGAS');
+assert.deepEqual(
+  expirySelect.options.map((option) => option.value),
+  ['28-Dec-2026', '25-Jan-2027'],
+);
+assert.equal(expirySelect.disabled, false);
+
+// Fallback endpoint recovery: when all 3 /quote slots fail or return 404,
+// fall back to /api/commodities/futures-expiries so valid MCX contracts load.
+const fallbackView = new context.CommodityPricesView();
+fallbackView.symbol = 'NATURALGAS';
+fallbackView._refreshQuote = () => {};
+context.fetch = async (url) => {
+  if (url.includes('/api/commodities/futures-expiries')) {
+    return {
+      status: 200,
+      ok: true,
+      json: async () => ({
+        contracts: [
+          { which: 'NEAR', expiry: '28-Dec-2026' },
+          { which: 'NEXT', expiry: '25-Jan-2027' },
+          { which: 'FAR', expiry: '23-Feb-2027' },
+        ],
+      }),
+    };
+  }
+  return {
+    status: 404,
+    ok: false,
+    json: async () => ({ error: 'No live MCX quote available for NATURALGAS.' }),
+  };
+};
+await fallbackView._refreshFutureExpiries('NATURALGAS');
+assert.deepEqual(
+  expirySelect.options.map((option) => option.value),
+  ['28-Dec-2026', '25-Jan-2027', '23-Feb-2027'],
+);
+assert.equal(expirySelect.disabled, false);
+
+// Self-heal if initial expiry fetch failed ("Futures unavailable") and a live
+// quote subsequently delivers Expiry while background retry fills NEXT/FAR.
+const healView = new context.CommodityPricesView();
+healView.symbol = 'NATURALGAS';
+healView.futureExpiries = [];
+healView.futureExpiry = '';
+expirySelect.disabled = true;
+healView.futureExpiryRetryAfter.set('NATURALGAS', Date.now() + 60000);
+healView._ensureFutureExpiriesFromQuote('NATURALGAS', {
+  Underlying: 'NATURALGAS',
+  Contract: 'NATURALGAS28DEC26FUT',
+  Expiry: '28-Dec-2026',
+});
+assert.equal(expirySelect.disabled, false);
+assert.equal(expirySelect.options[0].value, '28-Dec-2026');
+assert.equal(expirySelect.options[0].textContent, 'NATURALGAS28DEC26FUT');
+
 console.log('Commodity futures expiry selection: passed');

@@ -403,10 +403,19 @@ def test_commodity_benchmarks_prefer_chart_ws_then_cfd_yahoo_oilpriceapi(monkeyp
         return [
             ("WTI", {"price": 87.58, "change": 1.26, "change_pct": 1.46, "feed": "TradingView Chart", "source": "TVC:USOIL"}),
             ("BRENT", None),
+            ("NATGAS", None),
+            ("GOLD", {"price": 3756.63, "change": 92.68, "change_pct": 2.53, "feed": "TradingView Chart", "source": "TVC:GOLD"}),
+            ("SILVER", {"price": 46.44, "change": 1.88, "change_pct": 4.22, "feed": "TradingView Chart", "source": "TVC:SILVER"}),
         ]
 
     async def fake_cfd(_session):
-        return [("WTI", {"price": 87.65, "feed": "TradingView CFD"}), ("BRENT", None)]
+        return [
+            ("WTI", {"price": 87.65, "feed": "TradingView CFD"}),
+            ("BRENT", None),
+            ("NATGAS", {"price": 3.171, "change": -0.019, "change_pct": -0.6, "feed": "TradingView CFD"}),
+            ("GOLD", {"price": 3753.19, "feed": "TradingView CFD"}),
+            ("SILVER", {"price": 46.42, "feed": "TradingView CFD"}),
+        ]
 
     yahoo_calls = []
 
@@ -421,6 +430,7 @@ def test_commodity_benchmarks_prefer_chart_ws_then_cfd_yahoo_oilpriceapi(monkeyp
         return [
             ("WTI", {"price": 87.10, "feed": "OilPriceAPI"}),
             ("BRENT", {"price": 95.80, "feed": "OilPriceAPI"}),
+            ("NATGAS", {"price": 3.40, "feed": "OilPriceAPI"}),
         ]
 
     monkeypatch.setattr(api, "_fetch_tradingview_chart_benchmarks", fake_chart)
@@ -431,8 +441,12 @@ def test_commodity_benchmarks_prefer_chart_ws_then_cfd_yahoo_oilpriceapi(monkeyp
     result = asyncio.run(api._fetch_benchmarks())
     assert result["benchmarks"]["WTI"]["feed"] == "TradingView Chart"
     assert result["benchmarks"]["WTI"]["price"] == 87.58
+    assert result["benchmarks"]["NATGAS"]["feed"] == "TradingView CFD"
+    assert result["benchmarks"]["NATGAS"]["price"] == 3.171
     assert result["benchmarks"]["BRENT"]["feed"] == "OilPriceAPI"
     assert result["benchmarks"]["BRENT"]["price"] == 95.80
+    assert result["benchmarks"]["GOLD"]["price"] == 3756.63
+    assert result["benchmarks"]["SILVER"]["price"] == 46.44
     assert yahoo_calls == [("BRENT", "BZ=F")]
     assert oil_calls == ["test-key"]
 
@@ -442,13 +456,14 @@ def test_commodity_benchmarks_use_yahoo_before_oilpriceapi_when_tv_missing(monke
     monkeypatch.setenv("OILPRICEAPI_API_KEY", "test-key")
 
     async def fake_chart(_session):
-        return [("WTI", None), ("BRENT", None)]
+        return [("WTI", None), ("BRENT", None), ("NATGAS", None), ("GOLD", None), ("SILVER", None)]
 
     async def fake_tv(_session):
-        return [("WTI", None), ("BRENT", None)]
+        return [("WTI", None), ("BRENT", None), ("NATGAS", None), ("GOLD", None), ("SILVER", None)]
 
     async def fake_yahoo(_session, name, _ticker):
-        return name, {"price": 88.0 if name == "WTI" else 96.0, "change": 1.0, "change_pct": 1.1}
+        prices = {"WTI": 88.0, "BRENT": 96.0, "NATGAS": 3.511, "GOLD": 3784.0, "SILVER": 46.47}
+        return name, {"price": prices[name], "change": 1.0, "change_pct": 1.1}
 
     oil_called = False
 
@@ -465,6 +480,9 @@ def test_commodity_benchmarks_use_yahoo_before_oilpriceapi_when_tv_missing(monke
     result = asyncio.run(api._fetch_benchmarks())
     assert result["benchmarks"]["WTI"]["price"] == 88.0
     assert result["benchmarks"]["BRENT"]["price"] == 96.0
+    assert result["benchmarks"]["NATGAS"]["price"] == 3.511
+    assert result["benchmarks"]["GOLD"]["price"] == 3784.0
+    assert result["benchmarks"]["SILVER"]["price"] == 46.47
     assert oil_called is False
 
 
@@ -478,6 +496,9 @@ def test_tradingview_chart_ws_parser_extracts_live_lp_and_timestamp():
     payload = (
         frame({"m": "qsd", "p": ["qs_mterminals", {"n": "TVC:USOIL", "v": {"lp": 87.58, "ch": 1.26, "chp": 1.46, "lp_time": 1796225514}}]})
         + frame({"m": "qsd", "p": ["qs_mterminals", {"n": "TVC:UKOIL", "v": {"lp": 95.87, "ch": 1.1, "chp": 1.16, "lp_time": 1796225515}}]})
+        + frame({"m": "qsd", "p": ["qs_mterminals", {"n": "OANDA:NATGASUSD", "v": {"lp": 3.171, "ch": -0.019, "chp": -0.6, "lp_time": 1796226434}}]})
+        + frame({"m": "qsd", "p": ["qs_mterminals", {"n": "TVC:GOLD", "v": {"lp": 3756.63, "ch": 92.68, "chp": 2.53, "lp_time": 1796226435}}]})
+        + frame({"m": "qsd", "p": ["qs_mterminals", {"n": "TVC:SILVER", "v": {"lp": 46.44, "ch": 1.88, "chp": 4.22, "lp_time": 1796226436}}]})
     )
 
     class _FakeWs:
@@ -511,6 +532,51 @@ def test_tradingview_chart_ws_parser_extracts_live_lp_and_timestamp():
     assert results["WTI"]["as_of"].startswith("2026-12-02T15:31:54")
     assert results["BRENT"]["price"] == 95.87
     assert results["BRENT"]["source"] == "TVC:UKOIL"
+    assert results["NATGAS"]["price"] == 3.171
+    assert results["NATGAS"]["change"] == -0.019
+    assert results["NATGAS"]["source"] == "OANDA:NATGASUSD"
+    assert results["GOLD"]["price"] == 3756.63
+    assert results["GOLD"]["source"] == "TVC:GOLD"
+    assert results["SILVER"]["price"] == 46.44
+    assert results["SILVER"]["source"] == "TVC:SILVER"
+
+
+def test_tradingview_chart_history_parses_timescale_bars():
+    import aiohttp
+
+    raw_msg = json.dumps({
+        "m": "timescale_update",
+        "p": ["cs_hist", {"s1": {"s": [
+            {"v": [1796226300.0, 3.18, 3.187, 3.17, 3.185, 120.0]},
+            {"v": [1796226600.0, 3.185, 3.19, 3.172, 3.175, 95.0]},
+        ]}}],
+    })
+    payload = f"~m~{len(raw_msg)}~m~{raw_msg}"
+
+    class _FakeWs:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def send_str(self, _data):
+            pass
+
+        async def receive(self, timeout=None):
+            return type("Msg", (), {"type": aiohttp.WSMsgType.TEXT, "data": payload})()
+
+    class _FakeSession:
+        def ws_connect(self, _url, headers=None):
+            return _FakeWs()
+
+    bars = asyncio.run(
+        CommodityPricesApi._fetch_tradingview_chart_history(_FakeSession(), "OANDA:NATGASUSD", "15", 50)
+    )
+    assert len(bars) == 2
+    assert bars[0]["t"] == 1796226300000
+    assert bars[1]["c"] == 3.175
+    assert bars[1]["v"] == 95.0
 
 
 def test_tradingview_cfd_benchmark_parser_handles_streaming_rows():
@@ -542,3 +608,184 @@ def test_tradingview_cfd_benchmark_parser_handles_streaming_rows():
     assert results["WTI"]["feed"] == "TradingView CFD"
     assert results["WTI"]["source"] == "streaming"
     assert results["BRENT"] is None
+
+
+def test_benchmark_history_4h_supports_tradingview_240_and_yahoo_fallback(monkeypatch):
+    from server.commodity_prices_api import BENCHMARK_HISTORY_RANGES
+
+    assert BENCHMARK_HISTORY_RANGES["4h"][0] == "240"
+
+    api = CommodityPricesApi()
+    base_ms = 1796256000 * 1000
+
+    async def no_tv(*_args, **_kwargs):
+        return []
+
+    async def yahoo_hourly(*_args, **_kwargs):
+        return [
+            {"t": base_ms, "o": 87.0, "h": 87.5, "l": 86.8, "c": 87.2, "v": 5.0},
+            {"t": base_ms + 3600 * 1000, "o": 87.2, "h": 88.1, "l": 87.1, "c": 87.9, "v": 7.0},
+        ]
+
+    monkeypatch.setattr(api, "_fetch_tradingview_chart_history", no_tv)
+    monkeypatch.setattr(api, "_fetch_yahoo_benchmark_history", yahoo_hourly)
+    bars = asyncio.run(api.benchmark_history("WTI", "4h"))
+    assert len(bars) == 1
+    assert bars[0] == {"t": base_ms, "o": 87.0, "h": 88.1, "l": 86.8, "c": 87.9, "v": 12.0}
+
+
+def test_inventory_coalesces_concurrent_requests_and_respects_disk_cache_age(monkeypatch, tmp_path):
+    from server import commodity_prices_api as module
+
+    cache_file = tmp_path / "crude_inventory.json"
+    cache_file.write_text(json.dumps({
+        "symbol": "CRUDEOIL",
+        "actual": -1500.0,
+        "expected": None,
+        "previous": 500.0,
+        "report_date": "2026-11-20",
+        "updated_at": time.time() - 7200,  # expired (> 30 min)
+        "outlook": "stale",
+    }), encoding="utf-8")
+    monkeypatch.setitem(module._INVENTORY_CACHE_PATHS, "CRUDEOIL", cache_file)
+    monkeypatch.setenv("EIA_API_KEY", "test-key")
+    monkeypatch.delenv("TRADING_ECONOMICS_API_KEY", raising=False)
+
+    upstream_calls = 0
+
+    class _FakeResp:
+        status = 200
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def json(self, content_type=None):
+            await asyncio.sleep(0.02)
+            return {
+                "response": {
+                    "data": [
+                        {"period": "2026-11-27", "value": "420000"},
+                        {"period": "2026-11-20", "value": "422500"},
+                        {"period": "2026-11-13", "value": "421000"},
+                    ]
+                }
+            }
+
+    class _FakeSession:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        def get(self, _url, params=None, timeout=None):
+            nonlocal upstream_calls
+            upstream_calls += 1
+            return _FakeResp()
+
+    monkeypatch.setattr(module.aiohttp, "ClientSession", _FakeSession)
+
+    api = CommodityPricesApi()
+
+    async def _both():
+        return await asyncio.gather(
+            api.inventory(_request("CRUDEOIL")),
+            api.inventory(_request("CRUDEOIL")),
+        )
+
+    r1, r2 = asyncio.run(_both())
+    assert upstream_calls == 1
+    p1 = json.loads(r1.text)
+    p2 = json.loads(r2.text)
+    assert p1["actual"] == -2500.0
+    assert p1["previous"] == 1500.0
+    assert p1["week_over_week_change"] == -4000.0
+    assert p2["report_date"] == "2026-11-27"
+
+
+def test_commodity_quote_coalesces_concurrent_requests():
+    calls = 0
+
+    class _SlowProvider:
+        def get_commodity_futures_quote(self, symbol, which="NEAR"):
+            nonlocal calls
+            calls += 1
+            time.sleep(0.03)
+            return {
+                "Contract": "NATURALGAS28DEC26FUT",
+                "Underlying": symbol,
+                "Expiry": "28-Dec-2026",
+                "LTP": 331.2,
+            }
+
+    api = CommodityPricesApi(
+        market_data=lambda: _SlowProvider(),
+        active_provider=lambda: "SMARTAPI",
+    )
+
+    async def _both():
+        return await asyncio.gather(
+            api.quote(_request("NATURALGAS")),
+            api.quote(_request("NATURALGAS")),
+        )
+
+    r1, r2 = asyncio.run(_both())
+    assert calls == 1
+    assert json.loads(r1.text)["quote"]["Expiry"] == "28-Dec-2026"
+    assert json.loads(r2.text)["quote"]["LTP"] == 331.2
+
+
+def test_commodity_futures_expiries_resolves_contract_slots(monkeypatch):
+    contracts = {
+        "NEAR": {"symbol": "NATURALGAS28DEC26FUT", "expiry": "28DEC2026"},
+        "NEXT": {"symbol": "NATURALGAS25JAN27FUT", "expiry": "25JAN2027"},
+        "FAR": {"symbol": "NATURALGAS23FEB27FUT", "expiry": "23FEB2027"},
+    }
+    monkeypatch.setattr(
+        "brokers.smartapi.instruments.get_commodity_futures_contract",
+        lambda symbol, which="NEAR": contracts.get(which),
+    )
+    api = CommodityPricesApi(
+        market_data=lambda: _Provider(),
+        active_provider=lambda: "SMARTAPI",
+    )
+
+    response = asyncio.run(api.futures_expiries(_request("NATURALGAS")))
+
+    assert response.status == 200
+    payload = json.loads(response.text)
+    assert payload["symbol"] == "NATURALGAS"
+    assert [item["expiry"] for item in payload["contracts"]] == [
+        "28-Dec-2026",
+        "25-Jan-2027",
+        "23-Feb-2027",
+    ]
+    assert [item["which"] for item in payload["contracts"]] == ["NEAR", "NEXT", "FAR"]
+
+
+def test_commodity_futures_expiries_are_available_for_breeze(monkeypatch):
+    provider = object()
+    api = CommodityPricesApi(
+        market_data=lambda: provider,
+        active_provider=lambda: "BREEZE",
+    )
+    monkeypatch.setattr(
+        api,
+        "_resolve_commodity_futures_expiries",
+        lambda active_provider, symbol: [
+            {"which": "NEAR", "expiry": "28-Dec-2026", "contract": "CRUDEOILFUT"}
+        ],
+    )
+
+    response = asyncio.run(api.futures_expiries(_request()))
+
+    assert response.status == 200
+    payload = json.loads(response.text)
+    assert payload["provider"] == "BREEZE"
+    assert payload["contracts"][0]["contract"] == "CRUDEOILFUT"

@@ -24,6 +24,10 @@ class ModalManager {
   constructor() {
     this._activeModal = null;
     this._activeCloseFn = null;
+    this._activeReopenFn = null;
+    this._modalStack = [];
+    this._transitioningModal = false;
+    this._restoringModal = false;
     this._modalInvokers = new WeakMap();
     this._modalKeyHandlers = new WeakMap();
     this._modalBackdropHandlers = new WeakMap();
@@ -46,21 +50,40 @@ class ModalManager {
   let invoker = document.activeElement && document.activeElement !== document.body
     ? document.activeElement : null;
 
-  // Close the previously-active modal through its public close path so
-  // modal-specific cleanup (e.g. FII/DII relay disconnect) still runs.
-  // If focus currently sits inside that modal, carry forward its original
-  // invoker rather than remembering a soon-to-be-hidden close button.
+  // Keep a return stack when drilling down from one full-screen modal (e.g.
+  // Option Chain -> Strike Detail or Option Chart) so Back/Escape returns to
+  // the parent modal rather than dropping directly to the home screen.
+  const existingIdx = this._modalStack.findIndex(entry => entry.modal === modal);
+  if(existingIdx >= 0){
+    this._modalStack.splice(existingIdx);
+  }
   if(this._activeModal && this._activeModal !== modal && typeof this._activeCloseFn === 'function'){
-    if(invoker && this._activeModal.contains(invoker)){
-      invoker = this._modalInvokers.get(this._activeModal) || null;
+    const parentModal = this._activeModal;
+    const parentInvoker = this._modalInvokers.get(parentModal) || null;
+    if(!this._restoringModal && typeof this._activeReopenFn === 'function'){
+      this._modalStack.push({
+        modal: parentModal,
+        reopenFn: this._activeReopenFn,
+        invoker: parentInvoker,
+        returnFocusTo: invoker && parentModal.contains(invoker) ? invoker : null,
+      });
     }
-    this._activeCloseFn();
+    if(invoker && parentModal.contains(invoker)){
+      invoker = parentInvoker;
+    }
+    this._transitioningModal = true;
+    try {
+      this._activeCloseFn();
+    } finally {
+      this._transitioningModal = false;
+    }
   }
 
-  if(invoker && invoker.isConnected) this._modalInvokers.set(modal, invoker);
+  if(!this._restoringModal && invoker && invoker.isConnected) this._modalInvokers.set(modal, invoker);
 
   this._activeModal = modal;
   this._activeCloseFn = typeof closeFn === 'function' ? closeFn : null;
+  this._activeReopenFn = options && typeof options.reopenFn === 'function' ? options.reopenFn : null;
   // These analytical surfaces are full-page focus workspaces, not popup
   // dialogs. Keep the existing ids/open functions for compatibility while
   // exposing the correct navigation semantics to assistive technology.
@@ -152,10 +175,33 @@ class ModalManager {
   if(this._activeModal === modal){
     this._activeModal = null;
     this._activeCloseFn = null;
+    this._activeReopenFn = null;
   }
+
+  if(this._transitioningModal) return;
 
   const invoker = this._modalInvokers.get(modal);
   this._modalInvokers.delete(modal);
+
+  if(this._modalStack.length){
+    const prev = this._modalStack.pop();
+    if(prev && typeof prev.reopenFn === 'function'){
+      this._restoringModal = true;
+      try {
+        prev.reopenFn();
+      } finally {
+        this._restoringModal = false;
+      }
+      if(prev.modal && prev.invoker && prev.invoker.isConnected){
+        this._modalInvokers.set(prev.modal, prev.invoker);
+      }
+      if(prev.returnFocusTo && prev.returnFocusTo.isConnected){
+        requestAnimationFrame(() => prev.returnFocusTo.focus());
+      }
+      return;
+    }
+  }
+
   if(invoker && invoker.isConnected){
     requestAnimationFrame(() => invoker.focus());
   }
@@ -170,7 +216,14 @@ class ModalManager {
   host.appendChild(table);
   if(typeof app !== 'undefined' && app.chain) app.chain.chainTableOpen = true;
   this._updateOptionChainContext();
-  this._openModal(modal, () => this.closeOptionChainModal());
+  this._openModal(modal, () => this.closeOptionChainModal(), {
+    reopenFn: () => this.openOptionChainModal(),
+  });
+  const scroll = table.querySelector('.oc-native-scroll');
+  if(scroll && Number.isFinite(this._optionChainScrollTop)){
+    const savedTop = this._optionChainScrollTop;
+    requestAnimationFrame(() => { scroll.scrollTop = savedTop; });
+  }
 }
 
   _updateOptionChainContext(){
@@ -215,8 +268,8 @@ class ModalManager {
         ${decisionBadge}
       </div>
       <div class="focus-context-price-row">
-        <div class="focus-context-price">₹${num(d.spot,2)}</div>
-        <small class="focus-context-change ${Number(d.spotChgPct)>=0?'positive':'negative'}">${signed(d.spotChange)} · ${signed(d.spotChgPct)}%</small>
+        ${(()=>{const disp=(!isCommodity&&!isCurrency&&typeof resolveEquitySpotDisplay==='function')?resolveEquitySpotDisplay(d):d;return `<div class="focus-context-price">₹${num(disp.spot,2)}</div>
+        <small class="focus-context-change ${Number(disp.spotChgPct)>=0?'positive':'negative'}">${signed(disp.spotChange)} · ${signed(disp.spotChgPct)}%</small>`;})()}
       </div>
     </section>
     <section class="focus-context-card" data-fc="futures">
@@ -313,6 +366,8 @@ class ModalManager {
   var table = document.getElementById('option-chain-table');
   var card = document.getElementById('chain-summary-card');
   if(table){
+    const scroll = table.querySelector('.oc-native-scroll');
+    this._optionChainScrollTop = scroll ? scroll.scrollTop : 0;
     table.hidden = true;
     if(card) card.appendChild(table);
   }
@@ -379,6 +434,246 @@ class ModalManager {
   requestAnimationFrame(()=>priceChart.render(true));
 }
 
+  openEquityTickerChart(symbol,price,changePct){
+  const key=String(symbol||'').trim().toUpperCase();
+  if(!key)return;
+  const modal=document.getElementById('price-chart-modal');
+  if(!modal)return;
+  const context={symbol:key,instrument:'EQ',expiry:''};
+  const lastPrice=Number(price);
+  const pct=Number(changePct);
+  priceChart.setContext(context);
+  this._openModal(modal,()=>this.closePriceChartModal());
+  priceChart.ensureMounted();
+  const orderPanel=document.getElementById('pc-order-panel');
+  if(orderPanel) orderPanel.hidden=true;
+  const title=modal.querySelector('.oc-modal-title');
+  if(title) title.textContent=`📈 ${key} Price Chart`;
+  if(Number.isFinite(lastPrice)&&lastPrice>0){
+    priceChart.addTick(lastPrice,Date.now(),null,context);
+  }
+  this.updateEquityTickerChartContext(key,lastPrice,pct);
+  priceChart.hydrateRange(priceChart.settings.range);
+  if(priceChart._windowHistoryRange&&priceChart._windowHistoryRange!==priceChart.settings.range){
+    priceChart.hydrateRange(priceChart._windowHistoryRange);
+  }
+  requestAnimationFrame(()=>priceChart.render(true));
+}
+
+  openOptionChartModal(symbol,expiry,strike,optType,ltp,change,changePct){
+  const sym=String(symbol||(AppState.wsState&&AppState.wsState.symbol)||'NIFTY').trim().toUpperCase();
+  const ws=window.AppState&&AppState.wsState;
+  const currentData=typeof _data!=='undefined'?_data:null;
+  const exp=String(expiry||(ws&&(ws._activeExpiry||ws.expiry))||(currentData&&currentData.expiry)||'').trim().toUpperCase();
+  const strikeNum=Number(strike);
+  const side=String(optType||'').trim().toUpperCase();
+  if(!sym||!exp||!Number.isFinite(strikeNum)||strikeNum<=0||!['CE','PE'].includes(side))return;
+  const pop=document.getElementById('pt-quick-popover');
+  if(pop) pop.style.display='none';
+  const modal=document.getElementById('price-chart-modal');
+  if(!modal)return;
+  const context={symbol:sym,instrument:'OPT',expiry:exp,strike:strikeNum,optType:side};
+  priceChart.setContext(context);
+  this._openModal(modal,()=>this.closePriceChartModal());
+  priceChart.ensureMounted();
+  const orderPanel=document.getElementById('pc-order-panel');
+  if(orderPanel) orderPanel.hidden=true;
+  const title=modal.querySelector('.oc-modal-title');
+  const strikeLabel=strikeNum.toLocaleString('en-IN');
+  if(title) title.textContent=`📈 ${sym} ${strikeLabel} ${side} · ${exp}`;
+  const liveVal=Number(ltp);
+  if(Number.isFinite(liveVal)&&liveVal>0){
+    priceChart.addTick(liveVal,Date.now(),null,context);
+  }
+  this.updateOptionChartContext(ws||currentData,context,{ltp:liveVal,change,changePct});
+  priceChart.hydrateRange(priceChart.settings.range);
+  if(priceChart._windowHistoryRange&&priceChart._windowHistoryRange!==priceChart.settings.range){
+    priceChart.hydrateRange(priceChart._windowHistoryRange);
+  }
+  requestAnimationFrame(()=>priceChart.render(true));
+}
+
+  updateOptionChartContext(d,ctxOverride=null,fallback=null){
+  const host=document.getElementById('price-chart-context-grid');
+  if(!host)return;
+  const ctx=ctxOverride||(window.priceChart&&window.priceChart._getContext?window.priceChart._getContext():null);
+  if(!ctx||ctx.instrument!=='OPT')return;
+  const esc=v=>String(v==null?'—':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+  const num=(v,digits=2)=>v!=null&&v!==''&&Number.isFinite(Number(v))
+    ? Number(v).toLocaleString('en-IN',{minimumFractionDigits:digits,maximumFractionDigits:digits}) : '—';
+  const signed=(v,digits=2)=>v!=null&&v!==''&&Number.isFinite(Number(v))
+    ? `${Number(v)>=0?'+':''}${num(v,digits)}` : '—';
+  const rows=(d&&d.chains&&d.chains[ctx.expiry])||(d&&d.chain)||[];
+  const row=rows.find(r=>Number(r.strike)===Number(ctx.strike))||{};
+  const prefix=ctx.optType==='CE'?'ce':'pe';
+  const ltp=row[`${prefix}LTP`]??(fallback&&fallback.ltp);
+  const chg=row[`${prefix}Chg`]??(fallback&&fallback.change);
+  const chgPct=row[`${prefix}ChgPct`]??(fallback&&fallback.changePct);
+  const oi=row[`${prefix}OI`];
+  const chgOi=row[`${prefix}ChgOI`];
+  const iv=row[`${prefix}IV`];
+  const vol=row[`${prefix}Vol`];
+  const tone=chg==null&&chgPct==null?'':(Number(chg??chgPct)>=0?'positive':'negative');
+  const oppSide=ctx.optType==='CE'?'PE':'CE';
+  const oppPrefix=oppSide==='CE'?'ce':'pe';
+  const oppLtp=row[`${oppPrefix}LTP`];
+  host.innerHTML=`
+    <section class="focus-context-card focus-context-primary" data-fc="primary">
+      <div class="focus-context-head">
+        <div>
+          <span class="focus-context-label">Option Contract</span>
+          <strong>${esc(ctx.symbol)} ${esc(Number(ctx.strike).toLocaleString('en-IN'))} <em>${esc(ctx.optType)}</em></strong>
+        </div>
+      </div>
+      <div class="focus-context-price-row">
+        <div class="focus-context-price">₹${num(ltp,2)}</div>
+        <small class="focus-context-change ${tone}">${signed(chg,2)}${chgPct!=null&&Number.isFinite(Number(chgPct))?` · ${signed(chgPct,2)}%`:''}</small>
+      </div>
+    </section>
+    <section class="focus-context-card">
+      <span class="focus-context-label">Contract Specs</span>
+      <div class="focus-context-row"><span>Expiry</span><b>${esc(ctx.expiry)}</b></div>
+      <div class="focus-context-row"><span>Underlying spot</span><b>₹${num(d&&d.spot,2)}</b></div>
+      <div class="focus-context-row"><span>IV</span><b>${iv!=null?`${num(iv,2)}%`:'—'}</b></div>
+    </section>
+    <section class="focus-context-card">
+      <span class="focus-context-label">Positioning</span>
+      <div class="focus-context-row"><span>OI</span><b>${num(oi,0)}</b></div>
+      <div class="focus-context-row"><span>ΔOI</span><b>${signed(chgOi,0)}</b></div>
+      <div class="focus-context-row"><span>Volume</span><b>${num(vol,0)}</b></div>
+    </section>
+    <section class="focus-context-card">
+      <span class="focus-context-label">Switch Side</span>
+      <div class="focus-context-row"><span>${oppSide} LTP</span><b>₹${num(oppLtp,2)}</b></div>
+      <button type="button" class="benchmark-switch-btn" onclick="openOptionChartModal('${esc(ctx.symbol)}','${esc(ctx.expiry)}',${Number(ctx.strike)},'${oppSide}',${oppLtp!=null&&Number.isFinite(Number(oppLtp))?Number(oppLtp):'null'})"><span>Open ${esc(Number(ctx.strike).toLocaleString('en-IN'))} ${oppSide}</span><span><b>₹${num(oppLtp,2)}</b></span></button>
+    </section>`;
+}
+
+  updateEquityTickerChartContext(symbol,price,changePct){
+  const host=document.getElementById('price-chart-context-grid');
+  if(!host)return;
+  const esc=value=>String(value==null?'—':value).replace(/[&<>"']/g,char=>({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  })[char]);
+  const value=Number(price);
+  const pct=Number(changePct);
+  const tone=!Number.isFinite(pct)?'':pct>=0?'positive':'negative';
+  const priceText=Number.isFinite(value)&&value>0
+    ? `₹${value.toLocaleString('en-IN',{minimumFractionDigits:2,maximumFractionDigits:2})}` : '—';
+  const changeText=Number.isFinite(pct)?`${pct>=0?'+':''}${pct.toFixed(2)}%`:'—';
+  const updated=new Date().toLocaleTimeString('en-IN',{
+    timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',
+  });
+  host.innerHTML=`
+    <section class="focus-context-card focus-context-primary" data-fc="primary">
+      <div class="focus-context-head"><div><span class="focus-context-label">Equity index</span><strong>${esc(symbol)} <em>SPOT</em></strong></div></div>
+      <div class="focus-context-price-row"><div class="focus-context-price">${priceText}</div><small class="focus-context-change ${tone}">${changeText}</small></div>
+    </section>
+    <section class="focus-context-card">
+      <span class="focus-context-label">Quote Status</span>
+      <div class="focus-context-row"><span>Feed</span><b>Index ticker</b></div>
+      <div class="focus-context-row"><span>Updated</span><b>${esc(updated)} IST</b></div>
+      <div class="focus-context-row"><span>Refresh</span><b>Live feed</b></div>
+    </section>`;
+}
+
+  openBenchmarkChartModal(benchmarkKey){
+  const key = String(benchmarkKey || '').trim().toUpperCase();
+  if(!['WTI','BRENT','NATGAS','GOLD','SILVER'].includes(key))return;
+  const modal=document.getElementById('price-chart-modal');
+  if(!modal)return;
+  const meta={
+    WTI:'📈 WTI Crude Oil (USD)',
+    BRENT:'📈 Brent Crude Oil (USD)',
+    NATGAS:'📈 Natural Gas (USD)',
+    GOLD:'📈 Gold (USD)',
+    SILVER:'📈 Silver (USD)',
+  };
+  const context={symbol:key,instrument:'BENCHMARK',expiry:''};
+  priceChart.setContext(context);
+  this._openModal(modal,()=>this.closePriceChartModal());
+  priceChart.ensureMounted();
+  const orderPanel=document.getElementById('pc-order-panel');
+  if(orderPanel) orderPanel.hidden=true;
+  const title=modal.querySelector('.oc-modal-title');
+  if(title) title.textContent=meta[key]||'📈 World Market Chart';
+  const benchmarks=(window.commodityPrices&&window.commodityPrices.latestBenchmarks)||{};
+  const quote=benchmarks[key];
+  const livePrice=quote&&Number(quote.price);
+  if(Number.isFinite(livePrice)&&livePrice>0){
+    priceChart.addTick(livePrice,Date.now(),null,context);
+  }
+  priceChart.hydrateRange(priceChart.settings.range);
+  if(priceChart._windowHistoryRange&&priceChart._windowHistoryRange!==priceChart.settings.range){
+    priceChart.hydrateRange(priceChart._windowHistoryRange);
+  }
+  this.updateBenchmarkChartLiveContext(key,benchmarks);
+  requestAnimationFrame(()=>priceChart.render(true));
+}
+
+  updateBenchmarkChartLiveContext(activeKey,benchmarks){
+  const host=document.getElementById('price-chart-context-grid');
+  if(!host)return;
+  const map=benchmarks||{};
+  const titles={
+    WTI:'WTI Crude Oil',
+    BRENT:'Brent Crude Oil',
+    NATGAS:'Natural Gas',
+    GOLD:'Gold',
+    SILVER:'Silver',
+  };
+  const esc=v=>String(v==null?'—':v).replace(/[&<>"']/g,c=>({
+    '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+  })[c]);
+  const fmtUsd=(v,digits=2)=>v!=null&&v!==''&&Number.isFinite(Number(v))
+    ? `$${Number(v).toLocaleString('en-US',{minimumFractionDigits:digits,maximumFractionDigits:digits})}`
+    : '—';
+  const fmtSigned=(v,digits=2)=>v!=null&&v!==''&&Number.isFinite(Number(v))
+    ? `${Number(v)>=0?'+':''}${Number(v).toFixed(digits)}`
+    : '—';
+  const q=map[activeKey]||{};
+  const dec=activeKey==='NATGAS'?3:2;
+  const pct=Number(q.change_pct);
+  const tone=!Number.isFinite(pct)?'':pct>=0?'positive':'negative';
+  const asOf=q.as_of
+    ? new Date(q.as_of).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit'})
+    : '—';
+  const feedText=q.feed?`${q.feed}${q.source?` · ${q.source}`:''}`:'Benchmark feed';
+  const switcherHtml=['WTI','BRENT','NATGAS','GOLD','SILVER'].map((k)=>{
+    const item=map[k];
+    const d=k==='NATGAS'?3:2;
+    const active=k===activeKey?' active':'';
+    const priceTxt=fmtUsd(item&&item.price,d);
+    const pctNum=item&&Number(item.change_pct);
+    const pctTxt=Number.isFinite(pctNum)?`${pctNum>=0?'+':''}${pctNum.toFixed(2)}%`:'—';
+    const pctCls=!Number.isFinite(pctNum)?'':pctNum>=0?'positive':'negative';
+    return `<button type="button" class="benchmark-switch-btn${active}" onclick="openBenchmarkChartModal('${k}')"><span>${esc(titles[k])}</span><span><b>${priceTxt}</b> <small class="${pctCls}">${pctTxt}</small></span></button>`;
+  }).join('');
+  host.innerHTML=`
+    <section class="focus-context-card focus-context-primary" data-fc="primary">
+      <div class="focus-context-head">
+        <div>
+          <span class="focus-context-label">World Benchmark (USD)</span>
+          <strong>${esc(titles[activeKey]||activeKey)} <em>${esc(activeKey)}</em></strong>
+        </div>
+      </div>
+      <div class="focus-context-price-row">
+        <div class="focus-context-price">${fmtUsd(q.price,dec)}</div>
+        <small class="focus-context-change ${tone}">${fmtSigned(q.change,dec)} · ${fmtSigned(q.change_pct,2)}%</small>
+      </div>
+    </section>
+    <section class="focus-context-card">
+      <span class="focus-context-label">Feed Status</span>
+      <div class="focus-context-row"><span>Source</span><b>${esc(feedText)}</b></div>
+      <div class="focus-context-row"><span>Updated</span><b>${esc(asOf)} IST</b></div>
+      <div class="focus-context-row"><span>Refresh</span><b>Every 1s</b></div>
+    </section>
+    <section class="focus-context-card">
+      <span class="focus-context-label">World Market</span>
+      <div style="display:grid;gap:6px;">${switcherHtml}</div>
+    </section>`;
+}
+
   renderPriceChartContext(d){
   const host=document.getElementById('price-chart-context-grid');
   if(!host||!d)return;
@@ -397,12 +692,13 @@ class ModalManager {
     const cards=host.querySelectorAll('.focus-context-card');
     const primary=cards[0];
     if(!primary)return;
+    const disp=(!isFutures&&typeof resolveEquitySpotDisplay==='function')?resolveEquitySpotDisplay(d):d;
     const price=primary.querySelector('.focus-context-price');
-    if(price) price.textContent=`₹${num(d.spot,2)}`;
+    if(price) price.textContent=`₹${num(disp.spot,2)}`;
     const change=primary.querySelector('.focus-context-change');
     if(change){
-      change.className=`focus-context-change ${d.spotChgPct==null?'':Number(d.spotChgPct)>=0?'positive':'negative'}`;
-      change.textContent=`${signed(d.spotChange)} · ${signed(d.spotChgPct)}%`;
+      change.className=`focus-context-change ${disp.spotChgPct==null?'':Number(disp.spotChgPct)>=0?'positive':'negative'}`;
+      change.textContent=`${signed(disp.spotChange)} · ${signed(disp.spotChgPct)}%`;
     }
     const reference=cards[1]?.querySelector('strong');
     if(reference){
@@ -708,7 +1004,9 @@ class ModalManager {
   if(!modal || !Number.isFinite(n)) return false;
   if(!app.strikeDetail.render(n)) return false;
   if(window.eventBus) window.eventBus.emit('strike:select', { strike: n, source: 'strike-detail' });
-  this._openModal(modal, () => this.closeStrikeDetailReportModal());
+  this._openModal(modal, () => this.closeStrikeDetailReportModal(), {
+    reopenFn: () => this.openStrikeDetailReportModal(n),
+  });
   document.addEventListener('keydown', _strikeDetailReportEscHandler);
   return true;
 }

@@ -8,12 +8,16 @@
 // Empty/error results are also cooled down so an upstream SmartAPI timeout
 // cannot make every live render retry the same rate-limited endpoint.
 const _marketHistoryRequests = new Map();
-window.fetchMarketHistory = function(symbol, range, force = false, instrument = 'EQ', expiry = ''){
-  const key = [String(symbol).toUpperCase(), instrument, expiry, range].join('|');
+window.fetchMarketHistory = function(symbol, range, force = false, instrument = 'EQ', expiry = '', strike = '', optType = ''){
+  const key = [String(symbol).toUpperCase(), instrument, expiry, strike, optType, range].join('|');
   const now = Date.now();
   const cached = _marketHistoryRequests.get(key);
   if(!force && cached && now - cached.startedAt < 60000) return cached.promise;
   const params = new URLSearchParams({symbol, range, instrument, expiry});
+  if (instrument === 'OPT') {
+    if (strike !== '' && strike != null) params.set('strike', String(strike));
+    if (optType) params.set('optType', String(optType).toUpperCase());
+  }
   const promise = fetch(`${Config.api.history}?${params.toString()}`)
     .then(res => res.ok ? res.json() : [])
     .then(rows => Array.isArray(rows) ? rows : [])
@@ -30,21 +34,21 @@ class HistoryLoader {
   }
 
   // Fetch real OHLCV history for a specific range from backend
-  async hydrateRange(range, force = false, symbol, instrument = 'EQ', expiry = '') {
+  async hydrateRange(range, force = false, symbol, instrument = 'EQ', expiry = '', strike = '', optType = '') {
     if (!symbol) throw new Error('HistoryLoader.hydrateRange: symbol is required');
     const sym = symbol;
     
-    if (!force && this.chartData.getHistoryBars(range, sym, instrument, expiry)) {
+    if (!force && this.chartData.getHistoryBars(range, sym, instrument, expiry, strike, optType)) {
       this.onRenderRequest();
       return;
     }
     
-    if (this.chartData.isHydrating(range, sym, instrument, expiry)) return;
+    if (this.chartData.isHydrating(range, sym, instrument, expiry, strike, optType)) return;
     
-    this.chartData.setHydrating(range, sym, true, instrument, expiry);
+    this.chartData.setHydrating(range, sym, true, instrument, expiry, strike, optType);
     
     try {
-      const rows = await window.fetchMarketHistory(sym, range, force, instrument, expiry);
+      const rows = await window.fetchMarketHistory(sym, range, force, instrument, expiry, strike, optType);
       if (!Array.isArray(rows)) return;
       
       const bars = rows
@@ -60,12 +64,12 @@ class HistoryLoader {
                   && Number.isFinite(r.l) && Number.isFinite(r.c))
         .sort((a, b) => a.t - b.t);
       
-      this.chartData.setHistoryBars(range, bars, sym, instrument, expiry);
+      this.chartData.setHistoryBars(range, bars, sym, instrument, expiry, strike, optType);
       this.onRenderRequest();
     } catch (e) {
       Logger.warn('historyLoader', 'hydrateRange error:', e);
     } finally {
-      this.chartData.setHydrating(range, sym, false, instrument, expiry);
+      this.chartData.setHydrating(range, sym, false, instrument, expiry, strike, optType);
     }
   }
 

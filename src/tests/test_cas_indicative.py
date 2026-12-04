@@ -5,6 +5,7 @@ from application.cas_indicative import (
     _broker_cas_quote,
     compute_nifty_cas,
     extract_indicative_closes,
+    get_cas_indicative,
     parse_cash_scrip_master,
 )
 
@@ -101,10 +102,17 @@ def test_broker_cas_quote_reads_nifty_price_from_index_quotes():
     ]
 
     assert _broker_cas_quote(quotes) == 24500.5
-    assert _broker_cas_quote([{"Symbol": "NIFTY", "ltp": "24600.25"}]) is None
-    assert _broker_cas_quote([{"Symbol": "NIFTY", "Last Price": "24600.25"}]) is None
+    assert _broker_cas_quote([{"Symbol": "NIFTY", "ltp": "24600.25"}]) == 24600.25
+    assert _broker_cas_quote([{"Symbol": "NIFTY", "Last Price": "24600.25"}]) == 24600.25
+    assert (
+        _broker_cas_quote(
+            [{"Symbol": "NIFTY", "Indicative Close Price": 0.0, "Last Price": 25741.5}]
+        )
+        == 25741.5
+    )
     assert _broker_cas_quote([{"Symbol": "NIFTY", "Last Price": 0}]) is None
     assert _broker_cas_quote([{"Symbol": "BANKNIFTY", "Last Price": 57000.0}]) is None
+    assert _broker_cas_quote([{"Symbol": "BANKNIFTY", "Last Price": 57000.0}], "BANKNIFTY") == 57000.0
     assert _broker_cas_quote(None) is None
 
 
@@ -117,12 +125,41 @@ def test_indicative_prefers_broker_quote_during_cas_window(monkeypatch):
     monkeypatch.setattr(cas_module, "datetime", FakeDateTime)
 
     result = cas_module._service.indicative(
-        [], [{"Symbol": "NIFTY", "Indicative Close Price": 25100.0}]
+        [],
+        [
+            {
+                "Symbol": "NIFTY",
+                "Last Price": 25100.0,
+                "Indicative Close Price": 0.0,
+                "Prev Close": 25000.0,
+            }
+        ],
     )
 
     assert result["status"] == "live"
     assert result["value"] == 25100.0
+    assert result["change"] == 100.0
+    assert result["chgPct"] == 0.4
     assert "CAS indicative" in result["source"]
+
+
+def test_indicative_supports_non_nifty_and_fallback_spot_during_cas_window(monkeypatch):
+    class FakeDateTime:
+        @staticmethod
+        def now(tz=None):
+            return datetime(2026, 6, 11, 15, 25, tzinfo=cas_module._IST)
+
+    monkeypatch.setattr(cas_module, "datetime", FakeDateTime)
+
+    banknifty = get_cas_indicative(
+        "BANKNIFTY", [], [{"Symbol": "BANKNIFTY", "Last Price": 57250.5}]
+    )
+    assert banknifty["status"] == "live"
+    assert banknifty["value"] == 57250.5
+
+    stock = get_cas_indicative("RELIANCE", [], [], fallback_spot=1455.25)
+    assert stock["status"] == "live"
+    assert stock["value"] == 1455.25
 
 
 def test_indicative_stays_unavailable_outside_cas_window(monkeypatch):

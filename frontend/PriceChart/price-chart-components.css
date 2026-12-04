@@ -60,16 +60,38 @@
 .pc-ohlc-sym{ font-weight:700; color:var(--text-primary); margin-right:2px; }
 .pc-ohlc-item b{ color:var(--text-primary); margin-left:3px; font-weight:600; }
 .pc-ohlc-chg{ font-weight:700; }
-.pc-ohlc-chg.pc-pos{ color:var(--pos); }
-.pc-ohlc-chg.pc-neg{ color:var(--neg); }
+.pc-ohlc-item b.pc-up, .pc-ohlc-chg.pc-pos, .pc-ohlc-chg.pc-up{ color:#26A69A; }
+.pc-ohlc-item b.pc-down, .pc-ohlc-chg.pc-neg, .pc-ohlc-chg.pc-down{ color:#EF5350; }
+.pc-candle-timer{
+  margin-left:auto; font-variant-numeric:tabular-nums;
+  padding:1px 6px; border-radius:4px; background:#232734; color:#74C0FC;
+  font-weight:600; white-space:nowrap;
+}
 /* Chart area now takes all remaining vertical space in the panel instead
    of a fixed 220px — price-chart-engine.js reads this element's clientHeight to
    size the canvas, so the two stay in sync. */
+.pc-workspace-row{
+  display:flex; flex:1 1 auto; min-height:0; gap:8px; align-items:stretch;
+}
+.pc-draw-rail{
+  display:flex; flex-direction:column; gap:4px; flex:0 0 34px;
+  padding:4px; border:1px solid #2B2E3A; border-radius:6px; background:#16181D;
+  align-items:center;
+}
+.pc-draw-btn{
+  width:26px; height:26px; padding:0; display:inline-flex; align-items:center; justify-content:center;
+  border:1px solid transparent; border-radius:5px; background:transparent;
+  color:var(--text-secondary); font-size:13px; line-height:1; cursor:pointer;
+}
+.pc-draw-btn:hover{ background:#2B2E3A; color:var(--text-primary); }
+.pc-draw-btn.pc-active{ background:var(--info-strong); color:#fff; border-color:var(--info-strong); }
+.pc-draw-sep{ width:18px; height:1px; background:#2B2E3A; margin:2px 0; }
 .pc-chart-wrap{
-  position:relative; flex:1 1 auto; min-height:0;
+  position:relative; flex:1 1 auto; min-width:0; min-height:0;
   display:flex; flex-direction:column;
 }
 #price-chart-canvas{ flex:0 0 auto; width:100%; min-height:0; cursor:crosshair; }
+#price-chart-overlay{ position:absolute; left:0; top:0; width:100%; pointer-events:none; z-index:2; }
 .pc-watermark{
   position:absolute; top:8px; left:12px; z-index:1;
   font-family:var(--font-display); font-weight:700;

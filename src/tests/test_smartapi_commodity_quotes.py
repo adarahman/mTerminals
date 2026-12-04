@@ -143,3 +143,44 @@ def test_commodity_option_chain_quotes_only_nearby_calls_and_puts(monkeypatch):
     assert result["atm_strike"] == 6000.0
     assert result["lot_size"] == 100
     assert [row["type"] for row in result["rows"]] == ["CE", "PE"]
+
+
+def test_commodity_quote_retries_once_when_foreign_mcx_row_is_returned(monkeypatch):
+    future = {
+        "symbol": "NATURALGAS28DEC26FUT",
+        "token": "578249",
+        "expiry": "28DEC2026",
+        "lotsize": "1250",
+    }
+    adapter = SmartApiMarketData()
+    monkeypatch.setattr(
+        "brokers.smartapi.instruments.get_commodity_futures_contract",
+        lambda underlying, which="NEAR": future,
+    )
+    attempts = []
+
+    def quotes(exchange, pairs, mode):
+        attempts.append((exchange, pairs, mode))
+        if len(attempts) == 1:
+            return {
+                "578249": {
+                    "tradingSymbol": "SILVER04DEC26FUT",
+                    "ltp": "142000",
+                }
+            }
+        return {
+            "578249": {
+                "tradingSymbol": "NATURALGAS28DEC26FUT",
+                "ltp": "331.5",
+                "close": "326.5",
+            }
+        }
+
+    monkeypatch.setattr(adapter, "get_batch_quotes_by_token", quotes)
+
+    result = adapter.get_commodity_futures_quote("NATURALGAS")
+
+    assert len(attempts) == 2
+    assert result["Contract"] == "NATURALGAS28DEC26FUT"
+    assert result["Expiry"] == "28-Dec-2026"
+    assert result["LTP"] == 331.5

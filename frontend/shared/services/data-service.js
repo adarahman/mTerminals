@@ -771,8 +771,29 @@ class DataService {
 
   // Keep the native Price Chart buffer current even while its modal is
   // closed, so opening it never starts from an empty live series.
-  if(window.priceChart && AppState.wsState.spot != null){
-    window.priceChart.addTick(AppState.wsState.spot, Date.now(), null);
+  const activeChartCtx = window.priceChart && window.priceChart._getContext
+    ? window.priceChart._getContext()
+    : null;
+  if(activeChartCtx && activeChartCtx.instrument === 'OPT'){
+    const optRows = (AppState.wsState.chains && AppState.wsState.chains[activeChartCtx.expiry])
+      || AppState.wsState.chain || [];
+    const optRow = optRows.find(r => Number(r.strike) === Number(activeChartCtx.strike));
+    const optKey = activeChartCtx.optType === 'CE' ? 'ceLTP' : 'peLTP';
+    const optLtp = optRow ? Number(optRow[optKey]) : NaN;
+    if(Number.isFinite(optLtp) && optLtp > 0){
+      window.priceChart.addTick(optLtp, Date.now(), null, activeChartCtx);
+    }
+    const chartModal = document.getElementById('price-chart-modal');
+    if(chartModal && chartModal.classList.contains('open') && typeof app !== 'undefined' && app.modal?.updateOptionChartContext){
+      app.modal.updateOptionChartContext(AppState.wsState, activeChartCtx);
+    }
+  } else {
+    const chartSpot = typeof resolveEquitySpotDisplay === 'function'
+      ? resolveEquitySpotDisplay(AppState.wsState).spot
+      : AppState.wsState.spot;
+    if(window.priceChart && chartSpot != null){
+      window.priceChart.addTick(chartSpot, Date.now(), null);
+    }
   }
 
   // applyExpirySelection() call removed (dead code — see chain-helpers.js):

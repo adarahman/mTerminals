@@ -192,34 +192,73 @@ def _positive_number(value) -> float | None:
     return number if math.isfinite(number) and number > 0 else None
 
 
-def _broker_cas_quote(broker_quotes) -> float | None:
-    """Read an explicit CAS IEP from the active provider's NIFTY quote.
+def _broker_cas_quote(broker_quotes, symbol: str = "NIFTY") -> float | None:
+    """Read CAS price from the active provider's quote for ``symbol``.
 
-    LTP can remain at the last executed trade during the auction, so it must
-    not be treated as an indicative price. Quote normalization preserves the
-    common IEP field names under ``Indicative Close Price``. An explicit IEP
-    remains valid even when it happens to equal LTP; comparing the two caused
-    real broker IEP values to be discarded during CAS.
+    Brokers publish CAS either in an explicit IEP field (``Indicative Close
+    Price``) or directly in the normal LTP field (``Last Price`` / ``ltp`` /
+    ``last_price``) with no separate CAS display field. Prefer an explicit IEP
+    when supplied, and fall back to the normal LTP during the CAS window.
     """
+    entry = _broker_cas_entry(broker_quotes, symbol)
+    return entry["value"] if entry is not None else None
+
+
+def _broker_cas_entry(broker_quotes, symbol: str = "NIFTY") -> dict | None:
+    """Extract CAS price and optional change fields from ``broker_quotes``."""
     from market.quotes.ticker_payload import extract_indicative_close_price
 
+    target = str(symbol or "NIFTY").strip().upper()
     for row in broker_quotes or []:
-        if str(row.get("Symbol", "")).strip().upper() != "NIFTY":
+        row_symbol = str(row.get("Symbol", "")).strip().upper()
+        backend_symbol = str(row.get("BackendSymbol", "")).strip().upper()
+        if target not in (row_symbol, backend_symbol):
             continue
         value = _positive_number(row.get("Indicative Close Price"))
         if value is None:
             value = extract_indicative_close_price(row)
+        if value is None:
+            for key in ("Last Price", "ltp", "last_price"):
+                value = _positive_number(row.get(key))
+                if value is not None:
+                    break
         if value is not None:
-            return value
+            return _cas_entry_with_change(row, value)
     return None
 
 
-def _broker_cas_reference_price(broker_quotes) -> float | None:
+def _cas_entry_with_change(row: dict, value: float) -> dict:
+    prev_close = _positive_number(row.get("Prev Close", row.get("close")))
+    change = None
+    chg_pct = None
+    if prev_close is not None:
+        change = round(value - prev_close, 2)
+        chg_pct = round((change / prev_close) * 100.0, 2)
+    else:
+        raw_change = row.get("Change")
+        raw_pct = row.get("% Change")
+        try:
+            if raw_change is not None and math.isfinite(float(raw_change)):
+                change = round(float(raw_change), 2)
+        except (TypeError, ValueError):
+            pass
+        try:
+            if raw_pct is not None and math.isfinite(float(raw_pct)):
+                chg_pct = round(float(raw_pct), 2)
+        except (TypeError, ValueError):
+            pass
+    return {"value": value, "change": change, "chgPct": chg_pct}
+
+
+def _broker_cas_reference_price(broker_quotes, symbol: str = "NIFTY") -> float | None:
     """Read Angel One's fixed CAS reference limit price separately from IEP."""
     from market.quotes.ticker_payload import extract_reference_limit_price
 
+    target = str(symbol or "NIFTY").strip().upper()
     for row in broker_quotes or []:
-        if str(row.get("Symbol", "")).strip().upper() != "NIFTY":
+        row_symbol = str(row.get("Symbol", "")).strip().upper()
+        backend_symbol = str(row.get("BackendSymbol", "")).strip().upper()
+        if target not in (row_symbol, backend_symbol):
             continue
         value = _positive_number(row.get("Reference Limit Price"))
         if value is None:
@@ -310,23 +349,36 @@ class NiftyCASFeed:
         self._stream = None
         self._stop = threading.Event()
 
-    def indicative(self, rows, broker_quotes=None) -> dict:
+    def indicative(
+        self,
+        rows,
+        broker_quotes=None,
+        *,
+        symbol: str = "NIFTY",
+        fallback_spot: float | None = None,
+    ) -> dict:
         now = datetime.now(_IST)
         if not (_CAS_START <= now.time() < _CAS_END):
             return _unavailable_cas(
                 now, reason="outside_cas_window", source="CAS indicative"
             )
-        broker_value = _broker_cas_quote(broker_quotes)
-        if broker_value is not None:
-            return {
+        target_symbol = str(symbol or "NIFTY").strip().upper()
+        broker_entry = _broker_cas_entry(broker_quotes, target_symbol)
+        if broker_entry is not None:
+            payload = {
                 "status": "live",
-                "value": round(broker_value, 2),
+                "value": round(broker_entry["value"], 2),
                 "asOf": now.isoformat(timespec="seconds"),
                 "source": _cas_source_label(),
                 "coverage": {"available": 1, "total": 1},
                 "coveragePct": 100.0,
             }
-        broker_reference = _broker_cas_reference_price(broker_quotes)
+            if broker_entry["change"] is not None:
+                payload["change"] = broker_entry["change"]
+            if broker_entry["chgPct"] is not None:
+                payload["chgPct"] = broker_entry["chgPct"]
+            return payload
+        broker_reference = _broker_cas_reference_price(broker_quotes, target_symbol)
         if broker_reference is not None:
             return {
                 "status": "live",
@@ -337,9 +389,23 @@ class NiftyCASFeed:
                 "coverage": {"available": 1, "total": 1},
                 "coveragePct": 100.0,
             }
-        with self._lock:
-            prices = dict(self._prices)
-        return compute_nifty_cas(rows, prices, now=now)
+        if target_symbol == "NIFTY":
+            with self._lock:
+                prices = dict(self._prices)
+            return compute_nifty_cas(rows, prices, now=now)
+        spot_value = _positive_number(fallback_spot)
+        if spot_value is not None:
+            return {
+                "status": "live",
+                "value": round(spot_value, 2),
+                "asOf": now.isoformat(timespec="seconds"),
+                "source": _cas_source_label(),
+                "coverage": {"available": 1, "total": 1},
+                "coveragePct": 100.0,
+            }
+        return _unavailable_cas(
+            now, reason="no_broker_cas_quote", source="CAS indicative"
+        )
 
     def start(self) -> None:
         self._start_if_configured()
@@ -475,10 +541,18 @@ class NiftyCASFeed:
 _service = NiftyCASFeed()
 
 
-def get_nifty_cas_indicative(rows, broker_quotes=None) -> dict:
+def get_cas_indicative(
+    symbol: str, rows, broker_quotes=None, *, fallback_spot: float | None = None
+) -> dict:
     if hasattr(rows, "to_dict"):
         rows = rows.to_dict("records")
-    return _service.indicative(rows, broker_quotes)
+    return _service.indicative(
+        rows, broker_quotes, symbol=symbol, fallback_spot=fallback_spot
+    )
+
+
+def get_nifty_cas_indicative(rows, broker_quotes=None) -> dict:
+    return get_cas_indicative("NIFTY", rows, broker_quotes)
 
 
 def start_nifty_cas_feed() -> None:

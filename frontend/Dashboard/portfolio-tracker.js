@@ -58,7 +58,7 @@ function ptMountPortfolioPanel(){
           <span class="pt-section-count">Open <b id="pt-live-pos-count-header">—</b></span>
           <span class="pt-section-count">Net P&amp;L <b id="pt-live-net-pnl-header">—</b></span>
           <span class="pt-section-count">Realised <b id="pt-live-realised-header">—</b></span>
-          <span class="pt-section-count">Est. charges <b id="pt-live-charges-header">—</b></span>
+          <span class="pt-section-count" title="Total estimated charges across the executed trades returned by the broker, including brokerage once per order.">Est. trade charges <b id="pt-live-charges-header">—</b></span>
           <span class="pt-section-count">Unrealised <b id="pt-live-pnl-header">—</b></span>
           <span class="pt-section-count">Notional <b id="pt-live-notional-header">—</b></span>
           <button type="button" onclick="event.preventDefault();ptRefreshLiveView()" title="Reload positions, orders and trades"
@@ -69,7 +69,14 @@ function ptMountPortfolioPanel(){
         </summary>
         <div class="pt-table-scroll">
         <table id="pt-live-positions-table" class="pt-table"><thead><tr>
-          <th>Contract</th><th>Side</th><th>Qty</th><th>Avg</th><th>LTP</th><th>P&amp;L</th><th></th>
+          <th aria-sort="none"><button type="button" class="pt-live-sort" data-live-pos-sort="symbol">Contract</button></th>
+          <th aria-sort="none"><button type="button" class="pt-live-sort" data-live-pos-sort="side">Side</button></th>
+          <th aria-sort="none"><button type="button" class="pt-live-sort" data-live-pos-sort="qty">Qty</button></th>
+          <th aria-sort="none"><button type="button" class="pt-live-sort" data-live-pos-sort="avg_buy_price">Avg buy</button></th>
+          <th aria-sort="none"><button type="button" class="pt-live-sort" data-live-pos-sort="avg_sell_price">Avg sell</button></th>
+          <th aria-sort="none"><button type="button" class="pt-live-sort" data-live-pos-sort="ltp">LTP</button></th>
+          <th aria-sort="none"><button type="button" class="pt-live-sort" data-live-pos-sort="pnl">P&amp;L</button></th>
+          <th aria-sort="none" title="Estimated charges for executed trades matching this contract"><button type="button" class="pt-live-sort" data-live-pos-sort="charges">Est. chg</button></th><th></th>
         </tr></thead><tbody></tbody></table>
         </div>
       </details>
@@ -94,7 +101,14 @@ function ptMountPortfolioPanel(){
         </summary>
         <div class="pt-table-scroll">
         <table id="pt-live-orders-table" class="pt-table"><thead><tr>
-          <th>Time</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th><th>Type</th><th>Status</th><th>Actions</th>
+          <th aria-sort="none"><button type="button" class="pt-live-sort" data-live-order-sort="time">Time</button></th>
+          <th aria-sort="none"><button type="button" class="pt-live-sort" data-live-order-sort="symbol">Symbol</button></th>
+          <th aria-sort="none"><button type="button" class="pt-live-sort" data-live-order-sort="side">Side</button></th>
+          <th aria-sort="none"><button type="button" class="pt-live-sort" data-live-order-sort="qty">Qty</button></th>
+          <th aria-sort="none"><button type="button" class="pt-live-sort" data-live-order-sort="price">Price</button></th>
+          <th aria-sort="none"><button type="button" class="pt-live-sort" data-live-order-sort="charges">Est. chg</button></th>
+          <th aria-sort="none"><button type="button" class="pt-live-sort" data-live-order-sort="order_type">Type</button></th>
+          <th aria-sort="none"><button type="button" class="pt-live-sort" data-live-order-sort="status">Status</button></th><th>Actions</th>
         </tr></thead><tbody></tbody></table>
         </div>
       </details>
@@ -121,7 +135,7 @@ function ptMountPortfolioPanel(){
     </div>
     <div id="pt-view-paper" hidden>
     <div class="pt-section pt-simulation-note" id="pt-portfolio-source-note">
-      <strong>SIMULATION ONLY</strong> — fills are not exchange confirmations. MARKET fills use the backend's latest live tick; LIMIT fills use the live tick that crosses the limit. No added slippage or artificial delay; quantity is lots × resolved lot size.
+      <strong>SIMULATION ONLY</strong> — fills are not exchange confirmations. MARKET fills use the backend's latest live tick; LIMIT fills use the live tick that crosses the limit. Enter quantities in units; derivative quantities must be multiples of the resolved lot size.
     </div>
     <div class="pt-section" style="display:flex;gap:8px;align-items:center;">
       <button type="button" onclick="ptImportBrokerTrades()" title="Wipe this paper book and import every executed AngelOne trade as FILLED paper orders at actual fill prices"
@@ -136,7 +150,7 @@ function ptMountPortfolioPanel(){
       </div>
       <div class="pt-table-scroll">
       <table id="pt-positions-table" class="pt-table"><thead><tr>
-        <th>Sym</th><th>Expiry</th><th>Strike/Ty</th><th>Net</th><th>Avg</th><th>LTP</th><th>uPnL</th><th></th>
+        <th>Sym</th><th>Expiry</th><th>Strike/Ty</th><th>Net (units)</th><th>Avg</th><th>LTP</th><th>uPnL</th><th></th>
       </tr></thead><tbody></tbody></table>
       </div>
     </div>
@@ -148,7 +162,7 @@ function ptMountPortfolioPanel(){
       </div>
       <div class="pt-table-scroll">
       <table id="pt-orders-table" class="pt-table"><thead><tr>
-        <th>Sym</th><th>Expiry</th><th>Side</th><th>Qty</th><th>Type</th><th>Price</th><th>Charges</th><th>Status</th><th>Time</th><th>Action</th>
+        <th>Sym</th><th>Expiry</th><th>Side</th><th>Qty (units)</th><th>Type</th><th>Price</th><th>Charges</th><th>Status</th><th>Time</th><th>Action</th>
       </tr></thead><tbody></tbody></table>
       </div>
     </div>
@@ -329,13 +343,24 @@ function ptModifyOrder(orderId){
     ptToast('Only pending paper LIMIT orders can be modified', 'err');
     return;
   }
-  const qtyInput = prompt('New quantity in lots/shares:', String(order.qty_lots));
-  if(qtyInput === null) return;
-  const qtyLots = Number(qtyInput);
-  if(!Number.isInteger(qtyLots) || qtyLots <= 0){
-    ptToast('Quantity must be a positive whole number', 'err');
+  const lotSize = ptUnitsPerLot(order.symbol, order.instrument_type, order.lot_size);
+  if(lotSize == null){
+    ptToast('Cannot modify order until its lot size is resolved', 'err');
     return;
   }
+  const currentUnits = Number(order.qty_lots) * lotSize;
+  const qtyInput = prompt('New quantity in units:', String(currentUnits));
+  if(qtyInput === null) return;
+  const qtyUnits = Number(qtyInput);
+  if(!Number.isInteger(qtyUnits) || qtyUnits <= 0){
+    ptToast('Quantity must be a positive whole number of units', 'err');
+    return;
+  }
+  if(qtyUnits % lotSize !== 0){
+    ptToast('Quantity must be a multiple of lot size ' + lotSize + ' units', 'err');
+    return;
+  }
+  const qtyLots = qtyUnits / lotSize;
   const priceInput = prompt('New limit price:', String(order.limit_price));
   if(priceInput === null) return;
   const limitPrice = Number(priceInput);
@@ -515,7 +540,11 @@ function ptRenderPositionsTable(view){
       + 'title="'+(_ptLiveMode?'Disabled: this is a paper position, not a broker position':'Exit this paper position (opposite-side MARKET order)')+'" '
       + 'style="cursor:pointer;font-size:11px;font-weight:800;padding:3px 8px;border-radius:4px;'
       + 'background:var(--neg,#e74c3c);color:#fff;border:0;opacity:'+(_ptLiveMode?'.35':'1')+';" aria-label="Exit this position">✕</button>';
-    return '<tr><td>'+p.symbol+'</td><td title="'+(p.expiry||'')+'">'+expCell+'</td><td>'+label+'</td><td>'+p.net_qty_lots+'</td>'
+    const lotSize = ptUnitsPerLot(p.symbol, p.instrument_type, p.lot_size);
+    if(lotSize == null) ptWarnUnresolvedLot(p.symbol);
+    const netUnits = lotSize == null ? '—' : Number(p.net_qty_lots) * lotSize;
+    const qtyTitle = lotSize == null ? 'Lot size unresolved' : Math.abs(Number(p.net_qty_lots)) + ' lots';
+    return '<tr><td>'+p.symbol+'</td><td title="'+(p.expiry||'')+'">'+expCell+'</td><td>'+label+'</td><td title="'+qtyTitle+'">'+netUnits+'</td>'
       + '<td>'+ptFmtN(p.avg_price)+'</td><td>'+ptFmtN(p.last_price)+(p._live?' <span title="live" style="color:var(--pos,#2ecc71);">●</span>':'')+'</td>'
       + '<td class="'+ptPnlClass(p.unrealized_pnl)+'">'+ptFmtN(p.unrealized_pnl)+'</td>'
       + '<td>'+exitBtn+'</td></tr>';
@@ -596,8 +625,11 @@ function ptRenderOrdersTable(view, wsState){
           +ptFmtN(c.total,2)+'</td>';
       }
     }
+    const lotSize = ptUnitsPerLot(o.symbol, o.instrument_type, o.lot_size);
+    if(lotSize == null) ptWarnUnresolvedLot(o.symbol);
+    const quantityUnits = lotSize == null ? '—' : Number(o.qty_lots) * lotSize;
     return '<tr><td title="'+symText+'">'+symText+'</td><td title="'+(o.expiry||'')+'">'+expCell+'</td>'
-      + '<td><span class="pt-side-badge '+sideCls+'">'+o.side+'</span></td><td>'+o.qty_lots+'</td>'
+      + '<td><span class="pt-side-badge '+sideCls+'">'+o.side+'</span></td><td title="'+(lotSize == null ? 'Lot size unresolved' : o.qty_lots+' lots')+'">'+quantityUnits+'</td>'
       + '<td>'+o.order_type+'</td><td>'+ptFmtN(priceVal, 2)+'</td>' + chargesTd
       + statusTd + '<td>'+(tsVal ? new Date(tsVal*1000).toLocaleString('en-IN', {
   day: '2-digit', month: 'short', year: '2-digit',
@@ -625,8 +657,11 @@ function ptRenderOrdersTable(view, wsState){
     const modifyTd = !isTimeout && !p.live && p.order_type === 'LIMIT'
       ? '<td><button type="button" class="pt-modify-order-btn" data-modify-order-id="'+ptEscAttr(p.client_order_id || p.id)+'" title="Modify this pending paper LIMIT order">Modify</button></td>'
       : '<td></td>';
+    const lotSize = ptUnitsPerLot(p.symbol, p.instrument_type);
+    if(lotSize == null) ptWarnUnresolvedLot(p.symbol);
+    const quantityUnits = lotSize == null ? '—' : Number(p.qty_lots) * lotSize;
     return '<tr style="opacity:'+(isTimeout?'1':'.7')+';"><td title="'+symText+'">'+symText+'</td><td title="'+(p.expiry||'')+'">'+expCell+'</td>'
-      + '<td><span class="pt-side-badge '+sideCls+'">'+p.side+'</span></td><td>'+p.qty_lots+'</td>'
+      + '<td><span class="pt-side-badge '+sideCls+'">'+p.side+'</span></td><td title="'+(lotSize == null ? 'Lot size unresolved' : p.qty_lots+' lots')+'">'+quantityUnits+'</td>'
       + '<td>'+p.order_type+'</td><td>'+ptFmtN(p.limit_price, 2)+'</td><td style="opacity:.4;">—</td>'
       + statusTd + '<td>'+new Date(p.ts).toLocaleTimeString()+'</td>'+modifyTd+'</tr>';
   });
@@ -792,7 +827,7 @@ async function ptRefreshBrokerPositions(){
     if(!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
     ptRenderBrokerPositions(data.positions || [], data.realised_total);
   }catch(e){
-    setHtmlIfChanged(tbody, '<tr><td colspan="7" style="text-align:center;opacity:.6">'
+    setHtmlIfChanged(tbody, '<tr><td colspan="9" style="text-align:center;opacity:.6">'
       +ptEscAttr('Positions unavailable: ' + (e && e.message || e))+'</td></tr>');
   }
 }
@@ -826,6 +861,25 @@ function ptParseContract(symbol, p){
 }
 
 let _ptBrokerPositionsCache = [];
+let _ptLivePositionSort = { key: null, direction: 1 };
+let _ptBrokerPositionCharges = new Map();
+function _ptCompareTableValues(a, b, direction){
+  if (a == null || a === '') return b == null || b === '' ? 0 : 1;
+  if (b == null || b === '') return -1;
+  const an = Number(a), bn = Number(b);
+  if (Number.isFinite(an) && Number.isFinite(bn)) return (an - bn) * direction;
+  return String(a).localeCompare(String(b), undefined, {numeric:true, sensitivity:'base'}) * direction;
+}
+function _ptSyncSortHeaders(table, attr, sort){
+  if (!table) return;
+  table.querySelectorAll('['+attr+']').forEach(button=>{
+    const active = button.dataset[attr.replace(/^data-/, '').replace(/-([a-z])/g, (_,c)=>c.toUpperCase())] === sort.key;
+    button.parentElement.setAttribute('aria-sort', active ? (sort.direction === 1 ? 'ascending' : 'descending') : 'none');
+    const label = button.dataset.sortLabel || button.textContent.replace(/ [▲▼]$/, '');
+    button.dataset.sortLabel = label;
+    button.textContent = label + (active ? (sort.direction === 1 ? ' ▲' : ' ▼') : '');
+  });
+}
 function ptSquareOffBrokerPosition(index, orderType, limitPrice){
   const p = _ptBrokerPositionsCache[index];
   if(!p || p.closed || !Number(p.qty)) return false;
@@ -884,7 +938,30 @@ function ptRenderBrokerPositions(positions, realisedTotal){
       }
     });
   }
-  const rows = list.slice(0, 80).map(p=>{
+  const displayList = list.slice(0, 80);
+  if (_ptLivePositionSort.key) {
+    const {key, direction} = _ptLivePositionSort;
+    displayList.sort((a, b) => {
+      const chargeA = _ptBrokerPositionCharges.get(String(a.symbol||'').toUpperCase());
+      const chargeB = _ptBrokerPositionCharges.get(String(b.symbol||'').toUpperCase());
+      const av = key === 'side' ? (Number(a.qty) >= 0 ? 'LONG' : 'SHORT') : key === 'symbol' ? ptParseContract(a.symbol, a).desc : key === 'charges' ? chargeA : a[key];
+      const bv = key === 'side' ? (Number(b.qty) >= 0 ? 'LONG' : 'SHORT') : key === 'symbol' ? ptParseContract(b.symbol, b).desc : key === 'charges' ? chargeB : b[key];
+      return _ptCompareTableValues(av, bv, direction);
+    });
+  }
+  const table = $i('pt-live-positions-table');
+  if (table && !table.dataset.sortBound) {
+    table.dataset.sortBound = 'true';
+    table.querySelector('thead').addEventListener('click', event => {
+      const button = event.target.closest('[data-live-pos-sort]');
+      if (!button) return;
+      const key = button.dataset.livePosSort;
+      _ptLivePositionSort = {key, direction: _ptLivePositionSort.key === key ? -_ptLivePositionSort.direction : 1};
+      ptRenderBrokerPositions(_ptBrokerPositionsCache, _ptBrokerRealisedTotal);
+    });
+  }
+  _ptSyncSortHeaders(table, 'data-live-pos-sort', _ptLivePositionSort);
+  const rows = displayList.map(p=>{
     const qty = Number(p.qty) || 0;
     const closed = !!p.closed || !qty;
     // Open rows show unrealised P&L; closed (squared-off) rows show the
@@ -898,14 +975,14 @@ function ptRenderBrokerPositions(positions, realisedTotal){
     const lotSize = Number(p.lot_size) || ptGetLotSize(c.underlying);
     const canExit = !closed && !!c.instrumentType && !!c.expiry && Number.isFinite(lotSize)
       && lotSize > 0 && Math.abs(qty) % lotSize === 0;
-    return '<tr'+(closed?' style="opacity:.55"':'')+'><td title="'+ptEscAttr(c.sym)+'"><div style="font-weight:600">'+ptEscAttr(c.desc)+'</div>'
-      +'<div style="font-size:11px;opacity:.65">'+ptEscAttr(c.sym)
+    return '<tr'+(closed?' style="opacity:.55"':'')+'><td class="pt-live-contract-cell" title="'+ptEscAttr(c.sym)+'"><div class="pt-live-contract-name">'+ptEscAttr(c.desc)+'</div>'
+      +'<div class="pt-live-contract-symbol">'+ptEscAttr(c.sym)
       +(p.exchange ? ' · '+ptEscAttr(String(p.exchange)) : '')+'</div></td>'
       +'<td><span class="pt-side-badge '+sideCls+'">'+sideTxt+'</span></td>'
-      +'<td>'+(closed?'—':((qty>0?'+':'')+ptFmtN(qty,0)))+'</td><td>'+ptFmtN(p.avg_price,2)+'</td><td>'+ptFmtN(p.ltp,2)+'</td>'
+      +'<td>'+(closed?'—':((qty>0?'+':'')+ptFmtN(qty,0)))+'</td><td>'+ptFmtN(p.avg_buy_price,2)+'</td><td>'+ptFmtN(p.avg_sell_price,2)+'</td><td>'+ptFmtN(p.ltp,2)+'</td>'
       +'<td class="'+pnlCls+'" title="'+(closed?'Realised':'Unrealised')+' P&L">'
-      +(pnl==null?'—':ptFmtN(pnl,2))+'</td><td>'+(closed?'':('<div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap"><select data-live-exit-type="'+list.indexOf(p)+'" style="max-width:78px;font-size:12px"><option value="MARKET">Market</option><option value="LIMIT">Limit</option></select><input data-live-exit-price="'+list.indexOf(p)+'" type="number" min="0.01" step="0.05" placeholder="Price" disabled style="width:74px;font-size:12px"><button type="button" data-live-exit-index="'+list.indexOf(p)+'" '+(canExit?'':'disabled')+' title="'+(canExit?'Review and place a confirmed '+ 'Market or Limit exit order':'Contract or lot size could not be resolved safely')+'" style="padding:4px 10px;border:0;border-radius:4px;background:var(--neg,#e74c3c);color:#fff;font-size:12px;font-weight:800;cursor:'+(canExit?'pointer':'default')+';opacity:'+(canExit?'1':'.4')+'">Exit</button></div>'))+'</td></tr>';
-  }).join('') || '<tr><td colspan="7" style="text-align:center;opacity:.5">No positions</td></tr>';
+      +(pnl==null?'—':ptFmtN(pnl,2))+'</td><td class="pt-neg" title="Estimated charges on executed trades for this contract">'+(_ptBrokerPositionCharges.has(String(p.symbol||'').toUpperCase())?'−'+ptFmtN(_ptBrokerPositionCharges.get(String(p.symbol||'').toUpperCase()),2):'—')+'</td><td>'+(closed?'':('<div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap"><select data-live-exit-type="'+list.indexOf(p)+'" style="max-width:78px;font-size:12px"><option value="MARKET">Market</option><option value="LIMIT">Limit</option></select><input data-live-exit-price="'+list.indexOf(p)+'" type="number" min="0.01" step="0.05" placeholder="Price" disabled style="width:74px;font-size:12px"><button type="button" data-live-exit-index="'+list.indexOf(p)+'" '+(canExit?'':'disabled')+' title="'+(canExit?'Review and place a confirmed '+ 'Market or Limit exit order':'Contract or lot size could not be resolved safely')+'" style="padding:4px 10px;border:0;border-radius:4px;background:var(--neg,#e74c3c);color:#fff;font-size:12px;font-weight:800;cursor:'+(canExit?'pointer':'default')+';opacity:'+(canExit?'1':'.4')+'">Exit</button></div>'))+'</td></tr>';
+  }).join('') || '<tr><td colspan="9" style="text-align:center;opacity:.5">No positions</td></tr>';
   setHtmlIfChanged(tbody, rows);
 
   const openList = list.filter(p=>!p.closed && Number(p.qty));
@@ -958,7 +1035,7 @@ async function ptRefreshBrokerOrders(){
     if(!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
     ptRenderBrokerOrders(data.orders || [], !!data.can_manage);
   }catch(e){
-    setHtmlIfChanged(tbody, '<tr><td colspan="8" style="text-align:center;opacity:.6">'
+    setHtmlIfChanged(tbody, '<tr><td colspan="9" style="text-align:center;opacity:.6">'
       +ptEscAttr('Order book unavailable: ' + (e && e.message || e))+'</td></tr>');
   }
 }
@@ -983,6 +1060,7 @@ let _ptLiveOrdersFilter = (function(){
 })();
 let _ptBrokerOrdersCache = [];
 let _ptCanManageBrokerOrders = false;
+let _ptLiveOrderSort = {key:null, direction:1};
 
 function _ptSyncOrderFilterButtons(){
   document.querySelectorAll('#pt-live-sec-orders [data-order-filter]').forEach(btn=>{
@@ -1003,6 +1081,17 @@ function ptRenderBrokerOrders(orders, canManage){
   if(!tbody) return;
   if(Array.isArray(orders)) _ptBrokerOrdersCache = orders;
   if(typeof canManage === 'boolean') _ptCanManageBrokerOrders = canManage;
+  const table = $i('pt-live-orders-table');
+  if (table && !table.dataset.sortBound) {
+    table.dataset.sortBound = 'true';
+    table.querySelector('thead').addEventListener('click', event=>{
+      const button = event.target.closest('[data-live-order-sort]');
+      if (!button) return;
+      const key = button.dataset.liveOrderSort;
+      _ptLiveOrderSort = {key, direction:_ptLiveOrderSort.key === key ? -_ptLiveOrderSort.direction : 1};
+      ptRenderBrokerOrders(_ptBrokerOrdersCache);
+    });
+  }
   const all = _ptBrokerOrdersCache;
   const countEl = $i('pt-live-order-count');
   if(countEl) countEl.textContent = String(all.length);
@@ -1026,11 +1115,29 @@ function ptRenderBrokerOrders(orders, canManage){
     if(_ptLiveOrdersFilter === 'pending') return !_PT_LIVE_ORDER_TERMINAL.has(status);
     if(_ptLiveOrdersFilter === 'rejected') return status==='REJECTED';
     return status==='CANCELLED';
-  }).slice().sort((a,b)=>{
-    const aOpen = _PT_LIVE_ORDER_OPEN.has(String(a.status || '').toUpperCase());
-    const bOpen = _PT_LIVE_ORDER_OPEN.has(String(b.status || '').toUpperCase());
-    return Number(bOpen) - Number(aOpen);
-  });
+  }).slice();
+  if (_ptLiveOrderSort.key) {
+    const {key,direction} = _ptLiveOrderSort;
+    list.sort((a,b)=>{
+      const value = order => {
+        if (key === 'side') return String(order.side || '').toUpperCase();
+        if (key === 'symbol') return String(order.symbol || '');
+        if (key === 'time') {
+          const parsed = Date.parse(order.time || '');
+          return Number.isFinite(parsed) ? parsed : String(order.time || '');
+        }
+        if (key === 'charges') {
+          const charge = _ptBrokerTradeCharge({side:order.side, qty:Number(order.qty)||0, price:Number(order.price)||Number(order.limit_price)||0, product:order.product});
+          return charge ? charge.total : null;
+        }
+        return order[key];
+      };
+      return _ptCompareTableValues(value(a), value(b), direction);
+    });
+  } else {
+    list.sort((a,b)=>Number(_PT_LIVE_ORDER_OPEN.has(String(b.status || '').toUpperCase()))-Number(_PT_LIVE_ORDER_OPEN.has(String(a.status || '').toUpperCase())));
+  }
+  _ptSyncSortHeaders(table, 'data-live-order-sort', _ptLiveOrderSort);
   const rows = list.map(o=>{
     const side = String(o.side || '').toUpperCase();
     const sideCls = side === 'BUY' ? 'pt-side-buy' : 'pt-side-sell';
@@ -1038,22 +1145,28 @@ function ptRenderBrokerOrders(orders, canManage){
     const statusCls = status === 'COMPLETE' || status === 'EXECUTED' ? 'pt-pos'
       : (status === 'REJECTED' || status === 'CANCELLED' ? 'pt-neg' : '');
     const timeText = String(o.time || '—');
+    const orderCharge = _ptBrokerTradeCharge({side, qty:Number(o.qty)||0, price:Number(o.price)||Number(o.limit_price)||0, product:o.product});
+    const orderChargeText = orderCharge ? '−'+ptFmtN(orderCharge.total,2) : '—';
     const orderId = String(o.order_id || '');
     const isOpen = _PT_LIVE_ORDER_OPEN.has(status);
+    const liveExchange = String(o.exchange || '').toUpperCase();
+    const liveStep = (liveExchange === 'NSE' || liveExchange === 'BSE')
+      ? 1
+      : (ptUnitsPerLot(o.symbol, o.instrument_type || 'OPT', o.lot_size) || 1);
     const actions = _ptCanManageBrokerOrders && isOpen && orderId
       ? '<button type="button" data-live-cancel-id="'+ptEscAttr(orderId)+'" class="pt-live-order-action">Cancel</button>'
         +(String(o.order_type || '').toUpperCase() === 'LIMIT'
-          ? '<details class="pt-live-modify"><summary>Modify</summary><label>Qty <input data-live-quantity type="number" min="1" step="1" value="'+ptEscAttr(String(o.qty || 1))+'"></label><label>Limit <input data-live-price type="number" min="0.01" step="0.01" value="'+ptEscAttr(String(o.limit_price || o.price || ''))+'"></label><button type="button" data-live-modify-id="'+ptEscAttr(orderId)+'" class="pt-live-order-action">Save</button></details>'
+          ? '<details class="pt-live-modify"><summary>Modify</summary><label>Qty <input data-live-quantity type="number" min="'+ptEscAttr(String(liveStep))+'" step="'+ptEscAttr(String(liveStep))+'" value="'+ptEscAttr(String(o.qty || liveStep))+'"></label><label>Limit <input data-live-price type="number" min="0.01" step="0.01" value="'+ptEscAttr(String(o.limit_price || o.price || ''))+'"></label><button type="button" data-live-modify-id="'+ptEscAttr(orderId)+'" class="pt-live-order-action">Save</button></details>'
           : '')
       : '—';
-    return '<tr><td title="'+ptEscAttr(timeText)+'">'+ptEscAttr(timeText)+'</td>'
-      +'<td title="'+ptEscAttr(String(o.symbol||''))+'">'+ptEscAttr(String(o.symbol||'—'))
-      +(o.exchange ? ' <span style="opacity:.6;font-size:11px">'+ptEscAttr(String(o.exchange))+'</span>' : '')+'</td>'
+    return '<tr><td class="pt-live-order-time" title="'+ptEscAttr(timeText)+'">'+ptEscAttr(timeText)+'</td>'
+      +'<td class="pt-live-order-symbol-cell" title="'+ptEscAttr(String(o.symbol||''))+'"><span class="pt-live-order-symbol">'+ptEscAttr(String(o.symbol||'—'))+'</span>'
+      +(o.exchange ? ' <span class="pt-live-order-exchange">'+ptEscAttr(String(o.exchange))+'</span>' : '')+'</td>'
       +'<td><span class="pt-side-badge '+sideCls+'">'+ptEscAttr(side || '—')+'</span></td>'
-      +'<td>'+ptFmtN(o.qty,0)+'</td><td>'+ptFmtN(o.price,2)+'</td>'
+      +'<td>'+ptFmtN(o.qty,0)+'</td><td>'+ptFmtN(o.price,2)+'</td><td class="pt-neg" title="Estimated charges for this order">'+orderChargeText+'</td>'
       +'<td>'+ptEscAttr(String(o.order_type || '—'))+'</td>'
       +'<td class="'+statusCls+'">'+ptEscAttr(status || '—')+'</td><td>'+actions+'</td></tr>';
-  }).join('') || '<tr><td colspan="8" style="text-align:center;opacity:.5">No '
+  }).join('') || '<tr><td colspan="9" style="text-align:center;opacity:.5">No '
     +(_ptLiveOrdersFilter === 'all' ? '' : _ptLiveOrdersFilter + ' ')+'orders</td></tr>';
   setHtmlIfChanged(tbody, rows);
 }
@@ -1112,13 +1225,24 @@ window.ptRefreshBrokerTrades = ptRefreshBrokerTrades;
 // Statutory charge estimate for one broker trade row — same ptCalcCharges
 // the paper engine uses. Returns null for delivery (CNC) trades or rows
 // missing qty/price/side.
-function _ptBrokerTradeCharge(t){
+function _ptBrokerTradeCharge(t, includeBrokerage = true){
   const side = String(t.side || '').toUpperCase();
   const qty = Number(t.qty) || 0;
   const price = Number(t.price) || 0;
   if(String(t.product || '').toUpperCase() === 'CNC') return null;
   if(!(qty > 0) || !(price > 0) || (side !== 'BUY' && side !== 'SELL')) return null;
-  return ptCalcCharges(price, qty, 1, side);
+  return ptCalcCharges(price, qty, 1, side, includeBrokerage);
+}
+
+function _ptBrokerTradeCharges(trades){
+  const seenOrders = new Set();
+  return (trades || []).map((trade, index) => {
+    const orderId = String(trade.order_id || '').trim();
+    const orderKey = orderId ? `order:${orderId}` : `trade:${index}`;
+    const includeBrokerage = !seenOrders.has(orderKey);
+    seenOrders.add(orderKey);
+    return _ptBrokerTradeCharge(trade, includeBrokerage);
+  });
 }
 
 function ptRenderBrokerTrades(trades){
@@ -1145,22 +1269,16 @@ function ptRenderBrokerTrades(trades){
   }
   // Total covers EVERY trade in the book, not just the 30 rows rendered —
   // otherwise the figure jumps as fills enter/leave the visible slice.
-  // tradeBook rows are per-FILL: statutory charges scale with turnover so
-  // they sum per fill, but the flat ₹20 brokerage is per ORDER — charge it
-  // once per unique order_id, matching how paper treats each order.
+  // tradeBook rows are per-FILL. _ptBrokerTradeCharges calculates the
+  // turnover-based fees on each fill and allocates the flat brokerage plus
+  // its GST once to the first fill for each broker order id.
   let chargesSum = 0;
   let chargesCount = 0;
-  const brokerageOrders = new Set();
-  list.forEach((t, i)=>{
-    const c = _ptBrokerTradeCharge(t);
+  const tradeCharges = _ptBrokerTradeCharges(list);
+  tradeCharges.forEach((c)=>{
     if(!c) return;
-    chargesSum += c.total - c.brokerage;
+    chargesSum += c.total;
     chargesCount++;
-    const okey = String(t.order_id || (t.time + '|' + t.symbol + '|' + t.side + '|' + t.qty + '|' + t.price));
-    if(!brokerageOrders.has(okey)){
-      brokerageOrders.add(okey);
-      chargesSum += c.brokerage;
-    }
   });
   const rows = list.slice(0, 30).map((t, i)=>{
     const side = String(t.side || '').toUpperCase();
@@ -1169,9 +1287,9 @@ function ptRenderBrokerTrades(trades){
     const price = Number(t.price) || 0;
     const turnover = qty * price;
     let chargesTd = '<td style="opacity:.4;">—</td>';
-    const c = _ptBrokerTradeCharge(t);
+    const c = tradeCharges[i];
     if(c){
-      const key = 'bt-' + String(t.order_id || (t.time + '|' + t.symbol + '|' + i));
+      const key = 'bt-' + String(t.order_id || (t.time + '|' + t.symbol + '|' + i)) + '|' + i;
       _ptOrderCharges[key] = c;
       chargesTd = '<td class="pt-neg">'
         +'<button type="button" class="pt-charge-toggle" data-charge-key="'+ptEscAttr(key)+'" '
@@ -1204,6 +1322,14 @@ function ptRenderBrokerTrades(trades){
   const chargesHeader=$i('pt-live-charges-header');
   if(chargesHeader) chargesHeader.textContent=chargesCount?('−'+ptFmtN(chargesSum,2)):'—';
   _ptBrokerEstimatedCharges=chargesSum;
+  _ptBrokerPositionCharges = new Map();
+  list.forEach((trade, index) => {
+    const charge = tradeCharges[index];
+    if (!charge) return;
+    const symbol = String(trade.symbol || '').trim().toUpperCase();
+    if (symbol) _ptBrokerPositionCharges.set(symbol, (_ptBrokerPositionCharges.get(symbol) || 0) + charge.total);
+  });
+  if (_ptBrokerPositionsCache.length) ptRenderBrokerPositions(_ptBrokerPositionsCache);
   ptUpdateLiveNetPnlHeader();
 }
 window.ptRenderBrokerTrades = ptRenderBrokerTrades;

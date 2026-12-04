@@ -681,3 +681,167 @@ test('narrow dashboard starts rail disclosures collapsed', async ({ page }) => {
   const navHeight = await page.locator('#sec-nav-bar').evaluate(el => el.getBoundingClientRect().height);
   expect(navHeight).toBeLessThan(150);
 });
+
+test('clicking a commodity world benchmark pill opens its live USD Price Chart', async ({ page }) => {
+  await page.routeWebSocket('**/ws', () => {});
+  await page.route('**/api/commodities/quote**', route => route.fulfill({
+    json: { provider: 'TEST', symbol: 'CRUDEOIL', quote: { LTP: 7200, Change: 50, PctChange: 0.7, Expiry: '19-DEC-2099', Expiries: ['19-DEC-2099'], LotSize: 100 } },
+  }));
+  await page.route('**/api/commodities/option-chain**', route => route.fulfill({
+    json: { provider: 'TEST', symbol: 'CRUDEOIL', expiry: '19DEC2099', expiries: ['19DEC2099'], chain: { rows: [], spot: 7200 }, analysis: {} },
+  }));
+  await page.route('**/api/commodities/benchmarks**', route => route.fulfill({
+    json: {
+      benchmarks: {
+        WTI: { price: 87.65, change: 1.33, change_pct: 1.54, feed: 'TradingView Chart', source: 'TVC:USOIL', as_of: new Date().toISOString() },
+        BRENT: { price: 95.85, change: 1.08, change_pct: 1.14, feed: 'TradingView Chart', source: 'TVC:UKOIL', as_of: new Date().toISOString() },
+        NATGAS: { price: 3.175, change: -0.015, change_pct: -0.47, feed: 'TradingView Chart', source: 'OANDA:NATGASUSD', as_of: new Date().toISOString() },
+        GOLD: { price: 3756.63, change: 92.68, change_pct: 2.53, feed: 'TradingView Chart', source: 'TVC:GOLD', as_of: new Date().toISOString() },
+        SILVER: { price: 46.44, change: 1.88, change_pct: 4.22, feed: 'TradingView Chart', source: 'TVC:SILVER', as_of: new Date().toISOString() },
+      },
+    },
+  }));
+  await page.route('**/api/history?**', route => {
+    const now = Date.now();
+    return route.fulfill({
+      json: [
+        { t: now - 300000, o: 87.4, h: 87.7, l: 87.3, c: 87.5, v: 100 },
+        { t: now - 60000, o: 87.5, h: 87.8, l: 87.4, c: 87.65, v: 120 },
+      ],
+    });
+  });
+
+  await openDashboard(page);
+  await page.evaluate(() => window.setDashboardInstrumentMode('commodity'));
+  const wtiPill = page.locator('#commodity-benchmark-ticker [data-benchmark="WTI"]');
+  await expect(wtiPill).toContainText('$87.65');
+  await expect(page.locator('#commodity-benchmark-ticker [data-benchmark="NATGAS"]')).toContainText('$3.175');
+  await expect(page.locator('#commodity-benchmark-ticker [data-benchmark="GOLD"]')).toContainText('$3,756.63');
+  await expect(page.locator('#commodity-benchmark-ticker [data-benchmark="SILVER"]')).toContainText('$46.44');
+  const tickerLayout = await page.evaluate(() => {
+    const lot = document.querySelector('.commodity-topbar-lot');
+    const pills = Array.from(document.querySelectorAll('#commodity-benchmark-ticker [data-benchmark]'));
+    if (!lot || !pills.length) return { overlaps: true, rows: 99 };
+    const lr = lot.getBoundingClientRect();
+    const overlaps = pills.some((pill) => {
+      const pr = pill.getBoundingClientRect();
+      return lr.left < pr.right && lr.right > pr.left && lr.top < pr.bottom && lr.bottom > pr.top;
+    });
+    const rows = new Set(pills.map((pill) => Math.round(pill.getBoundingClientRect().top))).size;
+    return { overlaps, rows };
+  });
+  expect(tickerLayout.overlaps).toBe(false);
+  expect(tickerLayout.rows).toBeLessThanOrEqual(2);
+
+  await wtiPill.click();
+  const modal = page.locator('#price-chart-modal');
+  await expect(modal).toHaveClass(/open/);
+  await expect(modal.locator('.oc-modal-title')).toContainText('WTI Crude Oil (USD)');
+  await expect(modal.locator('#price-chart-context-grid')).toContainText('$87.65');
+
+  await modal.locator('.benchmark-switch-btn', { hasText: 'Gold' }).click();
+  await expect(modal.locator('.oc-modal-title')).toContainText('Gold (USD)');
+  await expect(modal.locator('#price-chart-context-grid')).toContainText('$3,756.63');
+
+  await modal.locator('.benchmark-switch-btn', { hasText: 'Silver' }).click();
+  await expect(modal.locator('.oc-modal-title')).toContainText('Silver (USD)');
+  await expect(modal.locator('#price-chart-context-grid')).toContainText('$46.44');
+
+  await modal.locator('.benchmark-switch-btn', { hasText: 'Natural Gas' }).click();
+  await expect(modal.locator('.oc-modal-title')).toContainText('Natural Gas (USD)');
+  await expect(modal.locator('#price-chart-context-grid')).toContainText('$3.175');
+
+  const rangeSelect = modal.locator('#pc-range-select');
+  await expect(rangeSelect.locator('option[value="4h"]')).toHaveCount(1);
+  await rangeSelect.selectOption('4h');
+  await expect(rangeSelect).toHaveValue('4h');
+
+  const drawRail = modal.locator('#pc-draw-rail');
+  await expect(drawRail).toBeVisible();
+  await drawRail.locator('[data-tool="crosshair"]').click();
+  const canvas = modal.locator('#price-chart-canvas');
+  const box = await canvas.boundingBox();
+  expect(box).toBeTruthy();
+  await page.evaluate(() => {
+    const ctx = document.getElementById('price-chart-canvas').getContext('2d');
+    const orig = ctx.fillText.bind(ctx);
+    window.__chartHoverTexts = [];
+    ctx.fillText = function(text, ...rest) {
+      window.__chartHoverTexts.push(String(text));
+      return orig(text, ...rest);
+    };
+  });
+  await page.mouse.move(box.x + Math.round(box.width * 0.45), box.y + Math.round(box.height * 0.4));
+  await expect.poll(() => page.evaluate(() => window.__chartHoverTexts.length)).toBeGreaterThan(0);
+  const hoverTexts = await page.evaluate(() => window.__chartHoverTexts);
+  expect(hoverTexts.some((txt) => /Invalid Date/i.test(txt))).toBe(false);
+  const rightGapPx = await page.evaluate(() => {
+    const chart = window.priceChart;
+    const rc = chart?._lastRenderCtx;
+    const series = chart?._lastRenderedSeries;
+    if (!rc || !series?.length || typeof rc.xScale !== 'function') return -1;
+    const lastX = rc.xScale(series[series.length - 1].t);
+    return (rc.PAD.l + rc.PW) - lastX;
+  });
+  expect(rightGapPx).toBeGreaterThan(8);
+
+  await drawRail.locator('[data-tool="hline"]').click();
+  await canvas.click({ position: { x: Math.round(box.width * 0.5), y: Math.round(box.height * 0.45) } });
+  const drawingCountAfterAdd = await page.evaluate(() => (
+    typeof window.priceChart?._getDrawings === 'function' ? window.priceChart._getDrawings().length : 0
+  ));
+  expect(drawingCountAfterAdd).toBe(1);
+  const firstDrawingType = await page.evaluate(() => (
+    window.priceChart?._getDrawings?.()[0]?.type || null
+  ));
+  expect(firstDrawingType).toBe('hline');
+  await drawRail.locator('#pc-draw-clear').click();
+  const drawingCountAfterClear = await page.evaluate(() => (
+    typeof window.priceChart?._getDrawings === 'function' ? window.priceChart._getDrawings().length : -1
+  ));
+  expect(drawingCountAfterClear).toBe(0);
+
+  await modal.locator('.pc-type-btn[data-type="candle"]').click();
+  await rangeSelect.selectOption('1m');
+  await expect(rangeSelect).toHaveValue('1m');
+  await expect.poll(() => page.evaluate(() => window.priceChart?._lastRenderedSeries?.length || 0)).toBeGreaterThan(0);
+  await expect(modal.locator('#pc-candle-timer')).toHaveText(/⏳\s+\d{2}:\d{2}/);
+  await expect(modal.locator('#pc-ohlc-v')).toHaveText(/1[02]0/);
+  await expect(modal.locator('#pc-ohlc-vwap')).toHaveText(/^\d+(?:\.\d+)?$/);
+  await expect(modal.locator('#pc-vwap-footnote')).toContainText('VWAP (OHLCV est.)');
+  await modal.locator('#pc-vwap-quick').click();
+  await expect(modal.locator('#pc-ohlc-vwap')).toHaveText('—');
+  await modal.locator('#pc-vwap-quick').click();
+  await expect(modal.locator('#pc-ohlc-vwap')).toHaveText(/^\d+(?:\.\d+)?$/);
+  const initialCount = await page.evaluate(() => window.priceChart._lastRenderedSeries.length);
+  await page.evaluate(() => {
+    const chart = window.priceChart;
+    const series = chart._lastRenderedSeries;
+    const lastT = series[series.length - 1].t;
+    const ctx = chart._getContext();
+    window.__testNextCandleBaseT = lastT;
+    chart.addTick(6.25, lastT + 60000, null, ctx);
+  });
+  await expect.poll(() => page.evaluate(() => window.priceChart._lastRenderedSeries.length)).toBe(initialCount + 1);
+  const highBounds = await page.evaluate(() => ({
+    y0: window.priceChart._lastRenderCtx.y0,
+    y1: window.priceChart._lastRenderCtx.y1,
+  }));
+  expect(highBounds.y1).toBeGreaterThan(6.25);
+
+  await page.evaluate(() => {
+    const chart = window.priceChart;
+    const ctx = chart._getContext();
+    chart.addTick(1.25, window.__testNextCandleBaseT + 120000, null, ctx);
+  });
+  await expect.poll(() => page.evaluate(() => window.priceChart._lastRenderedSeries.length)).toBe(initialCount + 2);
+  const lowBounds = await page.evaluate(() => ({
+    y0: window.priceChart._lastRenderCtx.y0,
+    y1: window.priceChart._lastRenderCtx.y1,
+  }));
+  expect(lowBounds.y0).toBeLessThan(1.25);
+  expect(lowBounds.y1).toBeGreaterThan(6.25);
+
+  await page.keyboard.press('Escape');
+  await expect(modal).not.toHaveClass(/open/);
+});

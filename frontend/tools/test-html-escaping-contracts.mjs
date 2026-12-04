@@ -162,8 +162,24 @@ check('renderIndexTicker escapes symbol markup and avoids inline JS string inter
     allIndices: [{ BackendSymbol: "BAD'\"<img>", Symbol: PAYLOAD, 'Last Price': 100, '% Change': 1.2 }],
   });
   assert.ok(!html.includes('<img'), 'raw <img> reached index ticker markup');
-  assert.ok(!html.includes("switchActiveIndex('BAD"), 'symbol must not interpolate into inline JS string');
-  assert.ok(html.includes('switchActiveIndex(this.dataset.indexSymbol)'));
+  assert.ok(!html.includes("switchActiveIndex('BAD") && !html.includes("openEquityTickerChart('BAD"), 'symbol must not interpolate into inline JS string');
+  assert.ok(html.includes('openEquityTickerChart(this.dataset.indexSymbol,'));
+  const filteredHtml = context.renderIndexTicker({
+    symbol: 'NIFTY',
+    allIndices: [
+      { BackendSymbol: 'BANKNIFTY', Symbol: 'BANKNIFTY', 'Last Price': 52000, '% Change': 0.5 },
+      { BackendSymbol: 'SENSEX', Symbol: 'SENSEX', 'Last Price': 80000, '% Change': 0.2 },
+      { BackendSymbol: 'FINNIFTY', Symbol: 'FINNIFTY', 'Last Price': 24000, '% Change': 0.3 },
+      { BackendSymbol: 'BANKEX', Symbol: 'BANKEX', 'Last Price': 58000, '% Change': 0.1 },
+      { BackendSymbol: 'SENSEX50', Symbol: 'S&P BSE SENSEX 50', 'Last Price': 26000, '% Change': 0.1 },
+    ],
+  });
+  assert.ok(filteredHtml.includes('data-index-symbol="SENSEX"'), 'SENSEX pill must remain in equity ticker');
+  assert.ok(!filteredHtml.includes('BANKEX'), 'BANKEX must be omitted from equity ticker');
+  assert.ok(!filteredHtml.includes('FINNIFTY'), 'FINNIFTY must be omitted from equity ticker');
+  assert.ok(!filteredHtml.includes('SENSEX50') && !filteredHtml.includes('SENSEX 50'), 'SENSEX50 must be omitted from equity ticker');
+  const navCss = read('styles/navigation.css');
+  assert.match(navCss, /\.index-ticker\{[^}]*flex-wrap:wrap/, 'index ticker must allow wrapping onto a second line within available space');
 });
 
 check('algo-status renders Auto-trade feed and escapes dynamic fields', () => {

@@ -54,10 +54,42 @@ GDELT_DOC_API = "https://api.gdeltproject.org/api/v2/doc/doc"
 YAHOO_CHART_API = "https://query1.finance.yahoo.com/v8/finance/chart"
 TRADINGVIEW_CHART_WS_URL = "wss://data.tradingview.com/socket.io/websocket"
 TRADINGVIEW_CFD_SCAN_API = "https://scanner.tradingview.com/cfd/scan"
-BENCHMARK_TICKERS = {"WTI": "CL=F", "BRENT": "BZ=F"}
-BENCHMARK_CHART_TICKERS = {"WTI": "TVC:USOIL", "BRENT": "TVC:UKOIL"}
-BENCHMARK_CFD_TICKERS = {"WTI": "FX:USOIL", "BRENT": "FX:UKOIL"}
-BENCHMARK_CACHE_SECONDS = 5
+BENCHMARK_TICKERS = {
+    "WTI": "CL=F",
+    "BRENT": "BZ=F",
+    "NATGAS": "NG=F",
+    "GOLD": "GC=F",
+    "SILVER": "SI=F",
+}
+BENCHMARK_CHART_TICKERS = {
+    "WTI": "TVC:USOIL",
+    "BRENT": "TVC:UKOIL",
+    "NATGAS": "OANDA:NATGASUSD",
+    "GOLD": "TVC:GOLD",
+    "SILVER": "TVC:SILVER",
+}
+BENCHMARK_CFD_TICKERS = {
+    "WTI": "FX:USOIL",
+    "BRENT": "FX:UKOIL",
+    "NATGAS": "OANDA:NATGASUSD",
+    "GOLD": "TVC:GOLD",
+    "SILVER": "TVC:SILVER",
+}
+BENCHMARK_OILPRICEAPI_CODES = {
+    "WTI": "WTI_USD",
+    "BRENT": "BRENT_CRUDE_USD",
+    "NATGAS": "NATURAL_GAS_USD",
+}
+BENCHMARK_HISTORY_RANGES = {
+    "1m": ("1", 240, "1m", "1d"),
+    "5m": ("5", 200, "5m", "5d"),
+    "15m": ("15", 160, "15m", "1mo"),
+    "1h": ("60", 160, "60m", "3mo"),
+    "4h": ("240", 180, "60m", "6mo"),
+    "1d": ("1D", 180, "1d", "1y"),
+    "all": ("1D", 365, "1d", "5y"),
+}
+BENCHMARK_CACHE_SECONDS = 1
 GOOGLE_NEWS_RSS_API = "https://news.google.com/rss/search"
 EIA_CRUDE_STOCKS_API = "https://api.eia.gov/v2/seriesid/PET.WCESTUS1.W"
 EIA_NATURAL_GAS_STORAGE_API = "https://api.eia.gov/v2/natural-gas/stor/wkly/data/"
@@ -279,6 +311,9 @@ class CommodityPricesApi:
         self._previous_close_oi_jobs = {}
         self._news_cache = {}
         self._inventory_cache = {}
+        self._inventory_inflight = {}
+        self._inventory_error_cache = {}
+        self._inventory_consensus_cache = {}
         # GDELT DOC API allows roughly one request per 5s globally — not
         # per symbol. Without a shared throttle, switching symbols (or a
         # cold cache after restart) bursts requests and every one comes
@@ -292,7 +327,9 @@ class CommodityPricesApi:
         self._commodity_greeks_tasks = set()
         self._commodity_expiry_cache = {}
         self._latest_commodity_quotes = {}
+        self._quote_inflight = {}
         self._benchmark_cache = None
+        self._benchmark_history_cache = {}
 
     async def _cache_commodity_greeks(self, key, chain):
         """Enrich a chain off the event loop so decision/quote responses stay live."""
@@ -745,11 +782,45 @@ class CommodityPricesApi:
                 status=501,
             )
 
-        if which == "NEAR":
-            quote = await asyncio.to_thread(get_quote, symbol)
+        inflight_key = (provider_name, symbol, which)
+        entry = self._quote_inflight.get(inflight_key)
+        if entry is None:
+            future = asyncio.get_running_loop().create_future()
+            entry = [future, 0]
+            self._quote_inflight[inflight_key] = entry
+            try:
+                if which == "NEAR":
+                    raw_quote = await asyncio.to_thread(get_quote, symbol)
+                else:
+                    raw_quote = await asyncio.to_thread(get_quote, symbol, which=which)
+                guarded = self._guard_against_bad_tick(symbol, which, raw_quote)
+                if guarded:
+                    self._observe_quote(symbol, guarded)
+                    self._latest_commodity_quotes[(symbol, which)] = (
+                        time.monotonic(),
+                        dict(guarded),
+                    )
+                    quote = {
+                        **guarded,
+                        "FiveMinute": self._observe_quote_metrics(symbol, guarded),
+                    }
+                else:
+                    quote = None
+                if not future.done():
+                    future.set_result(quote)
+            except BaseException as exc:
+                if not future.done():
+                    if entry[1] > 0:
+                        future.set_exception(exc)
+                    else:
+                        future.set_result(None)
+                raise
+            finally:
+                if self._quote_inflight.get(inflight_key) is entry:
+                    self._quote_inflight.pop(inflight_key, None)
         else:
-            quote = await asyncio.to_thread(get_quote, symbol, which=which)
-        quote = self._guard_against_bad_tick(symbol, which, quote)
+            entry[1] += 1
+            quote = await asyncio.shield(entry[0])
         if not quote:
             return web.json_response(
                 {
@@ -759,11 +830,75 @@ class CommodityPricesApi:
                 },
                 status=404,
             )
-        self._observe_quote(symbol, quote)
-        self._latest_commodity_quotes[(symbol, which)] = (time.monotonic(), dict(quote))
-        quote = {**quote, "FiveMinute": self._observe_quote_metrics(symbol, quote)}
         return web.json_response(
-            {"provider": provider_name, "symbol": symbol, "quote": quote}
+            {"provider": provider_name, "symbol": symbol, "quote": dict(quote)}
+        )
+
+    @staticmethod
+    def _resolve_commodity_futures_expiries(provider, symbol):
+        custom = getattr(provider, "get_commodity_futures_expiries", None)
+        if callable(custom):
+            rows = custom(symbol) or []
+            return [
+                dict(item)
+                for item in rows
+                if isinstance(item, dict) and item.get("expiry")
+            ]
+        from brokers.smartapi.instruments import get_commodity_futures_contract
+
+        contracts = []
+        seen = set()
+        for which in ("NEAR", "NEXT", "FAR"):
+            row = get_commodity_futures_contract(symbol, which=which)
+            if not isinstance(row, dict):
+                continue
+            raw_expiry = str(row.get("expiry") or "").strip().upper()
+            if not raw_expiry:
+                continue
+            try:
+                formatted = datetime.strptime(raw_expiry, "%d%b%Y").strftime("%d-%b-%Y")
+            except ValueError:
+                formatted = raw_expiry
+            if raw_expiry in seen:
+                continue
+            seen.add(raw_expiry)
+            contracts.append(
+                {
+                    "which": which,
+                    "expiry": formatted,
+                    "contract": str(row.get("symbol") or "").strip(),
+                }
+            )
+        return contracts
+
+    async def futures_expiries(self, request):
+        symbol = request.query.get("symbol", "CRUDEOIL").strip().upper()
+        if symbol not in self.supported_symbols():
+            return web.json_response(
+                {"error": "Unsupported commodity symbol."}, status=400
+            )
+
+        provider = self._market_data()
+        provider_name = self._active_provider()
+
+        contracts = await asyncio.to_thread(
+            self._resolve_commodity_futures_expiries, provider, symbol
+        )
+        if not contracts:
+            return web.json_response(
+                {
+                    "error": f"No live MCX futures expiries found for {symbol}.",
+                    "provider": provider_name,
+                    "symbol": symbol,
+                },
+                status=404,
+            )
+        return web.json_response(
+            {
+                "provider": provider_name,
+                "symbol": symbol,
+                "contracts": contracts,
+            }
         )
 
     async def option_chain(self, request):
@@ -990,7 +1125,7 @@ class CommodityPricesApi:
                 {"error": "Crude benchmark quotes are unavailable right now."},
                 status=502,
             )
-        self._benchmark_cache = (now, payload)
+        self._benchmark_cache = (time.monotonic(), payload)
         return web.json_response(payload)
 
     async def _fetch_benchmarks(self):
@@ -1040,7 +1175,8 @@ class CommodityPricesApi:
             change_pct = None
         try:
             abs_chg = float(abs_raw) if abs_raw is not None else None
-            change = round(abs_chg, 2) if abs_chg is not None and math.isfinite(abs_chg) else None
+            decimals = 3 if price < 20 else 2
+            change = round(abs_chg, decimals) if abs_chg is not None and math.isfinite(abs_chg) else None
         except (TypeError, ValueError):
             change = None
         return {
@@ -1168,16 +1304,16 @@ class CommodityPricesApi:
         try:
             async with session.get(
                 "https://api.oilpriceapi.com/v1/prices/latest",
-                params={"by_code": "WTI_USD,BRENT_CRUDE_USD"},
+                params={"by_code": ",".join(BENCHMARK_OILPRICEAPI_CODES.values())},
                 headers={"Authorization": f"Token {api_key}"},
             ) as response:
                 if response.status != 200:
                     logger.warning("OilPriceAPI benchmark request returned HTTP %s", response.status)
-                    return [("WTI", None), ("BRENT", None)]
+                    return [(name, None) for name in BENCHMARK_OILPRICEAPI_CODES]
                 payload = await response.json(content_type=None)
         except Exception as error:
             logger.warning("OilPriceAPI benchmark request failed: %s", error)
-            return [("WTI", None), ("BRENT", None)]
+            return [(name, None) for name in BENCHMARK_OILPRICEAPI_CODES]
 
         data = payload.get("data") or {}
         records = data.get("prices") if isinstance(data, dict) else None
@@ -1185,7 +1321,7 @@ class CommodityPricesApi:
             records = [data] if isinstance(data, dict) else []
         by_code = {str(row.get("code") or "").upper(): row for row in records if isinstance(row, dict)}
         results = []
-        for name, code in (("WTI", "WTI_USD"), ("BRENT", "BRENT_CRUDE_USD")):
+        for name, code in BENCHMARK_OILPRICEAPI_CODES.items():
             row = by_code.get(code)
             try:
                 price = float(row.get("price")) if row else None
@@ -1233,7 +1369,7 @@ class CommodityPricesApi:
                 return name, None
             previous = meta.get("chartPreviousClose") or meta.get("previousClose")
             previous = float(previous) if previous is not None else None
-            change = round(price - previous, 2) if previous else None
+            change = round(price - previous, 3 if price < 20 else 2) if previous else None
             change_pct = (
                 round(change / previous * 100, 2)
                 if change is not None and previous else None
@@ -1251,6 +1387,128 @@ class CommodityPricesApi:
         except Exception:
             return name, None
 
+    async def benchmark_history(self, symbol: str, range_key: str = "1d") -> list[dict]:
+        """Return OHLCV bars for commodity benchmarks using live TradingView bars first."""
+        sym = (symbol or "").strip().upper()
+        if sym not in BENCHMARK_CHART_TICKERS:
+            return []
+        spec = BENCHMARK_HISTORY_RANGES.get(range_key, BENCHMARK_HISTORY_RANGES["1d"])
+        key = (sym, range_key)
+        now = time.monotonic()
+        cached = self._benchmark_history_cache.get(key)
+        if cached and now - cached[0] < 15:
+            return cached[1]
+        tv_res, count, yahoo_interval, yahoo_range = spec
+        timeout = aiohttp.ClientTimeout(total=8)
+        headers = {"User-Agent": "Mozilla/5.0 (mTerminals)"}
+        async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
+            bars = await self._fetch_tradingview_chart_history(
+                session, BENCHMARK_CHART_TICKERS[sym], tv_res, count,
+            )
+            if not bars and sym in BENCHMARK_TICKERS:
+                bars = await self._fetch_yahoo_benchmark_history(
+                    session, BENCHMARK_TICKERS[sym], yahoo_interval, yahoo_range,
+                )
+                if bars and range_key == "4h":
+                    from server.market_history_api import resample_ohlcv_bars
+
+                    bars = resample_ohlcv_bars(bars, 4 * 3600 * 1000)
+        if bars:
+            self._benchmark_history_cache[key] = (now, bars)
+        return bars
+
+    @staticmethod
+    async def _fetch_tradingview_chart_history(session, tv_ticker: str, resolution: str, count: int) -> list[dict]:
+        def frame(method, params):
+            body = json.dumps({"m": method, "p": params})
+            return f"~m~{len(body)}~m~{body}"
+
+        bars = []
+        try:
+            async with session.ws_connect(
+                TRADINGVIEW_CHART_WS_URL,
+                headers={"Origin": "https://www.tradingview.com"},
+            ) as ws:
+                await ws.send_str(frame("set_auth_token", ["unauthorized_user_token"]))
+                await ws.send_str(frame("chart_create_session", ["cs_hist", ""]))
+                await ws.send_str(frame("resolve_symbol", ["cs_hist", "sym_1", "=" + json.dumps({"symbol": tv_ticker})]))
+                await ws.send_str(frame("create_series", ["cs_hist", "s1", "s1", "sym_1", resolution, count, ""]))
+                deadline = time.monotonic() + 4.0
+                while time.monotonic() < deadline:
+                    msg = await ws.receive(timeout=max(0.1, deadline - time.monotonic()))
+                    if msg.type != aiohttp.WSMsgType.TEXT:
+                        break
+                    for chunk in re.split(r"~m~\d+~m~", msg.data):
+                        if not chunk or chunk.startswith("~h~"):
+                            continue
+                        try:
+                            payload = json.loads(chunk)
+                        except ValueError:
+                            continue
+                        if payload.get("m") == "symbol_error":
+                            return []
+                        if payload.get("m") != "timescale_update":
+                            continue
+                        params = payload.get("p") or []
+                        series = (params[1] if len(params) > 1 and isinstance(params[1], dict) else {}).get("s1", {})
+                        for row in series.get("s") or []:
+                            vals = row.get("v") if isinstance(row, dict) else None
+                            if not isinstance(vals, list) or len(vals) < 5:
+                                continue
+                            try:
+                                ts_ms = int(float(vals[0]) * 1000)
+                                o, h, l, c = (float(vals[1]), float(vals[2]), float(vals[3]), float(vals[4]))
+                                v = float(vals[5]) if len(vals) > 5 and vals[5] is not None else None
+                            except (TypeError, ValueError):
+                                continue
+                            if all(math.isfinite(x) for x in (o, h, l, c)) and ts_ms > 0:
+                                bars.append({
+                                    "t": ts_ms, "o": o, "h": h, "l": l, "c": c,
+                                    "v": v if (v is not None and math.isfinite(v)) else None,
+                                })
+                        if bars:
+                            return sorted(bars, key=lambda item: item["t"])
+        except Exception as error:
+            logger.warning("TradingView chart history request failed for %s: %s", tv_ticker, error)
+        return sorted(bars, key=lambda item: item["t"])
+
+    @staticmethod
+    async def _fetch_yahoo_benchmark_history(session, ticker: str, interval: str, yahoo_range: str) -> list[dict]:
+        try:
+            async with session.get(
+                f"{YAHOO_CHART_API}/{ticker}",
+                params={"interval": interval, "range": yahoo_range},
+            ) as response:
+                if response.status != 200:
+                    return []
+                payload = await response.json(content_type=None)
+        except Exception:
+            return []
+        result = ((payload.get("chart") or {}).get("result") or [None])[0] or {}
+        timestamps = result.get("timestamp") or []
+        quote = ((result.get("indicators") or {}).get("quote") or [{}])[0]
+        opens, highs = quote.get("open") or [], quote.get("high") or []
+        lows, closes = quote.get("low") or [], quote.get("close") or []
+        volumes = quote.get("volume") or []
+        bars = []
+        for idx, ts in enumerate(timestamps):
+            if ts is None or idx >= len(opens) or idx >= len(highs) or idx >= len(lows) or idx >= len(closes):
+                continue
+            vals = (opens[idx], highs[idx], lows[idx], closes[idx])
+            if any(v is None for v in vals):
+                continue
+            try:
+                o, h, l, c = (float(v) for v in vals)
+                vol = float(volumes[idx]) if idx < len(volumes) and volumes[idx] is not None else None
+            except (TypeError, ValueError):
+                continue
+            if all(math.isfinite(x) for x in (o, h, l, c)):
+                bars.append({
+                    "t": int(ts) * 1000, "o": o, "h": h, "l": l, "c": c,
+                    "v": vol if (vol is not None and math.isfinite(vol)) else None,
+                })
+        return sorted(bars, key=lambda item: item["t"])
+
     async def inventory(self, request):
         """Return latest EIA inventory change for crude oil or natural gas.
 
@@ -1262,10 +1520,12 @@ class CommodityPricesApi:
             return web.json_response({"error": "Inventory outlook is available for CRUDEOIL and NATURALGAS."}, status=400)
         now = time.monotonic()
         if symbol not in self._inventory_cache:
-            cached_report = _load_inventory_report_cache(symbol)
+            cached_report = await asyncio.to_thread(_load_inventory_report_cache, symbol)
             if cached_report:
-                self._inventory_cache[symbol] = (now, cached_report)
-        # Missing-key and failed responses must not be cached: a newly added
+                updated_at = float(cached_report.get("updated_at") or 0.0)
+                age = max(0.0, time.time() - updated_at) if updated_at > 0 else 1800.0
+                self._inventory_cache[symbol] = (now - age, cached_report)
+        # Missing-key and failed responses must not be cached long-term: a newly added
         # key should take effect on the next refresh without waiting 30 min.
         cached = self._inventory_cache.get(symbol)
         if (cached and cached[1].get("actual") is not None
@@ -1284,6 +1544,25 @@ class CommodityPricesApi:
                     "EIA key missing — configure EIA_API_KEY and restart."
                 ),
             })
+
+        err_entry = self._inventory_error_cache.get(symbol)
+        if err_entry and err_entry[1] == api_key and now - err_entry[0] < 60:
+            if cached and cached[1].get("actual") is not None:
+                return web.json_response({**cached[1], "stale": True})
+            return web.json_response(err_entry[2], status=200)
+
+        inflight = self._inventory_inflight.get(symbol)
+        if inflight is None:
+            inflight = asyncio.create_task(self._fetch_inventory_report(symbol, api_key))
+            self._inventory_inflight[symbol] = inflight
+        try:
+            payload = await inflight
+        finally:
+            if self._inventory_inflight.get(symbol) is inflight and inflight.done():
+                self._inventory_inflight.pop(symbol, None)
+        return web.json_response(payload, status=200)
+
+    async def _fetch_inventory_report(self, symbol: str, api_key: str) -> dict:
         params = {
             "api_key": api_key,
             "frequency": "weekly",
@@ -1299,6 +1578,7 @@ class CommodityPricesApi:
         unit_label = "Bcf" if symbol == "NATURALGAS" else "thousand barrels"
         report_url = "https://www.eia.gov/naturalgas/storage/" if symbol == "NATURALGAS" else "https://www.eia.gov/petroleum/supply/weekly/"
         headers = {"User-Agent": "mTerminals/commodity-inventory"}
+        cached = self._inventory_cache.get(symbol)
         try:
             timeout = aiohttp.ClientTimeout(total=10)
             async with aiohttp.ClientSession(timeout=timeout, headers=headers) as session:
@@ -1325,24 +1605,26 @@ class CommodityPricesApi:
                             + (f": {safe_detail}" if safe_detail else "")
                         )
                     payload = await response.json(content_type=None)
-            rows = payload.get("response", {}).get("data", [])
-            values = []
-            for row in rows:
-                try:
-                    value = float(row["value"])
-                    if math.isfinite(value):
-                        values.append((str(row.get("period") or ""), value))
-                except (KeyError, TypeError, ValueError):
-                    continue
-            if len(values) < 3:
-                raise RuntimeError(f"EIA did not return three weekly {symbol.lower()} inventory values")
-            report_date, latest_level = values[0]
-            previous_date, previous_level = values[1]
-            _, prior_level = values[2]
-            actual = latest_level - previous_level
-            previous = previous_level - prior_level
-            expected, expected_source = (await self._fetch_inventory_consensus(report_date)
-                                         if symbol == "CRUDEOIL" else (None, None))
+                rows = payload.get("response", {}).get("data", [])
+                values = []
+                for row in rows:
+                    try:
+                        value = float(row["value"])
+                        if math.isfinite(value):
+                            values.append((str(row.get("period") or ""), value))
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                if len(values) < 3:
+                    raise RuntimeError(f"EIA did not return three weekly {symbol.lower()} inventory values")
+                report_date, latest_level = values[0]
+                previous_date, previous_level = values[1]
+                _, prior_level = values[2]
+                actual = latest_level - previous_level
+                previous = previous_level - prior_level
+                expected, expected_source = (
+                    await self._get_inventory_consensus(symbol, report_date, session)
+                    if symbol == "CRUDEOIL" else (None, None)
+                )
             delta = actual - previous
             if expected is None:
                 outlook = f"{symbol} inventory report available · forecast unavailable"
@@ -1373,17 +1655,26 @@ class CommodityPricesApi:
                 "availability_note": None,
                 "unit": unit_label,
             }
+            self._inventory_error_cache.pop(symbol, None)
+            prev_cached = cached[1] if cached else None
             self._inventory_cache[symbol] = (time.monotonic(), result)
-            _save_inventory_report_cache(symbol, result)
-            return web.json_response(result)
+            same_content = (
+                prev_cached
+                and prev_cached.get("report_date") == report_date
+                and prev_cached.get("actual") == actual
+                and prev_cached.get("expected") == expected
+                and prev_cached.get("previous") == previous
+            )
+            if not same_content:
+                await asyncio.to_thread(_save_inventory_report_cache, symbol, result)
+            return result
         except Exception as error:
             error_text = str(error).strip()
             if not error_text:
                 error_text = f"{type(error).__name__} while requesting EIA"
             logger.warning("Crude inventory report unavailable: %s", error_text)
-            cached = self._inventory_cache.get(symbol)
             if cached and cached[1].get("actual") is not None:
-                return web.json_response({**cached[1], "stale": True})
+                return {**cached[1], "stale": True}
             reason = error_text
             if "401" in reason or "403" in reason:
                 note = "EIA rejected the API key (HTTP 401/403). Verify the key is complete and restart the backend."
@@ -1392,7 +1683,7 @@ class CommodityPricesApi:
             else:
                 safe_reason = reason if len(reason) < 180 else f"{type(error).__name__}"
                 note = f"EIA inventory request failed: {safe_reason}"
-            return web.json_response({
+            err_payload = {
                 "symbol": symbol,
                 "actual": None,
                 "expected": None,
@@ -1400,27 +1691,46 @@ class CommodityPricesApi:
                 "outlook": "Inventory report unavailable",
                 "error": note,
                 "availability_note": note,
-            }, status=200)
+            }
+            self._inventory_error_cache[symbol] = (time.monotonic(), api_key, err_payload)
+            return err_payload
+
+    async def _get_inventory_consensus(self, symbol: str, report_date: str, session=None):
+        """Return cached or freshly fetched consensus for a report date."""
+        key = (symbol, report_date)
+        cached = self._inventory_consensus_cache.get(key)
+        if cached and time.monotonic() - cached[0] < 3600:
+            return cached[1], cached[2]
+        expected, expected_source = await self._fetch_inventory_consensus(report_date, session=session)
+        if expected is not None:
+            self._inventory_consensus_cache[key] = (time.monotonic(), expected, expected_source)
+        return expected, expected_source
 
     @staticmethod
-    async def _fetch_inventory_consensus(report_date):
+    async def _fetch_inventory_consensus(report_date, session=None):
         """Fetch a dated market consensus; never substitute a guess."""
         api_key = os.getenv("TRADING_ECONOMICS_API_KEY", "").strip()
         if not api_key:
             return None, None
         try:
-            timeout = aiohttp.ClientTimeout(total=8)
-            async with aiohttp.ClientSession(timeout=timeout) as session:
-                end_date = date.fromisoformat(report_date) + timedelta(days=7)
-                url = (
-                    "https://api.tradingeconomics.com/calendar/country/"
-                    "united%20states/event/crude%20oil%20stocks%20change/"
-                    f"{report_date}/{end_date.isoformat()}"
-                )
-                async with session.get(url, params={"c": api_key}) as response:
+            end_date = date.fromisoformat(report_date) + timedelta(days=7)
+            url = (
+                "https://api.tradingeconomics.com/calendar/country/"
+                "united%20states/event/crude%20oil%20stocks%20change/"
+                f"{report_date}/{end_date.isoformat()}"
+            )
+            if session is not None:
+                async with session.get(url, params={"c": api_key}, timeout=aiohttp.ClientTimeout(total=6)) as response:
                     if response.status != 200:
                         return None, None
                     payload = await response.json(content_type=None)
+            else:
+                timeout = aiohttp.ClientTimeout(total=6)
+                async with aiohttp.ClientSession(timeout=timeout) as own_session:
+                    async with own_session.get(url, params={"c": api_key}) as response:
+                        if response.status != 200:
+                            return None, None
+                        payload = await response.json(content_type=None)
         except Exception:
             return None, None
         if not isinstance(payload, list):

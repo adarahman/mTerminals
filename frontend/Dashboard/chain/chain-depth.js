@@ -312,8 +312,8 @@ RightPanelView.prototype.buildDepthBoxHtml =function(rows) {
       return `
       <div class="rp-box">
         <div class="crp-title">Bid/Ask Depth <span style="color:var(--text-faint);font-weight:400;">(${titleLabel})</span>${resetLink}</div>
-        <div style="font-size:9px;color:var(--text-faint);line-height:1.5;padding:4px 0;">
-          No depth data in feed — backend needs to export <code style="font-family:var(--mono);">ceBid/ceAsk/peBid/peAsk</code> (+Qty) and <code style="font-family:var(--mono);">ceTotalBidQty/ceTotalAskQty/peTotalBidQty/peTotalAskQty</code> per strike.
+        <div style="font-size:10px;color:var(--text-faint);line-height:1.5;padding:4px 0;">
+          No live bid/ask orders in feed (market closed or provider omits depth).
         </div>
       </div>`;
     }

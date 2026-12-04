@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, time as dtime
 
 
 logger = logging.getLogger(__name__)
@@ -37,9 +36,7 @@ def _futures_ltp(frame):
 
 
 def select_runtime_spot(df, spot, df_fut, all_indices, runtime_config):
-    """Choose EQ, live cash, or futures without leaking closed-market prices."""
-    from nse_eod_fetch import is_trading_day
-
+    """Choose EQ or live cash spot (or FUT only when explicitly forced)."""
     source = runtime_config.price_source.strip().upper()
     eq = float(spot or 0.0)
     live_cash = (
@@ -58,12 +55,6 @@ def select_runtime_spot(df, spot, df_fut, all_indices, runtime_config):
         )
         if live_differs:
             selected, used = live_cash, "LIVE_EQ"
-        elif (
-            dtime(15, 15) <= datetime.now().time() <= dtime(15, 30)
-            and is_trading_day(datetime.now())
-            and fut_ltp > 0
-        ):
-            selected, used = fut_ltp, "FUT"
 
     if selected <= 0:
         raise RuntimeError(

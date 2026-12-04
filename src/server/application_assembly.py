@@ -83,6 +83,7 @@ def build_server_application(
     get_fno_symbols: Callable[[], Any],
     kill_switch_active: Callable[[], bool] | None = None,
 ) -> ServerApplication:
+    commodity_prices = CommodityPricesApi()
     history_api = MarketHistoryApi(
         state=lambda: {
             "symbol": runtime_state.MARKET_SELECTION.symbol,
@@ -91,6 +92,7 @@ def build_server_application(
         },
         get_candle_data=lambda *args, **kwargs: get_candle_data(*args, **kwargs),
         get_index_candles=lambda *args, **kwargs: get_index_candles(*args, **kwargs),
+        benchmark_history=commodity_prices.benchmark_history,
     )
     health_snapshot = RuntimeHealthSnapshot(
         runtime_state=runtime_state,
@@ -109,7 +111,7 @@ def build_server_application(
         metrics_response=metrics_handler,
         metrics=runtime_state.METRICS,
         symbols=get_fno_symbols,
-        commodity_prices=CommodityPricesApi(),
+        commodity_prices=commodity_prices,
         currency_rates=CurrencyRatesApi(),
         live_trading_enabled=live_trading_enabled,
         kill_switch_active=kill_switch_active or (
@@ -130,6 +132,7 @@ def build_server_application(
         lot_sizes=handlers.lot_sizes,
         symbols=handlers.symbols,
         commodity_quote=handlers.commodity_quote,
+        commodity_futures_expiries=handlers.commodity_futures_expiries,
         commodity_option_chain=handlers.commodity_option_chain,
         commodity_news=handlers.commodity_news,
         commodity_inventory=handlers.commodity_inventory,

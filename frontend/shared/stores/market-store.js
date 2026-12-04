@@ -149,6 +149,21 @@ class MarketStore {
         return this.state;
       }
       applyDelta(this.state, msg.payload);
+      if (
+        msg.payload
+        && msg.payload.spot !== undefined
+        && this.state.casIndicative
+        && this.state.casIndicative.status === 'live'
+        && this.state.casIndicative.source !== 'Kotak Neo CAS IEP'
+      ) {
+        this.state.casIndicative.value = this.state.spot;
+        if (msg.payload.spotChange !== undefined) {
+          this.state.casIndicative.change = msg.payload.spotChange;
+        }
+        if (msg.payload.spotChgPct !== undefined) {
+          this.state.casIndicative.chgPct = msg.payload.spotChgPct;
+        }
+      }
     } else {
       if(!this.state) this.state = {};
       deepMerge(this.state, {[msg.type]: msg.payload});

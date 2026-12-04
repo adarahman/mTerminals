@@ -59,15 +59,36 @@ body.currency-mode #dashboard{display:block!important;}
 .currency-spot-block{display:inline-flex;flex-direction:column;align-items:flex-start;gap:2px;padding:0;}
 .instrument-mode-price{display:inline-flex;align-items:baseline;min-height:20px;padding-left:8px;font-family:var(--font-mono);font-size:var(--fs-base);font-weight:700;white-space:nowrap;}
 .instrument-mode-price .spot{font-size:var(--fs-base);}
+.commodity-topbar{padding:8px 12px;gap:6px;}
 .commodity-topbar .commodity-topbar-quote{margin-left:0;}
 .commodity-topbar .top-bar-left{gap:4px;}
-.commodity-topbar-quote{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0;white-space:nowrap;}
+.commodity-topbar-quote{display:flex;flex:0 0 auto;flex-direction:column;align-items:flex-start;gap:2px;white-space:nowrap;}
 .commodity-topbar .commodity-topbar-quote{align-self:start;margin:27px 0 0;}
 .equity-topbar .spot-block,.currency-topbar .spot-block{align-self:start;margin:27px 0 0;}
-.commodity-topbar-price-row,.commodity-topbar-contract-row{display:flex;align-items:baseline;gap:9px;}
-.commodity-topbar-lot{color:var(--text-tertiary);font-size:var(--fs-xs);}
+.commodity-topbar-price-row{display:flex;align-items:baseline;gap:9px;}
+.commodity-topbar-contract-row{display:flex;align-items:baseline;gap:6px;}
+.commodity-topbar-lot{color:var(--text-tertiary);font-size:var(--fs-2xs);white-space:nowrap;flex:0 0 auto;}
 .commodity-topbar-lot b{color:var(--text-secondary);font-family:var(--font-mono);}
-.commodity-benchmark-ticker{flex:1 1 auto;min-width:0;max-width:none;}
+.commodity-topbar .commodity-benchmark-ticker{flex:1 1 0%;min-width:0;max-width:none;gap:4px;padding-left:6px;}
+.commodity-topbar .commodity-expiry-strip{gap:4px;padding:3px 5px 3px 2px;}
+.commodity-topbar .commodity-expiry-strip .expiry-pill{padding:3px 5px;}
+.commodity-topbar .commodity-option-expiry-pill{min-width:96px;padding-left:7px;}
+.commodity-topbar .commodity-option-expiry-pill #commodity-expiry-slot{max-width:118px;}
+.commodity-topbar .commodity-option-expiry-pill #commodity-expiry{max-width:118px;}
+.commodity-topbar .data-source-select{max-width:110px;text-overflow:ellipsis;}
+@media (max-width:1380px){
+  .commodity-topbar .commodity-benchmark-ticker .idx-pill{padding:2px 4px;gap:2px;}
+  .commodity-topbar .commodity-benchmark-ticker .idx-pill-chg{gap:1px;}
+  .commodity-topbar .active-symbol-pill .symbol-select{width:11ch;min-width:11ch;max-width:11ch;}
+  .commodity-topbar .data-source-select{max-width:94px;}
+  .commodity-topbar-contract-slot #commodity-futures-expiry{max-width:168px;text-overflow:ellipsis;}
+}
+.idx-pill-benchmark[role="button"]{cursor:pointer;transition:border-color .15s ease,background .15s ease;}
+.idx-pill-benchmark[role="button"]:hover{border-color:var(--info);background:color-mix(in srgb,var(--info) 10%,var(--bg-2));}
+.idx-pill-benchmark[role="button"]:focus-visible{outline:2px solid var(--info);outline-offset:2px;}
+.benchmark-switch-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-1);color:var(--text-primary);font:600 var(--fs-xs)/1.3 var(--font-sans);cursor:pointer;}
+.benchmark-switch-btn:hover{border-color:var(--info);}
+.benchmark-switch-btn.active{border-color:var(--info);background:color-mix(in srgb,var(--info) 12%,var(--bg-1));}
 .commodity-topbar-ltp{font-family:var(--font-mono);font-size:clamp(28px,5vw,38px);font-weight:700;line-height:1.05;font-variant-numeric:tabular-nums;}
 .commodity-topbar-ltp.up{color:var(--pos);}
 .commodity-topbar-ltp.down{color:var(--neg);}
@@ -197,14 +218,14 @@ body.currency-mode #dashboard{display:block!important;}
 .commodity-inventory-summary{overflow:hidden;color:var(--text-primary);font-size:var(--fs-xs);font-weight:700;text-overflow:ellipsis;white-space:nowrap;}
 .commodity-inventory-summary[data-tone="bullish"]{color:var(--pos);}
 .commodity-inventory-summary[data-tone="bearish"]{color:var(--neg);}
-.commodity-inventory-detail{display:none;position:absolute;top:calc(100% + 5px);right:auto;left:0;z-index:30;width:min(560px,calc(100vw - 32px));max-width:calc(100vw - 32px);padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-0);box-shadow:0 10px 28px rgba(0,0,0,.3);color:var(--text-secondary);font-size:var(--fs-xs);font-weight:400;line-height:1.55;white-space:normal;}
+.commodity-inventory-detail{display:none;position:absolute;top:calc(100% + 5px);right:auto;left:0;z-index:30;width:max-content;min-width:256px;max-width:min(360px,calc(100vw - 32px));padding:10px 14px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-0);box-shadow:0 10px 28px rgba(0,0,0,.3);color:var(--text-secondary);font-size:var(--fs-sm);font-weight:400;line-height:1.45;white-space:normal;}
 .commodity-inventory-detail[hidden]{display:none;}
 .commodity-inventory-detail:not([hidden]){display:block;}
-.commodity-inventory-row{display:grid;grid-template-columns:minmax(105px,auto) 1fr;gap:10px;padding:3px 0;border-bottom:1px solid var(--border);}
+.commodity-inventory-row{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:baseline;gap:14px;padding:4px 0;border-bottom:1px solid var(--border);}
 .commodity-inventory-row:last-of-type{border-bottom:0;}
-.commodity-inventory-label{color:var(--text-secondary);}
-.commodity-inventory-value{color:var(--text-primary);font-weight:600;}
-.commodity-inventory-detail a{color:var(--info);white-space:nowrap;}
+.commodity-inventory-label{color:var(--text-secondary);white-space:nowrap;}
+.commodity-inventory-value{color:var(--text-primary);font-weight:600;text-align:right;font-variant-numeric:tabular-nums;}
+.commodity-inventory-detail a{display:inline-block;margin-top:6px;color:var(--info);font-size:var(--fs-xs);white-space:nowrap;}
 .commodity-analytics{margin:14px 0;padding:14px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-1);}
 .commodity-analytics[hidden]{display:none!important;}
 .commodity-analytics-heading{margin-bottom:10px;color:var(--text-primary);font-size:var(--fs-sm);font-weight:700;}

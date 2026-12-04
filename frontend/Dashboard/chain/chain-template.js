@@ -177,23 +177,19 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
   // `symbolName` is resolved from the instrument master by the payload
   // builder. Do not maintain a partial browser-side company-name table.
   const symbolName = mode === 'commodity' || mode === 'currency' ? activeSymbol : (d.symbolName || d.companyName || d.displayName || activeSymbol);
-  const cas = d.casIndicative;
-  const casLive = cas?.status === 'live' && cas.value !== null
-    && cas.value !== undefined && Number.isFinite(Number(cas.value));
-  // The badge only earns its space during the auction window — outside it
-  // the payload is always status:'unavailable'/reason:'outside_cas_window',
-  // which rendered a permanent "CAS — inactive" chip all day. In-window
-  // unavailable states (coverage, constituent gaps) still show so the
-  // reason is visible when it matters.
-  const casVisible = activeSymbol === 'NIFTY' && Boolean(cas?.status)
-    && cas.reason !== 'outside_cas_window';
-  const casCoverage = cas?.coverage || {};
-  const casCoverageLabel = `${Number(casCoverage.available) || 0}/${Number(casCoverage.total) || 0}`;
-  const casReason = ({
-    constituent_data_unavailable: 'constituent data unavailable',
-    insufficient_iep_coverage: 'IEP coverage below threshold',
-    invalid_calculation: 'invalid calculation',
-  })[cas?.reason] || 'no live constituent IEPs';
+  const spotDisplay = typeof resolveEquitySpotDisplay === 'function'
+    ? resolveEquitySpotDisplay(d)
+    : { spot: d.spot, spotChange: d.spotChange, spotChgPct: d.spotChgPct, isCas: false, cas: null };
+  const casSession = spotDisplay.isCas;
+  const casTitle = casSession
+    ? `${spotDisplay.cas?.priceType === 'reference' ? 'CAS REF' : 'CAS'} · ${spotDisplay.cas?.source || 'CAS indicative'}${spotDisplay.cas?.asOf ? ` · As of ${spotDisplay.cas.asOf}` : ''}`
+    : '';
+  const spotChartTitle = casTitle
+    ? `${casTitle} · Click to open ${activeSymbol} live chart`
+    : `Click to open ${activeSymbol} live chart`;
+  const spotChartTrigger = mode !== 'currency'
+    ? `role="button" tabindex="0" aria-label="Open ${escapeHtml(activeSymbol)} price chart" title="${escapeHtml(spotChartTitle)}" onclick="openPriceChartModal()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openPriceChartModal();}"`
+    : '';
   const dataSources = Array.isArray(d.dataSources) ? d.dataSources : [];
   const activeDataSource = dataSources.find(source => source.id === d.dataSource)
     || dataSources.find(source => source.active)
@@ -241,15 +237,30 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
           <div class="commodity-topbar-contract-row"><span id="commodity-futures-expiry-slot" class="commodity-topbar-contract-slot"></span><span class="commodity-topbar-lot">Lot size <b id="commodity-price-lot-size">—</b></span></div>
         </div>
         <div class="index-ticker commodity-benchmark-ticker" id="commodity-benchmark-ticker">
-          <div class="idx-pill idx-pill-benchmark" data-benchmark="WTI" title="WTI crude oil — international benchmark">
+          <div class="idx-pill idx-pill-benchmark" data-benchmark="WTI" role="button" tabindex="0" onclick="openBenchmarkChartModal('WTI')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openBenchmarkChartModal('WTI');}" title="WTI crude oil — click to open live chart">
             <span class="idx-pill-sym">WTI</span>
             <span class="idx-pill-val" id="benchmark-wti-val">—</span>
             <span class="idx-pill-chg" id="benchmark-wti-chg">—</span>
           </div>
-          <div class="idx-pill idx-pill-benchmark" data-benchmark="BRENT" title="Brent crude oil — international benchmark">
+          <div class="idx-pill idx-pill-benchmark" data-benchmark="BRENT" role="button" tabindex="0" onclick="openBenchmarkChartModal('BRENT')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openBenchmarkChartModal('BRENT');}" title="Brent crude oil — click to open live chart">
             <span class="idx-pill-sym">BRENT</span>
             <span class="idx-pill-val" id="benchmark-brent-val">—</span>
             <span class="idx-pill-chg" id="benchmark-brent-chg">—</span>
+          </div>
+          <div class="idx-pill idx-pill-benchmark" data-benchmark="NATGAS" role="button" tabindex="0" onclick="openBenchmarkChartModal('NATGAS')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openBenchmarkChartModal('NATGAS');}" title="Natural Gas — click to open live chart">
+            <span class="idx-pill-sym">NATGAS</span>
+            <span class="idx-pill-val" id="benchmark-natgas-val">—</span>
+            <span class="idx-pill-chg" id="benchmark-natgas-chg">—</span>
+          </div>
+          <div class="idx-pill idx-pill-benchmark" data-benchmark="GOLD" role="button" tabindex="0" onclick="openBenchmarkChartModal('GOLD')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openBenchmarkChartModal('GOLD');}" title="Gold — click to open live chart">
+            <span class="idx-pill-sym">GOLD</span>
+            <span class="idx-pill-val" id="benchmark-gold-val">—</span>
+            <span class="idx-pill-chg" id="benchmark-gold-chg">—</span>
+          </div>
+          <div class="idx-pill idx-pill-benchmark" data-benchmark="SILVER" role="button" tabindex="0" onclick="openBenchmarkChartModal('SILVER')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openBenchmarkChartModal('SILVER');}" title="Silver — click to open live chart">
+            <span class="idx-pill-sym">SILVER</span>
+            <span class="idx-pill-val" id="benchmark-silver-val">—</span>
+            <span class="idx-pill-chg" id="benchmark-silver-chg">—</span>
           </div>
         </div>
       </div>
@@ -278,7 +289,7 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
     this._lastSpot = null;
     this._lastSpotSymbol = d.symbol;
   }
-  const spotNum = Number(d.spot);
+  const spotNum = Number(spotDisplay.spot);
   let spotFlashCls = '';
   if (this._lastSpot !== null && !isNaN(spotNum) && spotNum !== this._lastSpot) {
     spotFlashCls = spotNum > this._lastSpot ? ' tick-flash-up' : ' tick-flash-down';
@@ -320,16 +331,16 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
         </div>
       </div>
       <span class="spot-block">
-        <span class="spot-row">
-          <span id="topbar-spot" class="spot${isBear?' bearish':''}${spotFlashCls}">${fmtI(d.spot)}</span>
-          ${d.spotChgPct!=null?`
+        <span class="spot-row" ${spotChartTrigger}>
+          <span id="topbar-spot" class="spot${isBear?' bearish':''}${spotFlashCls}"${casSession ? ' data-cas-active="true"' : ''}>${fmtI(spotDisplay.spot)}</span>
+          ${spotDisplay.spotChgPct!=null?`
           <span class="spot-change-row">
-            <span id="spot-chg-pts" class="chg-token ${d.spotChgPct>=0?'chg-pos':'chg-neg'}" title="${isCurrency ? 'Currency futures change' : 'Change in points'}">${isCurrency ? fmtN(d.spotChange, 4) : `${d.spotChange>=0?'+':''}${Math.round(d.spotChange||0)}`}</span>
-            <span id="spot-chg-pct" class="chg-token ${d.spotChgPct>=0?'chg-pos':'chg-neg'}">${d.spotChgPct>=0?'▲':'▼'} ${Math.abs(d.spotChgPct).toFixed(2)}%</span>
+            <span id="spot-chg-pts" class="chg-token ${spotDisplay.spotChgPct>=0?'chg-pos':'chg-neg'}" title="${isCurrency ? 'Currency futures change' : 'Change in points'}">${isCurrency ? fmtN(spotDisplay.spotChange, 4) : `${spotDisplay.spotChange>=0?'+':''}${Math.round(spotDisplay.spotChange||0)}`}</span>
+            <span id="spot-chg-pct" class="chg-token ${spotDisplay.spotChgPct>=0?'chg-pos':'chg-neg'}">${spotDisplay.spotChgPct>=0?'▲':'▼'} ${Math.abs(spotDisplay.spotChgPct).toFixed(2)}%</span>
           </span>`:''}
         </span>
         <span class="spot-meta-row">
-          <span class="spot-meta spot-meta-fut" id="topbar-fut-segment" title="${escapeHtml(futMetaTitle)}"${!isCurrency && !isFuturesReferenceVisible() ? ' hidden' : ''}>
+          <span class="spot-meta spot-meta-fut" id="topbar-fut-segment" title="${escapeHtml(futMetaTitle)}"${!isCurrency && (!isFuturesReferenceVisible() || casSession) ? ' hidden' : ''}>
             ${isCurrency ? '' : '<span class="spot-meta-fut-label">FUT</span>'}
             <select id="futuresExpirySelect" class="price-source-select futures-expiry-select" title="Futures reference contract" onchange="onFuturesExpiryPicked(this.value)">${futOptions}</select>
             ${isCurrency ? '' : `
@@ -340,13 +351,6 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
           <span class="spot-meta">Lot <b id="topbar-lot-size">${d.lotSize ? Number(d.lotSize).toLocaleString('en-IN') : '—'}</b></span>
           ${isCurrency ? `<span class="spot-meta" id="currency-quote-status" role="status" title="${escapeHtml(d.quoteError || 'Currency futures quote status')}">${d.quoteError ? 'CDS · unavailable' : d.quoteAvailable ? 'CDS · live' : 'CDS · connecting'}</span>` : ''}
         </span>
-        ${casVisible ? `
-        <span class="cas-indicative${casLive ? '' : ' cas-unavailable'}" title="${casLive
-          ? `${escapeHtml(String(cas.source || 'CAS indicative'))}${Number(casCoverage.total) > 1 ? ` · ${escapeHtml(String(cas.coveragePct ?? 0))}% constituent coverage` : ''} · As of ${escapeHtml(String(cas.asOf || ''))}`
-          : `${escapeHtml(String(cas.source || 'CAS indicative'))} unavailable · ${escapeHtml(casReason)}${cas.reason === 'outside_cas_window' ? '' : ` · ${escapeHtml(casCoverageLabel)} constituents`}`}">
-          ${cas.priceType === 'reference' ? 'CAS REF' : 'CAS'} <strong>${casLive ? Number(cas.value).toLocaleString('en-IN', {minimumFractionDigits:2, maximumFractionDigits:2}) : '—'}</strong>
-          <small>${casLive ? escapeHtml(String(cas.asOf || '').slice(11, 16)) : escapeHtml(casCoverageLabel)}</small>
-        </span>` : ''}
       </span>
      ${renderIndexTicker(d)}
     </div>
@@ -430,11 +434,11 @@ ChainView.prototype._buildMiniChartHtml = function(d) {
     const historyInstrument = isCommodity ? 'MCX_FUT' : 'EQ';
     const historyExpiry = isCommodity ? String(d.futureExpiry || '').toUpperCase() : '';
     const miniChartContextKey = `${d.symbol || ''}|${historyInstrument}|${historyExpiry}`;
-    let chartPrefs = { range: '1m', windowKey: '1D' };
+    let chartPrefs = { range: '1m', windowKey: '1D', type: 'candle' };
     try {
       chartPrefs = Object.assign(chartPrefs, JSON.parse(localStorage.getItem('priceChartSettings.v2') || '{}'));
     } catch (_) { /* retain the first-use chart defaults */ }
-    const prefsSignature = `${chartPrefs.range}|${chartPrefs.windowKey || 'custom'}|${chartPrefs.type || 'line'}`;
+    const prefsSignature = `${chartPrefs.range}|${chartPrefs.windowKey || 'custom'}|${chartPrefs.type || 'candle'}`;
     if (!this._miniChartHistory || miniChartContextKey !== this._miniChartContextKey
         || this._miniChartPrefsSignature !== prefsSignature) {
       this._miniChartHistory = [];
@@ -493,6 +497,7 @@ ChainView.prototype._buildMiniChartHtml = function(d) {
         '5m': 5 * 60 * 1000,
         '15m': 15 * 60 * 1000,
         '1h': 60 * 60 * 1000,
+        '4h': 4 * 60 * 60 * 1000,
         '1d': 24 * 60 * 60 * 1000,
       }[chartPrefs.range] || 60 * 1000;
       const bucketStart = Math.floor(Date.now() / intervalMs) * intervalMs;
@@ -711,7 +716,14 @@ ChainView.prototype._buildMiniChartHtml = function(d) {
       const source = pts;
       pts = Array.from({length: drawLimit}, (_, i) => source[Math.round(i * (source.length - 1) / (drawLimit - 1))]);
     }
-    const W = 280, H = 90, PAD = 6;
+    const W = 280, H = 90, PAD = 6, AXIS_R = 40;
+    const PW = W - PAD - AXIS_R;
+    const safeColor = (v, fallback) => /^#[0-9a-f]{6}$/i.test(v || '') ? v : fallback;
+    const upColor = safeColor(chartPrefs.upColor, '#26A69A');
+    const downColor = safeColor(chartPrefs.downColor, '#EF5350');
+    const axisFmt = v => Number.isFinite(v)
+      ? Number(v).toLocaleString('en-IN', { maximumFractionDigits: Math.abs(v) < 20 ? 3 : Math.abs(v) < 200 ? 2 : 0 })
+      : '';
     let svgInner;
     if (pts.length < 2) {
       // Not enough ticks yet for a meaningful trace — flat placeholder
@@ -737,6 +749,7 @@ ChainView.prototype._buildMiniChartHtml = function(d) {
       // Symmetric range around the live/key price (not the data midpoint),
       // widened ~10% so the trace doesn't hug the edges.
       const keyC = value(pts[pts.length - 1], 'c');
+      const keyO = value(pts[pts.length - 1], 'o');
       const keyPrice = Number.isFinite(keyC) && keyC > 0 ? keyC : min;
       const half = (Math.max(
         (max - min) / 2,
@@ -746,14 +759,17 @@ ChainView.prototype._buildMiniChartHtml = function(d) {
       ) * 1.1) || 1;
       const span = half * 2;
       const yMin = keyPrice - half;
+      const yMax = yMin + span;
       const y = v => PAD + (H - PAD * 2) * (1 - (v - yMin) / span);
-      const stepX = (W - PAD * 2) / drawLimit;
+      const stepX = (PW - PAD) / drawLimit;
       const firstSlot = drawLimit - pts.length;
       const bodyW = Math.max(1.5, Math.min(4, stepX * 0.65));
-      const safeColor = (v, fallback) => /^#[0-9a-f]{6}$/i.test(v || '') ? v : fallback;
-      const upColor = safeColor(chartPrefs.upColor, '#26A69A');
-      const downColor = safeColor(chartPrefs.downColor, '#EF5350');
-      svgInner = pts.map((p, i) => {
+      const grid = [0.2, 0.5, 0.8].map((r) => {
+        const gy = (PAD + (H - PAD * 2) * r).toFixed(1);
+        return `<line x1="${PAD}" y1="${gy}" x2="${PW}" y2="${gy}" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>`;
+      }).join('');
+      const axisLine = `<line x1="${PW}" y1="${PAD}" x2="${PW}" y2="${H-PAD}" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>`;
+      const barsSvg = pts.map((p, i) => {
         const o = value(p, 'o'), h = value(p, 'h'), l = value(p, 'l'), c = value(p, 'c');
         const x = PAD + (firstSlot + i + 0.5) * stepX;
         const color = c >= o ? upColor : downColor;
@@ -761,6 +777,11 @@ ChainView.prototype._buildMiniChartHtml = function(d) {
         const bodyH = Math.max(1, Math.abs(y(c) - y(o)));
         return `<line x1="${x.toFixed(1)}" y1="${y(h).toFixed(1)}" x2="${x.toFixed(1)}" y2="${y(l).toFixed(1)}" stroke="${color}" stroke-width="1"/><rect x="${(x-bodyW/2).toFixed(1)}" y="${bodyTop.toFixed(1)}" width="${bodyW.toFixed(1)}" height="${bodyH.toFixed(1)}" fill="${color}"/>`;
       }).join('');
+      const liveColor = keyC >= keyO ? upColor : downColor;
+      const liveY = Math.max(PAD + 6, Math.min(H - PAD - 6, y(keyPrice)));
+      const liveGuide = `<line x1="${PAD}" y1="${liveY.toFixed(1)}" x2="${PW}" y2="${liveY.toFixed(1)}" stroke="${liveColor}" stroke-width="0.9" stroke-dasharray="2,2"/><rect x="${PW+2}" y="${(liveY-6.5).toFixed(1)}" width="${AXIS_R-4}" height="13" rx="2" fill="${liveColor}"/><text x="${PW+AXIS_R/2}" y="${(liveY+2.5).toFixed(1)}" fill="#fff" font-size="7.5" font-weight="700" font-family="ui-monospace,monospace" text-anchor="middle">${axisFmt(keyPrice)}</text>`;
+      const edgeLabels = `<text x="${PW+4}" y="${PAD+7}" fill="#787B86" font-size="7" font-family="ui-monospace,monospace">${axisFmt(yMax)}</text><text x="${PW+4}" y="${H-PAD-2}" fill="#787B86" font-size="7" font-family="ui-monospace,monospace">${axisFmt(yMin)}</text>`;
+      svgInner = `<rect x="0" y="0" width="${W}" height="${H}" fill="#131722" rx="4"/>${grid}${axisLine}${barsSvg}${edgeLabels}${liveGuide}`;
     } else {
       const vals = pts.map(p => p.p);
       const extent = robustPriceExtent(vals);
@@ -784,15 +805,26 @@ ChainView.prototype._buildMiniChartHtml = function(d) {
       ) * 1.1) || 1;
       const span = half * 2;
       const yMin = keyPrice - half;
-      const stepX = (W - PAD * 2) / (pts.length - 1);
+      const yMax = yMin + span;
+      const stepX = (PW - PAD) / (pts.length - 1);
       const up = vals[vals.length - 1] >= vals[0];
-      const color = up ? 'var(--pos)' : 'var(--neg)';
-      const coords = vals.map((v, i) => {
+      const color = up ? upColor : downColor;
+      const ptsXY = vals.map((v, i) => {
         const x = PAD + i * stepX;
         const y = PAD + (H - PAD * 2) * (1 - (v - yMin) / span);
-        return `${x.toFixed(1)},${y.toFixed(1)}`;
-      }).join(' ');
-      svgInner = `<polyline points="${coords}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`;
+        return [x, y];
+      });
+      const coords = ptsXY.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
+      const areaCoords = `${ptsXY[0][0].toFixed(1)},${H-PAD} ${coords} ${ptsXY[ptsXY.length-1][0].toFixed(1)},${H-PAD}`;
+      const grid = [0.2, 0.5, 0.8].map((r) => {
+        const gy = (PAD + (H - PAD * 2) * r).toFixed(1);
+        return `<line x1="${PAD}" y1="${gy}" x2="${PW}" y2="${gy}" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>`;
+      }).join('');
+      const axisLine = `<line x1="${PW}" y1="${PAD}" x2="${PW}" y2="${H-PAD}" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>`;
+      const liveY = Math.max(PAD + 6, Math.min(H - PAD - 6, ptsXY[ptsXY.length - 1][1]));
+      const liveGuide = `<line x1="${PAD}" y1="${liveY.toFixed(1)}" x2="${PW}" y2="${liveY.toFixed(1)}" stroke="${color}" stroke-width="0.9" stroke-dasharray="2,2"/><rect x="${PW+2}" y="${(liveY-6.5).toFixed(1)}" width="${AXIS_R-4}" height="13" rx="2" fill="${color}"/><text x="${PW+AXIS_R/2}" y="${(liveY+2.5).toFixed(1)}" fill="#fff" font-size="7.5" font-weight="700" font-family="ui-monospace,monospace" text-anchor="middle">${axisFmt(keyPrice)}</text>`;
+      const edgeLabels = `<text x="${PW+4}" y="${PAD+7}" fill="#787B86" font-size="7" font-family="ui-monospace,monospace">${axisFmt(yMax)}</text><text x="${PW+4}" y="${H-PAD-2}" fill="#787B86" font-size="7" font-family="ui-monospace,monospace">${axisFmt(yMin)}</text>`;
+      svgInner = `<defs><linearGradient id="mc-area-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${color}" stop-opacity="0.28"/><stop offset="100%" stop-color="${color}" stop-opacity="0.0"/></linearGradient></defs><rect x="0" y="0" width="${W}" height="${H}" fill="#131722" rx="4"/>${grid}${axisLine}<polygon points="${areaCoords}" fill="url(#mc-area-grad)"/><polyline points="${coords}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>${edgeLabels}${liveGuide}`;
     }
 
     const chartTrigger = isCommodity
@@ -1555,6 +1587,22 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
   // their rolling baselines are still warming up.
   const hasOiChangeDetails = chain.length > 0;
   const fmtNetOiVelocity = (v) => v==null || !Number.isFinite(v) ? '—' : `${v>0?'+':''}${fmtK(v)}`;
+  const fmtDepthLine = (row, side) => {
+    const p = side === 'pe' ? 'pe' : 'ce';
+    const bid = row[p + 'Bid'], ask = row[p + 'Ask'];
+    if (bid == null && ask == null) return 'B — · A —';
+    const bStr = bid != null && Number.isFinite(Number(bid)) ? Number(bid).toFixed(2) : '—';
+    const aStr = ask != null && Number.isFinite(Number(ask)) ? Number(ask).toFixed(2) : '—';
+    return 'B ' + bStr + ' · A ' + aStr;
+  };
+  const fmtDepthCell = (row, side) => {
+    const p = side === 'pe' ? 'pe' : 'ce';
+    const bid = row[p + 'Bid'], bidQ = row[p + 'BidQty'], ask = row[p + 'Ask'], askQ = row[p + 'AskQty'];
+    const totB = row[p + 'TotalBidQty'], totA = row[p + 'TotalAskQty'];
+    const px = (v, q) => (v != null && Number.isFinite(Number(v)) ? Number(v).toFixed(2) : '—') + (q != null && Number(q) > 0 ? '×' + fmtCrLK(q) : '');
+    const tot = (totB != null || totA != null) ? ' (' + (totB != null ? fmtCrLK(totB) : '—') + '/' + (totA != null ? fmtCrLK(totA) : '—') + ')' : '';
+    return px(bid, bidQ) + ' / ' + px(ask, askQ) + tot;
+  };
 
   return `
   <div class="section-card sc-green" id="chain-summary-card">
@@ -1649,7 +1697,7 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
         <table class="oc-ledger-table" data-view="${ledgerView}" aria-label="Option Chain ledger by strike">
           <colgroup>
             <col class="c-sig"><col class="c-vol"><col class="c-iv"><col class="c-prem"><col class="c-ltp">${isCommodity ? '' : '<col class="c-ltp">'}<col class="c-strike"><col class="c-oi"><col class="c-chg"><col class="c-capital">
-            <col class="c-delta"><col class="c-gamma"><col class="c-theta"><col class="c-vega"><col class="c-foot"><col class="c-struct">
+            <col class="c-delta"><col class="c-gamma"><col class="c-theta"><col class="c-vega"><col class="c-foot"><col class="c-struct"><col class="c-depth">
           </colgroup>
           <thead>
             <tr>
@@ -1670,6 +1718,7 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
               <th class="oc-metric greeks">Vega <small>PE / CE</small></th>
               <th class="oc-metric advanced">Footprint <small>0–100</small></th>
               <th class="oc-metric advanced">Structure <small>strike</small></th>
+              <th class="oc-metric depth">Depth <small>Bid/Ask · Tot</small></th>
             </tr>
           </thead>
           <tbody>
@@ -1683,8 +1732,8 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
                     <span class="side-value pe ltp-change-row"><strong>${fmtN(r.peLTP,2)}</strong><small class="${changeClass(r.peChg)}" title="${formatLtpPercent(r.peChgPct)}">${formatLtpAmount(r.peChg)}</small></span>
                     <span class="side-value ce ltp-change-row"><strong>${fmtN(r.ceLTP,2)}</strong><small class="${changeClass(r.ceChg)}" title="${formatLtpPercent(r.ceChgPct)}">${formatLtpAmount(r.ceChg)}</small></span>
                   </div></td>`
-                : `<td class="ltp ce"><button type="button" class="pt-ltp-click" onclick="event.stopPropagation();ptOpenQuickOrder(event,${Number(r.strike)},'CE',${r.ceLTP==null?'null':Number(r.ceLTP)})" aria-label="Buy or sell ${fmtI(r.strike)} CE"><strong>${fmtN(r.ceLTP,2)}</strong><small class="${r.ceChg>=0?'up':'down'}">${r.ceChg==null?'—':signedFmt(r.ceChg)}</small></button></td>
-                  <td class="ltp pe"><button type="button" class="pt-ltp-click" onclick="event.stopPropagation();ptOpenQuickOrder(event,${Number(r.strike)},'PE',${r.peLTP==null?'null':Number(r.peLTP)})" aria-label="Buy or sell ${fmtI(r.strike)} PE"><strong>${fmtN(r.peLTP,2)}</strong><small class="${r.peChg>=0?'up':'down'}">${r.peChg==null?'—':signedFmt(r.peChg)}</small></button></td>`}
+                : `<td class="ltp ce"><button type="button" class="pt-ltp-click" onclick="event.stopPropagation();ptOpenQuickOrder(event,${Number(r.strike)},'CE',${r.ceLTP==null?'null':Number(r.ceLTP)})" aria-label="Buy or sell ${fmtI(r.strike)} CE"><strong>${fmtN(r.ceLTP,2)}</strong><small class="${r.ceChg>=0?'up':'down'}">${r.ceChg==null?'—':signedFmt(r.ceChg)}</small><span class="oc-ltp-depth">${fmtDepthLine(r,'ce')}</span></button></td>
+                  <td class="ltp pe"><button type="button" class="pt-ltp-click" onclick="event.stopPropagation();ptOpenQuickOrder(event,${Number(r.strike)},'PE',${r.peLTP==null?'null':Number(r.peLTP)})" aria-label="Buy or sell ${fmtI(r.strike)} PE"><strong>${fmtN(r.peLTP,2)}</strong><small class="${r.peChg>=0?'up':'down'}">${r.peChg==null?'—':signedFmt(r.peChg)}</small><span class="oc-ltp-depth">${fmtDepthLine(r,'pe')}</span></button></td>`}
               <td class="strike"><button type="button" onclick="event.stopPropagation();openOptionChainAtStrike(${Number(r.strike)})" aria-label="Open Strike Detail for ${fmtI(r.strike)}"><strong>${fmtI(r.strike)}</strong><small>PCR ${r.ceOI?fmtN((r.peOI||0)/r.ceOI,2):'—'}</small></button></td>
               <td class="oc-metric positioning"><div class="oc-ledger-stack"><span class="side-value pe ${oiWinner==='pe'?'dominant':''}">${fmtCrLK(r.peOI)}</span><span class="side-value ce ${oiWinner==='ce'?'dominant':''}">${fmtCrLK(r.ceOI)}</span></div></td>
               <td class="oc-metric positioning"><div class="oc-ledger-stack"><span class="side-value pe ${chgWinner==='pe'?'dominant':''}">${hasOiChangeData?signedFmt(r.peChgOI):'—'}</span><span class="side-value ce ${chgWinner==='ce'?'dominant':''}">${hasOiChangeData?signedFmt(r.ceChgOI):'—'}</span></div></td>
@@ -1695,6 +1744,7 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
               <td class="oc-metric greeks"><div class="oc-ledger-stack"><span class="pe">${fmtN(g.pVega,2)}</span><span class="ce">${fmtN(g.cVega,2)}</span></div></td>
               <td class="oc-metric advanced footprint"><strong>${r.footprintScore==null?'—':fmtN(r.footprintScore,0)}</strong></td>
               <td class="oc-metric advanced structure"${structureStyle} title="${escapeHtml(structureText)}">${escapeHtml(structureText)}</td>
+              <td class="oc-metric depth"><div class="oc-ledger-stack"><span class="side-value pe">${fmtDepthCell(r,'pe')}</span><span class="side-value ce">${fmtDepthCell(r,'ce')}</span></div></td>
             </tr>`; }).join('')}
           </tbody>
         </table>

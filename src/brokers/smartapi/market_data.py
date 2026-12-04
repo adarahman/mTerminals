@@ -5,6 +5,8 @@ import logging
 from datetime import datetime
 from typing import Optional
 
+from market.depth import extract_quote_depth
+
 logger = logging.getLogger(__name__)
 
 
@@ -139,6 +141,7 @@ class SmartApiMarketData:
             "OI": _safe_float(quote.get("opnInterest")),
             "Spot": spot,
             "Basis": round(ltp - spot, 2) if spot and ltp else None,
+            "Depth": extract_quote_depth(quote),
             "FutSource": "SMARTAPI",
         }
 
@@ -149,17 +152,24 @@ class SmartApiMarketData:
         if not future:
             return None
         token = str(future.get("token") or "")
-        quotes = self.get_batch_quotes_by_token(
-            "MCX", [(future.get("symbol"), token)], mode="FULL"
-        )
-        quote = quotes.get(token) if quotes else None
-        if quote and _quote_is_foreign_commodity(quote, underlying):
-            logger.warning(
-                "[smartapi] rejecting foreign MCX quote for %s: "
-                "token=%s tradingSymbol=%s",
-                future.get("symbol"), token, quote.get("tradingSymbol"),
+        quote = None
+        for attempt in range(2):
+            quotes = self.get_batch_quotes_by_token(
+                "MCX", [(future.get("symbol"), token)], mode="FULL"
             )
-            quote = None
+            candidate = quotes.get(token) if quotes else None
+            if candidate and _quote_is_foreign_commodity(candidate, underlying):
+                logger.warning(
+                    "[smartapi] rejecting foreign MCX quote for %s (attempt %d): "
+                    "token=%s tradingSymbol=%s",
+                    future.get("symbol"),
+                    attempt + 1,
+                    token,
+                    candidate.get("tradingSymbol"),
+                )
+                continue
+            quote = candidate
+            break
         if not quote:
             return None
         ltp = _safe_float(quote.get("ltp"))
@@ -189,6 +199,7 @@ class SmartApiMarketData:
             "PrevClose": previous_close,
             "Volume": _safe_float(quote.get("tradeVolume")),
             "OI": _safe_float(quote.get("opnInterest")),
+            "Depth": extract_quote_depth(quote),
             "FutSource": "SMARTAPI",
         }
 
@@ -224,6 +235,7 @@ class SmartApiMarketData:
             "Change": change,
             "PctChange": percent_change,
             "PrevClose": previous_close,
+            "Depth": extract_quote_depth(quote),
             "FutSource": "SMARTAPI",
         }
 
@@ -255,6 +267,7 @@ class SmartApiMarketData:
                 "pct_change": _safe_float(raw.get("percentChange")),
                 "oi": _safe_float(raw.get("opnInterest")),
                 "volume": _safe_float(raw.get("tradeVolume")),
+                "depth": extract_quote_depth(raw),
             }
             by_strike.setdefault(item["strike"], {"strike": item["strike"]})[
                 "call" if item["type"] == "CE" else "put"
@@ -318,6 +331,7 @@ class SmartApiMarketData:
                     "volume": _safe_float(quote.get("tradeVolume")),
                     "net_change": _safe_float(quote.get("netChange")),
                     "pct_change": _safe_float(quote.get("percentChange")),
+                    "depth": extract_quote_depth(quote),
                 }
             )
         rows.sort(key=lambda row: (row["strike"], row["type"]))

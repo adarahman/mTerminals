@@ -8,6 +8,31 @@ from .common import integer, nullable_rounded_number, rounded_number
 
 logger = logging.getLogger(__name__)
 
+
+def _nullable_int(value):
+    if value is None:
+        return None
+    try:
+        import pandas as pd
+
+        if pd.isna(value):
+            return None
+    except Exception:
+        pass
+    return integer(value)
+
+
+def _side_depth(row, side: str, bid_px, bid_qty, ask_px, ask_qty) -> dict:
+    buy_raw = row.get(f"{side}_DepthBuy")
+    sell_raw = row.get(f"{side}_DepthSell")
+    buy = buy_raw if isinstance(buy_raw, list) else []
+    sell = sell_raw if isinstance(sell_raw, list) else []
+    if not buy and (bid_px is not None or (bid_qty is not None and bid_qty > 0)):
+        buy = [{"price": bid_px, "qty": bid_qty or 0, "orders": None}]
+    if not sell and (ask_px is not None or (ask_qty is not None and ask_qty > 0)):
+        sell = [{"price": ask_px, "qty": ask_qty or 0, "orders": None}]
+    return {"buy": buy, "sell": sell}
+
 _BID_ASK_QTY_COLUMNS = (
     "CE_BidQty", "CE_AskQty", "PE_BidQty", "PE_AskQty",
     "CE_BuyQty", "CE_SellQty", "PE_BuyQty", "PE_SellQty",
@@ -31,21 +56,31 @@ def build_bid_ask_map(frame) -> dict[int, dict]:
         strike = integer(row.get("StrikePrice", 0))
         if strike <= 0:
             continue
+        ce_bid = nullable_rounded_number(row.get("CE_BidPrice"), 2)
+        ce_ask = nullable_rounded_number(row.get("CE_AskPrice"), 2)
+        pe_bid = nullable_rounded_number(row.get("PE_BidPrice"), 2)
+        pe_ask = nullable_rounded_number(row.get("PE_AskPrice"), 2)
+        ce_bid_qty = _nullable_int(row.get("CE_BidQty"))
+        ce_ask_qty = _nullable_int(row.get("CE_AskQty"))
+        pe_bid_qty = _nullable_int(row.get("PE_BidQty"))
+        pe_ask_qty = _nullable_int(row.get("PE_AskQty"))
         result[strike] = {
-            "ceBid": rounded_number(row.get("CE_BidPrice", 0), 2),
-            "ceAsk": rounded_number(row.get("CE_AskPrice", 0), 2),
-            "peBid": rounded_number(row.get("PE_BidPrice", 0), 2),
-            "peAsk": rounded_number(row.get("PE_AskPrice", 0), 2),
+            "ceBid": ce_bid,
+            "ceAsk": ce_ask,
+            "peBid": pe_bid,
+            "peAsk": pe_ask,
             "ceChg": rounded_number(row.get("CE_Change", 0), 2),
             "peChg": rounded_number(row.get("PE_Change", 0), 2),
-            "ceBidQty": integer(row.get("CE_BidQty", 0)),
-            "ceAskQty": integer(row.get("CE_AskQty", 0)),
-            "peBidQty": integer(row.get("PE_BidQty", 0)),
-            "peAskQty": integer(row.get("PE_AskQty", 0)),
-            "ceTotalBidQty": integer(row.get("CE_BuyQty", 0)),
-            "ceTotalAskQty": integer(row.get("CE_SellQty", 0)),
-            "peTotalBidQty": integer(row.get("PE_BuyQty", 0)),
-            "peTotalAskQty": integer(row.get("PE_SellQty", 0)),
+            "ceBidQty": ce_bid_qty,
+            "ceAskQty": ce_ask_qty,
+            "peBidQty": pe_bid_qty,
+            "peAskQty": pe_ask_qty,
+            "ceTotalBidQty": _nullable_int(row.get("CE_BuyQty")),
+            "ceTotalAskQty": _nullable_int(row.get("CE_SellQty")),
+            "peTotalBidQty": _nullable_int(row.get("PE_BuyQty")),
+            "peTotalAskQty": _nullable_int(row.get("PE_SellQty")),
+            "ceDepth": _side_depth(row, "CE", ce_bid, ce_bid_qty, ce_ask, ce_ask_qty),
+            "peDepth": _side_depth(row, "PE", pe_bid, pe_bid_qty, pe_ask, pe_ask_qty),
         }
     return result
 
@@ -71,26 +106,28 @@ def build_chain_rows(master, atm_strike, bid_ask_map, capital_map=None) -> list[
             "atm": strike == atm_strike,
             "atmStrike": atm_strike,
             "ceLTP": rounded_number(source.get("ce_ltp", 0), 2),
-            "ceBid": depth.get("ceBid", 0.0),
-            "ceAsk": depth.get("ceAsk", 0.0),
+            "ceBid": depth.get("ceBid"),
+            "ceAsk": depth.get("ceAsk"),
             "ceChg": depth.get("ceChg", 0.0),
-            "ceBidQty": depth.get("ceBidQty", 0),
-            "ceAskQty": depth.get("ceAskQty", 0),
-            "ceTotalBidQty": depth.get("ceTotalBidQty", 0),
-            "ceTotalAskQty": depth.get("ceTotalAskQty", 0),
+            "ceBidQty": depth.get("ceBidQty"),
+            "ceAskQty": depth.get("ceAskQty"),
+            "ceTotalBidQty": depth.get("ceTotalBidQty"),
+            "ceTotalAskQty": depth.get("ceTotalAskQty"),
+            "ceDepth": depth.get("ceDepth") or {"buy": [], "sell": []},
             "ceOI": integer(source.get("ce_oi", 0)),
             "ceChgOI": integer(source.get("ce_oi_chg", 0)),
             "ceVol": integer(source.get("ce_volume", 0)),
             "ceIV": nullable_rounded_number(source.get("ce_iv"), 2),
             "ceSignal": str(source.get("ce_signal", "")),
             "peLTP": rounded_number(source.get("pe_ltp", 0), 2),
-            "peBid": depth.get("peBid", 0.0),
-            "peAsk": depth.get("peAsk", 0.0),
+            "peBid": depth.get("peBid"),
+            "peAsk": depth.get("peAsk"),
             "peChg": depth.get("peChg", 0.0),
-            "peBidQty": depth.get("peBidQty", 0),
-            "peAskQty": depth.get("peAskQty", 0),
-            "peTotalBidQty": depth.get("peTotalBidQty", 0),
-            "peTotalAskQty": depth.get("peTotalAskQty", 0),
+            "peBidQty": depth.get("peBidQty"),
+            "peAskQty": depth.get("peAskQty"),
+            "peTotalBidQty": depth.get("peTotalBidQty"),
+            "peTotalAskQty": depth.get("peTotalAskQty"),
+            "peDepth": depth.get("peDepth") or {"buy": [], "sell": []},
             "peOI": integer(source.get("pe_oi", 0)),
             "peChgOI": integer(source.get("pe_oi_chg", 0)),
             "peVol": integer(source.get("pe_volume", 0)),

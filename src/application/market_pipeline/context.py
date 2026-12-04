@@ -75,6 +75,7 @@ def assemble_market_context(
         )
 
     merge_index_volume_value(all_indices, df_idx)
+    cash_spot = float(spot or 0.0)
     df, spot, price_source_used = select_spot(
         df, spot, df_fut, all_indices, runtime_config
     )
@@ -82,6 +83,7 @@ def assemble_market_context(
     return {
         "df": df,
         "spot": spot,
+        "cash_spot": cash_spot,
         "price_source_used": price_source_used,
         "resolved": resolved,
         "expiry_dates": expiry_dates,

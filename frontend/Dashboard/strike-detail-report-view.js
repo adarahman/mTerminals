@@ -57,7 +57,10 @@ class StrikeDetailReportView {
         ${this._metric('Capital confirmation', context.capitalConfirmation)}
       </div>${context.summary ? `<p class="sdr-why">${this._escape(context.summary)}</p>` : ''}</section>
       <section class="sdr-section"><h3>Positioning</h3><div class="sdr-legs">
-        ${this._leg('CALL', row, 'ce', ceIv)}${this._leg('PUT', row, 'pe', peIv)}
+        ${this._leg('CALL', row, 'ce', ceIv, d)}${this._leg('PUT', row, 'pe', peIv, d)}
+      </div></section>
+      <section class="sdr-section"><h3>Market Depth <span class="sdr-qualifier">Top-5 bid / ask</span></h3><div class="sdr-legs">
+        ${this._depthLeg('CALL', row, 'ce')}${this._depthLeg('PUT', row, 'pe')}
       </div></section>
       <section class="sdr-section"><h3>Greeks <span class="sdr-qualifier">Live enrichment</span></h3><div class="sdr-legs">
         ${this._greekLeg('CALL', greek, 'c', ceIv)}${this._greekLeg('PUT', greek, 'p', peIv)}
@@ -82,10 +85,22 @@ class StrikeDetailReportView {
   refresh() { if (this.selectedStrike != null) this.render(this.selectedStrike); }
   clear() { this.selectedStrike = null; }
 
-  _leg(label, r, p, iv) {
+  _leg(label, r, p, iv, d) {
     const oi = r[p + 'OI'], chg = r[p + 'ChgOI'], vol = r[p + 'Vol'];
     const ratio = oi ? this._number(vol) / this._number(oi) : null;
-    return `<div class="sdr-leg"><h4>${label}</h4><div class="sdr-grid">${this._metric('OI', oi, 0)}${this._metric('ΔOI today', chg, 0)}${this._metric('Volume', vol, 0)}${this._metric('Vol / OI', ratio, 2)}${this._metric('LTP', r[p + 'LTP'], 2)}${this._metric('Live IV', iv, 2, '%')}</div></div>`;
+    const optType = p === 'ce' ? 'CE' : 'PE';
+    const sym = this._escape((d && d.symbol) || 'NIFTY');
+    const exp = this._escape((d && d.expiry) || '');
+    const ltpVal = r[p + 'LTP'];
+    const chartBtn = `<button type="button" class="pt-qp-chart" style="float:right;font-size:10px;padding:2px 6px;border-radius:4px;border:1px solid var(--border);background:var(--bg-0);color:var(--info);cursor:pointer;" onclick="openOptionChartModal('${sym}','${exp}',${Number(r.strike)},'${optType}',${ltpVal!=null?Number(ltpVal):'null'},${r[p+'Chg']!=null?Number(r[p+'Chg']):'null'},${r[p+'ChgPct']!=null?Number(r[p+'ChgPct']):'null'})">📈 Chart</button>`;
+    return `<div class="sdr-leg"><h4>${label}${chartBtn}</h4><div class="sdr-grid">${this._metric('OI', oi, 0)}${this._metric('ΔOI today', chg, 0)}${this._metric('Volume', vol, 0)}${this._metric('Vol / OI', ratio, 2)}${this._metric('LTP', r[p + 'LTP'], 2)}${this._metric('Live IV', iv, 2, '%')}</div></div>`;
+  }
+  _depthLeg(label, r, p) {
+    const depth = typeof window.ptResolveOptionDepth === 'function' ? window.ptResolveOptionDepth(r, p) : null;
+    const html = typeof window.ptRenderMarketDepthHtml === 'function'
+      ? window.ptRenderMarketDepthHtml(depth, { compact: false })
+      : '<div class="mt-depth-empty">Depth unavailable.</div>';
+    return `<div class="sdr-leg"><h4>${label}</h4>${html}</div>`;
   }
   _greekLeg(label, g, p, iv) {
     return `<div class="sdr-leg"><h4>${label}</h4><div class="sdr-grid">${this._metric('Delta', g && g[p + 'Delta'], 4)}${this._metric('Gamma', g && g[p + 'Gamma'], 6)}${this._metric('Theta', g && g[p + 'Theta'], 4)}${this._metric('Vega', g && g[p + 'Vega'], 4)}${this._metric('IV', iv, 2, '%')}</div></div>`;

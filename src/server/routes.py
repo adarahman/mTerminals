@@ -19,6 +19,7 @@ class ServerRoutes:
     symbols: Callable[..., Any]
     mobile_websocket: Callable[..., Any] | None = None
     commodity_quote: Callable[..., Any] | None = None
+    commodity_futures_expiries: Callable[..., Any] | None = None
     commodity_option_chain: Callable[..., Any] | None = None
     commodity_news: Callable[..., Any] | None = None
     commodity_inventory: Callable[..., Any] | None = None
@@ -111,6 +112,15 @@ class HttpRouteHandlers:
                 {"error": "Commodity prices are not configured."}, status=501
             )
         return await self._commodity_prices.quote(request)
+
+    async def commodity_futures_expiries(self, request):
+        from aiohttp import web
+
+        if self._commodity_prices is None:
+            return web.json_response(
+                {"error": "Commodity prices are not configured."}, status=501
+            )
+        return await self._commodity_prices.futures_expiries(request)
 
     async def commodity_option_chain(self, request):
         from aiohttp import web
@@ -271,6 +281,8 @@ class HttpRouteHandlers:
                 "product": row.get("producttype") or "",
                 "qty": qty or 0,
                 "avg_price": avg,
+                "avg_buy_price": self._broker_num(row.get("buyavgprice")),
+                "avg_sell_price": self._broker_num(row.get("sellavgprice")),
                 "ltp": ltp,
                 "pnl": pnl,
                 "realised": self._broker_num(row.get("realised")),

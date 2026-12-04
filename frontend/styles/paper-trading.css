@@ -178,10 +178,22 @@
 #pt-portfolio-panel .focus-context-row{font-size:var(--fs-sm);}
 #pt-portfolio-panel .focus-context-label{font-size:var(--fs-xs);}
 #pt-portfolio-panel .pt-table-scroll{border:1px solid rgba(91,192,174,.16);border-radius:8px;background:rgba(3,10,14,.32);}
-#pt-portfolio-panel #pt-live-positions-table,#pt-portfolio-panel #pt-positions-table{min-width:820px;}
+#pt-portfolio-panel #pt-live-positions-table{min-width:980px;}
+#pt-portfolio-panel #pt-live-orders-table{min-width:960px;}
+#pt-portfolio-panel #pt-positions-table{min-width:820px;}
+#pt-portfolio-panel .pt-live-order-time{font-size:10px;letter-spacing:-.045em;}
+#pt-portfolio-panel #pt-live-positions-table .pt-live-contract-cell{overflow:hidden;white-space:nowrap;}
+#pt-portfolio-panel .pt-live-contract-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;letter-spacing:-.035em;line-height:1.3;}
+#pt-portfolio-panel .pt-live-contract-symbol{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10px;letter-spacing:-.045em;opacity:.65;line-height:1.25;}
+#pt-portfolio-panel #pt-live-positions-table .pt-side-badge{font-size:9px;padding:3px 5px;min-width:0;letter-spacing:-.03em;}
+#pt-portfolio-panel #pt-live-orders-table .pt-live-order-symbol-cell{overflow:hidden;white-space:nowrap;}
+#pt-portfolio-panel .pt-live-order-symbol{font-size:11px;letter-spacing:-.055em;}
+#pt-portfolio-panel .pt-live-order-exchange{font-size:9px;opacity:.6;letter-spacing:-.04em;}
 #pt-portfolio-panel #pt-orders-table{min-width:1120px;}
 #pt-portfolio-panel .pt-table{font-size:var(--fs-base);}
 #pt-portfolio-panel .pt-table thead th{font-size:var(--fs-sm);padding:8px 10px;}
+#pt-portfolio-panel .pt-live-sort{font:inherit;color:inherit;text-transform:inherit;letter-spacing:inherit;background:none;border:0;padding:0;cursor:pointer;}
+#pt-portfolio-panel .pt-live-sort:hover,#pt-portfolio-panel .pt-live-sort:focus-visible{color:var(--text-primary,#fff);text-decoration:underline;text-underline-offset:3px;}
 #pt-portfolio-panel .pt-table th,#pt-portfolio-panel .pt-table td{overflow:visible;text-overflow:clip;padding:8px 10px;}
 #pt-portfolio-panel .pt-side-badge{font-size:var(--fs-sm);}
 #pt-portfolio-panel .pt-table th{background:#11272a;color:#a9c9c2;border-color:rgba(91,192,174,.18);}
@@ -275,27 +287,57 @@
 .pt-ltp-click{cursor:pointer; padding:1px 4px; border-radius:3px; transition:background .1s;}
 .pt-ltp-click:hover{background:rgba(59,130,246,.28); outline:1px dashed rgba(59,130,246,.6);}
 .pt-ltp-click:focus-visible{background:rgba(59,130,246,.28);outline:2px solid var(--info);outline-offset:-2px;}
-#pt-quick-popover{position:fixed; z-index:calc(var(--z-modal) + 2); width:210px; box-sizing:border-box; background:var(--bg-1); color:var(--text-primary); border:1px solid var(--border); border-radius:9px; padding:10px; font:var(--fs-sm)/1.4 inherit; box-shadow:var(--shadow-lg);}
-#pt-quick-popover .pt-qp-hdr{display:flex; justify-content:space-between; align-items:center; margin-bottom:var(--space-2); padding-bottom:6px; border-bottom:1px solid var(--border); font-weight:700;}
-#pt-quick-popover .pt-qp-close{cursor:pointer; opacity:.6;}
-#pt-quick-popover .pt-qp-mode-row{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px;padding:6px 7px;border:1px solid rgba(124,124,30,.3);border-radius:6px;background:rgba(124,124,30,.08);}
+#pt-quick-popover{position:fixed; z-index:calc(var(--z-modal) + 2); width:min(340px, calc(100vw - 24px)); box-sizing:border-box; background:var(--bg-1); color:var(--text-primary); border:1px solid var(--border); border-radius:9px; padding:12px 14px; font:var(--fs-base, 12px)/1.45 inherit; box-shadow:var(--shadow-lg);}
+#pt-quick-popover .pt-qp-hdr{display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:var(--space-2); padding-bottom:8px; border-bottom:1px solid var(--border); font-size:var(--fs-base, 12px); font-weight:700;}
+#pt-quick-popover .pt-qp-hdr-actions{display:inline-flex; align-items:center; gap:6px; flex:0 0 auto;}
+#pt-quick-popover button.pt-qp-chart{flex:0 0 auto; background:var(--bg-0); border:1px solid var(--border); border-radius:4px; color:var(--info); cursor:pointer; font-size:11px; font-weight:700; padding:4px 8px; line-height:1.2;}
+#pt-quick-popover button.pt-qp-chart:hover{border-color:var(--info); background:rgba(59,130,246,.12);}
+#pt-quick-popover .pt-qp-close{flex:0 0 auto; cursor:pointer; opacity:.7; font-size:13px; line-height:1;}
+#pt-quick-popover .pt-qp-mode-row{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;padding:6px 8px;border:1px solid rgba(124,124,30,.3);border-radius:6px;background:rgba(124,124,30,.08);}
 #pt-quick-popover.live-mode .pt-qp-mode-row{border-color:rgba(239,68,68,.4);background:rgba(239,68,68,.08);}
-#pt-quick-popover .pt-qp-mode-row span{font-size:9px;font-weight:900;letter-spacing:.06em;color:#d7cbff;}
+#pt-quick-popover .pt-qp-mode-row span{font-size:10px;font-weight:900;letter-spacing:.06em;color:#d7cbff;}
 #pt-quick-popover.live-mode .pt-qp-mode-row span{color:#ffd6d6;}
-#pt-quick-popover .pt-qp-mode-row .pt-mode-toggle{font-size:9px;padding:4px 6px;white-space:nowrap;}
-#pt-quick-popover button.pt-qp-close,#pt-order-panel button.pt-close,#pt-portfolio-panel button.pt-close{background:none;border:0;color:inherit;padding:2px;}
+#pt-quick-popover .pt-qp-mode-row .pt-mode-toggle{font-size:10px;padding:4px 8px;white-space:nowrap;}
+#pt-quick-popover button.pt-qp-close,#pt-order-panel button.pt-close,#pt-portfolio-panel button.pt-close{background:none;border:0;color:inherit;padding:2px 4px;}
 #pt-quick-popover button.pt-qp-close:focus-visible,#pt-order-panel button.pt-close:focus-visible,#pt-portfolio-panel button.pt-close:focus-visible,.pt-mode-toggle:focus-visible{outline:2px solid var(--info);outline-offset:2px;opacity:1;}
-#pt-quick-popover .pt-qp-ltp{font-size:var(--fs-xs); opacity:1; margin-bottom:var(--space-2); padding:6px 7px; box-sizing:border-box; background:var(--bg-0); border:1px solid var(--border); border-radius:var(--radius-sm); color:var(--text-primary); font-weight:600;}
+#pt-quick-popover .pt-qp-ltp{font-size:var(--fs-sm, 11px); opacity:1; margin-bottom:var(--space-2); padding:7px 9px; box-sizing:border-box; background:var(--bg-0); border:1px solid var(--border); border-radius:var(--radius-sm); color:var(--text-primary); font-weight:600;}
 #pt-quick-popover .pt-qp-row{display:flex; gap:var(--space-2); margin-bottom:var(--space-2); min-width:0;}
 /* Shared field look moved to components.css — merged with .bt-field's
    and #pt-order-panel/#pt-portfolio-panel's inputs above. Padding
    normalized from 4px 5px to var(--space-1) var(--space-2) (4px 6px) —
    a 1px near-miss of the identical rule above, in this same file.
    background hardcode fixed the same way as above. */
-#pt-quick-popover .pt-qp-row input,#pt-quick-popover .pt-qp-row select{flex:1 1 0; min-width:0; width:0; box-sizing:border-box; padding:var(--space-1) var(--space-2); background:var(--bg-0);}
-#pt-quick-popover #pt-qp-ordtype{flex:0 0 92px; width:92px; max-width:92px; min-width:92px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer;}
+#pt-quick-popover .pt-qp-row input,#pt-quick-popover .pt-qp-row select{flex:1 1 0; min-width:0; width:0; min-height:32px; box-sizing:border-box; padding:6px 8px; font-size:var(--fs-base, 12px); background:var(--bg-0);}
+#pt-quick-popover #pt-qp-ordtype{flex:0 0 108px; width:108px; max-width:108px; min-width:108px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; cursor:pointer;}
+#pt-quick-popover .pt-qp-lotsize-hint{font-size:var(--fs-xs, 11px); opacity:.78; margin:2px 0 8px;}
+#pt-quick-popover .pt-qp-depth{margin:0 0 10px; border:1px solid var(--border); border-radius:6px; background:var(--bg-0); padding:6px 8px;}
+#pt-quick-popover .pt-qp-depth summary{cursor:pointer; display:flex; align-items:center; justify-content:space-between; gap:6px; font-size:11px; font-weight:700; color:var(--text-secondary); list-style:none;}
+#pt-quick-popover .pt-qp-depth summary::-webkit-details-marker{display:none;}
+#pt-quick-popover .pt-qp-depth-sum{font-family:var(--font-mono); font-size:10px; font-weight:600; color:var(--text-primary);}
+.mt-depth-box{margin-top:6px; font-family:var(--font-mono); font-size:11px;}
+.mt-depth-box.compact{font-size:10px;}
+.mt-depth-totals{display:flex; justify-content:space-between; margin-bottom:4px; font-size:10px; color:var(--text-secondary);}
+.mt-depth-totals .buy b{color:var(--pos);}
+.mt-depth-totals .sell b{color:var(--neg);}
+.mt-depth-bar{display:flex; height:4px; border-radius:3px; overflow:hidden; background:rgba(255,255,255,.07); margin-bottom:6px;}
+.mt-depth-bar i.buy{background:var(--pos);}
+.mt-depth-bar i.sell{background:var(--neg);}
+.mt-depth-table{width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums;}
+.mt-depth-table th{font-size:9px; font-weight:600; color:var(--text-tertiary); text-transform:uppercase; padding:2px 4px; border-bottom:1px solid var(--border); text-align:right;}
+.mt-depth-table th:first-child{text-align:left;}
+.mt-depth-table td{padding:2px 4px; text-align:right;}
+.mt-depth-table .mt-depth-qty.buy{color:var(--pos); text-align:left;}
+.mt-depth-table .buy{color:var(--pos);}
+.mt-depth-table .mt-depth-qty.sell, .mt-depth-table .sell{color:var(--neg);}
+.mt-depth-table .mt-depth-ord{text-align:center; color:var(--text-tertiary);}
+.mt-depth-table .mt-depth-px{text-align:right;}
+.mt-depth-px-btn{background:none; border:0; padding:1px 3px; font:inherit; font-weight:700; cursor:pointer; border-radius:3px;}
+.mt-depth-px-btn.buy{color:var(--pos);}
+.mt-depth-px-btn.sell{color:var(--neg);}
+.mt-depth-px-btn:hover{background:rgba(255,255,255,.08);}
+.mt-depth-empty{margin-top:4px; font-size:10px; color:var(--text-tertiary); line-height:1.4;}
 #pt-quick-popover .pt-qp-btns{display:flex; gap:var(--space-2);}
-#pt-quick-popover button{flex:1; border:none; border-radius:4px; padding:7px 0; font-weight:700; cursor:pointer; color:#fff;}
+#pt-quick-popover .pt-qp-btns button{flex:1; border:none; border-radius:5px; padding:8px 12px; min-height:34px; font-size:var(--fs-base, 12px); font-weight:700; cursor:pointer; color:#fff;}
 #pt-quick-popover button.pt-qp-buy{background:var(--pos);}
 #pt-quick-popover button.pt-qp-sell{background:var(--neg);}
 

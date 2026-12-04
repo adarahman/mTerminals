@@ -75,6 +75,149 @@ function ptGetLotSize(symbol){
   return null;
 }
 
+// Paper order payloads remain lot-based internally. The UI uses exchange
+// units, so centralize the boundary conversion and treat cash instruments
+// as one unit per lot.
+function ptUnitsPerLot(symbol, instrumentType, knownLotSize){
+  if(instrumentType === 'INDEX' || instrumentType === 'EQ') return 1;
+  const known = Number(knownLotSize);
+  if(Number.isFinite(known) && known > 0) return known;
+  return ptGetLotSize(symbol);
+}
+
+// Align unit-quantity <input type="number"> controls with the contract lot size
+// so browser steppers/arrow keys increment and decrement by 1 lot instead of 1 unit.
+function ptSyncQuantityStep(input, lotSize, options = {}){
+  if(!input) return 1;
+  const parsed = Number(lotSize);
+  const step = Number.isInteger(parsed) && parsed > 0 ? parsed : 1;
+  input.min = String(step);
+  input.step = String(step);
+  if(options.resetIfUntouched && !options.touched){
+    input.value = String(step);
+  }
+  return step;
+}
+window.ptSyncQuantityStep = ptSyncQuantityStep;
+
+function _ptDepthLevels(levels){
+  if(!Array.isArray(levels)) return [];
+  return levels.slice(0, 5).map(lvl => {
+    if(!lvl || typeof lvl !== 'object') return null;
+    const priceNum = lvl.price == null ? null : Number(lvl.price);
+    const qtyNum = lvl.qty == null ? null : Number(lvl.qty);
+    const ordersNum = lvl.orders == null ? null : Number(lvl.orders);
+    const price = priceNum != null && Number.isFinite(priceNum) && priceNum > 0 ? priceNum : null;
+    const qty = qtyNum != null && Number.isFinite(qtyNum) && qtyNum >= 0 ? Math.round(qtyNum) : 0;
+    const orders = ordersNum != null && Number.isFinite(ordersNum) && ordersNum >= 0 ? Math.round(ordersNum) : null;
+    if(price == null && qty <= 0) return null;
+    return { price, qty, orders };
+  }).filter(Boolean);
+}
+
+function ptNormalizeDepth(depth, fallback = {}){
+  const src = depth && typeof depth === 'object' ? depth : {};
+  let buy = _ptDepthLevels(src.buy);
+  let sell = _ptDepthLevels(src.sell);
+  const fbBid = fallback.bidPrice != null && Number.isFinite(Number(fallback.bidPrice)) && Number(fallback.bidPrice) > 0
+    ? Number(fallback.bidPrice) : null;
+  const fbBidQty = fallback.bidQty != null && Number.isFinite(Number(fallback.bidQty)) && Number(fallback.bidQty) >= 0
+    ? Math.round(Number(fallback.bidQty)) : null;
+  const fbAsk = fallback.askPrice != null && Number.isFinite(Number(fallback.askPrice)) && Number(fallback.askPrice) > 0
+    ? Number(fallback.askPrice) : null;
+  const fbAskQty = fallback.askQty != null && Number.isFinite(Number(fallback.askQty)) && Number(fallback.askQty) >= 0
+    ? Math.round(Number(fallback.askQty)) : null;
+  if(!buy.length && (fbBid != null || (fbBidQty != null && fbBidQty > 0))){
+    buy = [{ price: fbBid, qty: fbBidQty || 0, orders: null }];
+  }
+  if(!sell.length && (fbAsk != null || (fbAskQty != null && fbAskQty > 0))){
+    sell = [{ price: fbAsk, qty: fbAskQty || 0, orders: null }];
+  }
+  const numOrNull = (val) => val != null && Number.isFinite(Number(val)) ? Math.round(Number(val)) : null;
+  const bidPrice = src.bidPrice != null && Number(src.bidPrice) > 0 ? Number(src.bidPrice) : (buy[0] ? buy[0].price : fbBid);
+  const bidQty = src.bidQty != null ? numOrNull(src.bidQty) : (buy[0] ? buy[0].qty : fbBidQty);
+  const askPrice = src.askPrice != null && Number(src.askPrice) > 0 ? Number(src.askPrice) : (sell[0] ? sell[0].price : fbAsk);
+  const askQty = src.askQty != null ? numOrNull(src.askQty) : (sell[0] ? sell[0].qty : fbAskQty);
+  const totalBidQty = src.totalBidQty != null ? numOrNull(src.totalBidQty) : numOrNull(fallback.totalBidQty);
+  const totalAskQty = src.totalAskQty != null ? numOrNull(src.totalAskQty) : numOrNull(fallback.totalAskQty);
+  return { buy, sell, bidPrice, bidQty, askPrice, askQty, totalBidQty, totalAskQty };
+}
+window.ptNormalizeDepth = ptNormalizeDepth;
+
+function ptResolveOptionDepth(row, side){
+  if(!row || typeof row !== 'object') return ptNormalizeDepth(null);
+  const p = String(side || '').toUpperCase() === 'PE' ? 'pe' : 'ce';
+  return ptNormalizeDepth(row[p + 'Depth'], {
+    bidPrice: row[p + 'Bid'],
+    bidQty: row[p + 'BidQty'],
+    askPrice: row[p + 'Ask'],
+    askQty: row[p + 'AskQty'],
+    totalBidQty: row[p + 'TotalBidQty'],
+    totalAskQty: row[p + 'TotalAskQty'],
+  });
+}
+window.ptResolveOptionDepth = ptResolveOptionDepth;
+
+function ptFormatDepthSummary(depth){
+  const d = ptNormalizeDepth(depth);
+  const fmtPx = (v) => v != null && Number.isFinite(Number(v)) ? Number(v).toFixed(2) : '—';
+  const fmtQty = (v) => v != null && Number.isFinite(Number(v)) && Number(v) > 0 ? ' ×' + Math.round(Number(v)).toLocaleString('en-IN') : '';
+  if(d.bidPrice == null && d.askPrice == null) return 'Bid — / Ask —';
+  return 'Bid ' + fmtPx(d.bidPrice) + fmtQty(d.bidQty) + ' / Ask ' + fmtPx(d.askPrice) + fmtQty(d.askQty);
+}
+window.ptFormatDepthSummary = ptFormatDepthSummary;
+
+function ptRenderMarketDepthHtml(depth, options = {}){
+  const d = ptNormalizeDepth(depth);
+  const compact = Boolean(options.compact);
+  const clickablePrices = Boolean(options.clickablePrices);
+  const safe = (v) => typeof ptEscAttr === 'function' ? ptEscAttr(v) : String(v ?? '');
+  const fmtPx = (v) => v != null && Number.isFinite(Number(v)) ? Number(v).toFixed(2) : '—';
+  const fmtQty = (v) => v != null && Number.isFinite(Number(v)) ? Math.round(Number(v)).toLocaleString('en-IN') : '—';
+  const rowCount = Math.max(d.buy.length, d.sell.length);
+  const totBid = d.totalBidQty != null ? d.totalBidQty : d.buy.reduce((s, r) => s + (r.qty || 0), 0);
+  const totAsk = d.totalAskQty != null ? d.totalAskQty : d.sell.reduce((s, r) => s + (r.qty || 0), 0);
+  const hasAny = rowCount > 0 || (totBid > 0 || totAsk > 0);
+  if(!hasAny){
+    return '<div class="mt-depth-empty">No live bid/ask depth in current feed (market closed or feed omits order book).</div>';
+  }
+  const totalBook = Math.max(totBid + totAsk, 1);
+  const bidPct = Math.round((totBid / totalBook) * 100);
+  const askPct = 100 - bidPct;
+  const renderPx = (px, cls) => {
+    const label = safe(fmtPx(px));
+    if(!clickablePrices || px == null) return '<span class="'+cls+'">'+label+'</span>';
+    return '<button type="button" class="mt-depth-px-btn '+cls+'" data-depth-price="'+safe(px.toFixed(2))+'" title="Use '+label+' as limit price">'+label+'</button>';
+  };
+  let rowsHtml = '';
+  for(let i = 0; i < rowCount; i++){
+    const b = d.buy[i];
+    const s = d.sell[i];
+    rowsHtml += '<tr>'
+      + '<td class="mt-depth-qty buy">' + (b ? safe(fmtQty(b.qty)) : '—') + '</td>'
+      + (compact ? '' : '<td class="mt-depth-ord">' + (b && b.orders != null ? safe(b.orders) : '—') + '</td>')
+      + '<td class="mt-depth-px">' + renderPx(b ? b.price : null, 'buy') + '</td>'
+      + '<td class="mt-depth-px">' + renderPx(s ? s.price : null, 'sell') + '</td>'
+      + (compact ? '' : '<td class="mt-depth-ord">' + (s && s.orders != null ? safe(s.orders) : '—') + '</td>')
+      + '<td class="mt-depth-qty sell">' + (s ? safe(fmtQty(s.qty)) : '—') + '</td>'
+      + '</tr>';
+  }
+  return '<div class="mt-depth-box' + (compact ? ' compact' : '') + '">'
+    + '<div class="mt-depth-totals"><span class="buy">Tot Bid <b>' + safe(fmtQty(totBid)) + '</b></span>'
+    + '<span class="sell">Tot Ask <b>' + safe(fmtQty(totAsk)) + '</b></span></div>'
+    + '<div class="mt-depth-bar" aria-label="Bid/Ask depth ratio">'
+    + '<i class="buy" style="width:' + bidPct + '%"></i>'
+    + '<i class="sell" style="width:' + askPct + '%"></i></div>'
+    + (rowCount > 0
+      ? '<table class="mt-depth-table"><thead><tr>'
+        + '<th>Bid Qty</th>' + (compact ? '' : '<th>Ord</th>') + '<th>Bid</th>'
+        + '<th>Ask</th>' + (compact ? '' : '<th>Ord</th>') + '<th>Ask Qty</th>'
+        + '</tr></thead><tbody>' + rowsHtml + '</tbody></table>'
+      : '')
+    + '</div>';
+}
+window.ptRenderMarketDepthHtml = ptRenderMarketDepthHtml;
+
 // Every call site below used to do `ptGetLotSize(x) || 1`, which silently
 // re-introduced the exact bug the null-return above was meant to prevent:
 // any symbol that isn't one of the 5 indices in PT_LOT_SIZE_HARDCODED_FALLBACK
@@ -160,14 +303,14 @@ const PT_CHARGE_RATES = {
 // Per-leg statutory charges on one FILLED order's premium turnover
 // (price × qty_lots × lot_size). Returns the breakdown plus a `total`,
 // so callers can either show the full breakdown or just net it off P&L.
-function ptCalcCharges(premium, qtyLots, lotSize, side){
+function ptCalcCharges(premium, qtyLots, lotSize, side, includeBrokerage = true){
   const turnover = Math.max(0, Number(premium)||0) * Math.max(0, Number(qtyLots)||0) * Math.max(0, Number(lotSize)||0);
   if(!turnover) return { stt:0, exchangeTxn:0, sebiFee:0, stampDuty:0, gst:0, brokerage:0, total:0 };
   const stt         = side === 'SELL' ? turnover * PT_CHARGE_RATES.sttSellRate : 0;
   const exchangeTxn = turnover * PT_CHARGE_RATES.exchangeTxnRate;
   const sebiFee     = turnover * PT_CHARGE_RATES.sebiFeeRate;
   const stampDuty   = side === 'BUY' ? turnover * PT_CHARGE_RATES.stampDutyRate : 0;
-  const brokerage   = PT_CHARGE_RATES.brokeragePerOrder;
+  const brokerage   = includeBrokerage ? PT_CHARGE_RATES.brokeragePerOrder : 0;
   const gst         = (exchangeTxn + sebiFee + brokerage) * PT_CHARGE_RATES.gstRate;
   const total = stt + exchangeTxn + sebiFee + stampDuty + gst + brokerage;
   return { stt, exchangeTxn, sebiFee, stampDuty, gst, brokerage, total };
@@ -632,8 +775,10 @@ function _ptSendOrderNow(payload, errEl, btn){
     'GTT':   'trig ' + ptFmtN(payload.trigger_price,2) + ' → lim ' + ptFmtN(payload.limit_price,2)
              + ' (valid ' + payload.gtt_expiry_days + 'd)',
   }[payload.order_type] || 'MKT';
+  const lotSize = ptUnitsPerLot(payload.symbol, payload.instrument_type);
+  const totalUnits = lotSize == null ? null : Number(payload.qty_lots) * lotSize;
   const label = payload.symbol + ' ' + (payload.strike ? payload.strike+' '+payload.instrument_type : payload.instrument_type)
-    + ' — ' + payload.side + ' ' + payload.qty_lots + ' lot' + (payload.qty_lots===1?'':'s')
+    + ' — ' + payload.side + ' ' + (totalUnits == null ? 'quantity unresolved' : totalUnits + ' units (' + payload.qty_lots + ' lot' + (payload.qty_lots===1?'':'s') + ')')
     + ' @ ' + priceBit;
   if(ok){
     const pending = Object.assign({}, payload, {id:payload.client_order_id||('pend_'+Date.now()+'_'+Math.random().toString(36).slice(2)), status:'SUBMITTED', ts:Date.now()});
@@ -714,7 +859,7 @@ function ptDispatchOrder(payload, errEl, btn){
   }[payload.order_type] || 'MKT';
   const label = payload.symbol + ' ' + (payload.strike ? payload.strike+' '+payload.instrument_type : payload.instrument_type);
   const sideColor = payload.side === 'BUY' ? 'var(--pos,#2ecc71)' : 'var(--neg,#e74c3c)';
-  const lotSize = ptGetLotSize(payload.symbol);
+  const lotSize = ptUnitsPerLot(payload.symbol, payload.instrument_type);
   const totalUnits = lotSize == null ? null : Number(payload.qty_lots) * lotSize;
   const liveLtp = typeof ptResolveLtp === 'function'
     ? ptResolveLtp(payload.symbol, payload.instrument_type, payload.expiry, Number(payload.strike))
@@ -731,8 +876,8 @@ function ptDispatchOrder(payload, errEl, btn){
       '<b>' + safeLabel + '</b><br>' +
       'Expiry: <b>' + safeExpiry + '</b><br>' +
       'Side: <b style="color:' + sideColor + '">' + ptEscAttr(payload.side) + '</b> &nbsp; ' +
-      'Qty: <b>' + payload.qty_lots + ' lot' + (payload.qty_lots===1?'':'s') + '</b>' +
-      (totalUnits == null ? '' : ' · <b>' + totalUnits + ' units</b>') + '<br>' +
+      'Qty: <b>' + (totalUnits == null ? 'unresolved' : totalUnits + ' units') + '</b>' +
+      (totalUnits == null ? '' : ' · <b>' + payload.qty_lots + ' lot' + (payload.qty_lots===1?'':'s') + '</b>') + '<br>' +
       'Lot size: <b>' + (lotSize == null ? 'unresolved' : lotSize) + '</b><br>' +
       'Type: <b>' + payload.order_type + '</b> &nbsp; Price: <b>' + priceBit + '</b><br>' +
       'Estimated value: <b>' + (estimatedValue == null ? 'unavailable' : '₹' + ptFmtN(estimatedValue,2)) + '</b><br>' +

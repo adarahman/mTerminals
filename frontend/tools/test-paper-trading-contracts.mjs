@@ -1,11 +1,15 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import vm from 'node:vm';
 
 const shared = fs.readFileSync(new URL('../Dashboard/paper-trading-shared.js', import.meta.url), 'utf8');
 const tracker = fs.readFileSync(new URL('../Dashboard/portfolio-tracker.js', import.meta.url), 'utf8');
 const paperTradingCss = fs.readFileSync(new URL('../styles/paper-trading.css', import.meta.url), 'utf8');
+const priceChartCss = fs.readFileSync(new URL('../PriceChart/pc-order-panel.css', import.meta.url), 'utf8');
 
 assert.match(shared, /client_order_id/, 'paper submissions need durable client identity');
+assert.match(shared, /function ptCalcCharges\(premium, qtyLots, lotSize, side, includeBrokerage = true\)/,
+  'charge calculation must support excluding per-order brokerage from later fills');
 assert.match(shared, /payload\.live \? 'l' : 'p'/,
   'every live and paper submission must receive a bounded mode-specific identity');
 assert.match(shared, /status:'SUBMITTED'/, 'submitted lifecycle state must be explicit');
@@ -28,6 +32,7 @@ assert.match(tracker, /ptRepeatOrder\(repeatButton\.dataset\.repeatOrderId\)/,
 assert.match(paperTradingCss, /#pt-portfolio-panel #pt-orders-table th:last-child,#pt-portfolio-panel #pt-orders-table td:last-child\{position:sticky;right:0/,
   'order repeat action must remain visible while scrolling the order log horizontally');
 const orderEntry = fs.readFileSync(new URL('../Dashboard/order-entry.js', import.meta.url), 'utf8');
+const priceChart = fs.readFileSync(new URL('../PriceChart/price-chart-engine.js', import.meta.url), 'utf8');
 assert.match(orderEntry, /window\.ptRepeatOrder = ptRepeatOrder/,
   'historical repeat action must be wired into Order Entry');
 assert.match(orderEntry, /Order copied from history — review details, then click Place Order/,
@@ -44,10 +49,10 @@ assert.match(orderEntry, /function ptMonthlyFuturesExpiries/,
   'futures orders must derive monthly expiries separately from weekly options');
 assert.match(orderEntry, /if\(instype === 'FUT'\) expiries = ptMonthlyFuturesExpiries/,
   'FUT expiry selector must use only monthly futures dates');
-assert.match(orderEntry, /qtyInput\.placeholder = 'Shares'/,
-  'EQ quantity must be presented as shares rather than lots');
-assert.match(orderEntry, /hint\.style\.display = 'none'/,
-  'EQ selection must hide the derivative lot-size hint');
+assert.match(orderEntry, /qtyInput\.placeholder = isCash \? 'Shares \/ units' : 'Units'/,
+  'cash and derivative quantity fields must be presented in units');
+assert.match(orderEntry, /Quantity must be a multiple of lot size/,
+  'derivative unit quantities must be validated against their lot size');
 assert.match(orderEntry, /LTP: Loading.*symbol/,
   'changing the order symbol must visibly load its live feed');
 assert.match(orderEntry, /AppState\.wsState\.future/,
@@ -62,9 +67,90 @@ assert.match(tracker, /if\(_ptLiveMode\).*Live square-off blocked/s,
   'paper positions must never generate real square-off orders');
 assert.match(tracker, /LIVE FUNDS · PAPER POSITIONS/,
   'portfolio must identify its mixed live-funds and paper-position sources');
+assert.match(tracker, /function _ptBrokerTradeCharges\(trades\)/,
+  'broker trade-book fills must receive brokerage once per order id');
+assert.match(tracker, /const c = tradeCharges\[i\]/,
+  'each displayed broker fill must show its allocated per-order charge breakdown');
 assert.match(shared, /Estimated value:/,
   'live confirmation must show the estimated order value');
 assert.match(shared, /totalUnits/,
   'live confirmation must show lot-adjusted total units');
+assert.match(orderEntry, /const qty_units = Number\(\$i\('pt-qty'\)\.value\)/,
+  'paper order form must accept unit quantities');
+assert.match(orderEntry, /qty_units \/ lotSize/,
+  'paper order form must convert valid units to internal lots');
+assert.match(orderEntry, /pt-qp-qty.*placeholder="Units"/s,
+  'quick order must label its quantity input in units');
+assert.match(tracker, /Number\(o\.qty_lots\) \* lotSize/,
+  'paper order table must display lot-adjusted unit quantities');
+assert.match(tracker, /Number\(p\.net_qty_lots\) \* lotSize/,
+  'paper positions table must display lot-adjusted net units');
+assert.match(tracker, /New quantity in units:/,
+  'paper order modification must request units');
+assert.match(priceChart, /id="pc-order-qty" type="number" value="1" min="1" step="1"/,
+  'Price Chart order form must accept units');
+assert.match(orderEntry, /const quantity = Number\(payload\.quantity\)/,
+  'Price Chart order submission must convert units at the paper order boundary');
+assert.match(orderEntry, /ptSyncQuantityStep\(qtyInput,\s*lot/,
+  'main order form must sync quantity min/step with lot size');
+assert.match(orderEntry, /ptSyncQuantityStep\(qpQty,\s*lot/,
+  'quick buy/sell popover must sync quantity min/step with lot size');
+assert.match(priceChart, /window\.ptSyncQuantityStep\(quantityInput,\s*lotSize/,
+  'Price Chart quick order must sync quantity min/step with lot size');
+assert.match(tracker, /data-live-quantity type="number" min="'\+ptEscAttr\(String\(liveStep\)\)\+'" step="'\+ptEscAttr\(String\(liveStep\)\)/,
+  'live broker order quantity modify input must step by lot size when known');
+assert.match(paperTradingCss, /#pt-quick-popover\{[^}]*width:min\(340px/,
+  'quick buy/sell popover must use standard readable width');
+assert.match(priceChartCss, /\.pc-order-qty\{\s*width:72px/,
+  'Price Chart quick-order quantity input must have standard readable width');
+assert.match(orderEntry, /ptRenderMarketDepthHtml[\s\S]*class="pt-qp-depth"/,
+  'quick buy/sell popover must render live Market Depth ladder');
+assert.match(priceChart, /id="pc-order-depth-btn"[\s\S]*id="pc-order-depth-pop"/,
+  'Price Chart order bar must expose Market Depth control and ladder popover');
+const strikeDetail = fs.readFileSync(new URL('../Dashboard/strike-detail-report-view.js', import.meta.url), 'utf8');
+assert.match(strikeDetail, /Market Depth[\s\S]*_depthLeg\('CALL', row, 'ce'\)/,
+  'Strike Detail modal must render Top-5 Market Depth for CALL and PUT');
+
+{
+  const ctx = vm.createContext({
+    window: { addEventListener() {} },
+    Logger: { warn() {} },
+    escapeHtml: (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
+  });
+  vm.runInContext(shared, ctx);
+  const input = { min: '1', step: '1', value: '1' };
+  const step1 = ctx.ptSyncQuantityStep(input, 65, { resetIfUntouched: true, touched: false });
+  assert.equal(step1, 65);
+  assert.equal(input.min, '65');
+  assert.equal(input.step, '65');
+  assert.equal(input.value, '65');
+
+  input.value = '130';
+  const step2 = ctx.ptSyncQuantityStep(input, 30, { resetIfUntouched: true, touched: true });
+  assert.equal(step2, 30);
+  assert.equal(input.min, '30');
+  assert.equal(input.step, '30');
+  assert.equal(input.value, '130');
+
+  const step3 = ctx.ptSyncQuantityStep(input, null);
+  assert.equal(step3, 1);
+  assert.equal(input.min, '1');
+  assert.equal(input.step, '1');
+
+  const depth = ctx.ptResolveOptionDepth({
+    ceBid: 100.5, ceBidQty: 65, ceAsk: 101.0, ceAskQty: 130,
+    ceTotalBidQty: 6500, ceTotalAskQty: 7800,
+    ceDepth: {
+      buy: [{ price: 100.5, qty: 65, orders: 2 }, { price: 100.0, qty: 130, orders: 4 }],
+      sell: [{ price: 101.0, qty: 130, orders: 3 }],
+    },
+  }, 'CE');
+  assert.equal(depth.buy.length, 2);
+  assert.equal(ctx.ptFormatDepthSummary(depth), 'Bid 100.50 ×65 / Ask 101.00 ×130');
+  const html = ctx.ptRenderMarketDepthHtml(depth, { compact: true, clickablePrices: true });
+  assert.match(html, /data-depth-price="100\.50"/);
+  assert.match(html, /data-depth-price="101\.00"/);
+  assert.match(ctx.ptRenderMarketDepthHtml(null), /No live bid\/ask depth/);
+}
 
 console.log('Paper trading contracts passed');

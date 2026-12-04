@@ -100,3 +100,135 @@ def test_mcx_futures_history_uses_exact_expiry_and_isolated_cache():
         ("CRUDEOIL", "31-DEC-2026", "ONE_MINUTE"),
         ("CRUDEOIL", "29-JAN-2027", "ONE_MINUTE"),
     ]
+
+
+def test_benchmark_history_routes_to_benchmark_loader():
+    calls = []
+
+    async def fake_benchmark(symbol, range_key):
+        calls.append((symbol, range_key))
+        return [{"t": 1796226000000, "o": 3.17, "h": 3.19, "l": 3.16, "c": 3.175, "v": 100.0}]
+
+    api = MarketHistoryApi(
+        state=lambda: {"symbol": "NIFTY", "broker_services_enabled": False, "index_tokens": {}},
+        get_candle_data=lambda *_args: [],
+        get_index_candles=lambda *_args: [],
+        benchmark_history=fake_benchmark,
+    )
+    response = asyncio.run(api.history(SimpleNamespace(query={
+        "symbol": "NATGAS", "range": "5m", "instrument": "BENCHMARK",
+    })))
+    assert response.status == 200
+    assert response.headers["X-MTerminals-History-Source"] == "benchmark"
+    assert response.headers["X-MTerminals-Instrument"] == "BENCHMARK"
+    assert calls == [("NATGAS", "5m")]
+    assert _response_json(response)[0]["c"] == 3.175
+
+
+def test_4h_range_resamples_hourly_bars_into_four_hour_candles():
+    base_ms = 1796256000 * 1000  # exact 4h epoch boundary (multiples of 14400s)
+    api = MarketHistoryApi(
+        state=lambda: {"symbol": "NIFTY", "broker_services_enabled": False, "index_tokens": {}},
+        get_candle_data=lambda *_args: [],
+        get_index_candles=lambda *_args: [],
+        public_history=lambda *_args, **_kwargs: [
+            {"t": base_ms, "o": 100.0, "h": 103.0, "l": 99.0, "c": 102.0, "v": 10.0},
+            {"t": base_ms + 3600 * 1000, "o": 102.0, "h": 108.0, "l": 101.0, "c": 105.0, "v": 25.0},
+            {"t": base_ms + 4 * 3600 * 1000, "o": 105.0, "h": 107.0, "l": 104.0, "c": 106.0, "v": 15.0},
+        ],
+    )
+    response = asyncio.run(api.history(SimpleNamespace(query={
+        "symbol": "NIFTY", "range": "4h", "instrument": "EQ",
+    })))
+    assert response.status == 200
+    rows = _response_json(response)
+    assert len(rows) == 2
+    assert rows[0] == {
+        "t": base_ms,
+        "o": 100.0,
+        "h": 108.0,
+        "l": 99.0,
+        "c": 105.0,
+        "v": 35.0,
+    }
+    assert rows[1]["t"] == base_ms + 4 * 3600 * 1000
+
+
+def test_1h_range_aligns_nse_hourly_bars_and_folds_partial_snapshots():
+    from datetime import datetime, timezone, timedelta
+
+    ist = timezone(timedelta(hours=5, minutes=30))
+    t_0915 = int(datetime(2026, 12, 4, 9, 15, tzinfo=ist).timestamp() * 1000)
+    t_0919 = int(datetime(2026, 12, 4, 9, 19, tzinfo=ist).timestamp() * 1000)
+    t_1015 = int(datetime(2026, 12, 4, 10, 15, tzinfo=ist).timestamp() * 1000)
+    t_1515 = int(datetime(2026, 12, 4, 15, 15, tzinfo=ist).timestamp() * 1000)
+    t_1530 = int(datetime(2026, 12, 4, 15, 30, tzinfo=ist).timestamp() * 1000)
+
+    api = MarketHistoryApi(
+        state=lambda: {"symbol": "NIFTY", "broker_services_enabled": False, "index_tokens": {}},
+        get_candle_data=lambda *_args: [],
+        get_index_candles=lambda *_args: [],
+        public_history=lambda *_args, **_kwargs: [
+            {"t": t_0915, "o": 100.0, "h": 105.0, "l": 98.0, "c": 102.0, "v": 10.0},
+            {"t": t_0919, "o": 101.0, "h": 101.0, "l": 101.0, "c": 101.0, "v": None},
+            {"t": t_1015, "o": 103.0, "h": 109.0, "l": 102.0, "c": 108.0, "v": 20.0},
+            {"t": t_1515, "o": 108.0, "h": 110.0, "l": 107.0, "c": 109.0, "v": 15.0},
+            {"t": t_1530, "o": 111.0, "h": 111.0, "l": 111.0, "c": 111.0, "v": None},
+        ],
+    )
+    response = asyncio.run(api.history(SimpleNamespace(query={
+        "symbol": "NIFTY", "range": "1h", "instrument": "EQ",
+    })))
+    assert response.status == 200
+    rows = _response_json(response)
+    assert [row["t"] for row in rows] == [t_0915, t_1015, t_1515]
+    assert rows[0]["c"] == 101.0
+    assert rows[2]["h"] == 111.0
+    assert rows[2]["c"] == 111.0
+
+
+def test_option_contract_history_resolves_exchange_and_isolates_ce_pe_cache():
+    calls = []
+
+    def fake_option_candles(
+        symbol, expiry_code, strike, opt_type, interval, fromdate, todate, exchange
+    ):
+        calls.append((symbol, expiry_code, strike, opt_type, interval, exchange))
+        return [{
+            "timestamp": "2026-12-04T09:15:00+05:30",
+            "open": 100.0 if opt_type == "CE" else 200.0,
+            "high": 110.0 if opt_type == "CE" else 210.0,
+            "low": 95.0 if opt_type == "CE" else 195.0,
+            "close": 105.0 if opt_type == "CE" else 205.0,
+            "volume": 500,
+        }]
+
+    api = MarketHistoryApi(
+        state=lambda: {"symbol": "NIFTY", "broker_services_enabled": True, "index_tokens": {}},
+        get_candle_data=lambda *_args: [],
+        get_index_candles=lambda *_args: [],
+        get_option_candles=fake_option_candles,
+    )
+    ce_resp = asyncio.run(api.history(SimpleNamespace(query={
+        "symbol": "NIFTY", "range": "5m", "instrument": "OPT",
+        "expiry": "10-Dec-2026", "strike": "25800", "optType": "CE",
+    })))
+    pe_resp = asyncio.run(api.history(SimpleNamespace(query={
+        "symbol": "NIFTY", "range": "5m", "instrument": "OPT",
+        "expiry": "10-Dec-2026", "strike": "25800", "optType": "PE",
+    })))
+    bse_resp = asyncio.run(api.history(SimpleNamespace(query={
+        "symbol": "SENSEX", "range": "5m", "instrument": "OPT",
+        "expiry": "11-Dec-2026", "strike": "84000", "optType": "CE",
+    })))
+
+    assert ce_resp.status == 200
+    assert ce_resp.headers["X-MTerminals-Instrument"] == "OPT"
+    assert _response_json(ce_resp)[0]["c"] == 105.0
+    assert _response_json(pe_resp)[0]["c"] == 205.0
+    assert _response_json(bse_resp)[0]["c"] == 105.0
+    assert calls == [
+        ("NIFTY", "10DEC2026", 25800, "CE", "FIVE_MINUTE", "NFO"),
+        ("NIFTY", "10DEC2026", 25800, "PE", "FIVE_MINUTE", "NFO"),
+        ("SENSEX", "11DEC2026", 84000, "CE", "FIVE_MINUTE", "BFO"),
+    ]

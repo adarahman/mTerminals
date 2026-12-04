@@ -313,6 +313,9 @@ window.closeOptionChainModal = (...args) => app.modal.closeOptionChainModal(...a
 window.openOIDashboardModal = (...args) => app.modal.openOIDashboardModal(...args);
 window.closeOIDashboardModal = (...args) => app.modal.closeOIDashboardModal(...args);
 window.openPriceChartModal = (...args) => app.modal.openPriceChartModal(...args);
+window.openEquityTickerChart = (...args) => app.modal.openEquityTickerChart(...args);
+window.openOptionChartModal = (...args) => app.modal.openOptionChartModal(...args);
+window.openBenchmarkChartModal = (...args) => app.modal.openBenchmarkChartModal(...args);
 window.closePriceChartModal = (...args) => app.modal.closePriceChartModal(...args);
 window.openCommodityPricesModal = (symbol) => {
   if (symbol) {

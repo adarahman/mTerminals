@@ -28,12 +28,9 @@ class RuntimeConfig:
     strikes_each_side: Optional[int] = None
     use_smartapi: Optional[bool] = None
     # "AUTO" (default — use the live cash/index quote when the option-chain
-    # underlying is stale, otherwise EQ; near close, fall back to futures),
-    # "EQ" (force the option-chain underlyingValue), or "FUT" (force the
-    # near-month futures LTP, already
-    # fetched every tick via fetch_futures_wide for df_fut — see
-    # option_chain_json.py's PRICE_SOURCE docstring for why EQ goes stale
-    # near the 3:15-3:30 close window and FUT doesn't).
+    # underlying differs materially, otherwise EQ; futures stays in its own
+    # dedicated display below spot), "EQ" (force the option-chain
+    # underlyingValue), or "FUT" (force the near-month futures LTP).
     price_source: Optional[str] = None
     # Near-month futures expiry to use when price_source="FUT" (or when
     # fetch_futures_wide needs an explicit expiry rather than resolving

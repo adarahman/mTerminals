@@ -29,3 +29,47 @@ def test_market_row_builder_combines_chain_depth_and_capital():
     assert row["cePremiumLocked"] == 1234.56
     assert row["footprintScore"] == 88.8
     assert row["peIV"] is None
+    assert row["ceDepth"]["buy"] == [{"price": 99.5, "qty": 10, "orders": None}]
+    assert row["peDepth"]["sell"] == [{"price": 101.5, "qty": 13, "orders": None}]
+
+
+def test_depth_extractor_supports_5level_smartapi_and_shoonya_and_empty():
+    from market.depth import extract_quote_depth
+
+    smart = extract_quote_depth({
+        "totBuyQuan": 5000,
+        "totSellQuan": 6200,
+        "depth": {
+            "buy": [
+                {"price": 120.5, "quantity": 130, "orders": 3},
+                {"price": 120.0, "quantity": 260, "orders": 5},
+            ],
+            "sell": [
+                {"price": 121.0, "quantity": 65, "orders": 2},
+            ],
+        },
+    })
+    assert smart["bidPrice"] == 120.5
+    assert smart["bidQty"] == 130
+    assert smart["askPrice"] == 121.0
+    assert smart["askQty"] == 65
+    assert smart["totalBidQty"] == 5000
+    assert smart["totalAskQty"] == 6200
+    assert len(smart["buy"]) == 2
+    assert smart["buy"][1] == {"price": 120.0, "qty": 260, "orders": 5}
+
+    shoonya = extract_quote_depth({
+        "bp1": "99.10", "bq1": "50", "bo1": "1",
+        "sp1": "99.90", "sq1": "75", "so1": "2",
+        "tbq": "1000", "tsq": "1200",
+    })
+    assert shoonya["bidPrice"] == 99.1
+    assert shoonya["askPrice"] == 99.9
+    assert shoonya["totalBidQty"] == 1000
+    assert shoonya["totalAskQty"] == 1200
+
+    empty = extract_quote_depth({})
+    assert empty["buy"] == []
+    assert empty["sell"] == []
+    assert empty["bidPrice"] is None
+    assert empty["askPrice"] is None

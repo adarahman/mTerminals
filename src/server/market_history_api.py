@@ -17,10 +17,56 @@ RANGES = {
     "1m": {"interval": "ONE_MINUTE", "days": 5},
     "5m": {"interval": "FIVE_MINUTE", "days": 7},
     "15m": {"interval": "FIFTEEN_MINUTE", "days": 30},
-    "1h": {"interval": "ONE_HOUR", "days": 90},
+    "1h": {"interval": "ONE_HOUR", "days": 90, "bucket_ms": 3600 * 1000, "offset_ms": 45 * 60 * 1000},
+    "4h": {"interval": "ONE_HOUR", "days": 120, "bucket_ms": 4 * 3600 * 1000},
     "1d": {"interval": "ONE_DAY", "days": 730},
     "all": {"interval": "ONE_DAY", "days": 2000},
 }
+
+
+def resample_ohlcv_bars(
+    bars: list[dict[str, Any]],
+    bucket_ms: int,
+    offset_ms: int = 0,
+) -> list[dict[str, Any]]:
+    """Aggregate ordered or unordered OHLCV bars into fixed epoch buckets."""
+    if bucket_ms <= 0 or not bars:
+        return list(bars or [])
+    buckets: dict[int, dict[str, Any]] = {}
+    for bar in sorted(bars, key=lambda item: int(item.get("t") or 0)):
+        try:
+            t_ms = int(bar["t"])
+            o = float(bar["o"])
+            h = float(bar["h"])
+            l = float(bar["l"])
+            c = float(bar["c"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if t_ms <= 0:
+            continue
+        raw_v = bar.get("v")
+        try:
+            v = float(raw_v) if raw_v is not None else None
+        except (TypeError, ValueError):
+            v = None
+        bucket_t = ((t_ms - offset_ms) // bucket_ms) * bucket_ms + offset_ms
+        cur = buckets.get(bucket_t)
+        if cur is None:
+            buckets[bucket_t] = {
+                "t": bucket_t,
+                "o": o,
+                "h": h,
+                "l": l,
+                "c": c,
+                "v": v,
+            }
+        else:
+            cur["h"] = max(cur["h"], h)
+            cur["l"] = min(cur["l"], l)
+            cur["c"] = c
+            if v is not None:
+                cur["v"] = (cur["v"] or 0.0) + v
+    return [buckets[key] for key in sorted(buckets)]
 
 
 class MarketHistoryApi:
@@ -33,6 +79,8 @@ class MarketHistoryApi:
         get_index_candles: Callable[..., Any],
         get_commodity_candles: Callable[..., Any] | None = None,
         public_history: Callable[..., Any] | None = None,
+        benchmark_history: Callable[..., Any] | None = None,
+        get_option_candles: Callable[..., Any] | None = None,
     ) -> None:
         self._state = state
         self._get_candle_data = get_candle_data
@@ -41,6 +89,10 @@ class MarketHistoryApi:
             get_commodity_candles or self._get_smartapi_commodity_candles
         )
         self._public_history = public_history
+        self._benchmark_history = benchmark_history
+        self._get_option_candles = (
+            get_option_candles or self._get_smartapi_option_candles
+        )
         self._cache: dict[tuple[str, str, str, str], tuple[float, list[dict]]] = {}
         self._inflight: dict[tuple[str, str, str, str], asyncio.Future] = {}
         self._failures: dict[tuple[str, str, str, str], float] = {}
@@ -53,6 +105,23 @@ class MarketHistoryApi:
 
         return get_commodity_futures_candles(
             symbol, expiry, interval, fromdate, todate
+        )
+
+    @staticmethod
+    def _get_smartapi_option_candles(
+        symbol, expiry_ddmmmyyyy, strike, opt_type, interval, fromdate, todate, exchange
+    ):
+        from brokers.smartapi.history import get_option_candles
+
+        return get_option_candles(
+            symbol,
+            expiry_ddmmmyyyy,
+            strike,
+            opt_type,
+            interval,
+            fromdate,
+            todate,
+            exchange=exchange,
         )
 
     async def spot_history(self, request):
@@ -86,8 +155,20 @@ class MarketHistoryApi:
                 continue
         return web.json_response(rows)
 
-    async def _cached(self, symbol, range_key, config, instrument="INDEX", expiry=""):
-        key, now = (symbol, instrument, expiry, range_key), time.monotonic()
+    async def _cached(
+        self,
+        symbol,
+        range_key,
+        config,
+        instrument="INDEX",
+        expiry="",
+        strike=None,
+        opt_type="",
+    ):
+        cache_instrument = (
+            f"OPT:{strike}:{opt_type}" if instrument == "OPT" else instrument
+        )
+        key, now = (symbol, cache_instrument, expiry, range_key), time.monotonic()
         cached = self._cache.get(key)
         if cached is not None and now - cached[0] < 20:
             return cached[1]
@@ -106,6 +187,24 @@ class MarketHistoryApi:
                     self._get_commodity_candles, symbol, expiry, config["interval"],
                     fromdate, todate,
                 )
+            elif instrument == "OPT":
+                from market.expiry.instrument_expiries import to_instrument_expiry
+
+                expiry_code = to_instrument_expiry(expiry)
+                exchange = (
+                    "BFO" if symbol in {"SENSEX", "BANKEX", "SENSEX50"} else "NFO"
+                )
+                candles = await asyncio.to_thread(
+                    self._get_option_candles,
+                    symbol,
+                    expiry_code,
+                    strike,
+                    opt_type,
+                    config["interval"],
+                    fromdate,
+                    todate,
+                    exchange,
+                )
             else:
                 candles = await asyncio.to_thread(
                     self._get_index_candles, symbol, config["interval"], fromdate, todate,
@@ -121,6 +220,16 @@ class MarketHistoryApi:
                     })
                 except (ValueError, TypeError, KeyError):
                     continue
+            if config.get("bucket_ms") and not (
+                instrument == "MCX_FUT" and range_key == "1h"
+            ):
+                rows = resample_ohlcv_bars(
+                    rows,
+                    int(config["bucket_ms"]),
+                    int(config.get("offset_ms") or 0)
+                    if instrument in {"EQ", "INDEX", "OPT"}
+                    else 0,
+                )
             self._cache[key] = (now, rows)
             self._failures.pop(key, None)
             future.set_result(rows)
@@ -139,6 +248,50 @@ class MarketHistoryApi:
         symbol = (request.query.get("symbol") or state["symbol"]).strip().upper()
         instrument = (request.query.get("instrument") or "EQ").strip().upper()
         expiry = (request.query.get("expiry") or "").strip().upper()
+        if instrument == "BENCHMARK":
+            if self._benchmark_history is None:
+                from server.commodity_prices_api import CommodityPricesApi
+
+                fetch_benchmark = CommodityPricesApi().benchmark_history
+            else:
+                fetch_benchmark = self._benchmark_history
+            rows = await fetch_benchmark(symbol, range_key)
+            response = web.json_response(rows)
+            response.headers["X-MTerminals-History-Source"] = "benchmark"
+            response.headers["X-MTerminals-Instrument"] = instrument
+            return response
+        if instrument == "OPT":
+            if not state["broker_services_enabled"]:
+                return web.json_response([])
+            raw_strike = request.query.get("strike")
+            opt_type = (request.query.get("optType") or "").strip().upper()
+            try:
+                strike_num = float(raw_strike)
+            except (TypeError, ValueError):
+                return web.json_response([])
+            strike = int(strike_num) if strike_num.is_integer() else strike_num
+            if not expiry or opt_type not in {"CE", "PE"} or strike <= 0:
+                return web.json_response([])
+            try:
+                rows = await self._cached(
+                    symbol,
+                    range_key,
+                    config,
+                    instrument="OPT",
+                    expiry=expiry,
+                    strike=strike,
+                    opt_type=opt_type,
+                )
+            except Exception as exc:
+                logger.error(
+                    f"/api/history failed for OPT {symbol} {expiry} "
+                    f"{strike}{opt_type} range={range_key}: {exc}"
+                )
+                return web.json_response([])
+            response = web.json_response(rows)
+            response.headers["X-MTerminals-History-Source"] = "smartapi"
+            response.headers["X-MTerminals-Instrument"] = "OPT"
+            return response
         if instrument == "MCX_FUT":
             if not state["broker_services_enabled"]:
                 return web.json_response([])
@@ -169,6 +322,14 @@ class MarketHistoryApi:
                 fetch_public_history, symbol, interval, config["days"],
                 instrument=instrument, expiry=expiry,
             )
+            if config.get("bucket_ms") and not (
+                instrument == "MCX_FUT" and range_key == "1h"
+            ):
+                rows = resample_ohlcv_bars(
+                    rows,
+                    int(config["bucket_ms"]),
+                    int(config.get("offset_ms") or 0) if instrument in {"EQ", "INDEX"} else 0,
+                )
             response = web.json_response(rows)
             response.headers["X-MTerminals-History-Source"] = "public-cache"
             response.headers["X-MTerminals-Instrument"] = instrument
