@@ -52,6 +52,13 @@ const checks = [
   ['ledger signal styles match the generated signal classes', ['sig-strongbull','sig-strongbear','sig-mixed','sig-bull','sig-bear'].every(signalClass => styles.includes(`.oc-ledger-signal.${signalClass}`))],
   ['composite signal is the leftmost ledger column', template.indexOf('<col class="c-sig">') < template.indexOf('<col class="c-ltp">') && template.indexOf('<th class="oc-metric positioning">Signal') < template.indexOf('<th class="ce">CE LTP') && template.indexOf('<td class="oc-metric positioning signal">') < template.indexOf('<td class="ltp ce">')],
   ['snapshot exposes CE and PE totals separately', ['CE OI','PE OI','CE ΔOI','PE ΔOI'].every(label => template.includes(label))],
+  ['Option Snapshot CE/PE balance bar renders above CE/PE details',
+    template.includes('class="oi-snap-balance"') &&
+    template.indexOf('class="oi-snap-balance"') < template.indexOf('class="oi-snap-sides"') &&
+    template.indexOf('class="oi-snap-balance"', template.indexOf('oi-snap-card--change')) <
+      template.indexOf('class="oi-snap-sides"', template.indexOf('oi-snap-card--change')) &&
+    styles.includes('.oi-snap-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch;') &&
+    styles.includes('.oi-snap-details-body{display:flex;flex-direction:column;flex:1;')],
   ['Chg OI Summary retains 5m, 15m, and 30m OI flow windows', template.includes('const hasOiChangeDetails = chain.length > 0;') && template.includes('[5,15,30]') && template.includes('class="oi-snap-inline-grid three"') && template.includes('Net OI flow and velocity')],
   ['Positioning ledger includes Capital Flow PE/CE', template.includes('class="c-capital"') && template.includes('Capital Flow <small>') && template.includes("'PE / CE'") && template.includes('r.peCapitalFlow') && template.includes('r.ceCapitalFlow')],
   ['Positioning ledger includes paired Volume, IV, and Premium metrics in both modes', template.includes('<td class="oc-metric activity positioning">') && template.includes('<th class="oc-metric activity positioning">Volume <small>PE / CE</small></th>') && template.includes('<th class="oc-metric activity positioning greeks">IV <small>PE / CE</small></th>') && template.includes('<th class="oc-metric activity positioning">Premium ₹ <small>PE / CE</small></th>') && template.includes('formatLtpAmount(r.ceChg)') && template.includes('formatLtpAmount(r.peChg)') && styles.includes('body.commodity-mode .oc-ledger-table[data-view="positioning"]{min-width:0;font-size:10px;}')],

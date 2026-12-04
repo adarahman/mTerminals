@@ -1638,13 +1638,13 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
           ${hasOiSummaryData?'<span class="oi-snap-expand-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></span>':''}
         </${hasOiSummaryData?'summary':'div'}>
         ${hasOiSummaryData?`<div class="oi-snap-details-body">
-          <div class="oi-snap-sides" aria-label="Call and put open interest totals">
-            <span class="ce"><small>CE OI</small><strong>${fmtCrLK(totalCe)}</strong></span>
-            <span class="pe"><small>PE OI</small><strong>${fmtCrLK(totalPe)}</strong></span>
-          </div>
           <div class="oi-snap-balance" aria-label="CE ${fmtN(ceOiPct,0)} percent, PE ${fmtN(peOiPct,0)} percent">
             <div class="oi-snap-balance-labels"><span class="ce">CE ${fmtN(ceOiPct,0)}%</span><span class="pe">PE ${fmtN(peOiPct,0)}%</span></div>
             <div class="oi-snap-balance-track"><i class="ce" style="width:${ceOiPct}%"></i><i class="pe" style="width:${peOiPct}%"></i></div>
+          </div>
+          <div class="oi-snap-sides" aria-label="Call and put open interest totals">
+            <span class="ce"><small>CE OI</small><strong>${fmtCrLK(totalCe)}</strong></span>
+            <span class="pe"><small>PE OI</small><strong>${fmtCrLK(totalPe)}</strong></span>
           </div>
           <div class="oi-snap-inline-metrics" aria-label="Volume to open interest ratios">
             <div class="oi-snap-inline-heading"><strong>Vol/OI</strong></div>
@@ -1668,13 +1668,13 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
         </${hasOiChangeDetails?'summary':'div'}>
         ${hasOiChangeDetails?`<div class="oi-snap-details-body">
           ${hasOiChangeData?`
-          <div class="oi-snap-sides" aria-label="Call and put change in open interest totals">
-            <span class="ce"><small>CE ΔOI</small><strong>${hasOiChangeData?signedFmt(totalCeChg):'Unavailable'}</strong></span>
-            <span class="pe"><small>PE ΔOI</small><strong>${hasOiChangeData?signedFmt(totalPeChg):'Unavailable'}</strong></span>
-          </div>
           <div class="oi-snap-balance" aria-label="${hasOiChangeData?`Absolute change split: CE ${fmtN(ceChgPct,0)} percent, PE ${fmtN(peChgPct,0)} percent`:'Open-interest change data unavailable'}">
             <div class="oi-snap-balance-labels">${hasOiChangeData?`<span class="ce">CE share ${fmtN(ceChgPct,0)}%</span><span class="pe">PE share ${fmtN(peChgPct,0)}%</span>`:'<span>Change split unavailable</span>'}</div>
             <div class="oi-snap-balance-track"><i class="ce" style="width:${hasOiChangeData?ceChgPct:0}%"></i><i class="pe" style="width:${hasOiChangeData?peChgPct:0}%"></i></div>
+          </div>
+          <div class="oi-snap-sides" aria-label="Call and put change in open interest totals">
+            <span class="ce"><small>CE ΔOI</small><strong>${hasOiChangeData?signedFmt(totalCeChg):'Unavailable'}</strong></span>
+            <span class="pe"><small>PE ΔOI</small><strong>${hasOiChangeData?signedFmt(totalPeChg):'Unavailable'}</strong></span>
           </div>
           `:''}
           <div class="oi-snap-inline-metrics" aria-label="Net OI flow and velocity">

@@ -1421,7 +1421,7 @@ details.card summary .card-head{margin:0;}
    removed — the card header itself is now the click target (see
    components.css's NAVIGABLE CARD HEADERS block, .nav-card-header). */
 
-.oi-snap-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;gap:10px;margin-bottom:10px;}
+.oi-snap-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch;gap:10px;margin-bottom:10px;}
 .oi-snap-overview{display:flex;justify-content:space-between;gap:14px;align-items:center;margin-bottom:10px;padding:12px 14px;border:1px solid var(--border);border-radius:var(--radius);background:linear-gradient(110deg,color-mix(in srgb,var(--warn) 8%,var(--bg-2)),var(--bg-2) 48%);}
 .oi-snap-overview-main{display:flex;align-items:center;gap:9px;min-width:0;}
 .oi-snap-overview-label{font-size:var(--fs-xs);font-weight:700;color:var(--text-tertiary);white-space:nowrap;}
@@ -1545,8 +1545,8 @@ body.commodity-mode .oc-ledger-table[data-view="positioning"] th.ltp{text-align:
 .oi-snap-card>summary{display:flex;list-style:none;cursor:pointer;}
 .oi-snap-card>summary::-webkit-details-marker{display:none;}
 .oi-snap-card>summary::marker{content:"";}
-.oi-snap-details-body{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;gap:8px 12px;padding-top:10px;border-top:1px solid var(--border-2);}
-.oi-snap-details-body>.oi-snap-inline-metrics{grid-column:1/-1;margin-top:0;padding-top:7px;}
+.oi-snap-details-body{display:flex;flex-direction:column;flex:1;gap:8px;padding-top:10px;border-top:1px solid var(--border-2);}
+.oi-snap-details-body>.oi-snap-inline-metrics{margin-top:auto;padding-top:7px;}
 .oi-snap-details-body .oi-snap-inline-heading{margin-bottom:4px;}
 .oi-snap-details-body .oi-snap-inline-heading small{display:none;}
 .oi-snap-empty-note{padding:8px 0 2px;color:var(--text-tertiary);font-size:var(--fs-xs);}
@@ -1559,9 +1559,9 @@ body.commodity-mode .oc-ledger-table[data-view="positioning"] th.ltp{text-align:
 .oi-snap-card.capital-flow-snap.bullish{border-color:color-mix(in srgb,var(--pos) 48%,var(--border));}
 .oi-snap-card.capital-flow-snap.bearish{border-color:color-mix(in srgb,var(--neg) 48%,var(--border));}
 .oi-snap-icon.capital{color:var(--info);background:var(--info-dim);}
-.capital-flow-snapshot-body{grid-template-columns:minmax(0,1fr);}
-.capital-flow-snapshot-body .oi-flow-values{min-height:78px;}
-.capital-context-mini{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px 8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--border-2);}
+.capital-flow-snapshot-body{gap:6px;}
+.capital-flow-snapshot-body .oi-flow-values{min-height:0;padding:6px;}
+.capital-context-mini{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px 8px;margin-top:auto;padding-top:6px;border-top:1px solid var(--border-2);}
 .capital-context-mini-title{grid-column:1/-1;font-size:var(--fs-2xs);font-weight:750;letter-spacing:.04em;text-transform:uppercase;color:var(--text-tertiary);}
 .capital-context-mini-item{display:flex;flex-direction:column;gap:2px;min-width:0;}
 .capital-context-mini-item>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-tertiary);font-size:9px;}
@@ -1591,7 +1591,7 @@ body.commodity-mode .oc-ledger-table[data-view="positioning"] th.ltp{text-align:
   color:var(--text-primary);letter-spacing:.02em;
 }
 
-.oi-snap-sides{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px 0;border-top:1px solid var(--border-2);border-bottom:1px solid var(--border-2);}
+.oi-snap-sides{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
 .oi-snap-sides span{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-width:0;padding:5px 6px;border-radius:var(--radius-sm);}
 .oi-snap-sides span+span{padding-left:8px;border-left:1px solid var(--border-2);}
 .oi-snap-sides small{font-size:var(--fs-xs);font-weight:700;letter-spacing:.04em;white-space:nowrap;}
@@ -1637,7 +1637,6 @@ body.commodity-mode .oc-ledger-table[data-view="positioning"] th.ltp{text-align:
 @media (max-width:640px){
   .oi-snap-grid{grid-template-columns:1fr;}
   .capital-context-mini{grid-template-columns:repeat(2,minmax(0,1fr));}
-  .oi-snap-details-body{grid-template-columns:1fr;}
   .oi-snap-overview{align-items:flex-start;flex-direction:column;}
   .oi-snap-toolbar{display:flex;align-items:stretch;flex-direction:column;}
   .oi-snap-center-actions{width:100%;justify-content:center;}
