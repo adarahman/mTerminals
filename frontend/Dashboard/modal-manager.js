@@ -629,7 +629,14 @@ class ModalManager {
     : '—';
   const feedText=q.feed?`${q.feed}${q.source?` · ${q.source}`:''}`:'Benchmark feed';
   const refreshLabel=window.dashboardInstrumentMode==='commodity'?'Every 1s':'Every 3s';
-  const switcherKeys=window.ALL_BENCHMARK_KEYS||Object.keys(specs);
+  const fxKeys=window.FX_BENCHMARK_KEYS||[];
+  const worldKeys=window.WORLD_INDEX_KEYS||[];
+  const commodityKeys=window.COMMODITY_BENCHMARK_KEYS||[];
+  const switcherKeys=fxKeys.includes(activeKey)
+    ? fxKeys
+    : worldKeys.includes(activeKey)
+      ? worldKeys
+      : (commodityKeys.length?commodityKeys:Object.keys(specs));
   const switcherHtml=switcherKeys.map((k)=>{
     const item=map[k];
     const itemSpec=specs[k]||{label:k};
@@ -640,7 +647,18 @@ class ModalManager {
     const pctCls=!Number.isFinite(pctNum)?'':pctNum>=0?'positive':'negative';
     return `<button type="button" class="benchmark-switch-btn${active}" onclick="openBenchmarkChartModal('${k}')"><span>${esc(itemSpec.label)}</span><span><b>${priceTxt}</b> <small class="${pctCls}">${pctTxt}</small></span></button>`;
   }).join('');
-  const categoryLabel=activeSpec.unit==='INDEX'?'Global Equity Index':'World Benchmark (USD)';
+  const categoryLabel=activeSpec.unit==='DXY'
+    ? 'US Dollar Index'
+    : activeSpec.unit==='INR'
+      ? 'INR Currency Spot'
+      : activeSpec.unit==='INDEX'
+        ? 'Global Equity Index'
+        : 'World Benchmark (USD)';
+  const switcherTitle=fxKeys.includes(activeKey)
+    ? 'Currency & Dollar Index'
+    : worldKeys.includes(activeKey)
+      ? 'World Indices'
+      : 'World Market';
   host.innerHTML=`
     <section class="focus-context-card focus-context-primary" data-fc="primary">
       <div class="focus-context-head">
@@ -661,7 +679,7 @@ class ModalManager {
       <div class="focus-context-row"><span>Refresh</span><b>${refreshLabel}</b></div>
     </section>
     <section class="focus-context-card">
-      <span class="focus-context-label">World Market</span>
+      <span class="focus-context-label">${switcherTitle}</span>
       <div style="display:grid;gap:6px;">${switcherHtml}</div>
     </section>`;
 }

@@ -69,6 +69,15 @@ BENCHMARK_TICKERS = {
     "SX5E": "^STOXX50E",
     "NIKKEI": "^N225",
     "HSI": "^HSI",
+    "DXY": "DX-Y.NYB",
+    "USDINR": "USDINR=X",
+    "EURINR": "EURINR=X",
+    "GBPINR": "GBPINR=X",
+    "JPYINR": "JPYINR=X",
+    "AUDINR": "AUDINR=X",
+    "CADINR": "CADINR=X",
+    "CHFINR": "CHFINR=X",
+    "SGDINR": "SGDINR=X",
 }
 BENCHMARK_CHART_TICKERS = {
     "WTI": "TVC:USOIL",
@@ -85,6 +94,15 @@ BENCHMARK_CHART_TICKERS = {
     "SX5E": "TVC:SX5E",
     "NIKKEI": "TVC:NI225",
     "HSI": "TVC:HSI",
+    "DXY": "TVC:DXY",
+    "USDINR": "FX_IDC:USDINR",
+    "EURINR": "FX_IDC:EURINR",
+    "GBPINR": "FX_IDC:GBPINR",
+    "JPYINR": "FX_IDC:JPYINR",
+    "AUDINR": "FX_IDC:AUDINR",
+    "CADINR": "FX_IDC:CADINR",
+    "CHFINR": "FX_IDC:CHFINR",
+    "SGDINR": "FX_IDC:SGDINR",
 }
 BENCHMARK_CFD_TICKERS = {
     "WTI": "FX:USOIL",
@@ -101,6 +119,7 @@ BENCHMARK_CFD_TICKERS = {
     "SX5E": "TVC:SX5E",
     "NIKKEI": "TVC:NI225",
     "HSI": "TVC:HSI",
+    "DXY": "TVC:DXY",
 }
 BENCHMARK_OILPRICEAPI_CODES = {
     "WTI": "WTI_USD",
@@ -1202,7 +1221,7 @@ class CommodityPricesApi:
             change_pct = None
         try:
             abs_chg = float(abs_raw) if abs_raw is not None else None
-            decimals = 3 if price < 20 else 2
+            decimals = 4 if price < 5 else 3 if price < 20 else 2
             change = round(abs_chg, decimals) if abs_chg is not None and math.isfinite(abs_chg) else None
         except (TypeError, ValueError):
             change = None
@@ -1396,7 +1415,7 @@ class CommodityPricesApi:
                 return name, None
             previous = meta.get("chartPreviousClose") or meta.get("previousClose")
             previous = float(previous) if previous is not None else None
-            change = round(price - previous, 3 if price < 20 else 2) if previous else None
+            change = round(price - previous, 4 if price < 5 else 3 if price < 20 else 2) if previous else None
             change_pct = (
                 round(change / previous * 100, 2)
                 if change is not None and previous else None

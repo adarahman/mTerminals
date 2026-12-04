@@ -140,44 +140,63 @@ const GLOBAL_BENCHMARK_SPECS = {
   SX5E:   { sym: 'SX5E',   label: 'EURO STOXX 50',   unit: 'INDEX', decimals: 2, modalTitle: '📈 EURO STOXX 50' },
   NIKKEI: { sym: 'NIKKEI', label: 'Nikkei 225',      unit: 'INDEX', decimals: 2, modalTitle: '📈 Nikkei 225 (Japan)' },
   HSI:    { sym: 'HSI',    label: 'Hang Seng',       unit: 'INDEX', decimals: 2, modalTitle: '📈 Hang Seng (Hong Kong)' },
+  DXY:    { sym: 'DXY',    label: 'Dollar Index',    unit: 'DXY',   decimals: 2, modalTitle: '📈 US Dollar Index (DXY)' },
+  USDINR: { sym: 'USDINR', label: 'USD/INR Spot',    unit: 'INR',   decimals: 2, modalTitle: '📈 USD/INR Spot Rate' },
+  EURINR: { sym: 'EURINR', label: 'EUR/INR Spot',    unit: 'INR',   decimals: 2, modalTitle: '📈 EUR/INR Spot Rate' },
+  GBPINR: { sym: 'GBPINR', label: 'GBP/INR Spot',    unit: 'INR',   decimals: 2, modalTitle: '📈 GBP/INR Spot Rate' },
+  JPYINR: { sym: 'JPYINR', label: 'JPY/INR Spot',    unit: 'INR',   decimals: 4, modalTitle: '📈 JPY/INR Spot Rate' },
+  AUDINR: { sym: 'AUDINR', label: 'AUD/INR Spot',    unit: 'INR',   decimals: 2, modalTitle: '📈 AUD/INR Spot Rate' },
+  CADINR: { sym: 'CADINR', label: 'CAD/INR Spot',    unit: 'INR',   decimals: 2, modalTitle: '📈 CAD/INR Spot Rate' },
+  CHFINR: { sym: 'CHFINR', label: 'CHF/INR Spot',    unit: 'INR',   decimals: 2, modalTitle: '📈 CHF/INR Spot Rate' },
+  SGDINR: { sym: 'SGDINR', label: 'SGD/INR Spot',    unit: 'INR',   decimals: 2, modalTitle: '📈 SGD/INR Spot Rate' },
 };
 const COMMODITY_BENCHMARK_KEYS = ['WTI', 'BRENT', 'NATGAS', 'GOLD', 'SILVER'];
 const WORLD_INDEX_KEYS = ['DOW', 'SPX', 'NASDAQ', 'DAX', 'FTSE', 'CAC', 'SX5E', 'NIKKEI', 'HSI'];
-const ALL_BENCHMARK_KEYS = COMMODITY_BENCHMARK_KEYS.concat(WORLD_INDEX_KEYS);
-const WORLD_INDEX_PIN_STORAGE_KEY = 'dashboard.worldIndexPin';
-const _worldIndexPinMemory = window.__worldIndexPinState || (window.__worldIndexPinState = { key: null });
+const FX_BENCHMARK_KEYS = ['DXY', 'USDINR', 'EURINR', 'GBPINR', 'JPYINR', 'AUDINR', 'CADINR', 'CHFINR', 'SGDINR'];
+const ALL_BENCHMARK_KEYS = COMMODITY_BENCHMARK_KEYS.concat(WORLD_INDEX_KEYS, FX_BENCHMARK_KEYS);
+const BENCHMARK_PIN_CONFIG = {
+  world: { keys: WORLD_INDEX_KEYS, storageKey: 'dashboard.worldIndexPin', fallback: WORLD_INDEX_KEYS[0] },
+  fx:    { keys: FX_BENCHMARK_KEYS, storageKey: 'dashboard.fxBenchmarkPin', fallback: 'USDINR' },
+};
+const _benchmarkPinMemory = window.__benchmarkPinState || (window.__benchmarkPinState = {});
 
-function getWorldIndexPin() {
-  if (_worldIndexPinMemory.key && WORLD_INDEX_KEYS.includes(_worldIndexPinMemory.key)) {
-    return _worldIndexPinMemory.key;
+function getBenchmarkPin(scope = 'world') {
+  const cfg = BENCHMARK_PIN_CONFIG[scope] || BENCHMARK_PIN_CONFIG.world;
+  const normalizedScope = scope === 'fx' ? 'fx' : 'world';
+  if (_benchmarkPinMemory[normalizedScope] && cfg.keys.includes(_benchmarkPinMemory[normalizedScope])) {
+    return _benchmarkPinMemory[normalizedScope];
   }
-  let stored = WORLD_INDEX_KEYS[0];
+  let stored = cfg.fallback;
   try {
     if (typeof localStorage !== 'undefined') {
-      const candidate = String(localStorage.getItem(WORLD_INDEX_PIN_STORAGE_KEY) || '').toUpperCase();
-      if (WORLD_INDEX_KEYS.includes(candidate)) stored = candidate;
+      const candidate = String(localStorage.getItem(cfg.storageKey) || '').toUpperCase();
+      if (cfg.keys.includes(candidate)) stored = candidate;
     }
   } catch (_) {}
-  _worldIndexPinMemory.key = stored;
+  _benchmarkPinMemory[normalizedScope] = stored;
   return stored;
 }
 
-function setWorldIndexPin(value) {
+function setBenchmarkPin(scope = 'world', value = '') {
+  const cfg = BENCHMARK_PIN_CONFIG[scope] || BENCHMARK_PIN_CONFIG.world;
+  const normalizedScope = scope === 'fx' ? 'fx' : 'world';
   const candidate = String(value || '').trim().toUpperCase();
-  const next = WORLD_INDEX_KEYS.includes(candidate) ? candidate : WORLD_INDEX_KEYS[0];
-  _worldIndexPinMemory.key = next;
+  const next = cfg.keys.includes(candidate) ? candidate : cfg.fallback;
+  _benchmarkPinMemory[normalizedScope] = next;
   try {
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(WORLD_INDEX_PIN_STORAGE_KEY, next);
+      localStorage.setItem(cfg.storageKey, next);
     }
   } catch (_) {}
 
   const benchmarks = window._globalBenchmarks
     || (window.commodityPrices && window.commodityPrices.latestBenchmarks)
     || {};
-  const commodityTicker = document.getElementById('commodity-benchmark-ticker');
-  if (commodityTicker) {
-    commodityTicker.innerHTML = renderCommodityBenchmarkTickerInner(benchmarks);
+  if (normalizedScope === 'world') {
+    const commodityTicker = document.getElementById('commodity-benchmark-ticker');
+    if (commodityTicker) {
+      commodityTicker.innerHTML = renderCommodityBenchmarkTickerInner(benchmarks);
+    }
   }
   const equityTicker = document.getElementById('index-ticker-bar');
   if (equityTicker) {
@@ -187,16 +206,22 @@ function setWorldIndexPin(value) {
   }
 }
 
+function getWorldIndexPin() { return getBenchmarkPin('world'); }
+function setWorldIndexPin(value) { setBenchmarkPin('world', value); }
+function getFxBenchmarkPin() { return getBenchmarkPin('fx'); }
+function setFxBenchmarkPin(value) { setBenchmarkPin('fx', value); }
+
 function formatBenchmarkPrice(key, value, { compactIndex = false } = {}) {
   const spec = GLOBAL_BENCHMARK_SPECS[key];
   const n = Number(value);
   if (value == null || value === '' || !Number.isFinite(n) || n <= 0) return '—';
-  const isIndex = spec?.unit === 'INDEX';
-  const decimals = isIndex && compactIndex ? 0 : (spec ? spec.decimals : 2);
+  const isIndex = spec?.unit === 'INDEX' || spec?.unit === 'DXY';
+  const decimals = spec?.unit === 'INDEX' && compactIndex ? 0 : (spec ? spec.decimals : 2);
   const formatted = n.toLocaleString('en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals,
   });
+  if (spec?.unit === 'INR') return `₹${formatted}`;
   return isIndex ? formatted : `$${formatted}`;
 }
 
@@ -279,14 +304,24 @@ function applyGlobalBenchmarksToTicker(ticker, benchmarks = {}) {
   });
 }
 
-function renderWorldIndexControl(benchmarks = {}, idPrefix = '') {
-  const selected = getWorldIndexPin();
+function renderPinnedBenchmarkControl(scope, benchmarks = {}, idPrefix = '', ariaLabel = '', title = '') {
+  const cfg = BENCHMARK_PIN_CONFIG[scope] || BENCHMARK_PIN_CONFIG.world;
+  const normalizedScope = scope === 'fx' ? 'fx' : 'world';
+  const selected = getBenchmarkPin(normalizedScope);
   const pillHtml = renderGlobalBenchmarkPills([selected], benchmarks, idPrefix);
-  const optionHtml = WORLD_INDEX_KEYS.map((key) => {
+  const optionHtml = cfg.keys.map((key) => {
     const spec = GLOBAL_BENCHMARK_SPECS[key];
     return `<option value="${escapeHtml(key)}"${key === selected ? ' selected' : ''}>${escapeHtml(spec.label)} (${escapeHtml(spec.sym)})</option>`;
   }).join('');
-  return `<span class="world-index-control">${pillHtml}<select class="ticker-pin-select" aria-label="Select world market index" title="Select world index to display" onchange="setWorldIndexPin(this.value)">${optionHtml}</select></span>`;
+  return `<span class="world-index-control">${pillHtml}<select class="ticker-pin-select" data-pin-scope="${normalizedScope}" aria-label="${escapeHtml(ariaLabel)}" title="${escapeHtml(title)}" onchange="setBenchmarkPin('${normalizedScope}', this.value)">${optionHtml}</select></span>`;
+}
+
+function renderWorldIndexControl(benchmarks = {}, idPrefix = '') {
+  return renderPinnedBenchmarkControl('world', benchmarks, idPrefix, 'Select world market index', 'Select world index to display');
+}
+
+function renderFxBenchmarkControl(benchmarks = {}, idPrefix = '') {
+  return renderPinnedBenchmarkControl('fx', benchmarks, idPrefix, 'Select Dollar Index or INR spot rate', 'Select Dollar Index or INR currency spot rate');
 }
 
 function renderCommodityBenchmarkTickerInner(benchmarks = {}) {
@@ -297,12 +332,18 @@ function renderCommodityBenchmarkTickerInner(benchmarks = {}) {
 window.GLOBAL_BENCHMARK_SPECS = GLOBAL_BENCHMARK_SPECS;
 window.COMMODITY_BENCHMARK_KEYS = COMMODITY_BENCHMARK_KEYS;
 window.WORLD_INDEX_KEYS = WORLD_INDEX_KEYS;
+window.FX_BENCHMARK_KEYS = FX_BENCHMARK_KEYS;
 window.ALL_BENCHMARK_KEYS = ALL_BENCHMARK_KEYS;
+window.getBenchmarkPin = getBenchmarkPin;
+window.setBenchmarkPin = setBenchmarkPin;
 window.getWorldIndexPin = getWorldIndexPin;
 window.setWorldIndexPin = setWorldIndexPin;
+window.getFxBenchmarkPin = getFxBenchmarkPin;
+window.setFxBenchmarkPin = setFxBenchmarkPin;
 window.formatBenchmarkPrice = formatBenchmarkPrice;
 window.renderGlobalBenchmarkPills = renderGlobalBenchmarkPills;
 window.renderWorldIndexControl = renderWorldIndexControl;
+window.renderFxBenchmarkControl = renderFxBenchmarkControl;
 window.renderCommodityBenchmarkTickerInner = renderCommodityBenchmarkTickerInner;
 window.applyGlobalBenchmarksToTicker = applyGlobalBenchmarksToTicker;
 
@@ -318,7 +359,7 @@ function renderIndexTicker(d) {
   // moved out of this ticker into the top-bar spot meta row — same
   // "contract selector + facts" arrangement the commodity top-bar uses
   // (see renderTopBarHtml's spot-meta-row). India VIX lives in the
-  // Decision Engine popup, and world indices use a single selectable pill.
+  // Decision Engine popup, and world indices / FX use single selectable pills.
   const pills = indices
     .filter(idx => (idx.BackendSymbol || idx.Symbol) !== active)
     .map(idx => {
@@ -337,12 +378,13 @@ function renderIndexTicker(d) {
     || (window.commodityPrices && window.commodityPrices.latestBenchmarks)
     || {};
   const worldControlHtml = renderWorldIndexControl(latestBenchmarks, 'eq-benchmark');
+  const fxControlHtml = renderFxBenchmarkControl(latestBenchmarks, 'eq-fx');
 
   requestAnimationFrame(() => {
     const ticker = document.getElementById('index-ticker-bar');
     if (ticker) startIndexTickerMotion(ticker);
   });
-  return `<div class="index-ticker" id="index-ticker-bar">${pills}${worldControlHtml}</div>`;
+  return `<div class="index-ticker" id="index-ticker-bar">${pills}${worldControlHtml}${fxControlHtml}</div>`;
 }
 
 // Patch the frequently-changing quote values without replacing ticker buttons.
@@ -356,14 +398,16 @@ function patchIndexTicker(d) {
   const indices = uniqueTickerIndices(d.allIndices)
     .filter((idx) => (idx.BackendSymbol || idx.Symbol) !== active);
   const selectedWorld = getWorldIndexPin();
+  const selectedFx = getFxBenchmarkPin();
   const expected = indices.map((idx) => `IDX:${idx.BackendSymbol || idx.Symbol}`)
-    .concat([`BM:${selectedWorld}`]);
+    .concat([`BM:${selectedWorld}`, `BM:${selectedFx}`]);
   const existing = Array.from(ticker.querySelectorAll('[data-index-symbol],[data-benchmark]'))
     .map((el) => (el.dataset.indexSymbol ? `IDX:${el.dataset.indexSymbol}` : `BM:${el.dataset.benchmark}`));
-  const select = ticker.querySelector('.ticker-pin-select');
-  const selectBusy = Boolean(select && typeof document !== 'undefined' && document.activeElement === select);
+  const selects = Array.from(ticker.querySelectorAll('.ticker-pin-select'));
+  const selectBusy = selects.some((el) => typeof document !== 'undefined' && document.activeElement === el);
+  const selectMismatch = selects.some((el) => (el.dataset.pinScope === 'fx' ? el.value !== selectedFx : el.value !== selectedWorld));
 
-  if (!selectBusy && (expected.join('|') !== existing.join('|') || (select && select.value !== selectedWorld))) {
+  if (!selectBusy && (expected.join('|') !== existing.join('|') || selectMismatch)) {
     const fresh = renderIndexTicker(d);
     const start = fresh.indexOf('>') + 1;
     ticker.innerHTML = fresh.slice(start, fresh.lastIndexOf('</div>'));

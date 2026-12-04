@@ -415,6 +415,15 @@ def test_commodity_benchmarks_prefer_chart_ws_then_cfd_yahoo_oilpriceapi(monkeyp
             ("SX5E", {"price": 6228.08, "change": 7.06, "change_pct": 0.11, "feed": "TradingView Chart", "source": "TVC:SX5E"}),
             ("NIKKEI", {"price": 59944.51, "change": -1665.17, "change_pct": -2.7, "feed": "TradingView Chart", "source": "TVC:NI225"}),
             ("HSI", {"price": 22272.53, "change": -264.1, "change_pct": -1.17, "feed": "TradingView Chart", "source": "TVC:HSI"}),
+            ("DXY", {"price": 104.84, "change": -0.21, "change_pct": -0.2, "feed": "TradingView Chart", "source": "TVC:DXY"}),
+            ("USDINR", {"price": 92.96, "change": 0.09, "change_pct": 0.09, "feed": "TradingView Chart", "source": "FX_IDC:USDINR"}),
+            ("EURINR", {"price": 100.67, "change": 0.1, "change_pct": 0.1, "feed": "TradingView Chart", "source": "FX_IDC:EURINR"}),
+            ("GBPINR", {"price": 120.73, "change": 0.21, "change_pct": 0.17, "feed": "TradingView Chart", "source": "FX_IDC:GBPINR"}),
+            ("JPYINR", {"price": 0.5786, "change": 0.001, "change_pct": 0.17, "feed": "TradingView Chart", "source": "FX_IDC:JPYINR"}),
+            ("AUDINR", {"price": 61.31, "change": -0.29, "change_pct": -0.47, "feed": "TradingView Chart", "source": "FX_IDC:AUDINR"}),
+            ("CADINR", {"price": 65.46, "change": 0.31, "change_pct": 0.48, "feed": "TradingView Chart", "source": "FX_IDC:CADINR"}),
+            ("CHFINR", {"price": 109.21, "change": 0.15, "change_pct": 0.13, "feed": "TradingView Chart", "source": "FX_IDC:CHFINR"}),
+            ("SGDINR", {"price": 71.8, "change": -0.0, "change_pct": -0.01, "feed": "TradingView Chart", "source": "FX_IDC:SGDINR"}),
         ]
 
     async def fake_cfd(_session):
@@ -433,6 +442,7 @@ def test_commodity_benchmarks_prefer_chart_ws_then_cfd_yahoo_oilpriceapi(monkeyp
             ("SX5E", {"price": 6228.08, "feed": "TradingView CFD"}),
             ("NIKKEI", {"price": 59944.51, "feed": "TradingView CFD"}),
             ("HSI", {"price": 22272.53, "feed": "TradingView CFD"}),
+            ("DXY", {"price": 104.84, "feed": "TradingView CFD"}),
         ]
 
     yahoo_calls = []
@@ -474,6 +484,9 @@ def test_commodity_benchmarks_prefer_chart_ws_then_cfd_yahoo_oilpriceapi(monkeyp
     assert result["benchmarks"]["SX5E"]["price"] == 6228.08
     assert result["benchmarks"]["NIKKEI"]["price"] == 59944.51
     assert result["benchmarks"]["HSI"]["price"] == 22272.53
+    assert result["benchmarks"]["DXY"]["price"] == 104.84
+    assert result["benchmarks"]["USDINR"]["price"] == 92.96
+    assert result["benchmarks"]["JPYINR"]["price"] == 0.5786
     assert yahoo_calls == [("BRENT", "BZ=F")]
     assert oil_calls == ["test-key"]
 
@@ -487,6 +500,8 @@ def test_commodity_benchmarks_use_yahoo_before_oilpriceapi_when_tv_missing(monke
             ("WTI", None), ("BRENT", None), ("NATGAS", None), ("GOLD", None), ("SILVER", None),
             ("DOW", None), ("SPX", None), ("NASDAQ", None), ("DAX", None), ("FTSE", None),
             ("CAC", None), ("SX5E", None), ("NIKKEI", None), ("HSI", None),
+            ("DXY", None), ("USDINR", None), ("EURINR", None), ("GBPINR", None), ("JPYINR", None),
+            ("AUDINR", None), ("CADINR", None), ("CHFINR", None), ("SGDINR", None),
         ]
 
     async def fake_tv(_session):
@@ -494,6 +509,7 @@ def test_commodity_benchmarks_use_yahoo_before_oilpriceapi_when_tv_missing(monke
             ("WTI", None), ("BRENT", None), ("NATGAS", None), ("GOLD", None), ("SILVER", None),
             ("DOW", None), ("SPX", None), ("NASDAQ", None), ("DAX", None), ("FTSE", None),
             ("CAC", None), ("SX5E", None), ("NIKKEI", None), ("HSI", None),
+            ("DXY", None),
         ]
 
     async def fake_yahoo(_session, name, _ticker):
@@ -501,6 +517,8 @@ def test_commodity_benchmarks_use_yahoo_before_oilpriceapi_when_tv_missing(monke
             "WTI": 88.0, "BRENT": 96.0, "NATGAS": 3.511, "GOLD": 3784.0, "SILVER": 46.47,
             "DOW": 51156.87, "SPX": 7405.98, "NASDAQ": 24773.02, "DAX": 25904.18, "FTSE": 10998.86,
             "CAC": 8402.36, "SX5E": 6240.17, "NIKKEI": 59944.73, "HSI": 22272.52,
+            "DXY": 104.9, "USDINR": 92.96, "EURINR": 100.68, "GBPINR": 120.74, "JPYINR": 0.5787,
+            "AUDINR": 61.31, "CADINR": 65.46, "CHFINR": 109.21, "SGDINR": 71.8,
         }
         return name, {"price": prices[name], "change": 1.0, "change_pct": 1.1}
 
@@ -531,6 +549,9 @@ def test_commodity_benchmarks_use_yahoo_before_oilpriceapi_when_tv_missing(monke
     assert result["benchmarks"]["SX5E"]["price"] == 6240.17
     assert result["benchmarks"]["NIKKEI"]["price"] == 59944.73
     assert result["benchmarks"]["HSI"]["price"] == 22272.52
+    assert result["benchmarks"]["DXY"]["price"] == 104.9
+    assert result["benchmarks"]["USDINR"]["price"] == 92.96
+    assert result["benchmarks"]["JPYINR"]["price"] == 0.5787
     assert oil_called is False
 
 
