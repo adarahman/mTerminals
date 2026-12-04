@@ -290,7 +290,7 @@ def test_commodity_option_chain_rejects_unavailable_expiry():
     }
 
 
-def test_commodity_quote_reports_mcx_unsupported_provider():
+def test_commodity_quote_uses_breeze_mcx_futures_adapter():
     provider = _Provider({"LTP": 1})
     api = CommodityPricesApi(
         market_data=lambda: provider,
@@ -299,15 +299,15 @@ def test_commodity_quote_reports_mcx_unsupported_provider():
 
     response = asyncio.run(api.quote(_request()))
 
-    assert response.status == 501
+    assert response.status == 200
     payload = json.loads(response.text)
     assert payload["provider"] == "BREEZE"
-    assert "does not provide MCX market data" in payload["error"]
-    assert provider.requested == []
+    assert payload["quote"]["LTP"] == 1
+    assert provider.requested == [("CRUDEOIL", "NEAR")]
 
 
-def test_commodity_option_chain_reports_mcx_unsupported_provider():
-    provider = _Provider(expiries=["31DEC2099"])
+def test_commodity_option_chain_reports_missing_breeze_adapter():
+    provider = SimpleNamespace(get_commodity_futures_quote=lambda symbol: None)
     api = CommodityPricesApi(
         market_data=lambda: provider,
         active_provider=lambda: "BREEZE",
@@ -318,8 +318,7 @@ def test_commodity_option_chain_reports_mcx_unsupported_provider():
     assert response.status == 501
     payload = json.loads(response.text)
     assert payload["provider"] == "BREEZE"
-    assert "does not provide MCX market data" in payload["error"]
-    assert provider.requested == []
+    assert "no MCX option-chain adapter configured" in payload["error"]
 
 
 def test_commodity_oi_velocity_computes_window_deltas():
