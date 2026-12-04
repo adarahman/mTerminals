@@ -115,3 +115,78 @@ def test_bfo_blank_metadata_is_inferred_from_trading_symbol():
     rows = kotak._parse_fo_csv_text(text)
 
     assert [row["option_type"] for row in rows] == ["CE", "FUT"]
+
+
+def test_unix_to_iso_preserves_1970_epoch_mcx_timestamps():
+    from datetime import datetime, timezone
+    from brokers.kotak._md.scrip_master import _unix_to_iso
+
+    # 1970-epoch timestamp for 16-Dec-2026 23:59:59 UTC must stay 16-Dec-2026
+    # (not get the +10y offset and not roll over to 17-Dec in IST).
+    ts_1970 = int(datetime(2026, 12, 16, 23, 59, 59, tzinfo=timezone.utc).timestamp())
+    assert _unix_to_iso(ts_1970) == "16-Dec-2026"
+
+
+def test_mcx_chain_uses_uppercase_ltp_futures_quote_and_boundary_expiry(monkeypatch):
+    from datetime import date, timedelta
+    from brokers.kotak import market_data as kotak
+    from brokers.kotak.adapter import KotakMarketData
+
+    future_day = date.today() + timedelta(days=14)
+    expiry_dash = future_day.strftime("%d-%b-%Y")
+    expiry_compact = future_day.strftime("%d%b%Y").upper()
+
+    rows = [
+        {
+            "name": "CRUDEOIL", "tradingsymbol": "CRUDEOILCE", "token": "585967",
+            "option_type": "CE", "strike": 7700, "expiry": expiry_dash, "lot_size": 100,
+        },
+        {
+            "name": "CRUDEOIL", "tradingsymbol": "CRUDEOILPE", "token": "585968",
+            "option_type": "PE", "strike": 7700, "expiry": expiry_dash, "lot_size": 100,
+        },
+    ]
+
+    def quotes(*, instrument_tokens, quote_type):
+        assert instrument_tokens[0]["exchange_segment"] == "mcx_fo"
+        return [
+            {
+                "exchange_token": item["instrument_token"],
+                "ltp": 140.0,
+                "ohlc": {"close": 120.0},
+                "open_int": 2500,
+                "volume": 800,
+            }
+            for item in instrument_tokens
+        ]
+
+    monkeypatch.setattr(kotak, "_contracts_for", lambda _underlying: rows)
+    monkeypatch.setattr(kotak, "get_futures_quote", lambda _symbol: {"LTP": 7725.0})
+    monkeypatch.setattr(kotak, "_session", SimpleNamespace(client=SimpleNamespace(quotes=quotes)))
+
+    adapter = KotakMarketData()
+    from brokers.kotak._md import contracts as kotak_contracts
+    monkeypatch.setattr(kotak_contracts, "_contracts_for", lambda _underlying: rows)
+
+    assert adapter.get_commodity_option_expiries("CRUDEOIL") == [expiry_compact]
+
+    chain = adapter.get_commodity_option_chain("CRUDEOIL", expiry_compact, strikes_around_atm=0)
+    assert chain is not None
+    assert chain["spot"] == 7725.0
+    assert chain["expiry"] == expiry_compact
+    assert {r["type"] for r in chain["rows"]} == {"CE", "PE"}
+    assert all(r["oi"] == 2500.0 for r in chain["rows"])
+
+
+def test_kotak_commodity_previous_close_oi_delegates_when_smartapi_configured(monkeypatch):
+    from brokers.kotak.adapter import KotakMarketData
+    from brokers import market_data_registry
+    from brokers.smartapi import history as smartapi_history
+
+    adapter = KotakMarketData()
+    monkeypatch.setattr(market_data_registry, "provider_has_credentials", lambda name: False)
+    assert adapter.get_commodity_option_previous_close_oi("585967") is None
+
+    monkeypatch.setattr(market_data_registry, "provider_has_credentials", lambda name: name == "SMARTAPI")
+    monkeypatch.setattr(smartapi_history, "get_previous_close_oi", lambda exch, tok: 1234.0 if (exch, tok) == ("MCX", "585967") else None)
+    assert adapter.get_commodity_option_previous_close_oi("585967") == 1234.0

@@ -120,14 +120,45 @@ class KotakMarketData:
         return quote
 
     def get_commodity_option_expiries(self, underlying):
+        from datetime import date, datetime
         from brokers.kotak._md.contracts import list_expiries
 
-        return list_expiries(underlying, exchange="MCX")
+        today = date.today()
+        expiries = []
+        for expiry_dash in list_expiries(underlying, exchange="MCX"):
+            try:
+                if datetime.strptime(expiry_dash, "%d-%b-%Y").date() >= today:
+                    expiries.append(self._to_ddmmmyyyy(expiry_dash))
+            except ValueError:
+                continue
+        return expiries
 
-    def get_commodity_option_chain(self, underlying, expiry, strikes_around_atm=10):
+    def get_commodity_option_previous_close_oi(self, token):
+        from brokers.market_data_registry import provider_has_credentials
+
+        if not provider_has_credentials("SMARTAPI"):
+            return None
+        from brokers.smartapi.history import get_previous_close_oi
+
+        return get_previous_close_oi("MCX", str(token))
+
+    def get_commodity_option_chain(
+        self, underlying, expiry, strikes_around_atm=10, future_quote=None
+    ):
         from brokers.kotak.market_data import get_atm_chain
 
-        return get_atm_chain(underlying, expiry, strikes_around_atm, exchange="MCX")
+        chain = get_atm_chain(
+            underlying,
+            self._to_dash(expiry),
+            strikes_around_atm,
+            exchange="MCX",
+            future_quote=future_quote,
+        )
+        if chain is None:
+            return None
+        chain = dict(chain)
+        chain["expiry"] = expiry
+        return chain
 
     def get_fno_underlyings(self, force_refresh=False):
         from brokers.kotak.market_data import (

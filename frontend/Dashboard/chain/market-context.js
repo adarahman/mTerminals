@@ -76,7 +76,7 @@ function resolveEquitySpotDisplay(d) {
 }
 window.resolveEquitySpotDisplay = resolveEquitySpotDisplay;
 
-const HIDDEN_TICKER_INDEX_RE = /\bBANKEX\b|\bFINNIFTY\b|SENSEX\s*50|NIFTY\s+FIN\s+SERVICE/i;
+const HIDDEN_TICKER_INDEX_RE = /\bBANKEX\b|SENSEX\s*50/i;
 
 function uniqueTickerIndices(indices) {
   const seen = new Set();
@@ -316,6 +316,112 @@ function renderPinnedBenchmarkControl(scope, benchmarks = {}, idPrefix = '', ari
   return `<span class="world-index-control">${pillHtml}<select class="ticker-pin-select" data-pin-scope="${normalizedScope}" aria-label="${escapeHtml(ariaLabel)}" title="${escapeHtml(title)}" onchange="setBenchmarkPin('${normalizedScope}', this.value)">${optionHtml}</select></span>`;
 }
 
+const NSE_INDEX_SPECS = {
+  NIFTY:      { sym: 'NIFTY',      label: 'Nifty 50' },
+  BANKNIFTY:  { sym: 'BANKNIFTY',  label: 'Bank Nifty' },
+  FINNIFTY:   { sym: 'FINNIFTY',   label: 'Fin Nifty' },
+  MIDCPNIFTY: { sym: 'MIDCPNIFTY', label: 'Midcap Nifty' },
+};
+const NSE_INDEX_KEYS = ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY'];
+const NSE_INDEX_PIN_STORAGE_KEY = 'dashboard.nseIndexPin';
+
+function isSensexIndex(idx) {
+  const sym = String(idx?.BackendSymbol || idx?.Symbol || '').trim().toUpperCase();
+  return sym === 'SENSEX';
+}
+
+function getNseIndexCandidates(indices = [], active = 'NIFTY') {
+  const activeUpper = String(active || 'NIFTY').trim().toUpperCase();
+  const keys = [];
+  const seen = new Set();
+  const addKey = (raw) => {
+    const key = String(raw || '').trim().toUpperCase();
+    if (!key || key === 'SENSEX' || key === 'VIX' || key === 'INDIA VIX' || seen.has(key)) return;
+    seen.add(key);
+    keys.push(key);
+  };
+  NSE_INDEX_KEYS.forEach(addKey);
+  (Array.isArray(indices) ? indices : []).forEach((idx) => {
+    addKey(idx?.BackendSymbol || idx?.Symbol);
+  });
+  const filtered = keys.filter((key) => key !== activeUpper);
+  return filtered.length ? filtered : keys;
+}
+
+function getNseIndexPin(active = 'NIFTY', indices = []) {
+  const candidates = getNseIndexCandidates(indices, active);
+  let stored = _benchmarkPinMemory.nse;
+  if (!stored) {
+    try {
+      if (typeof localStorage !== 'undefined') {
+        stored = String(localStorage.getItem(NSE_INDEX_PIN_STORAGE_KEY) || '').toUpperCase();
+      }
+    } catch (_) {}
+  }
+  if (stored && candidates.includes(stored)) {
+    _benchmarkPinMemory.nse = stored;
+    return stored;
+  }
+  if (candidates.includes('BANKNIFTY')) return 'BANKNIFTY';
+  return candidates[0] || 'BANKNIFTY';
+}
+
+function setNseIndexPin(value = '') {
+  const candidate = String(value || '').trim().toUpperCase();
+  if (!candidate) return;
+  _benchmarkPinMemory.nse = candidate;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(NSE_INDEX_PIN_STORAGE_KEY, candidate);
+    }
+  } catch (_) {}
+
+  const equityTicker = document.getElementById('index-ticker-bar');
+  if (equityTicker) {
+    const fresh = renderIndexTicker(window.AppState?.wsState || {});
+    const start = fresh.indexOf('>') + 1;
+    equityTicker.innerHTML = fresh.slice(start, fresh.lastIndexOf('</div>'));
+  }
+}
+
+function renderIndianIndexPill(idx, fallbackKey = '') {
+  const rawBackend = String(idx?.BackendSymbol || idx?.Symbol || fallbackKey || '').trim();
+  const rawDisplay = String(idx?.Symbol || NSE_INDEX_SPECS[rawBackend.toUpperCase()]?.sym || rawBackend).trim();
+  const backendSymbol = escapeHtml(rawBackend);
+  const displayName = escapeHtml(rawDisplay);
+  const rawPrice = idx ? Number(idx['Last Price']) : NaN;
+  const hasPrice = Number.isFinite(rawPrice) && rawPrice > 0;
+  const pChange = hasPrice ? (parseFloat(idx['% Change']) || 0) : 0;
+  const up = pChange >= 0;
+  const priceText = hasPrice ? fmtI(idx['Last Price']) : '—';
+  const changeClass = hasPrice ? `idx-pill-chg ${up ? 'up' : 'down'}` : 'idx-pill-chg na';
+  const changeText = hasPrice ? `${up ? '▲' : '▼'}${Math.abs(pChange).toFixed(2)}%` : '—';
+  return `<button type="button" class="idx-pill" data-index-symbol="${backendSymbol}" data-index-price="${hasPrice ? rawPrice : 0}" data-change-pct="${pChange}" onclick="openEquityTickerChart(this.dataset.indexSymbol, Number(this.dataset.indexPrice), Number(this.dataset.changePct))" title="Open ${displayName} live chart">
+    <span class="idx-pill-sym">${displayName}</span>
+    <span class="idx-pill-val">${priceText}</span>
+    <span class="${changeClass}">${changeText}</span>
+  </button>`;
+}
+
+function renderNseIndexControl(indices = [], active = 'NIFTY') {
+  const candidates = getNseIndexCandidates(indices, active);
+  const selected = getNseIndexPin(active, indices);
+  const byKey = new Map();
+  (Array.isArray(indices) ? indices : []).forEach((idx) => {
+    const key = String(idx?.BackendSymbol || idx?.Symbol || '').trim().toUpperCase();
+    if (key && !byKey.has(key)) byKey.set(key, idx);
+  });
+  const selectedIdx = byKey.get(selected) || { BackendSymbol: selected, Symbol: selected };
+  const pillHtml = renderIndianIndexPill(selectedIdx, selected);
+  const optionHtml = candidates.map((key) => {
+    const spec = NSE_INDEX_SPECS[key];
+    const row = byKey.get(key);
+    const label = spec ? `${spec.label} (${spec.sym})` : String(row?.Symbol || key);
+    return `<option value="${escapeHtml(key)}"${key === selected ? ' selected' : ''}>${escapeHtml(label)}</option>`;
+  }).join('');
+  return `<span class="world-index-control">${pillHtml}<select class="ticker-pin-select" data-pin-scope="nse" aria-label="Select NSE market index" title="Select NSE index to display" onchange="setNseIndexPin(this.value)">${optionHtml}</select></span>`;
+}
+
 function renderWorldIndexControl(benchmarks = {}, idPrefix = '') {
   return renderPinnedBenchmarkControl('world', benchmarks, idPrefix, 'Select world market index', 'Select world index to display');
 }
@@ -336,6 +442,10 @@ window.FX_BENCHMARK_KEYS = FX_BENCHMARK_KEYS;
 window.ALL_BENCHMARK_KEYS = ALL_BENCHMARK_KEYS;
 window.getBenchmarkPin = getBenchmarkPin;
 window.setBenchmarkPin = setBenchmarkPin;
+window.NSE_INDEX_SPECS = NSE_INDEX_SPECS;
+window.NSE_INDEX_KEYS = NSE_INDEX_KEYS;
+window.getNseIndexPin = getNseIndexPin;
+window.setNseIndexPin = setNseIndexPin;
 window.getWorldIndexPin = getWorldIndexPin;
 window.setWorldIndexPin = setWorldIndexPin;
 window.getFxBenchmarkPin = getFxBenchmarkPin;
@@ -353,26 +463,14 @@ function renderIndexTicker(d) {
 
   // The 'indices' array comes from your new unified stream in mTerminals_json.py
   const indices = uniqueTickerIndices(d.allIndices);
-  const active = d.symbol || 'NIFTY';
+  const active = String(d.symbol || 'NIFTY').trim().toUpperCase();
 
-  // The futures reference (NEAR/NEXT/FAR dropdown + price/change/basis)
-  // moved out of this ticker into the top-bar spot meta row — same
-  // "contract selector + facts" arrangement the commodity top-bar uses
-  // (see renderTopBarHtml's spot-meta-row). India VIX lives in the
-  // Decision Engine popup, and world indices / FX use single selectable pills.
-  const pills = indices
-    .filter(idx => (idx.BackendSymbol || idx.Symbol) !== active)
-    .map(idx => {
-      const pChange = parseFloat(idx['% Change']) || 0;
-      const up = pChange >= 0;
-      const backendSymbol = escapeHtml(idx.BackendSymbol || idx.Symbol || '');
-      const displayName = escapeHtml(idx.Symbol || '');
-      return `<button type="button" class="idx-pill" data-index-symbol="${backendSymbol}" data-index-price="${Number(idx['Last Price']) || 0}" data-change-pct="${pChange}" onclick="openEquityTickerChart(this.dataset.indexSymbol, Number(this.dataset.indexPrice), Number(this.dataset.changePct))" title="Open ${displayName} live chart">
-        <span class="idx-pill-sym">${displayName}</span>
-        <span class="idx-pill-val">${fmtI(idx['Last Price'])}</span>
-        <span class="idx-pill-chg ${up ? 'up' : 'down'}">${up ? '▲' : '▼'}${Math.abs(pChange).toFixed(2)}%</span>
-      </button>`;
-    }).join('');
+  // Keep SENSEX fixed in the equity ticker (when not already the active headline
+  // symbol) and expose a single selectable pill for NSE indices alongside the
+  // selectable world index and FX/DXY controls.
+  const sensexIdx = indices.find((idx) => isSensexIndex(idx) && String(idx.BackendSymbol || idx.Symbol || '').trim().toUpperCase() !== active);
+  const sensexHtml = sensexIdx ? renderIndianIndexPill(sensexIdx, 'SENSEX') : '';
+  const nseControlHtml = renderNseIndexControl(indices, active);
 
   const latestBenchmarks = window._globalBenchmarks
     || (window.commodityPrices && window.commodityPrices.latestBenchmarks)
@@ -384,7 +482,7 @@ function renderIndexTicker(d) {
     const ticker = document.getElementById('index-ticker-bar');
     if (ticker) startIndexTickerMotion(ticker);
   });
-  return `<div class="index-ticker" id="index-ticker-bar">${pills}${worldControlHtml}${fxControlHtml}</div>`;
+  return `<div class="index-ticker" id="index-ticker-bar">${sensexHtml}${nseControlHtml}${worldControlHtml}${fxControlHtml}</div>`;
 }
 
 // Patch the frequently-changing quote values without replacing ticker buttons.
@@ -394,18 +492,24 @@ function patchIndexTicker(d) {
   const ticker = document.getElementById('index-ticker-bar');
   if (!ticker) return;
   startIndexTickerMotion(ticker);
-  const active = d.symbol || 'NIFTY';
+  const active = String(d.symbol || 'NIFTY').trim().toUpperCase();
   const indices = uniqueTickerIndices(d.allIndices)
-    .filter((idx) => (idx.BackendSymbol || idx.Symbol) !== active);
+    .filter((idx) => String(idx.BackendSymbol || idx.Symbol || '').trim().toUpperCase() !== active);
+  const sensexIdx = indices.find((idx) => isSensexIndex(idx));
+  const selectedNse = getNseIndexPin(active, indices);
   const selectedWorld = getWorldIndexPin();
   const selectedFx = getFxBenchmarkPin();
-  const expected = indices.map((idx) => `IDX:${idx.BackendSymbol || idx.Symbol}`)
-    .concat([`BM:${selectedWorld}`, `BM:${selectedFx}`]);
+  const expected = (sensexIdx ? [`IDX:${sensexIdx.BackendSymbol || sensexIdx.Symbol}`] : [])
+    .concat([`IDX:${selectedNse}`, `BM:${selectedWorld}`, `BM:${selectedFx}`]);
   const existing = Array.from(ticker.querySelectorAll('[data-index-symbol],[data-benchmark]'))
     .map((el) => (el.dataset.indexSymbol ? `IDX:${el.dataset.indexSymbol}` : `BM:${el.dataset.benchmark}`));
   const selects = Array.from(ticker.querySelectorAll('.ticker-pin-select'));
   const selectBusy = selects.some((el) => typeof document !== 'undefined' && document.activeElement === el);
-  const selectMismatch = selects.some((el) => (el.dataset.pinScope === 'fx' ? el.value !== selectedFx : el.value !== selectedWorld));
+  const selectMismatch = selects.some((el) => {
+    if (el.dataset.pinScope === 'fx') return el.value !== selectedFx;
+    if (el.dataset.pinScope === 'nse') return el.value !== selectedNse;
+    return el.value !== selectedWorld;
+  });
 
   if (!selectBusy && (expected.join('|') !== existing.join('|') || selectMismatch)) {
     const fresh = renderIndexTicker(d);
@@ -414,19 +518,23 @@ function patchIndexTicker(d) {
   }
 
   const indexPills = Array.from(ticker.querySelectorAll('[data-index-symbol]'));
-  indices.forEach((idx) => {
-    const symbol = String(idx.BackendSymbol || idx.Symbol || '');
-    const pill = indexPills.find((el) => el.dataset.indexSymbol === symbol);
-    if (!pill) return;
+  indexPills.forEach((pill) => {
+    const symbol = String(pill.dataset.indexSymbol || '').trim().toUpperCase();
+    const idx = indices.find((item) => String(item.BackendSymbol || item.Symbol || '').trim().toUpperCase() === symbol);
     const value = pill.querySelector('.idx-pill-val');
     const change = pill.querySelector('.idx-pill-chg');
-    const pct = parseFloat(idx['% Change']) || 0;
-    pill.dataset.indexPrice = String(Number(idx['Last Price']) || 0);
+    const rawPrice = idx ? Number(idx['Last Price']) : NaN;
+    const hasPrice = Number.isFinite(rawPrice) && rawPrice > 0;
+    const pct = hasPrice ? (parseFloat(idx['% Change']) || 0) : 0;
+    pill.dataset.indexPrice = String(hasPrice ? rawPrice : 0);
     pill.dataset.changePct = String(pct);
-    if (value) value.textContent = fmtI(idx['Last Price']);
+    if (value) {
+      if (hasPrice) value.textContent = fmtI(idx['Last Price']);
+      else value.textContent = '—';
+    }
     if (change) {
-      change.className = 'idx-pill-chg ' + (pct >= 0 ? 'up' : 'down');
-      change.textContent = `${pct >= 0 ? '▲' : '▼'}${Math.abs(pct).toFixed(2)}%`;
+      change.className = hasPrice ? ('idx-pill-chg ' + (pct >= 0 ? 'up' : 'down')) : 'idx-pill-chg na';
+      change.textContent = hasPrice ? `${pct >= 0 ? '▲' : '▼'}${Math.abs(pct).toFixed(2)}%` : '—';
     }
   });
   const latestBenchmarks = window._globalBenchmarks

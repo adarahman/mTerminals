@@ -43,8 +43,16 @@
   .decision-flow-action{grid-column:1 / -1;border-left:0;border-top:1px solid var(--border-2);padding:14px 0 0;}
 }
 
+@media (max-width:1280px){
+  .top-bar{flex-wrap:wrap;}
+  .top-bar-left{width:100%;}
+  .top-bar-left .index-ticker{display:flex;max-width:100%;}
+  .expiry-strip{margin-left:auto;flex:0 0 auto;max-width:100%;}
+}
+
 /* was inline after: .db  —  @media (max-width:900px) */
 @media (max-width:900px){
+  .brand-logo{display:none;}
   .db{padding-left: var(--space-6);} /* vertical rail collapses/overlays on narrow screens, see .sec-nav */
   .workspace-overview{grid-template-columns:1fr;gap:16px;padding:16px;}
   body[data-dashboard-destination="analytics"] .analytics-overview{grid-template-columns:1fr;gap:8px;padding:10px 12px;}
@@ -78,7 +86,21 @@
   .expiry-strip{margin-left:auto;flex:0 0 auto;max-width:100%;}
 }
 
+@media (max-width:820px){
+  .top-bar-left{flex-wrap:wrap;row-gap:8px;}
+  .top-bar-left .index-ticker{flex:1 0 100%;width:100%;max-width:100%;padding-left:0;border-left:0;padding-top:6px;border-top:1px solid var(--border-2);}
+}
+
 @media (max-width:640px){
+  .db{padding:10px 12px 24px;}
+  body.rail-collapsed .db{padding-left:12px;}
+  .spot-block{min-width:0;flex:1 1 170px;}
+  .spot-row,.spot-meta-row,.spot-meta-fut{flex-wrap:wrap;row-gap:2px;column-gap:6px;white-space:normal;max-width:100%;}
+  .spot{font-size:clamp(20px,6vw,26px);min-width:0;}
+  .expiry-strip{width:100%;flex-wrap:wrap;justify-content:space-between;min-height:0;padding:6px 8px;gap:6px 10px;border-radius:14px;}
+  .expiry-divider{display:none;}
+  .expiry-pill{align-items:flex-start;padding:2px 4px;}
+  .feed-health-pill{min-width:0;flex:1 1 auto;}
   .workspace-segment-nav,.market-segment-nav{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;}
   body[data-dashboard-destination="analytics"] .analytics-segment-nav{grid-template-columns:repeat(2,minmax(0,1fr));overflow:visible;}
   .institutional-research-grid{grid-template-columns:1fr;}
@@ -101,7 +123,6 @@
 
 @media (max-width:1100px){
   .index-ticker{max-width:100%;}
-  .index-ticker .idx-pill-val{display:none;}
 }
 
 /* was inline after: .exec-grid  —  @media (max-width:900px) */

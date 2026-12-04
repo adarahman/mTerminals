@@ -95,17 +95,30 @@ from ._md.quotes import (
 from ._md.symbols import get_fno_underlyings, index_tokens
 
 
-def get_atm_chain(underlying, expiry_ddmmmyyyy, strikes_around_atm=10, exchange="NFO"):
+def get_atm_chain(
+    underlying,
+    expiry_ddmmmyyyy,
+    strikes_around_atm=10,
+    exchange="NFO",
+    future_quote=None,
+):
     """Resolve the ATM window from the scrip master, then overlay live
     ltp/oi/volume per token via quotes(). Returns the chain dict shape
     from the MarketData Protocol ('underlying', 'spot', 'atm_strike',
     'expiry', 'rows') or None."""
     is_commodity = str(exchange or "").upper() == "MCX"
-    quote = get_futures_quote(underlying) if is_commodity else _spot_quote(underlying)
+    quote = future_quote or (get_futures_quote(underlying) if is_commodity else _spot_quote(underlying))
     if not quote:
         logger.warning("[kotak_market_data] could not fetch spot for %s", underlying)
         return None
-    spot = quote["ltp"]
+    raw_spot = quote.get("ltp") if quote.get("ltp") is not None else quote.get("LTP")
+    try:
+        spot = float(raw_spot)
+    except (TypeError, ValueError):
+        spot = 0.0
+    if spot <= 0:
+        logger.warning("[kotak_market_data] invalid spot for %s", underlying)
+        return None
     atm = _round_to_strike(spot, underlying)
     segment = _fo_segment(underlying)
     rows = _contracts_for(underlying)
@@ -168,22 +181,31 @@ def get_atm_chain(underlying, expiry_ddmmmyyyy, strikes_around_atm=10, exchange=
         if tok:
             quote_by_token[tok] = q
 
-    # Never publish a partly refreshed chain: zero-filled missing legs can
-    # select the wrong wall and overwrite a previously good snapshot. Let the
-    # shared pipeline fall back to NSE/BSE instead.
+    # Never publish a partly refreshed equity chain: zero-filled missing legs
+    # can select the wrong wall and overwrite a previously good snapshot. On
+    # MCX, far-OTM strikes can lack quotes cleanly, so require at least one
+    # quoted leg and skip unquoted strikes rather than failing the whole chain.
     expected_tokens = {str(m["token"]) for m in matches}
     missing_tokens = expected_tokens - set(quote_by_token)
     if missing_tokens:
-        logger.warning(
-            "[kotak_market_data] incomplete chain quote: received %d/%d legs",
-            len(expected_tokens) - len(missing_tokens),
+        if not is_commodity or not quote_by_token:
+            logger.warning(
+                "[kotak_market_data] incomplete chain quote: received %d/%d legs",
+                len(expected_tokens) - len(missing_tokens),
+                len(expected_tokens),
+            )
+            return None
+        logger.info(
+            "[kotak_market_data] MCX chain omitted %d/%d unquoted legs",
+            len(missing_tokens),
             len(expected_tokens),
         )
-        return None
 
     out = []
     for m in matches:
-        q = quote_by_token.get(m["token"]) or {}
+        q = quote_by_token.get(str(m["token"]))
+        if q is None:
+            continue
         ltp = float(q.get("ltp") or q.get("last_traded_price") or 0)
         close = _ohlc_val(q, "close", alt_key=None)
         net_change = q.get("net_change")

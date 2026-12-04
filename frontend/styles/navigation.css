@@ -18,6 +18,9 @@
   align-items:center;
   align-content:center;
   overflow-x:visible;
+  -webkit-font-smoothing:antialiased;
+  -moz-osx-font-smoothing:grayscale;
+  text-rendering:optimizeLegibility;
 }
 
 .index-ticker::-webkit-scrollbar{display:none;}
@@ -26,14 +29,12 @@
   font:inherit;
   color:inherit;
   appearance:none;
-  display:flex;align-items:center;gap:4px;
-  /* #15171c was an unmigrated near-copy of --bg-1 (#16181D), off by
-     ~1 hex unit per channel — repointed, same pattern as
-     paper-trading.css's #0f1116/--bg-0 fix. */
-  background:var(--bg-1);
-  border:1px solid transparent;
+  display:flex;align-items:center;gap:6px;
+  background:var(--bg-2);
+  border:1px solid var(--border);
   border-radius:999px;
-  padding:3px 7px;
+  padding:4px 8px;
+  line-height:1.2;
   cursor:pointer;
   flex-shrink:0;
   box-shadow:0 2px 8px rgba(0,0,0,0.16);
@@ -48,11 +49,11 @@
 
 /* highlights the currently-connected symbol; position stays fixed */
 
-.idx-pill-sym{font-family:var(--font-display);font-size:var(--fs-xs);font-weight:700;color:#fff;letter-spacing:.02em;white-space:nowrap;}
+.idx-pill-sym{font-family:var(--font-sans);font-size:var(--fs-sm);font-weight:600;color:var(--text-secondary);letter-spacing:.03em;line-height:1.2;white-space:nowrap;}
 
-.idx-pill-val{font-size:var(--fs-xs);font-weight:600;color:#fff;font-family:var(--font-mono);white-space:nowrap;font-variant-numeric:tabular-nums;text-align:right;display:inline-block;}
+.idx-pill-val{font-size:var(--fs-sm);font-weight:600;color:#fff;font-family:var(--font-mono);line-height:1.2;white-space:nowrap;font-variant-numeric:tabular-nums;text-align:right;display:inline-block;}
 
-.idx-pill-chg{display:flex;align-items:center;gap:2px;font-size:var(--fs-xs);font-weight:700;font-family:var(--font-mono);white-space:nowrap;font-variant-numeric:tabular-nums;justify-content:flex-end;}
+.idx-pill-chg{display:flex;align-items:center;gap:2px;font-size:var(--fs-sm);font-weight:600;font-family:var(--font-mono);line-height:1.2;white-space:nowrap;font-variant-numeric:tabular-nums;justify-content:flex-end;}
 
 /* Exact copies of --pos/--neg/--text-tertiary, unmigrated. Repointed. */
 .idx-pill-chg.up{color:var(--pos);}
@@ -61,21 +62,25 @@
 
 .idx-pill-chg.na{color:var(--text-tertiary);font-weight:500;}
 .world-index-control{
-  display:inline-flex;align-items:center;gap:0;
+  display:inline-flex;align-items:stretch;gap:0;
   border-radius:999px;
-  background:var(--bg-1);
+  background:var(--bg-2);
   border:1px solid var(--border);
   box-shadow:0 2px 8px rgba(0,0,0,0.16);
   flex-shrink:0;
 }
+.world-index-control>.idx-pill,
 .world-index-control>.idx-pill-benchmark{
   border:0;box-shadow:none;background:transparent;border-radius:999px 0 0 999px;
 }
 .ticker-pin-select{
   appearance:none;
-  width:20px;
-  min-width:20px;
-  height:100%;
+  width:22px;
+  min-width:22px;
+  align-self:stretch;
+  height:auto;
+  min-height:0;
+  line-height:1;
   box-sizing:border-box;
   background-color:transparent;
   background-image:url('data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="10" height="6" viewBox="0 0 12 8"><path d="M1 1l5 5 5-5" stroke="%23868E96" stroke-width="1.6" fill="none" stroke-linecap="round"></path></svg>');
@@ -87,7 +92,7 @@
   border-radius:0 999px 999px 0;
   color:transparent;
   font-size:var(--fs-xs);
-  padding:3px 20px 3px 0;
+  padding:0;
   cursor:pointer;
   flex-shrink:0;
 }
@@ -114,9 +119,9 @@
   box-shadow:0 2px 12px rgba(0,0,0,0.30);
 }
 @media (max-width:1380px){
-  .index-ticker{gap:3px;}
-  .idx-pill{padding:2px 4px;gap:2px;}
-  .idx-pill-sym,.idx-pill-val,.idx-pill-chg{font-size:var(--fs-2xs);}
+  .index-ticker{gap:4px;}
+  .idx-pill{padding:3px 6px;gap:4px;}
+  .idx-pill-sym,.idx-pill-val,.idx-pill-chg{font-size:var(--fs-xs);}
   .expiry-strip{gap:3px;padding:3px 4px 3px 2px;}
   .expiry-pill{padding:3px 4px;}
   .topbar-expiry-pill{min-width:96px;padding-left:6px;}

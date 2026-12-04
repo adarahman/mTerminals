@@ -971,12 +971,13 @@ class CommodityPricesApi:
             )
 
         now = time.monotonic()
-        expiry_cache = self._commodity_expiry_cache.get(symbol)
+        expiry_cache_key = (provider_name, symbol)
+        expiry_cache = self._commodity_expiry_cache.get(expiry_cache_key)
         if expiry_cache and now - expiry_cache[0] < 300:
             expiries = expiry_cache[1]
         else:
             expiries = await asyncio.to_thread(get_expiries, symbol)
-            self._commodity_expiry_cache[symbol] = (time.monotonic(), expiries)
+            self._commodity_expiry_cache[expiry_cache_key] = (time.monotonic(), expiries)
         if not expiries:
             return web.json_response(
                 {

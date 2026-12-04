@@ -1,7 +1,9 @@
 """Broker-neutral market-data adapter for Upstox."""
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+from math import isfinite
 from typing import Optional
+from zoneinfo import ZoneInfo
 
 from market.depth import extract_quote_depth
 from market.providers.nse_bse import _public_futures_quote, resolve_exchange_for_symbol
@@ -14,6 +16,19 @@ def _safe_float(value):
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _derive_quote_change_and_pct(ltp, close, change, pct):
+    """Derive PrevClose and % change from net_change when Upstox echoes LTP in ohlc.close."""
+    if change is None and ltp is not None and close is not None:
+        change = round(ltp - close, 2)
+    if change is not None and ltp is not None and (close is None or close == ltp):
+        inferred = round(ltp - change, 4)
+        if inferred > 0:
+            close = inferred
+    if pct is None and change is not None and close:
+        pct = round((change / close) * 100, 2)
+    return close, change, pct
 
 
 def _upstox_instrument_key(value) -> str | None:
@@ -394,10 +409,7 @@ class UpstoxMarketData:
             return None
         change = _safe_float(quote.get("net_change", quote.get("change")))
         pct = _safe_float(quote.get("percent_change", quote.get("net_change_percentage")))
-        if change is None and close is not None:
-            change = round(ltp - close, 2)
-        if pct is None and close:
-            pct = round((ltp / close - 1) * 100, 2)
+        close, change, pct = _derive_quote_change_and_pct(ltp, close, change, pct)
         return {
             "Contract": symbol,
             "Underlying": underlying.upper(),
@@ -413,17 +425,47 @@ class UpstoxMarketData:
             "PrevClose": close,
             "Volume": _safe_float(quote.get("volume", quote.get("volume_trade_for_the_day"))),
             "OI": _safe_float(quote.get("oi", quote.get("open_interest"))),
+            "Depth": extract_quote_depth(quote),
             "FutSource": "UPSTOX",
         }
 
     def get_commodity_option_expiries(self, underlying):
-        expiries = {
-            expiry.strftime("%Y-%m-%d")
+        today = datetime.now().date()
+        dates = {
+            expiry.date()
             for row in self._commodity_rows(underlying, {"CE", "PE"})
             if (expiry := self._commodity_expiry(row)) is not None
+            and expiry.date() >= today
         }
-        today = datetime.now().date()
-        return sorted(expiry for expiry in expiries if datetime.strptime(expiry, "%Y-%m-%d").date() >= today)
+        return [
+            self._to_ddmmmyyyy(day.strftime("%Y-%m-%d"))
+            for day in sorted(dates)
+        ]
+
+    def get_commodity_option_previous_close_oi(self, token):
+        from brokers.upstox.client import get_historical_candles
+
+        timezone = ZoneInfo("Asia/Kolkata")
+        today = datetime.now(timezone).date()
+        from_date = (today - timedelta(days=14)).isoformat()
+        to_date = (today - timedelta(days=1)).isoformat()
+        candles = get_historical_candles(str(token), "days", 1, from_date, to_date)
+        previous = []
+        for candle in candles or []:
+            if not isinstance(candle, (list, tuple)) or len(candle) < 7:
+                continue
+            try:
+                timestamp = datetime.fromisoformat(
+                    str(candle[0]).replace("Z", "+00:00")
+                )
+                if timestamp.tzinfo is not None:
+                    timestamp = timestamp.astimezone(timezone)
+                oi = float(candle[6])
+            except (TypeError, ValueError):
+                continue
+            if timestamp.date() < today and isfinite(oi) and oi >= 0:
+                previous.append((timestamp, oi))
+        return max(previous, key=lambda item: item[0])[1] if previous else None
 
     def get_commodity_option_chain(
         self, underlying, expiry, strikes_around_atm=10, future_quote=None
@@ -431,10 +473,11 @@ class UpstoxMarketData:
         future = future_quote or self.get_commodity_futures_quote(underlying)
         if not future:
             return None
+        expiry_iso = self._to_iso(expiry)
         rows = [
             row for row in self._commodity_rows(underlying, {"CE", "PE"})
             if self._commodity_expiry(row)
-            and self._commodity_expiry(row).strftime("%Y-%m-%d") == expiry
+            and self._commodity_expiry(row).strftime("%Y-%m-%d") == expiry_iso
             and row.get("instrument_key")
         ]
         strikes = sorted({float(row.get("strike_price") or 0) for row in rows if row.get("strike_price") is not None})
@@ -450,25 +493,24 @@ class UpstoxMarketData:
         ]
         quotes = self.get_batch_quotes("MCX", pairs, mode="FULL")
         out = []
-        for row, (symbol, _key) in zip(rows, pairs):
+        for row, (symbol, key) in zip(rows, pairs):
             quote = quotes.get(symbol) or {}
             ohlc = quote.get("ohlc") or {}
             ltp = _safe_float(quote.get("last_price"))
             close = _safe_float(ohlc.get("close", quote.get("close")))
             change = _safe_float(quote.get("net_change", quote.get("change")))
             pct = _safe_float(quote.get("percent_change", quote.get("net_change_percentage")))
-            if change is None and ltp is not None and close is not None:
-                change = ltp - close
-            if pct is None and ltp is not None and close:
-                pct = (ltp / close - 1) * 100
+            _prev_close, change, pct = _derive_quote_change_and_pct(ltp, close, change, pct)
             out.append({
                 "strike": float(row.get("strike_price")),
                 "type": row.get("instrument_type"),
+                "token": key,
                 "ltp": ltp,
                 "oi": _safe_float(quote.get("oi", quote.get("open_interest"))),
                 "volume": _safe_float(quote.get("volume", quote.get("volume_trade_for_the_day"))),
                 "net_change": change,
                 "pct_change": pct,
+                "depth": extract_quote_depth(quote),
             })
         return {
             "underlying": underlying.upper(),
@@ -476,7 +518,7 @@ class UpstoxMarketData:
             "lot_size": future.get("LotSize"),
             "future_change_pct": future.get("PctChange"),
             "atm_strike": atm,
-            "expiry": expiry,
+            "expiry": self._to_ddmmmyyyy(expiry_iso),
             "rows": sorted(out, key=lambda row: (row["strike"], row["type"])),
         }
 

@@ -12,7 +12,7 @@ import logging
 import os
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timezone
 from io import StringIO
 
 try:
@@ -56,7 +56,24 @@ def _load_fo_scrips(segment: str = "nse_fo") -> list[dict]:
             and (time.time() - os.path.getmtime(cache_path)) < _FO_CSV_TTL_S
         ):
             try:
-                return _parse_fo_csv_file(cache_path)
+                cached = _parse_fo_csv_file(cache_path)
+                stale_expiry = any(
+                    len(str(row.get("expiry") or "")) >= 4
+                    and str(row["expiry"])[-4:].isdigit()
+                    and int(str(row["expiry"])[-4:]) >= 2034
+                    for row in cached
+                )
+                if not stale_expiry and segment == "mcx_fo":
+                    import re
+                    for row in cached[:25]:
+                        m = re.search(r"(\d{2})([A-Z]{3})(\d{2})", str(row.get("tradingsymbol") or ""))
+                        if m:
+                            expected = f"{m.group(1)}-{m.group(2).title()}-20{m.group(3)}"
+                            if row.get("expiry") != expected:
+                                stale_expiry = True
+                            break
+                if not stale_expiry:
+                    return cached
             except Exception as exc:
                 logger.warning("[kotak_market_data] cached scrip-master parse failed: %s", exc)
 
@@ -312,8 +329,17 @@ def _parse_fo_csv_text(text: str) -> list[dict]:
 
 
 def _unix_to_iso(epoch_seconds: int) -> str:
-    """Kotak's scrip-master CSV stores expiry as a unix timestamp plus a
-    ~10-year offset (their DB lapse workaround, see the SDK's own
-    search_scrip conversion). Reversing it with the same 315511200s
-    offset the SDK adds, formatted as this codebase's '%d-%b-%Y'."""
-    return datetime.fromtimestamp(epoch_seconds + 315511200).strftime("%d-%b-%Y")
+    """Convert Kotak's scrip-master expiry timestamp to '%d-%b-%Y'.
+
+    NFO rows store expiry with a ~10-year offset (1980 epoch, needing
+    +315511200s), whereas MCX/BFO rows can carry standard 1970 unix
+    timestamps (~1.7B+ for 2024+). Adding +315511200 to a 1970-epoch
+    timestamp shifts 2026 expiries into 2036, so only apply the offset
+    when the raw timestamp is below 1_650_000_000.
+    """
+    ts = (
+        epoch_seconds
+        if epoch_seconds >= 1_650_000_000
+        else epoch_seconds + 315511200
+    )
+    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%d-%b-%Y")

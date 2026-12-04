@@ -354,7 +354,7 @@ class CommodityPricesView {
     const contract = String(quote.Contract || '').trim().toUpperCase();
     if (contract) {
       const rest = contract.slice(symbol.length);
-      if (!contract.startsWith(symbol) || !rest || !/^[-\d]/.test(rest)) return false;
+      if (!contract.startsWith(symbol) || !rest || !/^[-\d\s]/.test(rest)) return false;
     }
     return true;
   }
@@ -392,7 +392,7 @@ class CommodityPricesView {
       // 'NATURALGAS28DEC26FUT' matches 'NATURALGAS'; 'GOLDM30NOV26FUT'
       // must NOT match 'GOLD' — require a digit boundary after the symbol.
       const rest = contract.slice(this.symbol.length);
-      if (!contract.startsWith(this.symbol) || !/^\d/.test(rest)) return false;
+      if (!contract.startsWith(this.symbol) || !/^[\d\s]/.test(rest)) return false;
     }
     const prevClose = Number(quote.PrevClose);
     if (Number.isFinite(prevClose) && prevClose > 0
