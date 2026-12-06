@@ -102,7 +102,6 @@ class NseBseMarketData:
     def get_atm_chain(
         self, underlying, expiry_ddmmmyyyy, strikes_around_atm=10, exchange="NFO"
     ):
-        del strikes_around_atm  # public API returns the whole expiry; caller filters
         from market.providers.nse_bse_client import (
             BSE_INDEX_SCRIP_CODES,
             fetch_bse_json_options,
@@ -124,7 +123,7 @@ class NseBseMarketData:
                     f"Public BSE option chain empty for {underlying} {expiry_dash}"
                 )
             df = df.rename(columns={"Strike": "StrikePrice"})
-            spot = float(df["Spot"].iloc[0]) if "Spot" in df.columns else 0.0
+            spot = float(df["Spot"].iloc[0]) if "Spot" in df.columns else float(spot or 0.0)
         else:
             payload = fetch_option_chain(underlying, expiry_dash)
             df = parse_option_chain_response(payload, expiry_dash)
@@ -151,7 +150,10 @@ class NseBseMarketData:
                         "low": None,
                         "close": None,
                         "oi": _safe_float(rec.get(f"{side}_OI")),
+                        "chg_oi": _safe_float(rec.get(f"{side}_ChgOI")),
                         "volume": _safe_float(rec.get(f"{side}_Volume")),
+                        "oi_unit": "lots",
+                        "volume_unit": "lots",
                         "net_change": rec.get(f"{side}_Change"),
                         "pct_change": rec.get(f"{side}_pChange"),
                         "bid_price": rec.get(f"{side}_BidPrice"),
@@ -163,10 +165,23 @@ class NseBseMarketData:
                     }
                 )
         rows.sort(key=lambda r: (r["strike"], r["type"]))
+        atm_strike = _atm_from_rows(rows, spot)
+        if strikes_around_atm is not None and strikes_around_atm >= 0 and rows:
+            strikes = sorted({r["strike"] for r in rows})
+            anchor = atm_strike if atm_strike in strikes else (
+                min(strikes, key=lambda s: abs(s - spot)) if spot else strikes[len(strikes) // 2]
+            )
+            atm_idx = strikes.index(anchor)
+            window = set(
+                strikes[max(0, atm_idx - strikes_around_atm) : atm_idx + strikes_around_atm + 1]
+            )
+            rows = [r for r in rows if r["strike"] in window]
         return {
+            "source": "NSE_BSE",
+            "oi_unit": "lots",
             "underlying": underlying,
             "spot": spot,
-            "atm_strike": _atm_from_rows(rows, spot),
+            "atm_strike": atm_strike,
             "expiry": expiry_ddmmmyyyy,
             "rows": rows,
         }

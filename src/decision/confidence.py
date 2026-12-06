@@ -17,11 +17,12 @@ def derive_bias(score: float, conflict: bool) -> Tuple[str, str]:
     from the raw pos/neg sub-signal headcount used to set `conflict`.
     Those two checks measure different things (weighted magnitude vs.
     unweighted count) and can legitimately disagree: e.g. PCR + engine
-    bias (52% combined weight) can be strongly bullish while 4 minor,
-    lightly-weighted signals (fut/maxPain/OI-vel/smart-money, 48%
-    combined) each lean just past the 0.15 noise floor in the other
-    direction. Discarding the composite's direction in that case would
-    mislabel a genuinely bullish read as flatly "CONFLICTED".
+    bias (46% of the effective score) can be strongly bullish while
+    futures, max-pain, OI velocity, capital flow, and oversold support
+    lean just past the 0.15 noise floor in the other direction.
+    Smart-money turnover/OI context is excluded from both calculations.
+    Discarding the composite's direction in that case would mislabel a
+    genuinely bullish read as flatly "CONFLICTED".
 
     Instead: conflict downgrades conviction (forces WEAK strength, which
     downstream already routes to a WAIT action) while still reporting
@@ -56,7 +57,6 @@ def compute_confidence(
     - VIX regime alignment
     - DTE decay
     - Volume-confirmed OI velocity bonus
-    - Smart money confirmation bonus
     - Conflict penalty
     """
     base = abs(composite) * 60                    # max 60 from pure direction strength
@@ -79,9 +79,9 @@ def compute_confidence(
     if (pcr_score >= 0.65 and composite > 0) or (pcr_score <= -0.65 and composite < 0):
         base += 8
 
-    # Smart money agrees with direction → extra conviction (+5 max)
-    if (sm_score > 0.2 and composite > 0) or (sm_score < -0.2 and composite < 0):
-        base += 5
+    # `sm_score` remains in the signature for compatibility with callers,
+    # but smart-money turnover/OI rankings are descriptive only. They do not
+    # establish aggressor direction and therefore cannot change confidence.
 
     # DTE discount
     if   dte == 0: base *= 0.55

@@ -19,6 +19,7 @@ const commodityView = read('Dashboard/commodity-prices.js');
 const commodityCss = read('styles/commodity-prices.css');
 const paperTrading = read('Dashboard/paper-trading-shared.js');
 const strikeReport = read('Dashboard/strike-detail-report-view.js');
+const marketRenderer = read('Dashboard/chain/chain-dashboard-renderer.js');
 const formatterContext = {};
 vm.runInNewContext(formatters, formatterContext);
 const chartSources = [
@@ -41,6 +42,7 @@ const checks = [
   ['modal focus is trapped and restored', modal.includes('trapFocus') || (modal.includes('focusableSelector') && modal.includes('requestAnimationFrame(() => invoker.focus())'))],
   ['live popover actions are native labeled buttons', algo.includes('<button type="button" class="algo-close"') && depth.includes('<button type="button" class="depth-reset"')],
   ['all shipped canvases expose an accessible chart question', canvases.length > 0 && canvases.every((tag) => /role="img"/.test(tag) && /aria-label="[^"]+"/.test(tag))],
+  ['Market Pulse includes the collapsed Greeks-by-Moneyness chart after its summary', marketRenderer.includes('${this.buildMarketPulseHtml(d)}\n    ${greeksMoneynessHtml}') && marketRenderer.includes('<details id="sec-greeks-moneyness"') && marketRenderer.includes('onclick="openGreeksChartModal()"')],
   ['every UI-system document records implementation status', docs.length === 10 && docs.every((doc) => doc.includes('## Implementation status'))],
   ['focus treatment uses a semantic token', components.includes('.depth-reset:focus-visible') && components.includes('var(--info)')],
   ['HTML escaping has one shared implementation', formatterContext.escapeHtml(`<b title="x">'&`) === '&lt;b title=&quot;x&quot;&gt;&#39;&amp;' && !chainTemplate.includes('const escapeHtml =') && paperTrading.includes('return escapeHtml(s)') && strikeReport.includes('return escapeHtml(v)')],

@@ -17,11 +17,16 @@ const THETA_DECAY_TREND_MIN_CHANGE_PCT = 0.1;
 const THETA_DECAY_HISTORY = new Map();
 
 function getThetaDecayMetric(greeks, atm, d) {
+  const isCommodity = d && d.instrumentMode === 'commodity';
   const feedState = (window.AppState && window.AppState.feedState) || {};
-  const snapshotAt = Number(feedState.lastMessageAt);
+  const snapshotAt = isCommodity ? Date.now() : Number(feedState.lastMessageAt);
   const now = Date.now();
   const staleAfterMs = (typeof Config !== 'undefined' && Config.ws && Config.ws.staleAfterMs) || 30000;
-  if (feedState.status !== 'LIVE' || feedState.quality !== 'FULL'
+  if (isCommodity) {
+    if (!d.quoteAvailable) {
+      return { available: false, reason: 'Live commodity quote is unavailable.' };
+    }
+  } else if (feedState.status !== 'LIVE' || feedState.quality !== 'FULL'
       || feedState.pipelineDelayed || !Number.isFinite(snapshotAt)
       || now < snapshotAt || now - snapshotAt > staleAfterMs) {
     const reason = feedState.pipelineDelayed
@@ -189,6 +194,7 @@ ChainView.prototype.buildGreeksAlertsHtml = function(greeks, atm, d) {
   // quote move. Theta remains an informational metric, never an order signal.
   const thetaElevated = thetaMetric.available
     && thetaMetric.thetaPct > THETA_DECAY_ALERT_THRESHOLD_PCT;
+  const thetaAttention = thetaElevated || thetaMetric.rising;
   const thetaColor = !thetaMetric.available
     ? 'var(--txt3)'
     : thetaElevated
@@ -217,11 +223,11 @@ ChainView.prototype.buildGreeksAlertsHtml = function(greeks, atm, d) {
     ? alerts.map((a,i)=>{
       const thetaWatch = a.kind === 'theta';
       const rowStyle = thetaWatch
-        ? `display:flex;align-items:center;gap:14px;padding:14px 12px;background:color-mix(in srgb, ${a.clr} 8%, var(--bg-0));border-left:3px solid ${a.clr};border-radius:8px;margin:6px 0 10px;`
+        ? `display:flex;align-items:center;gap:14px;padding:${thetaAttention ? '16px 14px' : '12px'};background:color-mix(in srgb, ${a.clr} ${thetaAttention ? '16%' : '7%'}, var(--bg-0));border:1px solid color-mix(in srgb, ${a.clr} ${thetaAttention ? '58%' : '28%'}, transparent);border-left:${thetaAttention ? '5px' : '3px'} solid ${a.clr};border-radius:8px;margin:6px 0 10px;${thetaAttention ? 'box-shadow:0 0 0 1px color-mix(in srgb, var(--red) 10%, transparent),0 5px 18px color-mix(in srgb, var(--red) 14%, transparent);' : ''}`
         : `display:flex;align-items:center;gap:12px;padding:10px 2px;${i<alerts.length-1?'border-bottom:1px solid var(--border);':''}`;
-      const iconSize = thetaWatch ? 46 : 38;
-      const titleSize = thetaWatch ? 13 : 11.5;
-      const valueSize = thetaWatch ? 22 : 15;
+      const iconSize = thetaWatch ? thetaAttention ? 50 : 42 : 38;
+      const titleSize = thetaWatch ? thetaAttention ? 13.5 : 12 : 11.5;
+      const valueSize = thetaWatch ? thetaAttention ? 24 : 20 : 15;
       return `
       <div data-alert-kind="${thetaWatch ? 'theta-watch' : 'market-context'}" ${thetaWatch ? 'role="status" aria-live="polite"' : ''} style="${rowStyle}">
         <div style="width:${iconSize}px;height:${iconSize}px;flex:0 0 ${iconSize}px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb, ${a.clr} 16%, transparent);${thetaWatch ? '' : `border:1px solid color-mix(in srgb, ${a.clr} 45%, transparent);`}">

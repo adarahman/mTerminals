@@ -22,5 +22,51 @@ state and the frontend SHALL NOT recompute confidence.
 Live decision output is derived only from canonical live analytics. Scenario
 adjustments remain isolated and cannot mutate the decision baseline.
 
+## Current model policy
+
+Keep the existing intraday directional weights unchanged until the archived
+forward outcomes and strategy replay are large enough to support calibration.
+The base evidence weights are scaled to leave 8% for Oversold + OI Support;
+the resulting effective allocation is:
+
+- PCR positioning: 23%
+- Combined market bias: 23%
+- Futures positioning: 16.6%
+- OI velocity: 15.6%
+- Capital flow: 9.2%
+- Max-pain gravity: 4.6%
+- Oversold + OI Support: 8%
+
+These factors form the directional composite. Price-action and volume/price
+confirmation remain bounded confidence adjustments, not additional weighted
+votes. IV, Greeks, expiry, liquidity and the per-trade risk plan continue to
+guide strategy selection or block execution rather than add directional weight.
+
+Smart-money turnover/OI ranking remains descriptive. It is excluded from both
+the directional composite and confidence because the available data does not
+identify whether trades were buyer- or seller-initiated. Promote it only if
+aggressor-side data and out-of-sample validation become available.
+
+## Historical validation data
+
+Each exported decision is archived with its timestamp, expiry, spot, and the
+near-ATM option-chain prices, volume, and OI used at that tick. The archive
+retains the configured decision-history window and feeds the historical option
+fill replay. New confirmation outputs can be checked against later underlying
+movement with:
+
+```bash
+PYTHONPATH=src .venv/bin/python -m backtest.confirmation_validation NIFTY --horizon-minutes 5
+```
+
+This reports descriptive forward outcomes for price-action and volume/price
+confirmations. It does not recalculate every weighted input or establish
+strategy profitability; older decisions without archived chain history cannot
+be reconstructed retroactively. Samples are spaced at the selected horizon to
+reduce overlap. The report marks history `insufficient_history` until it has at
+least 200 non-overlapping outcomes across 20 sessions and at least 100
+directional samples for each confirmation factor. These are review minimums,
+not proof that the model is profitable or calibrated.
+
 **Owner:** `decision.DecisionEngine`. **Approved consumers:** decision view,
 strategy presentation, guarded automation, snapshot replay and backtests.

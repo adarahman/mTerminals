@@ -8,8 +8,16 @@ const strategyView = fs.readFileSync(new URL('../Dashboard/strategy-view.js', im
 assert.match(source, /Evidence Confidence/, 'confidence must be labelled as evidence confidence');
 assert.match(source, /dec\.evidenceCoverage/, 'decision view must consume backend evidence coverage');
 assert.match(source, /dec\.contributors/, 'decision view must expose backend contributors');
-assert.match(source, /\$\{Number\(c\.weight\)\|\|0\}% weight/,
-  'decision summary must show contributor weightage beside each visible evidence item');
+assert.match(source, /decision-engine-evidence-factor-weight/,
+  'decision evidence must show weights in a separate aligned column');
+assert.match(source, /<span>Factor<\/span><span>Value<\/span><span>Weight<\/span>/,
+  'decision evidence must use distinct factor, value, and weight columns');
+assert.match(source, /role: 'confirmation'/,
+  'confirmation factors must remain distinct from weighted directional contributors');
+assert.match(source, /price_action_confirmation/,
+  'decision evidence must expose the price-action confirmation factor');
+assert.match(source, /volume_price_confirmation/,
+  'decision evidence must expose the volume/price confirmation factor');
 assert.match(source, /\['futures', 'Futures positioning', 18\]/,
   'decision detail must retain a visible futures-positioning row when evidence is missing');
 assert.match(source, /dec\.degraded/, 'decision view must expose degraded state');
@@ -17,8 +25,8 @@ assert.match(source, /dec\.missingInputs/, 'decision view must expose missing in
 assert.match(source, /dec\.tradeability/, 'decision view must consume backend tradeability');
 assert.match(source, /dec\.tradeabilityReason/, 'decision view must consume backend tradeability reason');
 assert.match(source, /dec\.confirmationLevels/, 'decision view must consume backend confirmation levels');
-assert.match(source, /INDIA VIX<\/span><strong class="decision-vix-value">\$\{vixPopupHtml\}/,
-  'decision evidence popup must display India VIX value and change info');
+assert.match(source, /<small>India VIX<\/small><strong class="decision-vix-value">\$\{vixPopupHtml\}/,
+  'decision evidence popup must display India VIX value and change info with the summary metrics');
 assert.match(source, /d\.indiaVixChgPct/, 'decision evidence popup must read indiaVixChgPct');
 assert.doesNotMatch(dashboardRenderer, /renderDecisionActionBarHtml|decision-sticky-plan/, 'Home must not repeat the decision as a second summary block');
 assert.match(source, /cas-unavailable/, 'NIFTY CAS must remain visible when the indicative value is unavailable');

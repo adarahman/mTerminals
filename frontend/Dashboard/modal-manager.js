@@ -348,7 +348,11 @@ class ModalManager {
       const value=Number(v);
       return Number.isFinite(value)?`₹${num(value/10000000,2)} Cr`:'—';
     };
-    const values=[['[data-trade-pe-flow]',crore(d.totalPeCapitalFlow)],['[data-trade-ce-flow]',crore(d.totalCeCapitalFlow)],['[data-trade-net-flow]',crore(d.netCapitalFlow)],['[data-trade-chain-bias]',d.compositeBias||'—']];
+    const visibleChain=(typeof getFilteredChain==='function')?getFilteredChain(d):(Array.isArray(d.chain)?d.chain:[]);
+    const flowSummary=(app.oiFlow&&typeof app.oiFlow.getCapitalFlowSnapshotSummary==='function')
+      ?app.oiFlow.getCapitalFlowSnapshotSummary(visibleChain,d)
+      :{peFlow:d.totalPeCapitalFlow,ceFlow:d.totalCeCapitalFlow,netFlow:d.netCapitalFlow};
+    const values=[['[data-trade-pe-flow]',crore(flowSummary.peFlow)],['[data-trade-ce-flow]',crore(flowSummary.ceFlow)],['[data-trade-net-flow]',crore(flowSummary.netFlow)],['[data-trade-chain-bias]',d.compositeBias||'—']];
     values.forEach(([selector,value])=>{const el=tradeHost.querySelector(selector);if(el&&el.textContent!==value)el.textContent=value;});
   }
   const meta=document.getElementById('option-chain-expiry-meta');

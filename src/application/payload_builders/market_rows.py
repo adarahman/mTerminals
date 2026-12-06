@@ -64,13 +64,17 @@ def build_bid_ask_map(frame) -> dict[int, dict]:
         ce_ask_qty = _nullable_int(row.get("CE_AskQty"))
         pe_bid_qty = _nullable_int(row.get("PE_BidQty"))
         pe_ask_qty = _nullable_int(row.get("PE_AskQty"))
+        ce_change = nullable_rounded_number(row.get("CE_Change"), 2)
+        pe_change = nullable_rounded_number(row.get("PE_Change"), 2)
         result[strike] = {
             "ceBid": ce_bid,
             "ceAsk": ce_ask,
             "peBid": pe_bid,
             "peAsk": pe_ask,
-            "ceChg": rounded_number(row.get("CE_Change", 0), 2),
-            "peChg": rounded_number(row.get("PE_Change", 0), 2),
+            "ceChg": ce_change if ce_change is not None else 0.0,
+            "ceChgAvailable": ce_change is not None,
+            "peChg": pe_change if pe_change is not None else 0.0,
+            "peChgAvailable": pe_change is not None,
             "ceBidQty": ce_bid_qty,
             "ceAskQty": ce_ask_qty,
             "peBidQty": pe_bid_qty,
@@ -109,6 +113,7 @@ def build_chain_rows(master, atm_strike, bid_ask_map, capital_map=None) -> list[
             "ceBid": depth.get("ceBid"),
             "ceAsk": depth.get("ceAsk"),
             "ceChg": depth.get("ceChg", 0.0),
+            "ceChgAvailable": depth.get("ceChgAvailable", depth.get("ceChg") is not None),
             "ceBidQty": depth.get("ceBidQty"),
             "ceAskQty": depth.get("ceAskQty"),
             "ceTotalBidQty": depth.get("ceTotalBidQty"),
@@ -123,6 +128,7 @@ def build_chain_rows(master, atm_strike, bid_ask_map, capital_map=None) -> list[
             "peBid": depth.get("peBid"),
             "peAsk": depth.get("peAsk"),
             "peChg": depth.get("peChg", 0.0),
+            "peChgAvailable": depth.get("peChgAvailable", depth.get("peChg") is not None),
             "peBidQty": depth.get("peBidQty"),
             "peAskQty": depth.get("peAskQty"),
             "peTotalBidQty": depth.get("peTotalBidQty"),

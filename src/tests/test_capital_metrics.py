@@ -60,3 +60,14 @@ def test_capital_walls_respect_spot_side_instead_of_selecting_itm_premium():
 
     assert summary["ce_capital_wall_strike"] == 120.0
     assert summary["pe_capital_wall_strike"] == 110.0
+
+
+def test_build_vol_oi_ratios_scales_contract_volume_to_quantity_oi():
+    from application.payload_builders.export_sections import build_vol_oi_ratios
+
+    ratios = build_vol_oi_ratios(
+        [{"strike": 24000, "ceOI": 65_000, "peOI": 130_000, "ceVol": 1_000, "peVol": 1_000}],
+        lot_size=65,
+    )
+    assert ratios["24000"]["ce"] == 1.0
+    assert ratios["24000"]["pe"] == 0.5

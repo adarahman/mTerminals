@@ -215,11 +215,14 @@ function pcrCls(p){return p>1.3?'badge-bull':p<0.8?'badge-bear':'badge-neutral';
 // can't crash the sort or silently reorder everything around it.
 const _EXPIRY_MONTHS = {JAN:0,FEB:1,MAR:2,APR:3,MAY:4,JUN:5,JUL:6,AUG:7,SEP:8,OCT:9,NOV:10,DEC:11};
 function getFilteredChain(d){
+  return getFilteredChainForRange(d, _chainRange);
+}
+function getFilteredChainForRange(d, range){
   const chainAll=(d&&d.chain)||[];
-  if(_chainRange===9999) return chainAll;
+  if(Number(range)===9999) return chainAll;
   const atm=activeAtm(d);
   const idx=chainAll.findIndex(r=>r.atm||r.strike===atm);
-  return idx<0?chainAll:chainAll.filter((r,i)=>Math.abs(i-idx)<=_chainRange);
+  return idx<0?chainAll:chainAll.filter((r,i)=>Math.abs(i-idx)<=Number(range));
 }
 
 function velMiniCell(v,maxAbs,clr){

@@ -285,6 +285,8 @@ class SmartApiMarketData:
 
         return get_commodity_option_expiries(underlying)
 
+    commodity_previous_close_oi_unit = "units"
+
     def get_commodity_option_previous_close_oi(self, token):
         from brokers.smartapi.history import get_previous_close_oi
 

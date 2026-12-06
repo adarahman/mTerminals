@@ -98,8 +98,14 @@ def build_extra_chains(extra_chains, EXPIRY, spot):
     return additions
 
 
-def build_vol_oi_ratios(chain_rows):
-    """Per-strike volume/OI ratios (Simulator support field)."""
+def build_vol_oi_ratios(chain_rows, lot_size: int = 1):
+    """Per-strike volume/OI ratios (Simulator support field).
+
+    `chain_rows` carries `ceVol`/`peVol` in contracts and `ceOI`/`peOI` in
+    lot-scaled underlying quantity. Pass `lot_size` to convert volume into
+    quantity so the ratio is dimensionless and matches `_build_vol_oi_ratios`.
+    """
+    scale = max(1, _to_int(lot_size) or 1)
     vol_oi_ratios = {}
     for row in chain_rows:
         sk = row["strike"]
@@ -108,8 +114,8 @@ def build_vol_oi_ratios(chain_rows):
         ce_vol = row.get("ceVol", 0) or 0
         pe_vol = row.get("peVol", 0) or 0
         vol_oi_ratios[str(sk)] = {
-            "ce": _r(ce_vol / ce_oi, 3) if ce_oi else 0.0,
-            "pe": _r(pe_vol / pe_oi, 3) if pe_oi else 0.0,
+            "ce": _r((ce_vol * scale) / ce_oi, 3) if ce_oi else 0.0,
+            "pe": _r((pe_vol * scale) / pe_oi, 3) if pe_oi else 0.0,
             "ce_vol": ce_vol,
             "pe_vol": pe_vol,
         }

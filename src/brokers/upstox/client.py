@@ -67,6 +67,7 @@ from __future__ import annotations
 import gzip
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -138,6 +139,8 @@ INDEX_KEYS = {
     "FINNIFTY": "NSE_INDEX|Nifty Fin Service",
     "MIDCPNIFTY": "NSE_INDEX|NIFTY MID SELECT",
     "SENSEX": "BSE_INDEX|SENSEX",
+    "BANKEX": "BSE_INDEX|BANKEX",
+    "SENSEX50": "BSE_INDEX|SENSEX50",
     "INDIAVIX": "NSE_INDEX|India VIX",
 }
 
@@ -703,10 +706,22 @@ def get_quotes(instrument_keys) -> dict:
     """Full OHLC + depth quote (v2 — the confirmed-working full-quote
     endpoint; v3 currently only has LTP and a separate OHLC-only variant)."""
     if isinstance(instrument_keys, (list, tuple, set)):
-        instrument_keys = ",".join(
-            _extract_instrument_key(x)
-            for x in instrument_keys
-        )
+        keys = [_extract_instrument_key(x) for x in instrument_keys if x]
+        if not keys:
+            return {}
+        merged = {}
+        # Upstox's /v2/market-quote/quotes accepts up to 500 keys per call.
+        for start in range(0, len(keys), 500):
+            chunk = ",".join(keys[start : start + 500])
+            payload = _session.request(
+                "GET",
+                f"{API_BASE}/v2/market-quote/quotes",
+                params={"instrument_key": chunk},
+            )
+            data = payload.get("data") or {}
+            if isinstance(data, dict):
+                merged.update(data)
+        return merged
 
     payload = _session.request(
         "GET",
@@ -714,6 +729,26 @@ def get_quotes(instrument_keys) -> dict:
         params={"instrument_key": instrument_keys},
     )
     return payload.get("data", {})
+
+
+def get_option_chain(instrument_key: str, expiry: str) -> list:
+    """Fetch Upstox's native option chain (includes strike market_data with `oi` & `prev_oi`)."""
+    payload = _session.request(
+        "GET",
+        f"{API_BASE}/v2/option/chain",
+        params={"instrument_key": instrument_key, "expiry_date": expiry},
+    )
+    data = payload.get("data")
+    return data if isinstance(data, list) else []
+
+
+def _underlying_instrument_key(underlying: str, exchange: str = "NFO") -> Optional[str]:
+    key = index_instrument_key(underlying)
+    if key:
+        return key
+    eq_exchange = "BSE" if (exchange or "").upper() in ("BSE", "BFO") else "NSE"
+    equity = find_equity_token(underlying, exchange=eq_exchange)
+    return (equity or {}).get("instrument_key")
 
 
 def get_spot_quote(underlying: str) -> Optional[dict]:
@@ -802,7 +837,7 @@ def get_atm_chain(
 
     scope = _scope_for_exchange(exchange)
     rows = _load_instrument_dump(scope)
-    name_u = _canonical_name(underlying, rows) or underlying.upper()
+    name_u = (_canonical_name(underlying, rows) or underlying).upper()
     legs = [
         r
         for r in rows
@@ -824,17 +859,14 @@ def get_atm_chain(
     strikes = sorted(
         {float(r["strike_price"]) for r in legs if r.get("strike_price") is not None}
     )
-    step = strikes[1] - strikes[0] if len(strikes) > 1 else 0
     atm_strike = min(strikes, key=lambda s: abs(s - spot_price)) if strikes else None
     if atm_strike is None:
         return None
-    window = (
-        {
-            atm_strike + i * step
-            for i in range(-strikes_around_atm, strikes_around_atm + 1)
-        }
-        if step
-        else {atm_strike}
+    atm_idx = strikes.index(atm_strike)
+    window = set(
+        strikes[
+            max(0, atm_idx - strikes_around_atm) : atm_idx + strikes_around_atm + 1
+        ]
     )
     legs = [r for r in legs if float(r.get("strike_price", -1)) in window]
 
@@ -842,17 +874,70 @@ def get_atm_chain(
     quotes = get_quotes(keys) if keys else {}
     by_key = {}
     for composite, q in quotes.items():
+        if not isinstance(q, dict):
+            continue
         ik = q.get("instrument_token") or composite
-        by_key[ik] = q
+        for variant in {
+            str(ik),
+            str(ik).replace(":", "|"),
+            str(composite),
+            str(composite).replace(":", "|"),
+        }:
+            by_key[variant] = q
+
+    # Upstox's /v2/market-quote/quotes omits `prev_oi`, whereas /v2/option/chain
+    # returns both `oi` and `prev_oi` natively in underlying units so `chg_oi`
+    # stays accurate even when public NSE scraping is unavailable or lagged.
+    oc_by_key = {}
+    try:
+        underlying_key = (
+            index_instrument_key(underlying)
+            or index_instrument_key(name_u)
+            or _underlying_instrument_key(name_u, exchange=exchange)
+            or (
+                _underlying_instrument_key(underlying, exchange=exchange)
+                if name_u != underlying.upper()
+                else None
+            )
+        )
+        oc_rows = get_option_chain(underlying_key, expiry) if underlying_key else []
+    except Exception:
+        oc_rows = []
+    for entry in oc_rows:
+        if not isinstance(entry, dict):
+            continue
+        for field_name in ("call_options", "put_options"):
+            side_obj = entry.get(field_name) or {}
+            side_key = side_obj.get("instrument_key")
+            market_data = side_obj.get("market_data") or {}
+            if side_key and isinstance(market_data, dict):
+                normalized_side_key = str(side_key).replace(":", "|")
+                oc_by_key[str(side_key)] = market_data
+                oc_by_key[normalized_side_key] = market_data
+
+    def _finite(val):
+        if val is None or isinstance(val, bool):
+            return None
+        try:
+            num = float(val)
+        except (TypeError, ValueError):
+            return None
+        return num if math.isfinite(num) else None
 
     out_rows = []
     for r in legs:
-        q = by_key.get(r.get("instrument_key"), {})
+        ik = str(r.get("instrument_key") or "")
+        q = by_key.get(ik) or by_key.get(ik.replace(":", "|")) or {}
+        oc = oc_by_key.get(ik) or oc_by_key.get(ik.replace(":", "|")) or {}
         ohlc = q.get("ohlc") or {}
         ltp = q.get("last_price")
+        if ltp is None:
+            ltp = oc.get("ltp")
         close = q.get("close")
         if close is None:
             close = ohlc.get("close")
+        if close is None:
+            close = oc.get("close_price")
         net_change = q.get("net_change")
         if net_change is None:
             net_change = q.get("change")
@@ -863,24 +948,42 @@ def get_atm_chain(
             pct_change = q.get("net_change_percentage")
         if pct_change is None and net_change is not None and close not in (None, 0):
             pct_change = float(net_change) / float(close) * 100.0
-        out_rows.append(
-            {
-                "strike": float(r.get("strike_price")),
-                "type": r.get("instrument_type"),
-                "instrument_key": r.get("instrument_key"),
-                "trading_symbol": _row_symbol(r),
-                "lot_size": r.get("lot_size"),
-                "ltp": ltp,
-                "oi": q.get("oi"),
-                "volume": q.get("volume"),
-                "close": close,
-                "net_change": net_change,
-                "pct_change": pct_change,
-                "depth": q.get("depth"),
-                "total_buy_quantity": q.get("total_buy_quantity"),
-                "total_sell_quantity": q.get("total_sell_quantity"),
-            }
+
+        q_oi = _finite(q.get("oi"))
+        oc_oi = _finite(oc.get("oi"))
+        prev_oi = _finite(oc.get("prev_oi"))
+        if q_oi is not None and (q_oi > 0 or oc_oi is None or oc_oi == 0):
+            oi_val = q_oi
+        else:
+            oi_val = oc_oi
+        chg_oi = (
+            oi_val - prev_oi
+            if oi_val is not None and prev_oi is not None
+            else None
         )
+        volume = q.get("volume")
+        if volume is None:
+            volume = oc.get("volume")
+        row_out = {
+            "strike": float(r.get("strike_price")),
+            "type": r.get("instrument_type"),
+            "instrument_key": r.get("instrument_key"),
+            "trading_symbol": _row_symbol(r),
+            "lot_size": r.get("lot_size"),
+            "ltp": ltp,
+            "oi": oi_val,
+            "volume": volume,
+            "close": close,
+            "net_change": net_change,
+            "pct_change": pct_change,
+            "depth": q.get("depth"),
+            "total_buy_quantity": q.get("total_buy_quantity"),
+            "total_sell_quantity": q.get("total_sell_quantity"),
+        }
+        if chg_oi is not None:
+            row_out["chg_oi"] = chg_oi
+            row_out["prev_oi"] = prev_oi
+        out_rows.append(row_out)
     out_rows.sort(key=lambda x: (x["strike"], x["type"]))
     return {
         "underlying": name_u,

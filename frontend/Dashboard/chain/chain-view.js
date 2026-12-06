@@ -72,6 +72,7 @@ class ChainView {
     this.centerChainOnATM = true;
     this.grkView = 'delta';
     this.chainRange = RANGE_TAB_DEFAULT;
+    this.summaryRange = SUMMARY_RANGE_DEFAULT;
     this.greeksVisible = false;
     this.pcrVisible = false;
     this.selStrike = null;
@@ -123,7 +124,7 @@ class ChainView {
       b.classList.toggle('active-range', b.textContent.trim() === (range === 9999 ? 'All' : '±' + range));
     });
   });
-  document.querySelectorAll('[data-chain-range-select]').forEach(select => {
+  document.querySelectorAll('[data-option-chain-range-select]').forEach(select => {
     select.value = String(range);
   });
 
@@ -131,7 +132,7 @@ class ChainView {
   // renderer deliberately preserves a focused range select to prevent its
   // menu flickering closed; release focus here so this user-initiated range
   // change is allowed to rebuild the figures immediately.
-  if(el && el.matches && el.matches('[data-chain-range-select]') && typeof el.blur === 'function'){
+  if(el && el.matches && el.matches('[data-option-chain-range-select]') && typeof el.blur === 'function'){
     el.blur();
   }
 
@@ -198,6 +199,16 @@ class ChainView {
   }
 
   if (window.eventBus) window.eventBus.emit('range:change', { range });
+}
+
+  switchSummaryRange(range, el) {
+  this.summaryRange = range;
+  try { localStorage.setItem(SUMMARY_RANGE_STORAGE_KEY, String(range)); } catch (_) {}
+  document.querySelectorAll('[data-summary-range-select]').forEach(select => {
+    select.value = String(range);
+  });
+  if(el && el.matches && el.matches('[data-summary-range-select]') && typeof el.blur === 'function') el.blur();
+  if(_data) _rerenderChainPanels();
 }
 
   switchVelTab(win, el) {

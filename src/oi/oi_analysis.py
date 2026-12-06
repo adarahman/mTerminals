@@ -6,7 +6,7 @@ Fully unifies column names into standard snake_case without spaces.
 """
 import logging
 import os
-from collections import deque
+from collections import defaultdict, deque
 from datetime import datetime, timedelta
 
 import numpy as np
@@ -59,6 +59,12 @@ def signal_strength(price_chg, oi_pct, vol, is_atm, high_volume_threshold=HIGH_V
 
 def combined_view(ce_signal, pe_signal, ce_strength, pe_strength):
     total = ce_strength + pe_strength
+    if "Writing" in ce_signal and "Writing" in pe_signal:
+        return "Range Bound"
+    if "Buying" in ce_signal and "Buying" in pe_signal:
+        return "Mixed / Neutral"
+    if ce_signal == "Short Covering" and pe_signal == "Short Covering":
+        return "Mixed / Neutral"
     if ce_signal == "Short Covering" and pe_signal == "Writing BuildUp" and total >= 8:
         return "Strong Bullish"
     if "Writing" in pe_signal or ce_signal == "Short Covering":
@@ -67,8 +73,6 @@ def combined_view(ce_signal, pe_signal, ce_strength, pe_strength):
         return "Strong Bearish"
     if "Writing" in ce_signal or pe_signal == "Short Covering":
         return "Bearish"
-    if "Buying" in ce_signal and "Buying" in pe_signal:
-        return "Range Bound"
     return "Mixed / Neutral"
 
 
@@ -371,6 +375,49 @@ _FLUSH_INTERVAL_SECONDS = 60  # write to disk at most once per minute
 
 _HISTORY_MEM = DirtyFrameStore()
 _HISTORY_ROWS = deque()
+_HISTORY_BY_KEY = defaultdict(deque)
+_LATEST_SNAPSHOT_BY_SYMBOL: dict = {}
+
+
+def _index_row(row: dict) -> None:
+    symbol = row.get("Symbol")
+    expiry = row.get("Expiry")
+    _HISTORY_BY_KEY[(symbol, expiry)].append(row)
+    ts = row.get("snapshot_time")
+    if symbol is None or ts is None:
+        return
+    current = _LATEST_SNAPSHOT_BY_SYMBOL.get(symbol)
+    if current is None or ts > current[0]:
+        _LATEST_SNAPSHOT_BY_SYMBOL[symbol] = (ts, [row])
+    elif ts == current[0]:
+        current[1].append(row)
+
+
+def _refresh_latest_symbol(symbol) -> None:
+    _LATEST_SNAPSHOT_BY_SYMBOL.pop(symbol, None)
+    last_ts = None
+    latest_rows: list[dict] = []
+    for (sym, _expiry), bucket in _HISTORY_BY_KEY.items():
+        if sym != symbol:
+            continue
+        for row in bucket:
+            ts = row.get("snapshot_time")
+            if ts is None:
+                continue
+            if last_ts is None or ts > last_ts:
+                last_ts = ts
+                latest_rows = [row]
+            elif ts == last_ts:
+                latest_rows.append(row)
+    if last_ts is not None:
+        _LATEST_SNAPSHOT_BY_SYMBOL[symbol] = (last_ts, latest_rows)
+
+
+def _rebuild_history_indexes() -> None:
+    _HISTORY_BY_KEY.clear()
+    _LATEST_SNAPSHOT_BY_SYMBOL.clear()
+    for row in _HISTORY_ROWS:
+        _index_row(row)
 
 
 def _history_frame():
@@ -403,6 +450,7 @@ def _ensure_history_loaded(log_path):
     _HISTORY_ROWS.clear()
     if not df.empty:
         _HISTORY_ROWS.extend(df.to_dict("records"))
+    _rebuild_history_indexes()
     if len(df) != original_len:
         # Persist the startup prune on the next periodic/graceful flush.
         _HISTORY_MEM.replace(df)
@@ -410,17 +458,12 @@ def _ensure_history_loaded(log_path):
 
 def read_last_json_snapshot(symbol, log_path=JSON_HISTORY_LOG_PATH):
     _ensure_history_loaded(log_path)
-    existing = _history_frame()
-
-    if existing is None or existing.empty or "snapshot_time" not in existing.columns:
+    latest = _LATEST_SNAPSHOT_BY_SYMBOL.get(symbol)
+    if not latest:
         return None
 
-    existing = existing[existing["Symbol"] == symbol]
-    if existing.empty:
-        return None
-
-    last_ts = existing["snapshot_time"].max()
-    prev_poll = existing[existing["snapshot_time"] == last_ts].copy()
+    last_ts, latest_rows = latest
+    prev_poll = pd.DataFrame.from_records(latest_rows)
     logger.info(f"Found previous snapshot from {last_ts} ({len(prev_poll)} rows) for {symbol} — using it for deltas.")
     return prev_poll
 
@@ -445,12 +488,34 @@ def append_json_history(
         history_df = history_df[incoming_times >= cutoff]
     if history_df.empty:
         return
-    _HISTORY_ROWS.extend(history_df.to_dict("records"))
+    new_records = history_df.to_dict("records")
+    _HISTORY_ROWS.extend(new_records)
+    for row in new_records:
+        _index_row(row)
+    expired_symbols = set()
     while _HISTORY_ROWS:
         timestamp = pd.to_datetime(_HISTORY_ROWS[0].get("snapshot_time"), errors="coerce")
         if pd.isna(timestamp) or timestamp >= cutoff:
             break
-        _HISTORY_ROWS.popleft()
+        removed = _HISTORY_ROWS.popleft()
+        key = (removed.get("Symbol"), removed.get("Expiry"))
+        bucket = _HISTORY_BY_KEY.get(key)
+        if bucket:
+            if bucket[0] is removed:
+                bucket.popleft()
+            else:
+                for idx, item in enumerate(bucket):
+                    if item is removed:
+                        del bucket[idx]
+                        break
+            if not bucket:
+                del _HISTORY_BY_KEY[key]
+        sym = removed.get("Symbol")
+        latest = _LATEST_SNAPSHOT_BY_SYMBOL.get(sym)
+        if latest is not None and removed.get("snapshot_time") == latest[0]:
+            expired_symbols.add(sym)
+    for sym in expired_symbols:
+        _refresh_latest_symbol(sym)
 
     # Keep the persistence dirty flag without rebuilding/copying the growing
     # DataFrame on every market snapshot.
@@ -580,6 +645,32 @@ def _continuous_provider_history(hist, provider):
 # _HISTORY_MEM, the same parquet-backed log append_json_history() has
 # been accumulating tick-by-tick all along, so real multi-timestamp
 # history is actually available for the lookback.
+def classify_oi_velocity_signal(ce_doi: float, pe_doi: float) -> str:
+    """Shared OI-velocity directional classification across all market segments."""
+    if ce_doi > 0 and pe_doi > 0:
+        return "Writing BuildUp"
+    if ce_doi < 0 and pe_doi < 0:
+        return "Unwinding"
+    if ce_doi > 0 and pe_doi <= 0:
+        return "CE Build / PE Unwind"
+    if ce_doi <= 0 and pe_doi > 0:
+        return "PE Build / CE Unwind"
+    return "Neutral"
+
+
+def select_velocity_baseline(ages_and_items, target_age_seconds: float):
+    """Pick the snapshot closest to target_age_seconds that is at least half-window old."""
+    best_item, best_age, best_diff = None, 0.0, float("inf")
+    min_age = target_age_seconds * 0.5
+    for age, item in ages_and_items:
+        diff = abs(age - target_age_seconds)
+        if diff < best_diff and age >= min_age:
+            best_diff = diff
+            best_age = age
+            best_item = item
+    return best_item, best_age
+
+
 def get_oi_velocity(current_df, symbol, expiry, windows=(5, 15, 30), lot_size=1,
                      log_path=JSON_HISTORY_LOG_PATH, provider=""):
     """
@@ -604,11 +695,13 @@ def get_oi_velocity(current_df, symbol, expiry, windows=(5, 15, 30), lot_size=1,
     wildly-swinging, nonsense delta values.
     """
     _ensure_history_loaded(log_path)
-    hist = _history_frame()
-    if hist is None or hist.empty or "Symbol" not in hist.columns:
+    bucket = _HISTORY_BY_KEY.get((symbol, expiry))
+    if not bucket:
         return pd.DataFrame()
 
-    hist = hist[(hist["Symbol"] == symbol) & (hist["Expiry"] == expiry)]
+    hist = pd.DataFrame.from_records(bucket)
+    if hist.empty or "snapshot_time" not in hist.columns:
+        return pd.DataFrame()
     if provider:
         # Bridge a provider transition only when adjacent snapshots prove
         # that the normalized OI series is continuous. Otherwise retain the
@@ -624,25 +717,17 @@ def get_oi_velocity(current_df, symbol, expiry, windows=(5, 15, 30), lot_size=1,
     rows = []
     for w in windows:
         target_age = w * 60
-        best_ts, best_diff = None, float("inf")
-        for ts in snap_times:
-            age = (now_ts - pd.Timestamp(ts)).total_seconds()
-            diff = abs(age - target_age)
-            if diff < best_diff and age >= target_age * 0.5:
-                best_diff = diff
-                best_ts = ts
+        best_ts, actual_age = select_velocity_baseline(
+            (((now_ts - pd.Timestamp(ts)).total_seconds(), ts) for ts in snap_times),
+            target_age,
+        )
         if best_ts is None:
             continue  # no snapshot old enough yet for this window
 
         # Scale factor to normalize the raw delta (measured over whatever
         # the ACTUAL elapsed time to best_ts was, which can legitimately
         # range from 0.5x to >1x of target_age given the matching logic
-        # above) up to a consistent target_age-equivalent rate. Without
-        # this, two consecutive ticks matching snapshots of different real
-        # ages (e.g. 2.6min vs 4.9min for a nominal 5min window) produce
-        # wildly different-looking deltas for the same underlying rate of
-        # change — this is what was showing up as "abrupt" VEL jumps.
-        actual_age = (now_ts - pd.Timestamp(best_ts)).total_seconds()
+        # above) up to a consistent target_age-equivalent rate.
         scale = (target_age / actual_age) if actual_age > 0 else 1.0
 
         prev_by_strike = {
@@ -663,16 +748,7 @@ def get_oi_velocity(current_df, symbol, expiry, windows=(5, 15, 30), lot_size=1,
             if ce_now == 0 and pe_now == 0:
                 continue
 
-            if ce_doi > 0 and pe_doi > 0:
-                signal = "Writing BuildUp"
-            elif ce_doi < 0 and pe_doi < 0:
-                signal = "Unwinding"
-            elif ce_doi > 0 and pe_doi <= 0:
-                signal = "CE Build / PE Unwind"
-            elif ce_doi <= 0 and pe_doi > 0:
-                signal = "PE Build / CE Unwind"
-            else:
-                signal = "Neutral"
+            signal = classify_oi_velocity_signal(ce_doi, pe_doi)
 
             rows.append({
                 "window": w,

@@ -184,6 +184,11 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
   const casTitle = casSession
     ? `${spotDisplay.cas?.priceType === 'reference' ? 'CAS REF' : 'CAS'} · ${spotDisplay.cas?.source || 'CAS indicative'}${spotDisplay.cas?.asOf ? ` · As of ${spotDisplay.cas.asOf}` : ''}`
     : '';
+  const casUnavailable = activeSymbol === 'NIFTY'
+    && spotDisplay.cas?.status === 'unavailable'
+    && spotDisplay.cas.reason !== 'outside_cas_window';
+  const casCoverage = spotDisplay.cas?.coverage || {};
+  const casCoverageLabel = `${Number(casCoverage.available) || 0}/${Number(casCoverage.total) || 0} constituents received`;
   const spotChartTitle = casTitle
     ? `${casTitle} · Click to open ${activeSymbol} live chart`
     : `Click to open ${activeSymbol} live chart`;
@@ -325,6 +330,7 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
             <small id="topbar-basis" class="spot-meta-basis">Basis ${Number(d.basis) >= 0 ? '+' : ''}${fmtN(Number(d.basis) || 0, 1)}</small>`}
           </span>
           <span class="spot-meta">Lot <b id="topbar-lot-size">${d.lotSize ? Number(d.lotSize).toLocaleString('en-IN') : '—'}</b></span>
+          ${casUnavailable ? `<span class="spot-meta cas-unavailable" role="status" title="${escapeHtml(spotDisplay.cas?.reason || 'CAS indicative unavailable')}">CAS unavailable · ${escapeHtml(casCoverageLabel)}</span>` : ''}
           ${isCurrency ? `<span class="spot-meta" id="currency-quote-status" role="status" title="${escapeHtml(d.quoteError || 'Currency futures quote status')}">${d.quoteError ? 'CDS · unavailable' : d.quoteAvailable ? 'CDS · live' : 'CDS · connecting'}</span>` : ''}
         </span>
       </span>
@@ -965,6 +971,27 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
       dec.confirmationLevels && typeof dec.confirmationLevels === 'object'
         ? dec.confirmationLevels
         : {};
+    const priceAction = dec.priceActionConfirmation && typeof dec.priceActionConfirmation === 'object'
+      ? dec.priceActionConfirmation
+      : null;
+    const priceActionLabel = priceAction?.state === 'confirms' ? 'Confirms direction'
+      : priceAction?.state === 'conflicts' ? 'Conflicts with direction'
+        : priceAction?.state === 'mixed' ? 'Mixed signals'
+          : priceAction?.state === 'direction_unavailable' ? 'Direction unavailable'
+            : 'No clear confirmation';
+    const volumePrice = dec.volumePriceConfirmation && typeof dec.volumePriceConfirmation === 'object'
+      ? dec.volumePriceConfirmation
+      : null;
+    const volumePriceLabel = volumePrice?.state === 'confirms' ? 'Confirms session move'
+      : volumePrice?.state === 'conflicts' ? 'Conflicts with session move'
+        : volumePrice?.state === 'mixed' ? 'Mixed / weak confirmation'
+          : volumePrice?.state === 'waiting_for_price_direction' ? 'Waiting for a clear spot move'
+            : 'Unavailable';
+    const volumePriceDetail = volumePrice?.callReturnPct != null
+      && volumePrice?.putReturnPct != null
+      && Number.isFinite(Number(volumePrice.callReturnPct))
+      ? `CE ${Number(volumePrice.callReturnPct) >= 0 ? '+' : ''}${Number(volumePrice.callReturnPct).toFixed(2)}% · PE ${Number(volumePrice.putReturnPct) >= 0 ? '+' : ''}${Number(volumePrice.putReturnPct).toFixed(2)}% · ${Number(volumePrice.matchedStrikes) || 0} strikes`
+      : `Needs a clear session move and usable near-ATM option volume/price data · ${Number(volumePrice?.matchedStrikes) || 0} matched strikes`;
 
     const tradeabilityLabel = tradeability === 'TRADEABLE'
       ? 'TRADEABLE'
@@ -982,14 +1009,26 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
     // decision payload omits contributor records. Otherwise the most useful
     // diagnostic (for example, missing futures OI) disappears from the very
     // panel intended to explain incomplete evidence.
-    const requiredEvidence = [
+    // Backend contributor records carry the authoritative weights. Keep
+    // these fallbacks aligned with each producer for legacy/incomplete
+    // payloads: the main equity engine reserves 8% for oversold/OI support
+    // and scales the shared factors to 92%; the standalone analyzer uses
+    // the shared base weights without that reserve.
+    const requiredEvidence = (isCommodity ? [
       ['pcr', 'PCR positioning', 25],
-      ['engine_bias', 'Combined market bias', 25],
       ['futures', 'Futures positioning', 18],
       ['max_pain', 'Max-pain gravity', 5],
       ['oi_velocity', 'OI velocity', 17],
       ['capital_flow', 'Capital flow', 10],
-    ].filter(([key]) => !(isCommodity && key === 'engine_bias'));
+    ] : [
+      ['pcr', 'PCR positioning', 23],
+      ['engine_bias', 'Combined market bias', 23],
+      ['futures', 'Futures positioning', 16.6],
+      ['max_pain', 'Max-pain gravity', 4.6],
+      ['oi_velocity', 'OI velocity', 15.6],
+      ['capital_flow', 'Capital flow', 9.2],
+      ['oversold_oi_support', 'Oversold + OI Support', 8],
+    ]);
     const visibleContributors = contributors.filter(c =>
       !(isCommodity && c && c.key === 'engine_bias')
     );
@@ -999,7 +1038,63 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
         visibleContributors.push({ key, label, weight, available: false });
       }
     });
+    // Confirmation factors are deliberately outside the weighted directional
+    // composite, but belong in the visible factor list so the factor count
+    // reflects the full decision evidence surface.
+    [
+      priceAction && {
+        key: 'price_action_confirmation',
+        label: 'Price action & key levels',
+        role: 'confirmation',
+        available: priceAction.score != null,
+        state: priceActionLabel,
+        detail: (priceAction.evidence || []).join(' · ') || priceAction.keyLevelState || 'No clear confirmation',
+        confidenceAdjustment: Number(priceAction.confidenceAdjustment) || 0,
+      },
+      volumePrice && {
+        key: 'volume_price_confirmation',
+        label: 'Volume + price confirmation',
+        role: 'confirmation',
+        available: volumePrice.available === true,
+        state: volumePriceLabel,
+        detail: volumePriceDetail,
+        confidenceAdjustment: Number(volumePrice.confidenceAdjustment) || 0,
+      },
+    ].filter(Boolean).forEach((factor) => {
+      if (!contributorKeys.has(factor.key)) {
+        visibleContributors.push(factor);
+        contributorKeys.add(factor.key);
+      }
+    });
     const evidenceCoverage = Number.isFinite(Number(dec.evidenceCoverage)) ? Number(dec.evidenceCoverage) : 0;
+    const readinessGates = Array.isArray(dec.readinessGates) ? dec.readinessGates : [];
+    const riskPlan = dec.riskPlan && typeof dec.riskPlan === 'object' ? dec.riskPlan : {};
+    const riskContext = {symbol: d.symbol || '', expiry: d.expiry || ''};
+    const riskPlanKey = window.ptDecisionRiskPlanKey ? window.ptDecisionRiskPlanKey(dec, riskContext) : '';
+    const riskDraft = window.ptGetDecisionRiskPlan ? window.ptGetDecisionRiskPlan(dec, riskContext) : {};
+    const riskGateFields = {
+      risk_invalidation: Boolean(String(riskDraft.invalidation || '').trim()),
+      risk_position_size: Number.isInteger(Number(riskDraft.positionSizeLots)) && Number(riskDraft.positionSizeLots) > 0,
+      risk_maximum_loss: Number.isFinite(Number(riskDraft.maximumLoss)) && Number(riskDraft.maximumLoss) > 0,
+      risk_exit_plan: Boolean(String(riskDraft.exitPlan || '').trim()),
+    };
+    const outstandingReadiness = readinessGates.filter(g => {
+      if (Object.prototype.hasOwnProperty.call(riskGateFields, g.key)) return !riskGateFields[g.key];
+      return g.passed !== true;
+    });
+    const remainingBlocker = outstandingReadiness.map(g => g.detail || g.label).filter(Boolean).join('; ')
+      || (dec.degraded ? 'Required decision evidence is missing.'
+        : dec.conflictFlag ? 'Decision signals conflict.'
+          : Number(dec.confidence) < 40 ? 'Decision confidence is below the execution threshold.'
+            : dec.actionType === 'WAIT' ? 'The decision engine is still at WAIT.' : '');
+    const visibleTradeability = riskDraft.complete
+      ? (dec.executionEligible === true ? 'PAPER READY' : 'CONDITIONAL')
+      : tradeabilityLabel;
+    const visibleTradeabilityReason = riskDraft.complete
+      ? (dec.executionEligible === true
+        ? 'Risk plan complete; user-triggered paper strategy is available.'
+        : `Risk plan saved. Setup blocked: ${remainingBlocker || tradeabilityReason}`)
+      : tradeabilityReason;
     const decisionDegraded = dec.degraded === true;
     const decisionMissing = Array.isArray(dec.missingInputs)
       ? dec.missingInputs.filter(key => !(isCommodity && key === 'engine_bias')) : [];
@@ -1098,7 +1193,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
     // Ranking by absolute weighted contribution surfaces the evidence that
     // moved the composite score most, irrespective of bullish/bearish sign.
     const heroContributors = visibleContributors
-      .filter(c => c.available !== false && Number.isFinite(Number(c.weightedContribution)))
+      .filter(c => c.role !== 'confirmation' && c.available !== false && c.weightedContribution != null && Number.isFinite(Number(c.weightedContribution)))
       .sort((a,b) => Math.abs(Number(b.weightedContribution)) - Math.abs(Number(a.weightedContribution)))
       .slice(0,3);
     const heroWhyHtml = heroContributors.length
@@ -1129,38 +1224,60 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
       : escapeHtml(shortVal(vrd.vix));
     const decisionEvidenceHtml = `<div class="decision-evidence-top"><div class="decision-flow-content">${heroWhyHtml}</div></div>`;
     const decisionEvidenceDetailsHtml = `<div id="decision-engine-evidence" class="decision-engine-evidence" role="tooltip">
-        <div class="decision-engine-evidence-title">Decision Evidence</div>
-        <div class="decision-engine-evidence-reason">${escapeHtml(tradeabilityReason)}</div>
+        <div class="decision-engine-evidence-title">Decision Evidence · ${visibleContributors.length} factors</div>
         <div class="decision-engine-evidence-summary">
-          <span>Confidence <strong>${conf}%</strong></span>
-          <span>Coverage <strong>${evidenceCoverage}%</strong></span>
+          <span><small>Confidence</small><strong>${conf}%</strong></span>
+          <span><small>Coverage</small><strong>${evidenceCoverage}%</strong></span>
+          <span><small>PCR</small><strong>${shortVal(vrd.pcr)}</strong></span>
+          <span title="${escapeHtml(vixPopupTitle)}"><small>India VIX</small><strong class="decision-vix-value">${vixPopupHtml}</strong></span>
+          <span><small>Grade</small><strong style="color:${gradeColor};">${risk.tradeGrade || '—'}</strong></span>
+          <span><small>IV</small><strong style="color:${ivRgColor};">${risk.ivRegime || '—'}</strong></span>
         </div>
-        <div class="decision-engine-evidence-meta">
-          <div><span>PCR</span><strong>${shortVal(vrd.pcr)}</strong></div>
-          <div title="${escapeHtml(vixPopupTitle)}"><span>INDIA VIX</span><strong class="decision-vix-value">${vixPopupHtml}</strong></div>
-          <div><span>Grade</span><strong style="color:${gradeColor};">${risk.tradeGrade || '—'}</strong></div>
-          <div><span>IV</span><strong style="color:${ivRgColor};">${risk.ivRegime || '—'}</strong></div>
-          <div class="decision-engine-evidence-execution"><span>Execution</span><strong>${isCommodity
-            ? 'Informational only · no execution trigger'
-            : confirmationLevels.belowSupport != null || confirmationLevels.aboveResistance != null
-              ? `${tradeability === 'NO_TRADE' ? 'Upgrade when' : 'Confirm at'} ${confirmationLevels.belowSupport != null ? `below ${fmtI(confirmationLevels.belowSupport)}` : ''}${confirmationLevels.belowSupport != null && confirmationLevels.aboveResistance != null ? ' · ' : ''}${confirmationLevels.aboveResistance != null ? `above ${fmtI(confirmationLevels.aboveResistance)}` : ''}`
-              : `ATM ${confirmationLevels.atm != null ? fmtI(confirmationLevels.atm) : '—'}`}</strong></div>
-        </div>
-        ${actionTip ? `<div class="decision-engine-evidence-reason">${escapeHtml(actionTip)}</div>` : ''}
-        <div class="decision-engine-evidence-list">
+        <div class="decision-engine-evidence-columns">
+          <section class="decision-engine-evidence-context" aria-label="Decision context and readiness">
+            <div class="decision-engine-evidence-reason">${escapeHtml(visibleTradeabilityReason)}</div>
+            ${readinessGates.length ? `<div class="decision-engine-evidence-title">Readiness checks</div>
+              <div class="decision-engine-evidence-list">${readinessGates.map(g => {
+                const riskGate = Object.prototype.hasOwnProperty.call(riskGateFields, g.key);
+                const passed = riskGate ? riskGateFields[g.key] : g.passed === true;
+                const state = passed ? 'Pass' : riskGate ? 'Required' : g.available === false ? 'Unavailable / required' : 'Check';
+                return `<div class="decision-engine-evidence-row"><span>${escapeHtml(g.label || g.key || 'Check')}<small>${escapeHtml(g.detail || '')}</small></span><strong>${state}</strong></div>`;
+              }).join('')}</div>` : ''}
+            ${riskDraft.missing && riskDraft.missing.length ? `<div class="decision-engine-evidence-reason">Before entry, complete: ${riskDraft.missing.map(escapeHtml).join(', ')}. These are mandatory per-trade checks and are not part of the directional score.</div>` : ''}
+            <div class="decision-engine-evidence-execution"><span>Execution</span><strong>${isCommodity
+                ? 'Informational only · no execution trigger'
+                : confirmationLevels.belowSupport != null || confirmationLevels.aboveResistance != null
+                  ? `${tradeability === 'NO_TRADE' ? 'Upgrade when' : 'Confirm at'} ${confirmationLevels.belowSupport != null ? `below ${fmtI(confirmationLevels.belowSupport)}` : ''}${confirmationLevels.belowSupport != null && confirmationLevels.aboveResistance != null ? ' · ' : ''}${confirmationLevels.aboveResistance != null ? `above ${fmtI(confirmationLevels.aboveResistance)}` : ''}`
+                  : `ATM ${confirmationLevels.atm != null ? fmtI(confirmationLevels.atm) : '—'}`}</strong></div>
+            ${actionTip ? `<div class="decision-engine-evidence-reason">${escapeHtml(actionTip)}</div>` : ''}
+            <div class="decision-engine-evidence-footer">
+              <span>${sigs.length} signals · ${bullishSignalCount} bullish · ${bearishSignalCount} bearish</span>
+              <span>Feed ${escapeHtml(signalFreshness)} · observed ${escapeHtml(signalObservedLabel)}</span>
+            </div>
+            ${decisionMissing.length ? `<div class="decision-engine-evidence-missing">Missing inputs: ${decisionMissing.map(escapeHtml).join(', ')}</div>` : ''}
+          </section>
+          <section class="decision-engine-evidence-factors" aria-label="Directional evidence factors">
+            <div class="decision-engine-evidence-title">Factors</div>
+            <div class="decision-engine-evidence-factor-head"><span>Factor</span><span>Value</span><span>Weight</span></div>
+            <div class="decision-engine-evidence-factor-list">
           ${visibleContributors.map(c => {
+            if (c.role === 'confirmation') {
+              const confirmationColor = /confirms/i.test(c.state) ? 'var(--pos)'
+                : /conflicts|mixed/i.test(c.state) ? 'var(--neg)' : 'var(--text-tertiary)';
+              const state = c.available ? c.state : (c.state || 'Unavailable');
+              const adjustment = Number(c.confidenceAdjustment) || 0;
+              const adjustmentLabel = adjustment ? ` · ${adjustment > 0 ? '+' : ''}${adjustment} confidence points` : '';
+              return `<div class="decision-engine-evidence-factor-row decision-engine-evidence-confirmation" title="${escapeHtml(c.detail || '')}"><span class="decision-engine-evidence-factor-name">${escapeHtml(c.label)}</span><span class="decision-engine-evidence-factor-value" style="color:${confirmationColor};">${escapeHtml(state)}${adjustmentLabel}</span><strong class="decision-engine-evidence-factor-weight">—</strong></div>`;
+            }
             const contribution = Number(c.weightedContribution);
-            const available = c.available !== false && Number.isFinite(contribution);
+            const available = c.available !== false && c.weightedContribution != null && Number.isFinite(contribution);
             const color = !available ? 'var(--text-tertiary)' : contribution > 0 ? 'var(--pos)' : contribution < 0 ? 'var(--neg)' : 'var(--text-tertiary)';
             const value = available ? `${contribution > 0 ? '+' : ''}${contribution.toFixed(5)}` : 'Unavailable';
-            return `<div class="decision-engine-evidence-row"><span>${escapeHtml(c.label || c.key || 'Evidence')} · ${Number(c.weight)||0}% weight</span><strong style="color:${color};">${value}</strong></div>`;
+            return `<div class="decision-engine-evidence-factor-row"><span class="decision-engine-evidence-factor-name">${escapeHtml(c.label || c.key || 'Evidence')}</span><span class="decision-engine-evidence-factor-value" style="color:${color};">${value}</span><strong class="decision-engine-evidence-factor-weight">${Number(c.weight)||0}%</strong></div>`;
           }).join('')}
+            </div>
+          </section>
         </div>
-        <div class="decision-engine-evidence-footer">
-          <span>${sigs.length} signals · ${bullishSignalCount} bullish · ${bearishSignalCount} bearish</span>
-          <span>Feed ${escapeHtml(signalFreshness)} · observed ${escapeHtml(signalObservedLabel)}</span>
-        </div>
-        ${decisionMissing.length ? `<div class="decision-engine-evidence-missing">Missing inputs: ${decisionMissing.map(escapeHtml).join(', ')}</div>` : ''}
     </div>`;
 
     // Use the wall strikes computed from the coherent backend snapshot.
@@ -1297,8 +1414,8 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
         <div class="verdict-heading-row">
           <div class="verdict-label">Decision Engine</div>
           <div class="verdict-reason-hover" tabindex="0" aria-describedby="decision-engine-evidence">
-            <div class="verdict-tradeability ${tradeabilityCls}" title="Hover for decision evidence and blockers">
-              ${tradeabilityLabel}
+            <div class="verdict-tradeability ${riskDraft.complete ? 'conditional' : tradeabilityCls}" data-default-label="${escapeHtml(tradeabilityLabel)}" data-default-class="${escapeHtml(tradeabilityCls)}" title="Hover for decision evidence and blockers">
+              ${visibleTradeability}
             </div>
             ${decisionEvidenceDetailsHtml}
           </div>
@@ -1306,6 +1423,17 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
         <div class="verdict-call verdict-bias">${bias}${str?` · <span class="verdict-bias-strength">${str}</span>`:''}${conflict?' ⚡':''}</div>
         ${d.futSignal && d.futSignal !== bias ? `<div class="verdict-fut">Fut: <strong style="color:${biasCls(d.futSignal).includes('bull')?'var(--pos)':biasCls(d.futSignal).includes('bear')?'var(--neg)':'var(--warn)'}">${d.futSignal}</strong></div>` : ''}
         ${decisionEvidenceHtml}
+        <details class="decision-risk-plan" data-risk-plan data-risk-plan-key="${escapeHtml(riskPlanKey)}" data-risk-symbol="${escapeHtml(riskContext.symbol)}" data-risk-expiry="${escapeHtml(riskContext.expiry)}" data-execution-eligible="${dec.executionEligible === true}" data-blocking-reason="${escapeHtml(remainingBlocker || tradeabilityReason)}" aria-label="Per-trade risk plan" ${riskDraft.complete ? '' : 'open'}>
+          <summary class="decision-risk-plan-heading"><strong>Before entry: complete your risk plan</strong><span class="decision-risk-plan-state">${riskDraft.complete ? (dec.executionEligible ? 'Complete' : 'Plan complete · setup blocked') : 'Required'}</span></summary>
+          <p class="decision-risk-plan-help">Type your own limits and exit conditions. Each field saves automatically for this setup.</p>
+          <div class="decision-risk-plan-grid">
+            <label>1 · Invalidation point<input data-risk-field="invalidation" type="text" value="${escapeHtml(riskDraft.invalidation || '')}" placeholder="e.g. Spot below 24,000" oninput="ptSaveDecisionRiskPlan(this)"><small>What price or event proves the setup wrong?</small></label>
+            <label>2 · Position size<input data-risk-field="positionSizeLots" type="number" min="1" step="1" value="${escapeHtml(riskDraft.positionSizeLots || '')}" placeholder="Number of lots" oninput="ptSaveDecisionRiskPlan(this)"><small>How many lots will you take?</small></label>
+            <label>3 · Maximum loss<input data-risk-field="maximumLoss" type="number" min="0.01" step="0.01" value="${escapeHtml(riskDraft.maximumLoss || '')}" placeholder="₹ amount" oninput="ptSaveDecisionRiskPlan(this)"><small>Largest loss you will accept.</small></label>
+            <label>4 · Exit plan<input data-risk-field="exitPlan" type="text" value="${escapeHtml(riskDraft.exitPlan || '')}" placeholder="e.g. Stop ₹X; target ₹Y; exit by 3:15" oninput="ptSaveDecisionRiskPlan(this)"><small>State your stop, target, and time exit.</small></label>
+          </div>
+          <div class="decision-risk-plan-status" aria-live="polite">${riskDraft.complete ? (dec.executionEligible ? 'Saved for this setup. The user-triggered paper strategy is available.' : `Saved. Setup blocked: ${escapeHtml(remainingBlocker || tradeabilityReason)}`) : `Complete ${riskDraft.missing && riskDraft.missing.length ? riskDraft.missing.map(escapeHtml).join(', ') : 'all four fields'} to enable the user-triggered paper strategy action.`}</div>
+        </details>
       </div>
       ${this._buildMiniChartHtml(d)}
       <section class="decision-flow-block decision-flow-levels verdict-key-levels">
@@ -1456,7 +1584,8 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
   // CE and green for PE; strike links open the dashboard-native detail view.
 ChainView.prototype.buildChainSummaryHtml = function(d) {
   const disclosureState = window._marketDisclosureState || (window._marketDisclosureState = {});
-  const chain = getFilteredChain(d);
+  const chain = getFilteredChainForRange(d, _summaryRange);
+  const ledgerChain = getFilteredChain(d);
   // The summary can be rendered off-cycle (for example while the dashboard
   // mode is switching). Use the payload's instrument identity so an equity
   // websocket tick cannot change commodity summary formatting.
@@ -1486,7 +1615,7 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
         <span class="section-title nav-card-header-label"><span class="section-icon">📊</span>Option Snapshot</span>
       </div>
       <div class="oi-snap-header-actions">
-        <label class="oi-snap-range"><span>Range</span><select data-chain-range-select onchange="switchChainRange(Number(this.value),this)" aria-label="Option chain strike range">${typeof buildRangeSelectOptionsHtml === 'function' ? buildRangeSelectOptionsHtml(_chainRange) : ''}</select></label>
+        <label class="oi-snap-range"><span>Range</span><select data-summary-range-select onchange="switchSummaryRange(Number(this.value),this)" aria-label="Summary strike range">${typeof buildRangeSelectOptionsHtml === 'function' ? buildRangeSelectOptionsHtml(_summaryRange) : ''}</select></label>
       </div>
     </div>
     <div class="dd-empty">Awaiting chain data…</div>
@@ -1514,6 +1643,12 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
     if (a >= 1e5) return sign + '₹' + (a / 1e5).toFixed(2) + 'L';
     if (a >= 1e3) return sign + '₹' + (a / 1e3).toFixed(1) + 'K';
     return sign + '₹' + Math.round(a);
+  };
+  const rowCapitalFlow = (chgRaw, ltpRaw, fallback) => {
+    const chg = chgRaw == null || chgRaw === '' ? NaN : Number(chgRaw);
+    const ltp = ltpRaw == null || ltpRaw === '' ? NaN : Number(ltpRaw);
+    if (Number.isFinite(chg) && Number.isFinite(ltp)) return chg * ltp;
+    return fallback;
   };
   // signColor()'s default neutral is already --text-primary, matching the
   // reference mockup's "0 stays bold/white, not greyed out" behavior.
@@ -1605,7 +1740,7 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
         <button type="button" onclick="app.ui.markMarketAction('oi-flow');app.oiFlow.nativeChartMode='chg';openOIDashboardModal()" aria-label="Open the OI change summary">OI Flow <span aria-hidden="true">↗</span></button>
       </nav>
       <div class="oi-snap-header-actions">
-        <label class="oi-snap-range"><span>Range</span><select data-chain-range-select onchange="switchChainRange(Number(this.value),this)" aria-label="Option chain strike range">${typeof buildRangeSelectOptionsHtml === 'function' ? buildRangeSelectOptionsHtml(_chainRange) : ''}</select></label>
+        <label class="oi-snap-range"><span>Range</span><select data-summary-range-select onchange="switchSummaryRange(Number(this.value),this)" aria-label="Summary strike range">${typeof buildRangeSelectOptionsHtml === 'function' ? buildRangeSelectOptionsHtml(_summaryRange) : ''}</select></label>
       </div>
     </div>
 
@@ -1709,7 +1844,7 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
             </tr>
           </thead>
           <tbody>
-            ${chain.map(r => { const sig=chainCombinedSignal(r.ceSignal,r.peSignal); const isAtm=r.strike===activeAtm(d); const g=greeksByStrike.get(Number(r.strike))||{}; const structure=structureByStrike[Number(r.strike)]; const structureText=structure?structure.text:(isAtm?'ATM':'—'); const structureStyle=structure&&structure.color?` style="color:${structure.color}"`:''; const oiWinner=(Number(r.peOI)||0)===(Number(r.ceOI)||0)?'':((Number(r.peOI)||0)>(Number(r.ceOI)||0)?'pe':'ce'); const chgWinner=Math.abs(Number(r.peChgOI)||0)===Math.abs(Number(r.ceChgOI)||0)?'':(Math.abs(Number(r.peChgOI)||0)>Math.abs(Number(r.ceChgOI)||0)?'pe':'ce'); return `<tr class="oc-ledger-row ${isAtm?'atm':''}" data-strike="${Number(r.strike)}">
+            ${ledgerChain.map(r => { const sig=chainCombinedSignal(r.ceSignal,r.peSignal); const isAtm=r.strike===activeAtm(d); const g=greeksByStrike.get(Number(r.strike))||{}; const structure=structureByStrike[Number(r.strike)]; const structureText=structure?structure.text:(isAtm?'ATM':'—'); const structureStyle=structure&&structure.color?` style="color:${structure.color}"`:''; const oiWinner=(Number(r.peOI)||0)===(Number(r.ceOI)||0)?'':((Number(r.peOI)||0)>(Number(r.ceOI)||0)?'pe':'ce'); const chgWinner=Math.abs(Number(r.peChgOI)||0)===Math.abs(Number(r.ceChgOI)||0)?'':(Math.abs(Number(r.peChgOI)||0)>Math.abs(Number(r.ceChgOI)||0)?'pe':'ce'); return `<tr class="oc-ledger-row ${isAtm?'atm':''}" data-strike="${Number(r.strike)}">
               <td class="oc-metric positioning signal"><span class="oc-ledger-signal ${sig.cls||''}">${escapeHtml(sig.label||'Mixed')}</span></td>
               <td class="oc-metric activity positioning"><div class="oc-ledger-stack"><span class="pe">${fmtCrLK(r.peVol)}</span><span class="ce">${fmtCrLK(r.ceVol)}</span></div></td>
               <td class="oc-metric activity positioning greeks"><div class="oc-ledger-stack"><span class="pe">${fmtN(r.peIV,2)}%</span><span class="ce">${fmtN(r.ceIV,2)}%</span></div></td>
@@ -1724,7 +1859,7 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
               <td class="strike"><button type="button" onclick="event.stopPropagation();openOptionChainAtStrike(${Number(r.strike)})" aria-label="Open Strike Detail for ${fmtI(r.strike)}"><strong>${fmtI(r.strike)}</strong><small>PCR ${r.ceOI?fmtN((r.peOI||0)/r.ceOI,2):'—'}</small></button></td>
               <td class="oc-metric positioning"><div class="oc-ledger-stack"><span class="side-value pe ${oiWinner==='pe'?'dominant':''}">${fmtCrLK(r.peOI)}</span><span class="side-value ce ${oiWinner==='ce'?'dominant':''}">${fmtCrLK(r.ceOI)}</span></div></td>
               <td class="oc-metric positioning"><div class="oc-ledger-stack"><span class="side-value pe ${chgWinner==='pe'?'dominant':''}">${hasOiChangeData?signedFmt(r.peChgOI):'—'}</span><span class="side-value ce ${chgWinner==='ce'?'dominant':''}">${hasOiChangeData?signedFmt(r.ceChgOI):'—'}</span></div></td>
-             <td class="oc-metric positioning"><div class="oc-ledger-stack"><span class="side-value pe">${fmtCapital(r.peCapitalFlow)}</span><span class="side-value ce">${fmtCapital(r.ceCapitalFlow)}</span></div></td>
+             <td class="oc-metric positioning"><div class="oc-ledger-stack"><span class="side-value pe">${fmtCapital(rowCapitalFlow(r.peChgOI, r.peLTP, r.peCapitalFlow))}</span><span class="side-value ce">${fmtCapital(rowCapitalFlow(r.ceChgOI, r.ceLTP, r.ceCapitalFlow))}</span></div></td>
               <td class="oc-metric greeks"><div class="oc-ledger-stack"><span class="pe">${fmtN(g.pDelta,3)}</span><span class="ce">${fmtN(g.cDelta,3)}</span></div></td>
               <td class="oc-metric greeks"><div class="oc-ledger-stack"><span class="pe">${fmtN(g.pGamma,5)}</span><span class="ce">${fmtN(g.cGamma,5)}</span></div></td>
               <td class="oc-metric greeks"><div class="oc-ledger-stack"><span class="pe">${fmtN(g.pTheta,2)}</span><span class="ce">${fmtN(g.cTheta,2)}</span></div></td>

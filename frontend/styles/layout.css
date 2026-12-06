@@ -65,6 +65,28 @@ body{font-family:var(--font-sans);background:var(--bg-0);color:var(--text-primar
 
 .exec-grid--context{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:0;}
 
+.market-pulse{padding:18px 20px;border:1px solid var(--border);border-radius:var(--radius-md);background:linear-gradient(125deg,rgba(77,171,247,.07),var(--bg-1) 45%);}
+.market-pulse-heading{display:flex;align-items:flex-end;justify-content:space-between;gap:24px;margin-bottom:14px;}
+.market-pulse-heading h2{margin-top:3px;font:700 var(--fs-xl)/1.2 var(--font-display);}
+.market-pulse-title-wrap{position:relative;display:inline-block;width:max-content;max-width:100%;white-space:nowrap;}
+.pulse-read-trigger{margin-left:5px;padding:0 3px;border:0;background:none;color:var(--text-tertiary);font:600 var(--fs-sm) var(--font-sans);vertical-align:2px;cursor:help;}
+.pulse-read-trigger:hover,.pulse-read-trigger:focus-visible{color:var(--info);outline:2px solid var(--info);outline-offset:2px;border-radius:50%;}
+.market-pulse-read{position:absolute;z-index:20;left:100%;top:50%;width:max-content;max-width:min(620px,calc(100vw - 220px));white-space:nowrap;margin:0 0 0 10px;padding:8px 11px;border:1px solid var(--border-2);border-radius:var(--radius-sm);background:var(--bg-1);box-shadow:var(--shadow-md,var(--shadow-sm));color:var(--text-secondary);font-size:var(--fs-sm);opacity:0;visibility:hidden;transform:translateY(-50%);transition:opacity .12s,visibility .12s;}
+.market-pulse-title-wrap:has(.pulse-read-trigger:hover) .market-pulse-read,.market-pulse-title-wrap:has(.pulse-read-trigger:focus-visible) .market-pulse-read,.market-pulse-title-wrap:has(.market-pulse-read:hover) .market-pulse-read{opacity:1;visibility:visible;}
+.pulse-kicker{color:var(--info);font-size:var(--fs-2xs);font-weight:750;letter-spacing:.12em;}
+.pulse-rows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;}
+.pulse-row{display:grid;grid-template-columns:104px minmax(0,1fr) auto;align-items:center;gap:12px;min-width:0;padding:12px 14px;border:1px solid var(--border);border-radius:var(--radius-sm);background:rgba(255,255,255,.018);color:var(--text-primary);text-align:left;cursor:pointer;transition:border-color .14s,background .14s;}
+.pulse-row:hover,.pulse-row:focus-visible{border-color:var(--info);background:rgba(77,171,247,.06);outline:none;}
+.pulse-row-label{color:var(--text-tertiary);font-size:var(--fs-xs);font-weight:750;letter-spacing:.06em;text-transform:uppercase;}
+.pulse-row-main{display:grid;gap:2px;min-width:0;}
+.pulse-row-main strong{overflow:hidden;font-size:var(--fs-sm);text-overflow:ellipsis;white-space:nowrap;}
+.pulse-row-main small{overflow:hidden;color:var(--text-tertiary);font-size:var(--fs-xs);text-overflow:ellipsis;white-space:nowrap;}
+.pulse-row-link{color:var(--info);font-size:var(--fs-xs);font-weight:700;white-space:nowrap;}
+.pulse-row--positive .pulse-row-main strong{color:var(--pos);}
+.pulse-row--negative .pulse-row-main strong{color:var(--neg);}
+.pulse-row--caution .pulse-row-main strong{color:var(--warn);}
+.pulse-row--muted .pulse-row-main strong{color:var(--text-tertiary);}
+
 .institutional-research-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:18px;align-items:start;}
 .greeks-moneyness-card{min-width:0;min-height:0;overflow:hidden;}
 .greeks-moneyness-summary{display:flex;align-items:center;gap:12px;min-width:0;list-style:none;cursor:pointer;}

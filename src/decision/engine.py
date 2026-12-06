@@ -57,7 +57,7 @@ from decision.types import T
 # Capital-weighted per-strike metrics (notional, premium locked, capital
 # flow, delta/gamma exposure) — computed once off `master` here so every
 # consumer reads the same numbers instead of re-deriving them.
-from oi.capital_metrics import compute_capital_metrics
+from oi.capital_metrics import compute_capital_metrics, compute_chain_metrics
 
 # Chain-level metrics — moved to oi/chain_metrics.py (Step 4a).
 from oi.chain_metrics import (
@@ -320,6 +320,9 @@ class EngineResult:
     # This is the real feature source for ml/features.py — do
     # not reconstruct these deltas from vel_df or ctx_dict elsewhere.
     oi_history_snapshot: "pd.DataFrame | None" = None
+    # Normalized current option-chain rows used by replay history persistence.
+    # Attached by the dashboard serializer from the same tick's df_clean.
+    df_clean: "pd.DataFrame | None" = None
     # {total_gex, gex_regime, gamma_flip_strike} — aggregate rollup of
     # greeks_table['netGEX'], computed once in build_engine_result() via
     # _summarize_gex(). See _build_greeks_table's docstring for the
@@ -331,6 +334,7 @@ class EngineResult:
     # off `master`. capital_flow here is day-session (ce_oi_chg-based), not
     # intraday — see capital_metrics.py's module docstring for why.
     capital_metrics: "pd.DataFrame | None" = None
+    capital_summary: dict = field(default_factory=dict)
     # Market Regime (Price vs Futures OI) — see analytics/market_regime.py.
     # {regime, confidence, description, price_chg_pct, fut_oi_chg_pct}.
     # Distinct from the older `fut_signal` above, which only reads futures
@@ -346,6 +350,9 @@ class EngineResult:
     fut_chg_pct: float = 0.0
     fut_ltp: float = 0.0
     fut_depth: "dict | None" = None
+    # Canonical chain rows for contract-specific quality checks in the
+    # decision layer. Kept optional for legacy callers and replay fixtures.
+    chain_rows: list[dict] = field(default_factory=list)
 
     def to_ctx_dict(self) -> dict:
         """Adapter so existing render_*.py functions written for a plain
@@ -386,6 +393,7 @@ class EngineResult:
             "far_expiry":  self.far_expiry,
             "gex_summary": self.gex_summary,
             "capital_metrics": self.capital_metrics,
+            "capital_summary": self.capital_summary,
             "market_regime": self.market_regime,
             "fut_oi": self.fut_oi,
             "fut_oi_chg": self.fut_oi_chg,
@@ -440,6 +448,11 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
     # delta/gamma exposure) — one pass off `master`, consumed by every
     # downstream panel via EngineResult.capital_metrics ──────────────────
     capital_metrics = compute_capital_metrics(master, spot, lot_size)
+    capital_summary = (
+        compute_chain_metrics(capital_metrics, spot=spot)
+        if capital_metrics is not None and not capital_metrics.empty
+        else {}
+    )
 
     atm_rows = (
         master[master["strike"] == atm]
@@ -475,10 +488,23 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
     total_pcr = compute_total_pcr(df_clean)
     oi_chg_pcr = compute_oi_change_pcr(df_clean)
 
-    ce_wall = (df_clean.loc[df_clean["CE_OI"].fillna(0).idxmax(), "StrikePrice"]
-               if total_ce_oi > 0 else atm)
-    pe_wall = (df_clean.loc[df_clean["PE_OI"].fillna(0).idxmax(), "StrikePrice"]
-               if total_pe_oi > 0 else atm)
+    ce_candidates = df_clean[df_clean["StrikePrice"] >= spot]
+    ce_cand_oi = ce_candidates["CE_OI"].fillna(0) if not ce_candidates.empty else pd.Series(dtype=float)
+    if not ce_cand_oi.empty and ce_cand_oi.max() > 0:
+        ce_wall = ce_candidates.loc[ce_cand_oi.idxmax(), "StrikePrice"]
+    elif total_ce_oi > 0:
+        ce_wall = df_clean.loc[df_clean["CE_OI"].fillna(0).idxmax(), "StrikePrice"]
+    else:
+        ce_wall = atm
+
+    pe_candidates = df_clean[df_clean["StrikePrice"] <= spot]
+    pe_cand_oi = pe_candidates["PE_OI"].fillna(0) if not pe_candidates.empty else pd.Series(dtype=float)
+    if not pe_cand_oi.empty and pe_cand_oi.max() > 0:
+        pe_wall = pe_candidates.loc[pe_cand_oi.idxmax(), "StrikePrice"]
+    elif total_pe_oi > 0:
+        pe_wall = df_clean.loc[df_clean["PE_OI"].fillna(0).idxmax(), "StrikePrice"]
+    else:
+        pe_wall = atm
 
     # BUG FIX: max_pain was previously hardcoded to `atm` in option_chain.py's
     # ctx_dict; now computed for real, once, here.
@@ -622,6 +648,7 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
     trap_result = _detect_traps(
         spot, atm, ce_wall, pe_wall, strike_step,
         total_pcr, base_iv, india_vix, vel_df,
+        dte=dte, max_pain=max_pain,
     )
 
     strategies = _build_strategies(spot, atm, strike_step, dte, base_iv, lot_size,
@@ -664,11 +691,13 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
                     return float(val)
         # No live price for this strike yet — theoretical fallback.
         skew_iv = get_iv_skew(strike, spot, base_iv)
-        theo = bs_call(spot, strike, _t_param, _r_param, skew_iv) if col == "CE_LTP" \
-            else bs_put(spot, strike, _t_param, _r_param, skew_iv)
+        theo = bs_call(spot, strike, _t_param, _r_param, skew_iv, q) if col == "CE_LTP" \
+            else bs_put(spot, strike, _t_param, _r_param, skew_iv, q)
         return round(theo, 2) if theo > 0 else None
 
     wing_premiums = {
+        "pe_sell": _wing_ltp(atm - strike_step, "PE_LTP"),
+        "ce_sell": _wing_ltp(atm + strike_step, "CE_LTP"),
         "pe_buy": _wing_ltp(atm - 2 * strike_step, "PE_LTP"),
         "ce_buy": _wing_ltp(atm + 2 * strike_step, "CE_LTP"),
     }
@@ -696,6 +725,7 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
         oi_history_snapshot=df_full_history,
         gex_summary=gex_summary,
         capital_metrics=capital_metrics,
+        capital_summary=capital_summary,
         market_regime=market_regime,
         fut_oi=fut_oi, fut_oi_chg=fut_oi_chg, fut_oi_chg_pct=fut_oi_chg_pct,
         fut_change=fut_change, fut_chg_pct=fut_chg_pct,

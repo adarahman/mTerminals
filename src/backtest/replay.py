@@ -25,11 +25,8 @@ backtest/snapshot_logger.py's module docstring for why.
 
 Fill-price model (v1, deliberately simple — flag for review, not a
 "can't be wrong" claim):
-  - ENTRY fills at the suggested strike's LTP on the SAME tick the
-    signal cleared (i.e. this replay assumes the algo's own tick is
-    fast enough to fill at that tick's quoted price — optimistic vs. a
-    real network+broker round-trip, same caveat any tick-level backtest
-    without a true order book has).
+  - ENTRY fills at the first archived LTP within 60 seconds after the
+    signal cleared. This is still optimistic versus a real broker fill.
   - EXIT triggers on either of two conditions, whichever comes first:
       (a) a later tick where AutoExecutor.evaluate() would clear an
           OPPOSITE-direction single-leg action for the same symbol
@@ -65,7 +62,7 @@ import pandas as pd
 
 from backtest.snapshot_logger import load_decision_snapshots
 from decision.auto_executor import AutoExecutor
-from oi.oi_analysis import JSON_HISTORY_LOG_PATH, VELOCITY_RETENTION_MINUTES
+from oi.oi_analysis import JSON_HISTORY_LOG_PATH
 
 _OPPOSITE_SIDE = {"BUY": "SELL", "SELL": "BUY"}
 _ACTION_INSTRUMENT_SIDE = {
@@ -89,6 +86,16 @@ MAX_FILL_LOOKAHEAD_SECONDS = 60
 def _in_market_hours(ts: pd.Timestamp) -> bool:
     day = ts.normalize()
     return (day + MARKET_OPEN_OFFSET) <= ts <= (day + MARKET_CLOSE_OFFSET)
+
+
+def _as_market_utc(value) -> pd.Timestamp:
+    """Normalize legacy local-naive and current offset-aware ticks for joins."""
+    timestamp = pd.Timestamp(value)
+    timestamp = (
+        timestamp.tz_localize("Asia/Kolkata")
+        if timestamp.tzinfo is None else timestamp
+    )
+    return timestamp.tz_convert("UTC")
 
 
 class _NoOpGuard:
@@ -223,29 +230,39 @@ class BacktestResult:
             "slippageIncluded": False,
             "pnlBasis": "gross before brokerage, taxes, fees and slippage",
             "decisionScoringRecomputed": False,
-            "historyLimit": (
-                "decision snapshots may span the configured archive, but fill pricing "
-                f"is limited to the latest {VELOCITY_RETENTION_MINUTES} minutes of rolling LTP history"
-            ),
+            "historyLimit": "decision snapshots and option prices are archived for the configured retention window",
         }
 
 
 class LtpHistory:
-    """Point-in-time CE/PE LTP lookups for one symbol, sourced from the
-    bounded live-velocity parquet. This is intentionally a short rolling
-    window, so older decision snapshots remain inspectable but cannot be
-    reliably priced by this replay model."""
+    """Point-in-time CE/PE LTP lookups for a symbol from durable SQLite
+    archive, or a legacy parquet path when one is explicitly supplied."""
 
     def __init__(self, symbol: str, log_path: str = JSON_HISTORY_LOG_PATH):
         self.symbol = symbol
         self._by_key: dict[tuple, pd.DataFrame] = {}
         if not os.path.exists(log_path):
             return
-        df = pd.read_parquet(log_path)
+        if str(log_path).endswith(".db"):
+            from backtest.snapshot_logger import load_option_price_snapshots
+
+            df = load_option_price_snapshots(symbol, db_path=log_path)
+            if not df.empty:
+                df = df.rename(columns={
+                    "symbol": "Symbol",
+                    "expiry": "Expiry",
+                    "strike": "StrikePrice",
+                    "ce_ltp": "CE_LTP",
+                    "pe_ltp": "PE_LTP",
+                })
+        else:
+            # Backward-compatible path for explicitly supplied legacy parquet
+            # files and small tests. Production defaults to durable SQLite.
+            df = pd.read_parquet(log_path)
         df = df[df["Symbol"] == symbol].copy()
         if df.empty:
             return
-        df["snapshot_time"] = pd.to_datetime(df["snapshot_time"])
+        df["snapshot_time"] = df["snapshot_time"].map(_as_market_utc)
         for (expiry, strike), g in df.groupby(["Expiry", "StrikePrice"]):
             self._by_key[(str(expiry), int(round(float(strike))))] = (
                 g.sort_values("snapshot_time")[["snapshot_time", "CE_LTP", "PE_LTP"]]
@@ -263,6 +280,7 @@ class LtpHistory:
         g = self._series(expiry, strike)
         if g is None:
             return None
+        ts = _as_market_utc(ts)
         col = "CE_LTP" if instrument_type == "CE" else "PE_LTP"
         after = g[g["snapshot_time"] >= ts]
         if max_lookahead_seconds is not None:
@@ -275,7 +293,7 @@ class LtpHistory:
         price = row[col]
         if price is None or pd.isna(price) or price <= 0:
             return None
-        return row["snapshot_time"], float(price)
+        return row["snapshot_time"].tz_convert("Asia/Kolkata"), float(price)
 
     def last_price_before(self, expiry: str, strike: int, instrument_type: str, ts,
                            session_start=None, session_end=None) -> Optional[tuple]:
@@ -288,6 +306,11 @@ class LtpHistory:
         g = self._series(expiry, strike)
         if g is None:
             return None
+        ts = _as_market_utc(ts)
+        if session_start is not None:
+            session_start = _as_market_utc(session_start)
+        if session_end is not None:
+            session_end = _as_market_utc(session_end)
         col = "CE_LTP" if instrument_type == "CE" else "PE_LTP"
         before = g[g["snapshot_time"] < ts]
         if session_start is not None:
@@ -300,7 +323,7 @@ class LtpHistory:
         price = row[col]
         if price is None or pd.isna(price) or price <= 0:
             return None
-        return row["snapshot_time"], float(price)
+        return row["snapshot_time"].tz_convert("Asia/Kolkata"), float(price)
 
 
 async def run_backtest(
@@ -339,7 +362,11 @@ async def run_backtest(
             decision["executeRecommended"] = decision.get("confidence", 0) >= min_confidence
             row["decision_json"] = json.dumps(decision)
 
-    ltp = LtpHistory(symbol, log_path=ltp_log_path or JSON_HISTORY_LOG_PATH)
+    if ltp_log_path is None:
+        from backtest.snapshot_logger import MARKET_HISTORY_DB_PATH
+
+        ltp_log_path = MARKET_HISTORY_DB_PATH
+    ltp = LtpHistory(symbol, log_path=ltp_log_path)
 
     guard = _NoOpGuard()
     guard_tmpdir = None
@@ -446,7 +473,7 @@ async def run_backtest(
         open_position = None
 
     for row in snapshots:
-        ts = pd.Timestamp(row["snapshot_time"])
+        ts = _as_market_utc(row["snapshot_time"]).tz_convert("Asia/Kolkata")
         _clock["ts"] = ts
         day = ts.strftime("%Y-%m-%d")
         if current_day is not None and day != current_day and open_position is not None:

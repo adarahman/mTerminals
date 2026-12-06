@@ -1118,52 +1118,8 @@ class PriceChartEngine {
       }
     }
 
-    this._renderOrderDepthControl(lastTick, contract);
+    this._renderOrderDepthControl(this._lastOrderTick || null, null);
     this._refreshOrderSubmit();
-  }
-
-  _resolveChartDepth(contract){
-    const ctx = this._getContext();
-    const ws = (window.AppState && AppState.wsState) || (typeof _data !== 'undefined' ? _data : null) || {};
-    if(ctx && ctx.instrument === 'OPT' && typeof window.ptResolveOptionDepth === 'function'){
-      const exp = ctx.expiry || ws._activeExpiry || ws.expiry || '';
-      const rows = (exp && ws.chains && ws.chains[exp]) || (Array.isArray(ws.chain) ? ws.chain : []);
-      const match = rows.find(r => Number(r.strike) === Number(ctx.strike)) || null;
-      return {
-        label: `${ctx.strike || ''} ${ctx.optType || 'CE'}`.trim(),
-        depth: window.ptResolveOptionDepth(match, ctx.optType || 'CE'),
-      };
-    }
-    const futDepth = typeof window.ptNormalizeDepth === 'function' ? window.ptNormalizeDepth(ws.futureDepth) : null;
-    return {
-      label: ws.futureContract ? `${ws.futureContract}` : 'FUT',
-      depth: futDepth,
-    };
-  }
-
-  _renderOrderDepthPop(lastTick, preResolvedContract){
-    const pop = $i('pc-order-depth-pop');
-    if(!pop || pop.hidden || typeof window.ptRenderMarketDepthHtml !== 'function') return;
-    const contract = preResolvedContract || this._resolveOrderContract(lastTick);
-    const primary = this._resolveChartDepth(contract);
-    const esc = (v) => typeof escapeHtml === 'function' ? escapeHtml(v) : String(v ?? '');
-    let html = `<div class="pc-depth-sec-title">${esc(primary.label)} Depth</div>`
-      + window.ptRenderMarketDepthHtml(primary.depth, { compact: true, clickablePrices: true });
-    if(contract && contract.depth && this._getContext().instrument !== 'OPT'){
-      html += `<div class="pc-depth-sec-title" style="margin-top:8px;">${esc(contract.strike + ' ' + contract.instrumentType)} Depth</div>`
-        + window.ptRenderMarketDepthHtml(contract.depth, { compact: true, clickablePrices: true });
-    }
-    pop.innerHTML = html;
-  }
-
-  _renderOrderDepthControl(lastTick, contract){
-    const btn = $i('pc-order-depth-btn');
-    if(!btn) return;
-    const primary = this._resolveChartDepth(contract);
-    const sum = typeof window.ptFormatDepthSummary === 'function' ? window.ptFormatDepthSummary(primary.depth) : 'Bid — / Ask —';
-    const prefix = this._getContext().instrument === 'OPT' ? 'OPT' : 'FUT';
-    btn.textContent = `${prefix} ${sum}`;
-    this._renderOrderDepthPop(lastTick, contract);
   }
 
   _refreshOrderSubmit(){

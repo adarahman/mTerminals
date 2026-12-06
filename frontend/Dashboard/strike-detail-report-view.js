@@ -74,7 +74,7 @@ class StrikeDetailReportView {
         <div class="sdr-grid sdr-grid-3">
         ${this._metric('Footprint score', score == null ? null : score + ' / 100')}
         ${this._metric('OI concentration', this._dominant(row.ceOI, row.peOI))}
-        ${this._metric('Capital direction', this._dominant(row.ceCapitalFlow, row.peCapitalFlow))}
+        ${this._metric('Capital direction', this._dominant(this._capitalFlow(row, 'ce'), this._capitalFlow(row, 'pe')))}
       </div></section>
       <section class="sdr-section"><h3>Flow</h3><div class="sdr-legs">
         ${this._flowLeg('CALL', row, 'ce', velocity.ce)}${this._flowLeg('PUT', row, 'pe', velocity.pe)}
@@ -106,7 +106,7 @@ class StrikeDetailReportView {
     return `<div class="sdr-leg"><h4>${label}</h4><div class="sdr-grid">${this._metric('Delta', g && g[p + 'Delta'], 4)}${this._metric('Gamma', g && g[p + 'Gamma'], 6)}${this._metric('Theta', g && g[p + 'Theta'], 4)}${this._metric('Vega', g && g[p + 'Vega'], 4)}${this._metric('IV', iv, 2, '%')}</div></div>`;
   }
   _capitalLeg(label, r, p) {
-    return `<div class="sdr-leg"><h4>${label}</h4><div class="sdr-grid">${this._metric('Premium locked', r[p + 'PremiumLocked'], 0, '₹')}${this._metric('Premium turnover', r[p + 'PremiumTurnover'], 0, '₹')}${this._metric('Strike notional', r[p + 'NotionalExposure'], 0, '₹')}${this._metric('Capital flow', r[p + 'CapitalFlow'], 0, '₹')}${this._metric('Delta spot-notional', r[p + 'DeltaExposure'], 0, '₹')}${this._metric('Gamma sensitivity', r[p + 'GammaExposure'], 0, '₹')}</div></div>`;
+    return `<div class="sdr-leg"><h4>${label}</h4><div class="sdr-grid">${this._metric('Premium locked', r[p + 'PremiumLocked'], 0, '₹')}${this._metric('Premium turnover', r[p + 'PremiumTurnover'], 0, '₹')}${this._metric('Strike notional', r[p + 'NotionalExposure'], 0, '₹')}${this._metric('Capital flow', this._capitalFlow(r, p), 0, '₹')}${this._metric('Delta spot-notional', r[p + 'DeltaExposure'], 0, '₹')}${this._metric('Gamma sensitivity', r[p + 'GammaExposure'], 0, '₹')}</div></div>`;
   }
   _flowLeg(label, r, p, velocity) {
     const directional = this._flowState(r[p + 'ChgOI'], r[p + 'Chg']);
@@ -190,7 +190,9 @@ class StrikeDetailReportView {
     return raw ? String(raw).replaceAll('_', ' ') : '—';
   }
   _importanceNarrative(r, score) {
-    const side = this._dominant(Math.abs(this._number(r.ceCapitalFlow) || 0), Math.abs(this._number(r.peCapitalFlow) || 0));
+    const ceFlow = this._capitalFlow(r, 'ce');
+    const peFlow = this._capitalFlow(r, 'pe');
+    const side = this._dominant(Math.abs(ceFlow || 0), Math.abs(peFlow || 0));
     const level = score == null ? 'unranked' : score >= 70 ? 'high-ranked' : score >= 40 ? 'mid-ranked' : 'lower-ranked';
     const activity = side === 'Call-led' ? 'call-side capital activity leads' : side === 'Put-led' ? 'put-side capital activity leads' : 'capital activity is balanced';
     return `<p class="sdr-why">This is a <strong>${level}</strong> institutional footprint where ${activity}. The score is relative to the currently visible chain, not an absolute signal or trade recommendation.</p>`;
@@ -211,6 +213,12 @@ class StrikeDetailReportView {
     const numeric = typeof value === 'number';
     const shown = value == null || value === '' ? '—' : (numeric ? this._fmt(value, decimals == null ? 2 : decimals) + (suffix || '') : this._escape(value));
     return `<div class="sdr-metric"><span>${this._escape(label)}</span><strong>${shown}</strong></div>`;
+  }
+  _capitalFlow(r, p) {
+    const chg = this._number(r && r[p + 'ChgOI']);
+    const ltp = this._number(r && r[p + 'LTP']);
+    if (chg != null && ltp != null) return chg * ltp;
+    return this._number(r && r[p + 'CapitalFlow']);
   }
   _number(v) { const n = Number(v); return v == null || v === '' || !Number.isFinite(n) ? null : n; }
   _fmt(v, decimals) { const n = this._number(v); return n == null ? '—' : n.toLocaleString('en-IN', {minimumFractionDigits: decimals, maximumFractionDigits: decimals}); }

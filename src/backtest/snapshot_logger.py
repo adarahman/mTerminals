@@ -17,9 +17,9 @@ strike, but has no spot/VIX/basis/bias, so it alone cannot reconstruct
 what the DecisionEngine would have said on any past tick. There was
 therefore no way to backtest decision_engine.py against history — only
 against ticks captured from the moment this module started running.
-This module is that starting point. It does not backfill the past
-(can't — the data never existed); it makes today's data exist for
-tomorrow's backtest.
+This module records every decision plus a compact, timestamp-aligned
+near-ATM option-price history. It does not backfill the past (the data
+was not retained); it makes today's data available for future replay.
 
 What's captured: the ALREADY-COMPUTED DecisionResult dict (the same
 dict payload["decision"] in mTerminals_json.py sends to the dashboard),
@@ -32,11 +32,9 @@ decision from raw chain snapshots is a separate, much heavier effort
 tick) that isn't needed for the actual goal here: validating
 auto_executor.py's gating + P&L outcome against real decision history.
 
-Storage: SQLite (not parquet) — this is one row per tick per symbol
-(order of magnitude fewer writes than oi_history_log's per-strike
-rows), so the DirtyFrameStore in-memory-batching oi_history_log needed
-for its 5s-cadence per-strike write volume isn't necessary here. Same
-CACHE_DIR convention as risk/account_guard.py's live_risk_guard.db.
+Storage: SQLite (same CACHE_DIR convention as risk/account_guard.py).
+Decision JSON is stored once per timestamp, and option data stores only
+the near-ATM band plus the suggested strike to bound write and disk cost.
 """
 
 from __future__ import annotations
@@ -48,17 +46,211 @@ import sqlite3
 import threading
 from datetime import datetime, timedelta
 
+import pandas as pd
+
 from infrastructure.paths import CACHE_DIR
 
 logger = logging.getLogger(__name__)
 
 DB_PATH = os.path.join(CACHE_DIR, "decision_snapshot_log.db")
+MARKET_HISTORY_DB_PATH = os.path.join(CACHE_DIR, "decision_market_history.db")
 RETENTION_DAYS = max(1, int(os.getenv("DECISION_SNAPSHOT_RETENTION_DAYS", "45")))
 PRUNE_INTERVAL_SECONDS = max(60, int(os.getenv("DECISION_SNAPSHOT_PRUNE_INTERVAL_SECONDS", "3600")))
 
 _lock = threading.Lock()
 _schema_ready_for: set[str] = set()
 _last_pruned_at: dict[str, datetime] = {}
+_market_schema_ready_for: set[str] = set()
+_market_last_pruned_at: dict[str, datetime] = {}
+
+
+def _ensure_market_schema(db_path: str) -> None:
+    if db_path in _market_schema_ready_for:
+        return
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS option_price_snapshots (
+                snapshot_time TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                expiry TEXT NOT NULL,
+                strike INTEGER NOT NULL,
+                spot REAL,
+                ce_ltp REAL,
+                pe_ltp REAL,
+                ce_volume INTEGER,
+                pe_volume INTEGER,
+                ce_oi INTEGER,
+                pe_oi INTEGER,
+                PRIMARY KEY (snapshot_time, symbol, expiry, strike)
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS market_decision_snapshots (
+                snapshot_time TEXT NOT NULL,
+                symbol TEXT NOT NULL,
+                expiry TEXT NOT NULL,
+                spot REAL,
+                decision_json TEXT NOT NULL,
+                PRIMARY KEY (snapshot_time, symbol, expiry)
+            )
+        """)
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_option_price_symbol_time "
+            "ON option_price_snapshots (symbol, snapshot_time)"
+        )
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(option_price_snapshots)")}
+        if "decision_json" in columns:
+            # Migrate early development archives that stored the same decision
+            # JSON once per strike; keep only one copy per chain timestamp.
+            conn.execute("""
+                INSERT OR IGNORE INTO market_decision_snapshots
+                (snapshot_time,symbol,expiry,spot,decision_json)
+                SELECT snapshot_time,symbol,expiry,MAX(spot),MAX(decision_json)
+                FROM option_price_snapshots WHERE decision_json IS NOT NULL
+                GROUP BY snapshot_time,symbol,expiry
+            """)
+    _market_schema_ready_for.add(db_path)
+
+
+def log_option_price_snapshot(
+    frame, *, symbol: str, expiry: str, spot: float,
+    snapshot_time: str | None = None, decision_dict: dict | None = None,
+    atm: float | None = None, strike_step: float | None = None,
+    db_path: str = MARKET_HISTORY_DB_PATH,
+) -> None:
+    """Persist one normalized chain sample for later factor-aware replay.
+
+    Stores only fields needed for option price paths and confirmation
+    features; the large live dashboard payload and depth ladders are excluded.
+    """
+    if frame is None or getattr(frame, "empty", True) or not symbol or not expiry:
+        return
+    try:
+        _ensure_market_schema(db_path)
+        timestamp = snapshot_time or datetime.now().astimezone().isoformat(timespec="seconds")
+        center = float(atm or spot or 0.0)
+        step = float(strike_step or 0.0)
+        suggested = decision_dict.get("suggestedStrike") if decision_dict else None
+        suggested = int(suggested) if suggested else None
+        rows = []
+        for item in frame.to_dict(orient="records"):
+            try:
+                strike = int(round(float(item.get("StrikePrice"))))
+            except (TypeError, ValueError):
+                continue
+            if strike <= 0:
+                continue
+            # Retain enough nearby strikes to cover the confirmation band,
+            # likely suggested legs, and moderate spot drift during replay
+            # without storing a full, wide chain at every market poll.
+            if step > 0 and abs(strike - center) > step * 10 and strike != suggested:
+                continue
+
+            def optional_number(value, integer=False):
+                try:
+                    parsed = float(value)
+                    if not pd.notna(parsed):
+                        return None
+                    return int(parsed) if integer else parsed
+                except (TypeError, ValueError):
+                    return None
+
+            rows.append((
+                timestamp, str(symbol), str(expiry), strike,
+                optional_number(spot),
+                optional_number(item.get("CE_LTP")),
+                optional_number(item.get("PE_LTP")),
+                optional_number(item.get("CE_Volume"), integer=True),
+                optional_number(item.get("PE_Volume"), integer=True),
+                optional_number(item.get("CE_OI"), integer=True),
+                optional_number(item.get("PE_OI"), integer=True),
+            ))
+        if not rows:
+            return
+        with _lock, sqlite3.connect(db_path) as conn:
+            if decision_dict:
+                conn.execute(
+                    "INSERT OR REPLACE INTO market_decision_snapshots "
+                    "(snapshot_time,symbol,expiry,spot,decision_json) VALUES (?,?,?,?,?)",
+                    (timestamp, str(symbol), str(expiry), optional_number(spot),
+                     json.dumps(decision_dict, default=str)),
+                )
+            conn.executemany(
+                "INSERT OR REPLACE INTO option_price_snapshots "
+                "(snapshot_time,symbol,expiry,strike,spot,ce_ltp,pe_ltp,"
+                "ce_volume,pe_volume,ce_oi,pe_oi) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                rows,
+            )
+            now = datetime.now()
+            last_pruned = _market_last_pruned_at.get(db_path)
+            if last_pruned is None or (now - last_pruned).total_seconds() >= PRUNE_INTERVAL_SECONDS:
+                cutoff = (now - timedelta(days=RETENTION_DAYS)).astimezone().isoformat(timespec="seconds")
+                conn.execute("DELETE FROM option_price_snapshots WHERE snapshot_time < ?", (cutoff,))
+                conn.execute("DELETE FROM market_decision_snapshots WHERE snapshot_time < ?", (cutoff,))
+                _market_last_pruned_at[db_path] = now
+    except Exception as exc:
+        logger.warning("[snapshot_logger] could not persist option price history: %s", exc)
+
+
+def load_option_price_snapshots(
+    symbol: str, *, start: str | None = None, end: str | None = None,
+    db_path: str = MARKET_HISTORY_DB_PATH,
+) -> pd.DataFrame:
+    """Load chronological option-price rows for historical replay."""
+    _ensure_market_schema(db_path)
+    query = (
+        "SELECT p.snapshot_time,p.symbol,p.expiry,p.strike,p.spot,"
+        "p.ce_ltp,p.pe_ltp,p.ce_volume,p.pe_volume,p.ce_oi,p.pe_oi,"
+        "d.decision_json AS decision_json FROM option_price_snapshots p "
+        "LEFT JOIN market_decision_snapshots d "
+        "ON p.snapshot_time=d.snapshot_time AND p.symbol=d.symbol AND p.expiry=d.expiry "
+        "WHERE p.symbol = ?"
+    )
+    params: list = [symbol]
+    if start:
+        query += " AND p.snapshot_time >= ?"
+        params.append(start)
+    if end:
+        query += " AND p.snapshot_time < ?"
+        params.append(end)
+    query += " ORDER BY p.snapshot_time, p.expiry, p.strike"
+    with sqlite3.connect(db_path) as conn:
+        return pd.read_sql_query(query, conn, params=params, parse_dates=["snapshot_time"])
+
+
+def load_decision_market_snapshots(
+    symbol: str, *, start: str | None = None, end: str | None = None,
+    db_path: str = MARKET_HISTORY_DB_PATH,
+) -> list[dict]:
+    """Return one complete chain sample per decision time with its decision."""
+    _ensure_market_schema(db_path)
+    query = (
+        "SELECT d.snapshot_time,d.symbol,d.expiry,d.spot,d.decision_json,"
+        "COUNT(p.strike) AS strike_count FROM market_decision_snapshots d "
+        "LEFT JOIN option_price_snapshots p ON d.snapshot_time=p.snapshot_time "
+        "AND d.symbol=p.symbol AND d.expiry=p.expiry WHERE d.symbol = ?"
+    )
+    params: list = [symbol]
+    if start:
+        query += " AND d.snapshot_time >= ?"
+        params.append(start)
+    if end:
+        query += " AND d.snapshot_time < ?"
+        params.append(end)
+    query += " GROUP BY d.snapshot_time,d.symbol,d.expiry,d.spot,d.decision_json ORDER BY d.snapshot_time"
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute(query, params).fetchall()
+    return [
+        {
+            "snapshot_time": row[0],
+            "symbol": row[1],
+            "expiry": row[2],
+            "spot": row[3],
+            "decision": json.loads(row[4]) if row[4] else {},
+            "strike_count": row[5],
+        }
+        for row in rows
+    ]
 
 
 def _ensure_schema(db_path: str):
@@ -108,7 +300,7 @@ def log_decision_snapshot(engine_result, decision_dict: dict, db_path: str = DB_
     try:
         _ensure_schema(db_path)
         row = (
-            datetime.now().isoformat(timespec="seconds"),
+            str(decision_dict.get("decisionTimestamp") or datetime.now().astimezone().isoformat(timespec="seconds")),
             str(getattr(engine_result, "symbol", "")),
             str(getattr(engine_result, "expiry", "")),
             int(getattr(engine_result, "dte", 0) or 0),

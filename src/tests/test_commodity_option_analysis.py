@@ -53,3 +53,24 @@ def test_commodity_analysis_waits_for_missing_inputs_and_marks_conflicts_neutral
     assert conflict_factors["futures"]["direction"] == "BEARISH"
     assert conflict["confidence"] <= 40
     assert "current positioning" in conflict["scope"]
+
+
+def test_analyze_option_chain_accepts_nested_call_put_rows_uniformly():
+    from analytics.option_chain_analysis import analyze_option_chain
+
+    flat = _chain(100, 150, 0.4)
+    nested = {
+        "future_change_pct": 0.4,
+        "rows": [
+            {"strike": 5900, "put": {"oi": 75, "volume": 8}},
+            {"strike": 6000, "call": {"oi": 100, "volume": 10}, "put": {"oi": 150, "volume": 20}},
+            {"strike": 6100, "call": {"oi": 50, "volume": 5}},
+        ],
+    }
+    flat_res = analyze_option_chain(flat)
+    nested_res = analyze_option_chain(nested)
+    assert nested_res["verdict"] == flat_res["verdict"]
+    assert nested_res["put_call_oi_ratio"] == flat_res["put_call_oi_ratio"]
+    assert nested_res["call_oi_wall"] == flat_res["call_oi_wall"]
+    assert nested_res["put_oi_wall"] == flat_res["put_oi_wall"]
+    assert nested_res["visible_window_max_pain"] == flat_res["visible_window_max_pain"]

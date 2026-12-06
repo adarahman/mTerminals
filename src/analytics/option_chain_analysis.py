@@ -18,6 +18,7 @@ from decision.evidence import (
 )
 from decision.short_horizon import detect_short_horizon
 from decision.signal_builder import score_capital_flow, score_max_pain, score_oi_velocity
+from oi.chain_metrics import compute_max_pain_from_oi
 
 _HISTORY_WINDOW_SECONDS = 300
 _SHORT_HORIZON_WINDOW_SECONDS = 180
@@ -43,6 +44,28 @@ def _expiry_dte(expiry):
     return 3
 
 
+def normalize_option_chain_rows(rows) -> list[dict]:
+    """Normalize leg-per-row (CE/PE) and nested (call/put) option rows into one schema."""
+    normalized = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        side = str(row.get("type") or "").upper()
+        if side in {"CE", "PE"}:
+            normalized.append(row)
+            continue
+        strike = row.get("strike")
+        for leg_key, opt_type in (("call", "CE"), ("put", "PE")):
+            leg = row.get(leg_key)
+            if isinstance(leg, dict):
+                normalized.append({
+                    **leg,
+                    "strike": strike,
+                    "type": opt_type,
+                })
+    return normalized
+
+
 def _max_pain(rows):
     strikes = sorted({_number(row.get("strike")) for row in rows} - {None})
     if len(strikes) < 2:
@@ -57,10 +80,7 @@ def _max_pain(rows):
             target[strike] = target.get(strike, 0) + oi
     if not any(calls.values()) or not any(puts.values()):
         return None
-    return min(strikes, key=lambda settle: sum(
-        calls.get(k, 0) * max(settle-k, 0) + puts.get(k, 0) * max(k-settle, 0)
-        for k in strikes
-    ))
+    return compute_max_pain_from_oi(strikes, calls, puts)
 
 
 def _history_scores(chain, previous_rows, elapsed_seconds):
@@ -137,7 +157,7 @@ def _short_horizon_oi_score(chain, snapshots, now_monotonic):
         return 0.0, False, age, 0
 
     baseline = {}
-    for row in baseline_rows:
+    for row in normalize_option_chain_rows(baseline_rows):
         side = str(row.get("type") or "").upper()
         strike, oi = _number(row.get("strike")), _number(row.get("oi"))
         if side in {"CE", "PE"} and strike is not None and oi is not None:
@@ -170,7 +190,9 @@ def analyze_option_chain(chain: dict, *, previous_rows=None, elapsed_seconds=Non
                          price_closes=None, required_evidence=None, evidence_labels=None,
                          short_horizon_snapshots=None, short_horizon_now=None):
     """Analyze normalized CE/PE rows plus any available tick or polling context."""
-    rows = chain.get("rows") or []
+    rows = normalize_option_chain_rows(chain.get("rows") or [])
+    normalized_chain = chain if rows is chain.get("rows") else {**chain, "rows": rows}
+    prev_norm = normalize_option_chain_rows(previous_rows) if previous_rows else previous_rows
     calls = [r for r in rows if r.get("type") == "CE"]
     puts = [r for r in rows if r.get("type") == "PE"]
 
@@ -198,7 +220,7 @@ def analyze_option_chain(chain: dict, *, previous_rows=None, elapsed_seconds=Non
     if pain is not None and spot is not None and spot > 0:
         pain_score = score_max_pain(spot, pain, abs(spot-pain), dte, 0.0,
                                     SimpleNamespace(verdicts={}, active_signals=[]))
-    vel, vel_ok, flow, flow_ok = _history_scores(chain, previous_rows, elapsed_seconds)
+    vel, vel_ok, flow, flow_ok = _history_scores(normalized_chain, prev_norm, elapsed_seconds)
     scores = {"pcr": pcr_score, "engine_bias": 0.0, "futures": fut_score,
               "max_pain": pain_score, "oi_velocity": vel, "capital_flow": flow}
     available = {"pcr": raw_pcr is not None, "engine_bias": False,
@@ -222,7 +244,7 @@ def analyze_option_chain(chain: dict, *, previous_rows=None, elapsed_seconds=Non
         for c in evidence["contributors"]]
     short = None
     short_oi, short_oi_ok, short_oi_age, short_oi_legs = (
-        _short_horizon_oi_score(chain, short_horizon_snapshots, short_horizon_now)
+        _short_horizon_oi_score(normalized_chain, short_horizon_snapshots, short_horizon_now)
         if short_horizon_now is not None else (0.0, False, None, 0)
     )
     if price_closes is not None:

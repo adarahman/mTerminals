@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 
+# Provisional intraday directional baseline. Keep these weights stable until
+# forward outcome and strategy-specific replay samples justify a recalibration.
 DECISION_EVIDENCE_WEIGHTS = {
     "pcr": 0.25,
     "engine_bias": 0.25,

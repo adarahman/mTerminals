@@ -99,7 +99,7 @@
   <div id="commodity-market-overview-host"></div>
   <div class="oc-modal-panel commodity-prices-panel">
     <div class="commodity-prices-content">
-      <div id="zone-structure" class="commodity-price-card" data-market-segment="pulse" title="Read-only MCX quotes. Futures refresh every 1 second while this screen is open.">
+      <div id="commodity-inventory-card" class="commodity-price-card" title="Read-only MCX quotes. Futures refresh every 1 second while this screen is open.">
         <div class="commodity-price-details">
           <div id="commodity-inventory-outlook" class="commodity-inventory-outlook" hidden>
             <span class="commodity-inventory-heading">Inventory</span>
@@ -118,6 +118,9 @@
           <option value="">Loading futures…</option>
         </select>
       </div>
+      <section id="commodity-market-pulse-section" class="market-segment-content dashboard-workspace" data-dashboard-workspace="positioning" data-market-segment="pulse" aria-label="Commodity market pulse" hidden>
+        <div id="commodity-market-pulse-shared"></div>
+      </section>
       <section id="commodity-option-chain" class="commodity-option-chain dashboard-workspace" data-dashboard-workspace="positioning" data-market-segment="snapshot" aria-label="Commodity option snapshot" title="Option chain refreshes every 10 seconds while this screen is open." tabindex="-1">
         <div id="zone-market-snapshot"><div id="commodity-chain-shared"></div></div>
       </section>

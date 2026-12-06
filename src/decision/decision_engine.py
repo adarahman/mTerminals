@@ -32,6 +32,7 @@ this one.
 from __future__ import annotations
 
 import logging
+import math
 
 from core.domain import ActiveSignal, DecisionResult
 from decision.types import T
@@ -59,6 +60,186 @@ from analytics.oversold_oi_support import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _price_action_confirmation(
+    *, session_move_pct, near_term_move_pct, spot, resistance, support,
+    bias_score, near_term_threshold,
+):
+    """Score observed price confirmation without changing directional bias."""
+    votes = []
+    session = None
+    try:
+        value = float(session_move_pct)
+        if math.isfinite(value):
+            session = value
+            if value >= 0.25:
+                votes.append((1.0, 1.0, "session_up"))
+            elif value <= -0.25:
+                votes.append((-1.0, 1.0, "session_down"))
+    except (TypeError, ValueError):
+        pass
+
+    near = None
+    try:
+        value = float(near_term_move_pct)
+        if math.isfinite(value):
+            near = value
+            if value >= near_term_threshold:
+                votes.append((1.0, 1.0, "near_term_up"))
+            elif value <= -near_term_threshold:
+                votes.append((-1.0, 1.0, "near_term_down"))
+    except (TypeError, ValueError):
+        pass
+
+    recent_direction = sum(direction * weight for direction, weight, _ in votes)
+    level = "inside_key_levels"
+    try:
+        px, res, sup = float(spot), float(resistance), float(support)
+        if all(math.isfinite(v) and v > 0 for v in (px, res, sup)):
+            if px > res:
+                level = "above_resistance"
+                if recent_direction > 0:
+                    votes.append((1.0, 1.5, "breakout_above_resistance"))
+            elif px < sup:
+                level = "below_support"
+                if recent_direction < 0:
+                    votes.append((-1.0, 1.5, "breakdown_below_support"))
+    except (TypeError, ValueError):
+        pass
+
+    weight_total = sum(weight for _, weight, _ in votes)
+    score = (
+        sum(direction * weight for direction, weight, _ in votes) / weight_total
+        if weight_total else 0.0
+    )
+    if not votes:
+        state, adjustment = "no_clear_confirmation", 0
+    elif abs(score) < 0.25:
+        state, adjustment = "mixed", -3
+    elif score * bias_score > 0:
+        state = "confirms"
+        adjustment = 4 if len(votes) >= 2 else 2
+    elif score * bias_score < 0:
+        state = "conflicts"
+        adjustment = -8 if len(votes) >= 2 else -5
+    else:
+        state, adjustment = "direction_unavailable", 0
+
+    direction = "BULLISH" if score > 0 else "BEARISH" if score < 0 else "MIXED"
+    return {
+        "state": state,
+        "direction": direction,
+        "score": round(score, 3) if votes else (0.0 if session is not None or near is not None else None),
+        "available": session is not None or near is not None,
+        "sessionMovePct": round(session, 3) if session is not None else None,
+        "nearTermMovePct": round(near, 3) if near is not None else None,
+        "keyLevelState": level,
+        "evidence": [name for _, _, name in votes],
+        "confidenceAdjustment": adjustment,
+        "weighted": False,
+    }
+
+
+def _volume_price_confirmation(*, chain_rows, spot, strike_step, session_move_pct):
+    """Compare volume-weighted CE/PE premium moves near ATM with spot direction.
+
+    This deliberately does not read vol/OI ratios, which already modify the
+    OI-velocity score. It uses session option volume and premium changes as a
+    separate price/participation check.
+    """
+    result = {
+        "state": "unavailable",
+        "direction": "NEUTRAL",
+        "score": None,
+        "callReturnPct": None,
+        "putReturnPct": None,
+        "matchedStrikes": 0,
+        "available": False,
+        "confidenceAdjustment": 0,
+        "weighted": False,
+    }
+    try:
+        px, step, spot_move = float(spot), float(strike_step), float(session_move_pct)
+    except (TypeError, ValueError):
+        return result
+    if not math.isfinite(px) or not math.isfinite(step) or step <= 0 or not math.isfinite(spot_move):
+        return result
+
+    direction = 1 if spot_move >= 0.25 else -1 if spot_move <= -0.25 else 0
+
+    near_rows = []
+    for row in chain_rows or []:
+        if not isinstance(row, dict):
+            continue
+        try:
+            strike = float(row.get("strike"))
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(strike) and abs(strike - px) <= step * 2.5:
+            near_rows.append(row)
+
+    call_sum = call_volume = put_sum = put_volume = 0.0
+    matched = 0
+    for row in near_rows:
+        side_returns = []
+        for prefix in ("ce", "pe"):
+            if row.get(prefix + "ChgAvailable") is False:
+                side_returns.append(None)
+                continue
+            try:
+                volume = float(row.get(prefix + "Vol"))
+                ltp = float(row.get(prefix + "LTP"))
+                change = float(row.get(prefix + "Chg"))
+                previous = ltp - change
+            except (TypeError, ValueError):
+                side_returns.append(None)
+                continue
+            if not all(math.isfinite(value) for value in (volume, ltp, change, previous)) or volume <= 0 or previous <= 0:
+                side_returns.append(None)
+                continue
+            side_returns.append((volume, change / previous * 100.0))
+        if side_returns[0] is None or side_returns[1] is None:
+            continue
+        (ce_vol, ce_return), (pe_vol, pe_return) = side_returns
+        call_sum += ce_vol * ce_return
+        call_volume += ce_vol
+        put_sum += pe_vol * pe_return
+        put_volume += pe_vol
+        matched += 1
+
+    result["matchedStrikes"] = matched
+    result["available"] = matched >= 3
+    if matched < 3 or call_volume <= 0 or put_volume <= 0:
+        if direction == 0:
+            result["state"] = "waiting_for_price_direction"
+        return result
+
+    call_return = call_sum / call_volume
+    put_return = put_sum / put_volume
+    differential = call_return - put_return
+    result.update({
+        "callReturnPct": round(call_return, 3),
+        "putReturnPct": round(put_return, 3),
+        "score": round(max(-1.0, min(1.0, differential / 5.0)), 3),
+        "direction": "BULLISH" if differential > 0 else "BEARISH" if differential < 0 else "NEUTRAL",
+    })
+
+    if direction == 0:
+        result["state"] = "waiting_for_price_direction"
+        return result
+
+    # Require a material difference between call and put returns before this
+    # factor changes confidence; a 0.5pp band avoids reacting to small noise.
+    if direction > 0 and call_return >= 0.25 and differential >= 0.5:
+        result.update(state="confirms", confidenceAdjustment=4)
+    elif direction < 0 and put_return >= 0.25 and differential <= -0.5:
+        result.update(state="confirms", confidenceAdjustment=4)
+    elif direction * differential <= -0.5:
+        result.update(state="conflicts", confidenceAdjustment=-6)
+    else:
+        result["state"] = "mixed"
+    return result
 
 
 # ── Main engine ───────────────────────────────────────────────────────────────
@@ -126,13 +307,18 @@ class DecisionEngine:
                                      dte, atm_theta, out)
         # OI velocity with volume confirmation multiplier (vol_oi_ratios may be {})
         oi_score   = score_oi_velocity(vel_df, spot, strike_step, out,
-                                        vol_oi_ratios=vol_oi_ratios)
+                                        vol_oi_ratios=vol_oi_ratios,
+                                        active_strikes_only=True)
         # Smart money: top vol/OI strikes as a lightweight confirmation signal
         sm_score   = score_smart_money(smart_money_top, spot, atm, strike_step, out)
 
-        capital_summary = None
-        if capital_metrics is not None and not getattr(capital_metrics, "empty", True):
+        cached_summary = ctx_dict.get("capital_summary") or getattr(er, "capital_summary", None)
+        if isinstance(cached_summary, dict) and "total_ce_premium_locked" in cached_summary:
+            capital_summary = cached_summary
+        elif capital_metrics is not None and not getattr(capital_metrics, "empty", True):
             capital_summary = compute_chain_metrics(capital_metrics, spot=spot)
+        else:
+            capital_summary = None
         total_premium_locked = (
             capital_summary["total_ce_premium_locked"]
             + capital_summary["total_pe_premium_locked"]
@@ -208,6 +394,8 @@ class DecisionEngine:
         # Reserve 8% of the composite for oversold + OI support below. Scale
         # the shared evidence weights into the remaining 92% so the complete
         # decision score has one consistent 100% weight budget.
+        # Preserve the current 8% support allocation pending adequate
+        # forward validation; don't tune weights on a short/noisy sample.
         oversold_weight = 0.08
         core_weight_scale = 1.0 - oversold_weight
         weights = {
@@ -321,6 +509,51 @@ class DecisionEngine:
         if session_countertrend or near_term_countertrend:
             composite = 0.149 if composite > 0 else -0.149
 
+        # Price action is a confirmation layer: it can adjust conviction,
+        # but cannot reverse the weighted evidence direction.
+        price_action = _price_action_confirmation(
+            session_move_pct=spot_move,
+            near_term_move_pct=near_term_move,
+            spot=spot,
+            resistance=ce_wall,
+            support=pe_wall,
+            bias_score=composite,
+            near_term_threshold=T.MOMENTUM_COUNTERTREND_PCT,
+        )
+        out.price_action_confirmation = price_action
+        if price_action["state"] in {"confirms", "conflicts", "mixed"}:
+            description = {
+                "confirms": "Price action confirms the weighted direction",
+                "conflicts": "Price action conflicts with the weighted direction",
+                "mixed": "Price action is mixed across the observed windows",
+            }[price_action["state"]]
+            out.active_signals.append(ActiveSignal(
+                description,
+                "ok" if price_action["state"] == "confirms" else "warn",
+                12,
+                f"confirmation:price-action:{price_action['state']}",
+            ))
+
+        volume_price = _volume_price_confirmation(
+            chain_rows=getattr(er, "chain_rows", None),
+            spot=spot,
+            strike_step=strike_step,
+            session_move_pct=spot_move,
+        )
+        out.volume_price_confirmation = volume_price
+        if volume_price["state"] in {"confirms", "conflicts"}:
+            description = (
+                "Volume-weighted option prices confirm the session move"
+                if volume_price["state"] == "confirms"
+                else "Volume-weighted option prices conflict with the session move"
+            )
+            out.active_signals.append(ActiveSignal(
+                description,
+                "ok" if volume_price["state"] == "confirms" else "warn",
+                13,
+                f"confirmation:volume-price:{volume_price['state']}",
+            ))
+
         out._debug = {
             "pcr_score":  round(pcr_score,  3),
             "bias_score": round(bias_score, 3),
@@ -339,6 +572,8 @@ class DecisionEngine:
             "spot_move_near_term_pct": near_term_move,
             "session_countertrend_clamp": session_countertrend,
             "near_term_countertrend_clamp": near_term_countertrend,
+            "price_action_confirmation": price_action,
+            "volume_price_confirmation": volume_price,
         }
 
         # ── Top-line derivation ───────────────────────────────────────────────
@@ -347,15 +582,20 @@ class DecisionEngine:
             composite, conflict, vix_tag, pos, neg, dte, pcr_score, oi_score, sm_score,
             evidence_coverage=out.evidence_coverage / 100.0,
             critical_inputs_missing=critical_missing)
+        out.confidence = max(0, min(95,
+            out.confidence + price_action["confidenceAdjustment"]
+            + volume_price["confidenceAdjustment"]))
 
-        # Canonical confidence provenance. This does not change the
-        # confidence calculation; it exposes the evidence used to derive it.
+        # Canonical confidence provenance, including the separate
+        # price-action and volume/price adjustments applied after the base.
         out.confidence_version = "v1"
         out.confidence_basis = {
             "composite": round(composite, 3),
             "evidenceCoverage": out.evidence_coverage,
             "conflict": conflict,
             "criticalInputsMissing": critical_missing,
+            "priceActionAdjustment": price_action["confidenceAdjustment"],
+            "volumePriceAdjustment": volume_price["confidenceAdjustment"],
             "positiveContributors": pos,
             "negativeContributors": neg,
         }
@@ -463,5 +703,91 @@ class DecisionEngine:
             "aboveResistance": ce_wall,
             "belowSupport": pe_wall,
         }
+
+        # Contract-specific quality is a readiness gate, not another vote in
+        # the directional composite. Check every leg selected by the
+        # suggested strategy against the same chain snapshot.
+        chain_rows = {
+            int(row.get("strike", 0)): row
+            for row in (getattr(er, "chain_rows", None) or [])
+            if isinstance(row, dict) and int(row.get("strike", 0) or 0) > 0
+        }
+        quote_gates = []
+        quote_blockers = []
+        for leg in (out.auto_strategy or {}).get("legs", []):
+            strike = int(leg.get("strike", 0) or 0)
+            side = str(leg.get("type", "")).upper()
+            row = chain_rows.get(strike)
+            bid = row.get(f"{side.lower()}Bid") if row else None
+            ask = row.get(f"{side.lower()}Ask") if row else None
+            volume = row.get(f"{side.lower()}Vol") if row else None
+            bid_qty = row.get(f"{side.lower()}BidQty") if row else None
+            ask_qty = row.get(f"{side.lower()}AskQty") if row else None
+            valid_quote = (
+                bid is not None and ask is not None
+                and float(bid) > 0 and float(ask) >= float(bid)
+            )
+            spread_pct = (
+                (float(ask) - float(bid)) / ((float(ask) + float(bid)) / 2) * 100
+                if valid_quote else None
+            )
+            quote_ok = valid_quote and spread_pct <= 10.0
+            # Missing market depth or volume is reported as unavailable;
+            # do not silently treat it as good liquidity.
+            liquidity_available = volume is not None and (bid_qty is not None or ask_qty is not None)
+            liquidity_ok = liquidity_available and float(volume or 0) > 0
+            leg_ok = quote_ok and liquidity_ok
+            detail = (
+                f"{side} {strike}: spread {spread_pct:.2f}%"
+                if spread_pct is not None else f"{side} {strike}: bid/ask unavailable"
+            )
+            if not liquidity_available:
+                detail += "; volume/depth unavailable"
+            elif not liquidity_ok:
+                detail += "; no traded volume"
+            quote_gates.append({
+                "key": f"contract_{side.lower()}_{strike}",
+                "label": f"{side} {strike} quote and liquidity",
+                "passed": bool(leg_ok),
+                "available": bool(valid_quote and liquidity_available),
+                "spreadPct": round(spread_pct, 2) if spread_pct is not None else None,
+                "detail": detail,
+            })
+            if not leg_ok:
+                quote_blockers.append(detail)
+
+        # Risk plan is intentionally explicit and user-entered. Until the
+        # UI supplies a reviewed plan, these gates remain incomplete.
+        out.risk_plan = {
+            "invalidation": None,
+            "positionSizeLots": None,
+            "maximumLoss": None,
+            "exitPlan": None,
+            "complete": False,
+            "missing": ["invalidation", "positionSizeLots", "maximumLoss", "exitPlan"],
+        }
+        out.readiness_gates = quote_gates + [
+            {"key": "risk_invalidation", "label": "Invalidation point", "passed": False, "available": False, "detail": "Define what invalidates the setup."},
+            {"key": "risk_position_size", "label": "Position size", "passed": False, "available": False, "detail": "Set position size within your risk limit."},
+            {"key": "risk_maximum_loss", "label": "Maximum loss", "passed": False, "available": False, "detail": "Set the maximum acceptable loss."},
+            {"key": "risk_exit_plan", "label": "Exit plan", "passed": False, "available": False, "detail": "Define stop, profit-taking, and time-based exit."},
+        ]
+        readiness_blockers = list(quote_blockers)
+        out.execution_eligible = out.execute_recommended and not readiness_blockers
+        out.execute_recommended = (
+            out.execution_eligible and out.risk_plan["complete"]
+        )
+        if readiness_blockers:
+            out.strategy_caution = " · ".join(filter(None, [out.strategy_caution, *readiness_blockers]))
+            if out.tradeability != "NO_TRADE":
+                out.tradeability = "NO_TRADE"
+                out.tradeability_reason = "Readiness checks incomplete: " + "; ".join(readiness_blockers)
+        elif not out.risk_plan["complete"] and out.tradeability != "NO_TRADE":
+            # The risk-plan inputs are not yet supplied by the UI/API. Fail
+            # closed for execution while preserving a conditional analysis
+            # state so users can inspect the directional setup.
+            out.tradeability = "CONDITIONAL"
+            out.tradeability_reason = "Complete the per-trade risk plan before entry"
+            out.strategy_caution = " · ".join(filter(None, [out.strategy_caution, out.tradeability_reason]))
 
         return out

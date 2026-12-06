@@ -1,9 +1,20 @@
 """Previous-close OI anchoring and intraday OI-change calculation."""
 
 import logging
+import math
 import time
 from collections.abc import Callable
 from datetime import date
+
+
+def _finite_float(value) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
 
 
 class PreviousCloseOiTracker:
@@ -18,6 +29,7 @@ class PreviousCloseOiTracker:
         self.retry_cooldown_seconds = retry_cooldown_seconds
         self.logger = logger or logging.getLogger(__name__)
         self.anchors: dict[tuple, tuple] = {}
+        self.fallback_anchors: dict[tuple, tuple] = {}
         self.seed_state: dict[tuple, dict] = {}
 
     def seed(self, underlying: str, expiry: str) -> None:
@@ -44,30 +56,38 @@ class PreviousCloseOiTracker:
             )
             return
 
+        if frame is None or getattr(frame, "empty", True):
+            self.logger.warning(
+                "Public seed returned empty chain for %s %s; ChgOI will retry in %ss",
+                underlying,
+                expiry,
+                self.retry_cooldown_seconds,
+            )
+            return
+
         seeded = 0
         skipped = {"CE": 0, "PE": 0}
         for row in frame.to_dict("records"):
-            strike = row.get("StrikePrice")
+            strike = _finite_float(row.get("StrikePrice"))
             if strike is None:
                 continue
             for side, oi_column, change_column in (
                 ("CE", "CE_OI", "CE_ChgOI"),
                 ("PE", "PE_OI", "PE_ChgOI"),
             ):
-                current_oi = row.get(oi_column)
-                change_oi = row.get(change_column)
+                current_oi = _finite_float(row.get(oi_column))
+                change_oi = _finite_float(row.get(change_column))
                 if current_oi is None or change_oi is None:
                     skipped[side] += 1
                     continue
-                self.anchors[(underlying, expiry, strike, side)] = (
-                    today,
-                    float(current_oi) - float(change_oi),
-                )
+                key = (underlying, expiry, strike, side)
+                self.anchors[key] = (today, current_oi - change_oi)
+                self.fallback_anchors.pop(key, None)
                 seeded += 1
 
         total_skipped = skipped["CE"] + skipped["PE"]
         self.seed_state[seed_key] = {
-            "complete": total_skipped == 0,
+            "complete": seeded > 0 and total_skipped == 0,
             "last_attempt": now,
         }
         skew_note = ""
@@ -104,7 +124,11 @@ class PreviousCloseOiTracker:
         if entry is None or entry[0] != today:
             (seed or self.seed)(underlying, expiry)
             entry = self.anchors.get(key)
-        if entry is None or entry[0] != today:
-            self.anchors[key] = (today, current)
+        if entry is not None and entry[0] == today:
+            self.fallback_anchors.pop(key, None)
+            return current - entry[1]
+        fallback = self.fallback_anchors.get(key)
+        if fallback is None or fallback[0] != today:
+            self.fallback_anchors[key] = (today, current)
             return 0.0
-        return current - entry[1]
+        return current - fallback[1]

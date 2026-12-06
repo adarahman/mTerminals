@@ -23,6 +23,7 @@ from aiohttp import web
 from analytics.commodity_greeks import attach_commodity_greeks
 from analytics.commodity_option_analysis import analyze_commodity_option_chain
 from infrastructure.paths import CACHE_DIR
+from oi.oi_analysis import classify_oi_velocity_signal, select_velocity_baseline
 
 logger = logging.getLogger(__name__)
 
@@ -565,22 +566,15 @@ class CommodityPricesApi:
         for block in blocks:
             window = block["window"]
             target_age = window * 60
-            best_ts, best_diff = None, float("inf")
-            for timestamp, _rows in history:
-                age = now - timestamp
-                diff = abs(age - target_age)
-                if diff < best_diff and age >= target_age * 0.5:
-                    best_diff = diff
-                    best_ts = timestamp
-            if best_ts is None:
+            baseline_rows, actual_age = select_velocity_baseline(
+                ((now - timestamp, rows) for timestamp, rows in history),
+                target_age,
+            )
+            if baseline_rows is None:
                 continue
 
-            baseline_rows = next(
-                rows for ts, rows in history if ts == best_ts
-            )
             baseline = self._chain_rows_by_key(baseline_rows)
             baseline_strikes = {strike for strike, _ in baseline}
-            actual_age = now - best_ts
             scale = target_age / actual_age if actual_age > 0 else 1.0
 
             for strike in current_strikes:
@@ -599,16 +593,7 @@ class CommodityPricesApi:
                     pe_now - baseline.get((strike, "PE"), {}).get("oi", 0.0)
                 ) * scale
 
-                if ce_doi > 0 and pe_doi > 0:
-                    signal = "Writing BuildUp"
-                elif ce_doi < 0 and pe_doi < 0:
-                    signal = "Unwinding"
-                elif ce_doi > 0 and pe_doi <= 0:
-                    signal = "CE Build / PE Unwind"
-                elif ce_doi <= 0 and pe_doi > 0:
-                    signal = "PE Build / CE Unwind"
-                else:
-                    signal = "Neutral"
+                signal = classify_oi_velocity_signal(ce_doi, pe_doi)
 
                 block["rows"].append(
                     {
@@ -626,13 +611,22 @@ class CommodityPricesApi:
                 )
         return blocks
 
-    def _schedule_previous_close_oi(self, provider, symbol, expiry, rows):
+    def _schedule_previous_close_oi(
+        self,
+        provider,
+        symbol,
+        expiry,
+        rows,
+        provider_name=None,
+        chain_lot_size=None,
+    ):
         fetch_oi = getattr(provider, "get_commodity_option_previous_close_oi", None)
         if not callable(fetch_oi):
             return "unsupported"
 
+        provider_key = str(provider_name or "").upper()
         today = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
-        job_key = (symbol, expiry, today)
+        job_key = (provider_key, symbol, expiry, today)
         if job_key in self._previous_close_oi_jobs:
             return "loading"
 
@@ -642,31 +636,55 @@ class CommodityPricesApi:
         }
         self._previous_close_oi_retry_at = {
             key: value for key, value in self._previous_close_oi_retry_at.items()
-            if key[3] == today
+            if key[-1] == today
         }
-        tokens = {
-            str(row.get("token"))
-            for row in rows
-            if row.get("token") is not None
-        }
+        previous_oi_in_units = (
+            getattr(provider, "commodity_previous_close_oi_unit", None) == "units"
+        )
+        try:
+            default_lot = float(chain_lot_size) if chain_lot_size is not None else None
+        except (TypeError, ValueError):
+            default_lot = None
+        if default_lot is not None and (not math.isfinite(default_lot) or default_lot <= 0):
+            default_lot = None
+
+        token_lot_sizes = {}
+        for row in rows:
+            tok = row.get("token")
+            if tok is None:
+                continue
+            tok_str = str(tok)
+            try:
+                row_lot = (
+                    float(row.get("lot_size"))
+                    if row.get("lot_size") is not None
+                    else default_lot
+                )
+            except (TypeError, ValueError):
+                row_lot = default_lot
+            if row_lot is None or not math.isfinite(row_lot) or row_lot <= 0:
+                row_lot = default_lot
+            token_lot_sizes[tok_str] = row_lot
+
         due = []
         now = time.monotonic()
-        for token in tokens:
+        for token, lot_size in token_lot_sizes.items():
             baseline_key = (symbol, expiry, token, today)
+            retry_key = (provider_key, symbol, expiry, token, today)
             if self._previous_close_oi.get(baseline_key) is not None:
                 continue
-            if self._previous_close_oi_retry_at.get(baseline_key, 0) > now:
+            if self._previous_close_oi_retry_at.get(retry_key, 0) > now:
                 continue
-            due.append((token, baseline_key))
+            due.append((token, lot_size, baseline_key, retry_key))
         if not due:
             return "ready" if any(
                 self._previous_close_oi.get((symbol, expiry, token, today)) is not None
-                for token in tokens
-            ) else "unavailable" if tokens else "pending"
+                for token in token_lot_sizes
+            ) else "unavailable" if token_lot_sizes else "pending"
 
         async def load_baselines():
             try:
-                for index, (token, baseline_key) in enumerate(due):
+                for index, (token, lot_size, baseline_key, retry_key) in enumerate(due):
                     try:
                         value = await asyncio.to_thread(fetch_oi, token)
                         if value is None:
@@ -674,10 +692,12 @@ class CommodityPricesApi:
                         value = float(value)
                         if not math.isfinite(value) or value < 0:
                             raise ValueError("historical OI is invalid")
+                        if previous_oi_in_units and lot_size and lot_size > 1:
+                            value = value / lot_size
                         self._previous_close_oi[baseline_key] = value
-                        self._previous_close_oi_retry_at.pop(baseline_key, None)
+                        self._previous_close_oi_retry_at.pop(retry_key, None)
                     except Exception as error:
-                        self._previous_close_oi_retry_at[baseline_key] = (
+                        self._previous_close_oi_retry_at[retry_key] = (
                             time.monotonic() + 300
                         )
                         logger.warning(
@@ -1034,7 +1054,12 @@ class CommodityPricesApi:
         ]
         previous_rows, elapsed = self._observe_chain(symbol, expiry, chain)
         baseline_status = self._schedule_previous_close_oi(
-            provider, symbol, expiry, chain.get("rows") or []
+            provider,
+            symbol,
+            expiry,
+            chain.get("rows") or [],
+            provider_name=provider_name,
+            chain_lot_size=chain.get("lot_size"),
         )
         self._attach_previous_close_oi(chain, symbol, expiry)
         # The decision only needs the normalized chain and futures fields.

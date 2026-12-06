@@ -160,6 +160,13 @@ test('Commodities workspace shows a live compact price chart', async ({ page }) 
   await commodityCapitalFlow.locator('summary').click();
   await expect(commodityCapitalFlow).toContainText('−₹210');
   await expect(commodityCapitalFlow).toContainText('Premium turnover');
+  await page.locator('#commodity-market-overview-host button[data-market-key="pulse"]').click();
+  await expect(page.locator('#commodity-market-pulse-shared #market-pulse')).toBeVisible();
+  await expect(page.locator('#commodity-market-pulse-shared #market-pulse')).toContainText('Advancing');
+  await expect(page.locator('#commodity-market-pulse-shared #market-pulse')).toContainText('PCR 1.64');
+  await expect(page.locator('#commodity-market-pulse-shared #sec-greeks-moneyness')).toBeVisible();
+  await page.locator('#commodity-market-overview-host button[data-market-key="snapshot"]').click();
+  await expect(page.locator('#commodity-option-chain')).toBeVisible();
 
   const preview = page.locator('#verdict-mini-chart');
   await expect(preview).toBeVisible();

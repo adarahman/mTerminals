@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from application.payload_builders.common import nullable_rounded_number
+from application.payload_builders.greeks import build_greeks_rows
 from oi.chain_metrics import _build_greeks_table
 from oi.pricing import ANNUAL_RISK_FREE_RATE, bs_call, bs_put, solve_iv
 
@@ -109,10 +109,6 @@ def black76_iv(price, futures, strike, t, opt_type, r=ANNUAL_RISK_FREE_RATE):
     return sigma if close_enough(sigma) else None
 
 
-def _strike_value(strike):
-    return int(strike) if float(strike).is_integer() else strike
-
-
 def attach_commodity_greeks(chain, now=None, r=ANNUAL_RISK_FREE_RATE):
     """Add per-contract `iv` (%), `greeks` rows and `atm_iv` (%) to a chain."""
     chain["greeks"] = []
@@ -162,20 +158,7 @@ def attach_commodity_greeks(chain, now=None, r=ANNUAL_RISK_FREE_RATE):
     ])
     lot_size = _num(chain.get("lot_size")) or 1
     table = _build_greeks_table(frame, futures, atm_iv, t * 365.0, lot_size, q=r)
-    chain["greeks"] = [
-        {
-            "strike": _strike_value(row["Strike"]),
-            "iv": nullable_rounded_number(row["ce_iv"] * 100, 2),
-            "cDelta": nullable_rounded_number(row["cDelta"], 4),
-            "cGamma": nullable_rounded_number(row["cGamma"], 6),
-            "cTheta": nullable_rounded_number(row["cTheta"], 4),
-            "cVega": nullable_rounded_number(row["cVega"], 4),
-            "pDelta": nullable_rounded_number(row["pDelta"], 4),
-            "pGamma": nullable_rounded_number(row["pGamma"], 6),
-            "pTheta": nullable_rounded_number(row["pTheta"], 4),
-            "pVega": nullable_rounded_number(row["pVega"], 4),
-            "netGEX": nullable_rounded_number(row["netGEX"], 4),
-        }
-        for row in table.to_dict("records")
-    ]
+    chain["greeks"] = build_greeks_rows(
+        table, gamma_decimals=6, iv_scale=100.0, integer_strikes=False,
+    )
     return chain

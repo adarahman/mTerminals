@@ -184,6 +184,8 @@ class CommodityPricesView {
     if (priceCard && pricesContent && !pricesContent.contains(priceCard)) {
       pricesContent.prepend(priceCard);
     }
+    const pulseSection = document.querySelector('#commodity-dashboard-slot [data-market-segment="pulse"]');
+    if (pulseSection) pulseSection.id = 'commodity-market-pulse-section';
   }
 
   select(symbol) {
@@ -528,6 +530,10 @@ class CommodityPricesView {
     const modal = document.getElementById('option-chain-modal');
     if (modal?.classList.contains('open') && typeof app !== 'undefined' && app.modal) {
       app.modal.renderOptionChainContext(sharedData);
+    }
+    const pulseSection = document.querySelector('#commodity-dashboard-slot [data-market-segment="pulse"]');
+    if (pulseSection && !pulseSection.hidden) {
+      this._renderSharedMarketPulse(sharedData);
     }
   }
 
@@ -1340,6 +1346,29 @@ class CommodityPricesView {
     );
   }
 
+  _renderSharedMarketPulse(data = this._toSharedDashboardData()) {
+    if (window.dashboardInstrumentMode !== 'commodity') return;
+    const pulseSection = document.querySelector('#commodity-dashboard-slot [data-market-segment="pulse"]');
+    if (pulseSection) pulseSection.id = 'zone-structure';
+    const host = document.getElementById('commodity-market-pulse-shared');
+    const chainView = typeof app !== 'undefined' && app.chain;
+    if (!host || !chainView || typeof chainView.buildMarketPulseHtml !== 'function') return;
+    const existingGreeks = host.querySelector('#sec-greeks-moneyness');
+    const greeksOpen = Boolean(existingGreeks && existingGreeks.open);
+    const greeksHtml = typeof chainView.buildGreeksMoneynessHtml === 'function'
+      ? chainView.buildGreeksMoneynessHtml(data)
+      : '';
+    host.innerHTML = `${chainView.buildMarketPulseHtml(data)}${greeksHtml}`;
+    const refreshedGreeks = host.querySelector('#sec-greeks-moneyness');
+    if (refreshedGreeks && greeksOpen) refreshedGreeks.open = true;
+    if (typeof bindCardClickGuard === 'function' && refreshedGreeks) {
+      bindCardClickGuard(refreshedGreeks, 'greeksMoneyness');
+    }
+    if (window.updateGreeksMoneynessChart) {
+      window.updateGreeksMoneynessChart(data, true);
+    }
+  }
+
   _renderSharedOptionChain(payload = this.latestChainPayload) {
     if (window.dashboardInstrumentMode !== 'commodity') return;
     const host = document.getElementById('commodity-chain-shared');
@@ -1347,6 +1376,7 @@ class CommodityPricesView {
     if (!host || !chainView || typeof chainView.buildChainSummaryHtml !== 'function') return;
     const data = this._toSharedDashboardData();
     if (typeof _data !== 'undefined') _data = data;
+    this._renderSharedMarketPulse(data);
     const template = document.createElement('template');
     template.innerHTML = chainView.buildChainSummaryHtml(data).trim();
     const freshTable = template.content.querySelector('#option-chain-table');
@@ -1391,10 +1421,12 @@ class CommodityPricesView {
   _renderAnalysis(analysis) {
     this.latestAnalysis = analysis || {};
     this._renderCommodityAnalytics();
+    const sharedData = this._toSharedDashboardData();
+    this._renderSharedMarketPulse(sharedData);
     const decision = document.getElementById('sec-decision');
     const chainView = typeof app !== 'undefined' && app.chain;
     if (decision && chainView && typeof chainView.refreshDecisionBoxGuarded === 'function') {
-      chainView.refreshDecisionBoxGuarded(this._toSharedDashboardData());
+      chainView.refreshDecisionBoxGuarded(sharedData);
     } else {
       this.renderDashboard();
     }
@@ -1550,6 +1582,31 @@ class CommodityPricesView {
     const todayUtc = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate());
     const dte = Number.isFinite(expiryUtc)
       ? Math.max(0, Math.ceil((expiryUtc - todayUtc) / 86400000)) : 0;
+    const atmStrikeVal = Number(rawChain.atm_strike) || 0;
+    const atmRow = chain.find((row) => row.atm || Number(row.strike) === atmStrikeVal)
+      || (chain.length && Number.isFinite(spotBound) && spotBound > 0
+        ? chain.reduce((best, row) => Math.abs(row.strike - spotBound) < Math.abs(best.strike - spotBound) ? row : best, chain[0])
+        : null);
+    const greeksList = Array.isArray(rawChain.greeks) ? rawChain.greeks : [];
+    const atmGreek = greeksList.find((row) => Number(row.strike) === Number(atmRow?.strike ?? atmStrikeVal)) || null;
+    const totalCeCapitalFlow = chain.reduce((sum, row) => sum + (Number(row.ceCapitalFlow) || 0), 0);
+    const totalPeCapitalFlow = chain.reduce((sum, row) => sum + (Number(row.peCapitalFlow) || 0), 0);
+    const hasCapitalFlow = chain.some((row) => row.ceCapitalFlow != null || row.peCapitalFlow != null);
+    const netCapitalFlow = hasCapitalFlow ? (totalPeCapitalFlow - totalCeCapitalFlow) : null;
+    const spotPctVal = Number(quote.PctChange);
+    const priceVote = Number.isFinite(spotPctVal) && Math.abs(spotPctVal) >= 0.03
+      ? (spotPctVal > 0 ? 1 : -1) : 0;
+    const capitalVote = netCapitalFlow != null && netCapitalFlow !== 0
+      ? (netCapitalFlow > 0 ? 1 : -1) : 0;
+    const verdictVote = analysis.verdict === 'BULLISH' ? 1 : analysis.verdict === 'BEARISH' ? -1 : 0;
+    const confirmationStatus = (capitalVote && priceVote)
+      ? (capitalVote === priceVote
+          ? (verdictVote === priceVote ? `Confirmed ${priceVote > 0 ? 'Bullish' : 'Bearish'}` : 'Aligned')
+          : 'Divergence')
+      : (analysis.verdict === 'BULLISH' ? 'Bullish Evidence'
+          : analysis.verdict === 'BEARISH' ? 'Bearish Evidence'
+          : analysis.verdict === 'NEUTRAL' ? 'Conflict / Mixed'
+          : 'Waiting for alignment');
     const data = {
       instrumentMode: 'commodity',
       symbol: this.symbol,
@@ -1578,13 +1635,23 @@ class CommodityPricesView {
       dataSource: window.AppState?.wsState?.dataSource || this.latestProvider || '',
       expiry,
       dte,
-      atm: Number(rawChain.atm_strike) || 0,
+      lotSize: Number(rawChain.lot_size) || Number(quote.LotSize) || undefined,
+      atm: atmStrikeVal || (atmRow ? Number(atmRow.strike) : 0),
       strikeStep: Number(rawChain.strike_step) || Math.min(...steps, 200),
       chain,
       totalPCR: undefined,
       oiChgPCR,
-      greeks: Array.isArray(rawChain.greeks) ? rawChain.greeks : [],
+      callPremium: atmRow?.ceLTP ?? undefined,
+      putPremium: atmRow?.peLTP ?? undefined,
+      greeks: greeksList,
       atmIV: Number.isFinite(atmIV) ? atmIV : undefined,
+      atmDelta: atmGreek?.cDelta ?? undefined,
+      atmGamma: atmGreek?.cGamma ?? undefined,
+      atmTheta: atmGreek?.cTheta ?? undefined,
+      atmVega: atmGreek?.cVega ?? undefined,
+      netCapitalFlow: netCapitalFlow ?? undefined,
+      capitalConfirmation: { confirmation: confirmationStatus },
+      futuresOptionsDivergence: { status: confirmationStatus, description: analysis.reason || '' },
       oiVelocity: Array.isArray(rawChain.oi_velocity) ? rawChain.oi_velocity : [],
       compositeBias: bias,
       optionsUnavailable,
@@ -1620,13 +1687,17 @@ class CommodityPricesView {
         },
         activeSignals: [],
         shortHorizon: short ? {
-          horizon: '2–3m',
+          horizon: short.horizon || '2–3m',
           direction: short.direction || 'NEUTRAL',
           state: short.state || 'NEUTRAL',
           probability: short.probability,
-          probabilityCalibrated: false,
+          probabilityCalibrated: Boolean(short.probabilityCalibrated),
           score: short.score,
-          price: {}, oi: {}, futures: {}, compression: {},
+          price: short.price || {},
+          oi: short.oi || {},
+          futures: short.futures || {},
+          compression: short.compression || {},
+          evidence: Array.isArray(short.evidence) ? short.evidence : [],
         } : null,
       },
     };

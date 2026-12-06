@@ -893,7 +893,7 @@ body[data-dashboard-destination="market"] .market-overview{
   border-radius:var(--radius-md);
   background:linear-gradient(115deg,rgba(77,171,247,.09),rgba(22,24,29,.94) 46%);
 }
-body[data-dashboard-destination="market"] .market-overview{grid-template-columns:minmax(145px,.55fr) minmax(0,3.45fr);align-items:center;gap:14px;margin:6px 0 14px;padding:10px 14px;}
+body[data-dashboard-destination="market"] .market-overview{grid-template-columns:minmax(145px,.55fr) minmax(0,3.45fr);align-items:center;gap:14px;margin:6px 0 14px;padding:0;}
 body[data-dashboard-destination="analytics"] .analytics-overview{grid-template-columns:minmax(170px,.55fr) minmax(0,3.45fr);gap:12px;margin:6px 0 14px;padding:10px 14px;}
 .workspace-overview-copy{min-width:0;}
 .workspace-kicker{color:var(--info-strong);font-size:var(--fs-2xs);font-weight:700;letter-spacing:.12em;}

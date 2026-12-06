@@ -109,6 +109,9 @@ class AnalyticsSnapshotService:
         self._history_appender(history)
         near_expiry, far_expiry = self._calendar_spread_expiries(expiry_manager)
 
+        resolved_lot_size = self._lot_sizes.get(runtime_config.symbol, None)
+        if resolved_lot_size is None:
+            resolved_lot_size = clean_frame.attrs.get("lot_size") or 65
         engine_started = self._clock()
         engine_result = self._engine_builder(
             df=frame,
@@ -119,7 +122,7 @@ class AnalyticsSnapshotService:
             symbol=runtime_config.symbol,
             expiry=resolved_expiry,
             dte=dte,
-            lot_size=self._lot_sizes.get(runtime_config.symbol, 65),
+            lot_size=resolved_lot_size,
             n_strikes_each_side=runtime_config.strikes_each_side,
             india_vix=market_data["india_vix"],
             india_vix_chg_pct=market_data["india_vix_chg_pct"],

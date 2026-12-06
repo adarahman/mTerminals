@@ -21,9 +21,22 @@ def build_decision(engine_result, ctx_dict, last_updated, symbol, expiry):
         decision = DecisionEngine().evaluate(engine_result, decision_context).to_dict()
 
         try:
-            from backtest.snapshot_logger import log_decision_snapshot
+            from backtest.snapshot_logger import (
+                log_decision_snapshot,
+                log_option_price_snapshot,
+            )
 
             log_decision_snapshot(engine_result, decision)
+            log_option_price_snapshot(
+                getattr(engine_result, "df_clean", None),
+                symbol=symbol,
+                expiry=expiry,
+                spot=getattr(engine_result, "spot", 0.0),
+                snapshot_time=last_updated,
+                decision_dict=decision,
+                atm=getattr(engine_result, "atm", 0.0),
+                strike_step=getattr(engine_result, "strike_step", 0.0),
+            )
         except Exception as snapshot_error:
             logger.warning(
                 "[build_decision] decision snapshot logging failed (%s)",
@@ -67,6 +80,7 @@ def build_decision(engine_result, ctx_dict, last_updated, symbol, expiry):
             "suggestedStrike": None,
             "suggestedStrategy": "",
             "executeRecommended": False,
+            "executionEligible": False,
             "strategyCaution": "Decision engine unavailable",
             "activeSignals": [{"text": str(decision_error), "severity": "warn"}],
             "verdicts": {},

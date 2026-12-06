@@ -155,12 +155,11 @@ def export_dashboard_json(
     bid_ask_map = _build_bid_ask_map(df_clean)
 
     # ── 4. Chain rows ─────────────────────────────────────────────────
-    # footprint_score wrapping added here (not inside _build_capital_map
-    # itself) so _build_capital_map stays a pure "key this df by strike"
-    # helper — compute_footprint_score() is the thing that actually adds
-    # the column, same separation compute_capital_metrics()/
-    # compute_chain_metrics() already keep.
-    capital_map = _build_capital_map(compute_footprint_score(ctx_dict.get("capital_metrics")))
+    # Compute footprint_score once off capital_metrics and reuse it for both
+    # per-strike chain rows and the top-N footprint_ranked executive summary.
+    capital_df_for_rollup = ctx_dict.get("capital_metrics")
+    _footprint_df = compute_footprint_score(capital_df_for_rollup) if capital_df_for_rollup is not None else None
+    capital_map = _build_capital_map(_footprint_df)
     chain_rows = _build_chain_rows(master, atm_strike, bid_ask_map, capital_map)
 
     # ── 5. Compute Volume Changes ──────────────────────────────────────
@@ -231,12 +230,18 @@ def export_dashboard_json(
     # DataFrame chain_rows was built from above — one dict, not a 400-strike
     # table. {} when unavailable so the frontend gets a consistently-shaped
     # (empty) object instead of a missing key.
-    capital_df_for_rollup = ctx_dict.get("capital_metrics")
-    capital_summary = (
-        compute_chain_metrics(capital_df_for_rollup, spot=spot)
-        if capital_df_for_rollup is not None and not capital_df_for_rollup.empty
-        else {}
-    )
+    cached_capital_summary = ctx_dict.get("capital_summary")
+    if isinstance(cached_capital_summary, dict) and "total_ce_premium_locked" in cached_capital_summary:
+        capital_summary = cached_capital_summary
+    elif capital_df_for_rollup is not None and not capital_df_for_rollup.empty:
+        capital_summary = compute_chain_metrics(capital_df_for_rollup, spot=spot)
+        if engine_result is not None:
+            try:
+                engine_result.capital_summary = capital_summary
+            except Exception:
+                pass
+    else:
+        capital_summary = {}
 
     # ── 9d. Smart Money Summary (Executive Card) ────────────────────────
     # Rollup of Market Regime + the capital_summary just computed above —
@@ -263,7 +268,7 @@ def export_dashboard_json(
     _volume_ratio = None
     if capital_df_for_rollup is not None and not capital_df_for_rollup.empty:
         _tot_vol = float(capital_df_for_rollup["ce_volume"].sum(skipna=True) +
-                          capital_df_for_rollup["pe_volume"].sum(skipna=True))
+                          capital_df_for_rollup["pe_volume"].sum(skipna=True)) * max(1, lot_size)
         _tot_oi = float(capital_df_for_rollup["ce_oi"].sum(skipna=True) +
                          capital_df_for_rollup["pe_oi"].sum(skipna=True))
         _volume_ratio = (_tot_vol / _tot_oi) if _tot_oi > 0 else None
@@ -287,7 +292,6 @@ def export_dashboard_json(
     # just the top-N ranking + concentration % for the Executive card,
     # reusing that same footprint-scored df rather than recomputing it a
     # second time.
-    _footprint_df = compute_footprint_score(capital_df_for_rollup) if capital_df_for_rollup is not None else None
     footprint_ranked = rank_footprint_strikes(_footprint_df, top_n=8) if _footprint_df is not None else []
     capital_concentration = compute_capital_concentration(capital_df_for_rollup, top_n=5) \
         if capital_df_for_rollup is not None else {}
@@ -508,7 +512,7 @@ def export_dashboard_json(
         "baseIv": payload["atmIV"],
     }
 
-    vol_oi_ratios = build_vol_oi_ratios(chain_rows)
+    vol_oi_ratios = build_vol_oi_ratios(chain_rows, lot_size=lot_size)
     payload["volOiRatios"] = vol_oi_ratios
 
     # ── 11. ExpiryContext (current / near / monthly / far) ─────────────────
@@ -516,6 +520,15 @@ def export_dashboard_json(
 
     # ── 12. Decision block ──────────────────────────────────────────────────
     if engine_result is not None:
+        # Reuse the exact chain snapshot used to render the option-chain rows
+        # for contract-level quote/liquidity readiness checks.
+        try:
+            engine_result.chain_rows = chain_rows
+            # Preserve the same normalized market tick used for this payload
+            # so decision logging can archive aligned option prices.
+            engine_result.df_clean = df_clean
+        except Exception:
+            pass
         payload["decision"] = build_decision(
             engine_result,
             ctx_dict,

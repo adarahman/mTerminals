@@ -64,6 +64,7 @@ class TickAggregator:
         # "first tick establishes it" in on_tick() if nothing seeded it
         # yet.
         self._session_open_oi = {}
+        self._seeded_tokens = set()
         # Persistent per-token cache (survives across flushes, unlike
         # _buffer) — needed to compute real ceVolChg/peVolChg (volume
         # delta) per tick. Separate from _buffer because a leg that hasn't
@@ -105,13 +106,24 @@ class TickAggregator:
         closes the gap for tokens that ticked before NSE data arrived."""
         with self._lock:
             for token, base_oi in baselines.items():
-                self._session_open_oi.setdefault(token, base_oi)
+                if token not in self._seeded_tokens:
+                    self._session_open_oi[token] = base_oi
+                    self._seeded_tokens.add(token)
+                    continue
+                previous = self._session_open_oi.get(token)
+                try:
+                    changed = abs(float(base_oi) - float(previous)) > max(1.0, abs(float(base_oi)) * 0.001)
+                except (TypeError, ValueError):
+                    changed = False
+                if changed:
+                    self._session_open_oi[token] = base_oi
 
     def reset_session(self):
         """Call at actual trading-day rollover — NOT on ordinary
         symbol/expiry switches within the same day."""
         with self._lock:
             self._session_open_oi.clear()
+            self._seeded_tokens.clear()
 
     def on_tick(self, tick):
         """Pass directly: SmartTickStream(on_tick=aggregator.on_tick).
@@ -173,7 +185,10 @@ class TickAggregator:
                     # showing noise or the wrong quantity entirely.
                     self._session_open_oi[token] = new_oi
                     baseline = new_oi
-                row[f"{prefix}DOI"] = new_oi - baseline   # OI delta vs SESSION baseline — matches chain-views.js's row.ceDOI/peDOI
+                delta_oi = new_oi - baseline
+                row[f"{prefix}DOI"] = delta_oi   # OI delta vs SESSION baseline — matches chain-views.js's row.ceDOI/peDOI
+                if token in self._seeded_tokens:
+                    row[f"{prefix}ChgOI"] = delta_oi
             # else: leave ceOI/peOI untouched rather than writing None over
             # a previously-good value — a stray non-OI-carrying packet
             # shouldn't blank out the last known OI.

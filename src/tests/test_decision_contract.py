@@ -5,7 +5,11 @@ import pandas as pd
 
 from analytics.oversold_oi_support import reset_spot_rsi_history, update_spot_rsi
 from decision.confidence import compute_confidence
-from decision.decision_engine import DecisionEngine
+from decision.decision_engine import (
+    DecisionEngine,
+    _price_action_confirmation,
+    _volume_price_confirmation,
+)
 from decision.signal_builder import score_capital_flow
 from decision.types import ActiveSignal, DecisionResult
 
@@ -226,6 +230,99 @@ def test_near_term_move_with_the_call_is_not_clamped():
     assert result["_debug"]["near_term_countertrend_clamp"] is False
 
 
+def test_price_action_confirmation_aligns_momentum_and_key_level_breakout():
+    result = _price_action_confirmation(
+        session_move_pct=0.5,
+        near_term_move_pct=0.2,
+        spot=24210,
+        resistance=24200,
+        support=23800,
+        bias_score=0.4,
+        near_term_threshold=0.15,
+    )
+
+    assert result["state"] == "confirms"
+    assert result["direction"] == "BULLISH"
+    assert result["keyLevelState"] == "above_resistance"
+    assert "breakout_above_resistance" in result["evidence"]
+    assert result["confidenceAdjustment"] == 4
+    assert result["weighted"] is False
+
+
+def test_price_action_conflict_reduces_confidence_without_reversing_bias():
+    result = _price_action_confirmation(
+        session_move_pct=-0.5,
+        near_term_move_pct=None,
+        spot=24000,
+        resistance=24200,
+        support=23800,
+        bias_score=0.3,
+        near_term_threshold=0.15,
+    )
+
+    assert result["state"] == "conflicts"
+    assert result["direction"] == "BEARISH"
+    assert result["confidenceAdjustment"] == -5
+
+
+def _near_atm_chain_rows(call_change, put_change):
+    rows = []
+    for strike in (23900, 24000, 24100):
+        rows.append({
+            "strike": strike,
+            "ceVol": 1000,
+            "ceLTP": 100 + call_change,
+            "ceChg": call_change,
+            "ceChgAvailable": True,
+            "peVol": 1000,
+            "peLTP": 100 + put_change,
+            "peChg": put_change,
+            "peChgAvailable": True,
+        })
+    return rows
+
+
+def test_volume_price_confirmation_uses_option_price_and_volume_not_oi_ratio():
+    result = _volume_price_confirmation(
+        chain_rows=_near_atm_chain_rows(5, -5),
+        spot=24000,
+        strike_step=50,
+        session_move_pct=0.5,
+    )
+
+    assert result["state"] == "confirms"
+    assert result["direction"] == "BULLISH"
+    assert result["matchedStrikes"] == 3
+    assert result["callReturnPct"] == 5.0
+    assert result["putReturnPct"] == -5.0
+    assert result["confidenceAdjustment"] == 4
+    assert result["weighted"] is False
+
+
+def test_volume_price_conflict_and_unavailable_quote_changes_are_reported():
+    conflict = _volume_price_confirmation(
+        chain_rows=_near_atm_chain_rows(-5, 5),
+        spot=24000,
+        strike_step=50,
+        session_move_pct=0.5,
+    )
+    assert conflict["state"] == "conflicts"
+    assert conflict["confidenceAdjustment"] == -6
+
+    rows = _near_atm_chain_rows(5, -5)
+    for row in rows:
+        row["ceChgAvailable"] = False
+    unavailable = _volume_price_confirmation(
+        chain_rows=rows,
+        spot=24000,
+        strike_step=50,
+        session_move_pct=0.5,
+    )
+    assert unavailable["state"] == "unavailable"
+    assert unavailable["available"] is False
+    assert unavailable["confidenceAdjustment"] == 0
+
+
 def test_evidence_coverage_reduces_confidence():
     complete = compute_confidence(.6, False, "NORMAL", 4, 0, 4, .7, .3, .3,
                                   evidence_coverage=1.0)
@@ -235,6 +332,17 @@ def test_evidence_coverage_reduces_confidence():
                                   evidence_coverage=.8, critical_inputs_missing=True)
     assert partial < complete
     assert degraded <= 35
+
+
+def test_smart_money_context_does_not_change_directional_confidence():
+    without_context = compute_confidence(
+        .6, False, "NORMAL", 4, 0, 4, .7, .3, 0.0,
+    )
+    with_context = compute_confidence(
+        .6, False, "NORMAL", 4, 0, 4, .7, .3, 1.0,
+    )
+
+    assert with_context == without_context
 
 
 def test_active_signals_have_identity_timestamp_priority_and_are_deduplicated():

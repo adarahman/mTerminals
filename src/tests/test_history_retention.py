@@ -7,6 +7,8 @@ import pandas as pd
 from backtest import snapshot_logger
 from oi import oi_analysis
 from storage.caches import DirtyFrameStore
+from backtest.replay import LtpHistory
+from backtest.confirmation_validation import validate_confirmation_history
 
 
 def test_velocity_history_prunes_stale_rows_during_initial_load(tmp_path, monkeypatch):
@@ -54,3 +56,60 @@ def test_decision_snapshot_log_prunes_rows_outside_retention(tmp_path, monkeypat
     rows = snapshot_logger.load_decision_snapshots("NIFTY", db_path=path)
     assert len(rows) == 1
     assert rows[0]["snapshot_time"] != old_time
+
+
+def test_option_price_history_is_durable_and_replay_readable(tmp_path):
+    path = str(tmp_path / "market.db")
+    frame = pd.DataFrame([{
+        "StrikePrice": 24000,
+        "CE_LTP": 125.0,
+        "PE_LTP": 105.0,
+        "CE_Volume": 1200,
+        "PE_Volume": 1100,
+        "CE_OI": 5000,
+        "PE_OI": 6000,
+    }])
+    timestamp = "2026-12-01T10:00:00+05:30"
+    snapshot_logger.log_option_price_snapshot(
+        frame, symbol="NIFTY", expiry="2026-12-03", spot=24005,
+        atm=24000, strike_step=50, snapshot_time=timestamp,
+        decision_dict={"suggestedStrike": 24000}, db_path=path,
+    )
+
+    history = LtpHistory("NIFTY", log_path=path)
+    fill = history.price_at("2026-12-03", 24000, "CE", pd.Timestamp(timestamp))
+    assert fill == (pd.Timestamp(timestamp), 125.0)
+
+
+def test_archived_history_can_measure_confirmation_forward_outcomes(tmp_path):
+    path = str(tmp_path / "market.db")
+    chain = pd.DataFrame([{
+        "StrikePrice": 24000,
+        "CE_LTP": 100.0,
+        "PE_LTP": 100.0,
+        "CE_Volume": 1000,
+        "PE_Volume": 1000,
+        "CE_OI": 5000,
+        "PE_OI": 5000,
+    }])
+    for timestamp, spot, direction in (
+        ("2026-12-01T10:00:00+05:30", 24000, "BULLISH"),
+        ("2026-12-01T10:05:01+05:30", 24100, "BULLISH"),
+    ):
+        snapshot_logger.log_option_price_snapshot(
+            chain, symbol="NIFTY", expiry="2026-12-03", spot=spot,
+            atm=24000, strike_step=50, snapshot_time=timestamp,
+            decision_dict={
+                "priceActionConfirmation": {"state": "confirms", "direction": direction},
+                "volumePriceConfirmation": {"state": "confirms", "direction": direction},
+            }, db_path=path,
+        )
+
+    result = validate_confirmation_history(
+        "NIFTY", horizon_minutes=5, db_path=path,
+    )
+    assert result["samples"] == 1
+    assert result["factors"]["priceAction"]["confirms"]["directionalHitRate"] == 1.0
+    assert result["factors"]["volumePrice"]["confirms"]["averageForwardSpotReturnPct"] > 0
+    assert result["validationReadiness"] == "insufficient_history"
+    assert result["minimumsForReview"]["sessions"] == 20

@@ -1156,7 +1156,10 @@ function ptExecuteDecisionStrategy(){
   }
   if(!_data){ ptToast('No live data yet — nothing to execute', 'err'); return; }
   const decision = _data.decision || {};
-  if(decision.executeRecommended !== true){
+  const userRiskPlanReady = window.ptDecisionRiskPlanReady
+    ? window.ptDecisionRiskPlanReady(decision) : false;
+  if(decision.executeRecommended !== true
+      && !(decision.executionEligible === true && userRiskPlanReady)){
     const reason = decision.strategyCaution || decision.tradeabilityReason || 'Decision Engine does not recommend execution';
     ptToast('Decision strategy not sent — ' + reason, 'err');
     return;
@@ -1176,6 +1179,80 @@ function ptExecuteDecisionStrategy(){
   else ptToast('No legs had a live price — nothing sent', 'err');
 }
 window.ptExecuteDecisionStrategy = ptExecuteDecisionStrategy;
+
+// The explicit per-trade plan is local to the user's browser and scoped to
+// the exact symbol/expiry/action/strike. It can enable only the user-triggered
+// strategy path above; backend automatic execution still requires the
+// canonical executeRecommended flag, which remains false until a server-side
+// risk-plan workflow exists.
+function ptDecisionRiskPlanKey(decision, context = {}){
+  if(context.key) return context.key;
+  const d = decision || {};
+  return ['mterminals-risk-plan-v1', context.symbol || _data?.symbol || '', context.expiry || _data?.expiry || '',
+    d.actionType || '', d.suggestedStrike == null ? '' : d.suggestedStrike].join(':');
+}
+function ptGetDecisionRiskPlan(decision, context = {}){
+  try {
+    const value = JSON.parse(localStorage.getItem(ptDecisionRiskPlanKey(decision, context)) || '{}');
+    const lots = Number(value.positionSizeLots);
+    const loss = Number(value.maximumLoss);
+    const complete = Boolean(String(value.invalidation || '').trim())
+      && Number.isInteger(lots) && lots > 0
+      && Number.isFinite(loss) && loss > 0
+      && Boolean(String(value.exitPlan || '').trim());
+    const missing = [];
+    if(!String(value.invalidation || '').trim()) missing.push('Invalidation point');
+    if(!Number.isInteger(lots) || lots <= 0) missing.push('Position size');
+    if(!Number.isFinite(loss) || loss <= 0) missing.push('Maximum loss');
+    if(!String(value.exitPlan || '').trim()) missing.push('Exit plan');
+    return {...value, complete, missing};
+  } catch (_) { return {complete:false}; }
+}
+function ptDecisionRiskPlanReady(decision){
+  return ptGetDecisionRiskPlan(decision).complete === true;
+}
+function ptSaveDecisionRiskPlan(input){
+  // Use the form containing the edited field. Commodity and primary
+  // dashboards can temporarily leave more than one decision surface in the
+  // document, so selecting the first plan globally can save against a
+  // different symbol/expiry and make the user's invalidation look lost.
+  const box = input?.closest?.('[data-risk-plan]')
+    || document.activeElement?.closest?.('[data-risk-plan]')
+    || document.querySelector('[data-risk-plan]');
+  if(!box || !_data) return;
+  const decision = _data.decision || {};
+  const plan = {};
+  box.querySelectorAll('[data-risk-field]').forEach(input => { plan[input.dataset.riskField] = input.value.trim(); });
+  const context = {symbol: box.dataset.riskSymbol, expiry: box.dataset.riskExpiry, key: box.dataset.riskPlanKey};
+  const key = box.dataset.riskPlanKey || ptDecisionRiskPlanKey(decision, context);
+  try { localStorage.setItem(key, JSON.stringify(plan)); }
+  catch (_) { /* Storage may be disabled; execution remains blocked. */ }
+  const saved = ptGetDecisionRiskPlan(decision, context);
+  const summary = box.querySelector('.decision-risk-plan-state');
+  const status = box.querySelector('.decision-risk-plan-status');
+  const setupEligible = box.dataset.executionEligible === 'true';
+  if(summary) summary.textContent = saved.complete ? (setupEligible ? 'Complete' : 'Plan complete · setup blocked') : 'Required before entry';
+  const verdict = box.closest('.verdict')?.querySelector('.verdict-tradeability')
+    || document.querySelector('.verdict-tradeability');
+  if(verdict && saved.complete){
+    verdict.textContent = setupEligible ? 'PAPER READY' : 'CONDITIONAL';
+    verdict.classList.remove('tradeable', 'no-trade');
+    verdict.classList.add('conditional');
+  } else if(verdict && !saved.complete){
+    verdict.textContent = verdict.dataset.defaultLabel || 'CONDITIONAL';
+    verdict.classList.remove('tradeable', 'no-trade', 'conditional');
+    verdict.classList.add(verdict.dataset.defaultClass || 'conditional');
+  }
+  if(status) status.textContent = saved.complete
+    ? (setupEligible
+      ? 'Saved for this setup. The user-triggered paper strategy is available.'
+      : `Saved. Setup blocked: ${box.dataset.blockingReason || 'another readiness check is failing.'}`)
+    : 'Complete all four fields to enable the user-triggered paper strategy action.';
+}
+window.ptDecisionRiskPlanKey = ptDecisionRiskPlanKey;
+window.ptGetDecisionRiskPlan = ptGetDecisionRiskPlan;
+window.ptDecisionRiskPlanReady = ptDecisionRiskPlanReady;
+window.ptSaveDecisionRiskPlan = ptSaveDecisionRiskPlan;
 
 // BUGFIX: the symbol/expiry/strike/LTP sync below used to live AFTER the
 // `if(!wsState.portfolio) return;` guard in the orchestrator, which meant

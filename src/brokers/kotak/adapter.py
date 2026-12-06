@@ -133,6 +133,8 @@ class KotakMarketData:
                 continue
         return expiries
 
+    commodity_previous_close_oi_unit = "units"
+
     def get_commodity_option_previous_close_oi(self, token):
         from brokers.market_data_registry import provider_has_credentials
 
@@ -158,6 +160,12 @@ class KotakMarketData:
             return None
         chain = dict(chain)
         chain["expiry"] = expiry
+        if not chain.get("lot_size"):
+            row_lot = next(
+                (r.get("lot_size") for r in (chain.get("rows") or []) if r.get("lot_size")),
+                None,
+            )
+            chain["lot_size"] = row_lot or (future_quote or {}).get("LotSize")
         return chain
 
     def get_fno_underlyings(self, force_refresh=False):

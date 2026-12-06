@@ -69,6 +69,54 @@ def test_velocity_never_compares_different_brokers(tmp_path, monkeypatch):
     assert result.empty
 
 
+def test_read_last_json_snapshot_returns_latest_symbol_tick(tmp_path, monkeypatch):
+    log_path = tmp_path / "velocity.parquet"
+    monkeypatch.setattr(oi_analysis, "_HISTORY_MEM", DirtyFrameStore())
+    now = pd.Timestamp.now()
+    older = _snapshot(now - timedelta(minutes=2), strike=24500)
+    newer = _snapshot(now - timedelta(minutes=1), strike=24550)
+    oi_analysis.append_json_history(
+        pd.concat([older, newer], ignore_index=True),
+        log_path=str(log_path), flush_interval_seconds=3600,
+    )
+
+    latest = oi_analysis.read_last_json_snapshot("NIFTY", log_path=str(log_path))
+    assert latest is not None
+    assert len(latest) == 1
+    assert latest.iloc[0]["StrikePrice"] == 24550
+
+
+def test_history_by_key_index_tracks_and_prunes_symbol_expiry_buckets(tmp_path, monkeypatch):
+    log_path = tmp_path / "velocity.parquet"
+    monkeypatch.setattr(oi_analysis, "_HISTORY_MEM", DirtyFrameStore())
+    now = pd.Timestamp.now()
+    old = _snapshot(now - timedelta(minutes=34), strike=24450)
+    fresh = _snapshot(now - timedelta(minutes=5), strike=24500)
+    other = _snapshot(now - timedelta(minutes=5), strike=24600)
+    other["Expiry"] = "2026-08-20"
+    oi_analysis.append_json_history(
+        pd.concat([old, fresh, other], ignore_index=True),
+        log_path=str(log_path),
+        max_age_minutes=35,
+        flush_interval_seconds=3600,
+    )
+
+    assert len(oi_analysis._HISTORY_BY_KEY[("NIFTY", "2026-08-13")]) == 2
+    assert len(oi_analysis._HISTORY_BY_KEY[("NIFTY", "2026-08-20")]) == 1
+
+    oi_analysis.append_json_history(
+        _snapshot(now, strike=24550),
+        log_path=str(log_path),
+        max_age_minutes=10,
+        flush_interval_seconds=3600,
+    )
+    bucket_strikes = [r["StrikePrice"] for r in oi_analysis._HISTORY_BY_KEY[("NIFTY", "2026-08-13")]]
+    assert bucket_strikes == [24500, 24550]
+    latest = oi_analysis.read_last_json_snapshot("NIFTY", log_path=str(log_path))
+    assert latest is not None
+    assert latest.iloc[0]["StrikePrice"] == 24550
+
+
 def test_velocity_bridges_provider_when_boundary_oi_is_identical(tmp_path, monkeypatch):
     log_path = tmp_path / "velocity.parquet"
     monkeypatch.setattr(oi_analysis, "_HISTORY_MEM", DirtyFrameStore())

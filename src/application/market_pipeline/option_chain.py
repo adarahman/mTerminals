@@ -6,6 +6,7 @@ from brokers.smartapi.client import (
     _round_to_strike,
 )
 import logging
+import math
 from datetime import datetime, date
 import pandas as pd
 from application.market_pipeline.utils import (
@@ -27,7 +28,8 @@ from market.option_chain.oi_change import (
 )
 
 from market.depth import extract_quote_depth
-from oi.pricing import solve_iv
+from oi.oi_analysis import compute_dte
+from oi.pricing import get_dividend_yield, solve_iv
 
 logger = logging.getLogger(__name__)
 
@@ -71,11 +73,17 @@ _SEED_RETRY_COOLDOWN_SEC = 30
 
 def _load_public_oi_frame(underlying, expiry):
     from market.providers.nse_bse_client import (
+        BSE_INDEX_SCRIP_CODES,
         fetch_option_chain,
         parse_option_chain_response,
     )
 
-    return parse_option_chain_response(fetch_option_chain(underlying, expiry), expiry)
+    symbol = (underlying or "").strip().upper()
+    if symbol in BSE_INDEX_SCRIP_CODES:
+        from market.providers.option_chain import PublicOptionChainAdapter
+
+        return PublicOptionChainAdapter().fetch_bse_chain(symbol, expiry)
+    return parse_option_chain_response(fetch_option_chain(symbol or underlying, expiry), expiry)
 
 
 _OI_CHANGE_TRACKER = PreviousCloseOiTracker(
@@ -119,6 +127,15 @@ def _chg_oi(
 # ── Option chain (wide format) ───────────────────────────────────────────
 
 
+def _expiry_dte_years(expiry_dash: str, expiry_smart: str) -> float:
+    """Return time to expiry in years, preserving intraday 0DTE decay."""
+    candidate = expiry_dash or expiry_smart
+    try:
+        return max(float(compute_dte(candidate)) / 365.0, 1e-6 / 365.0)
+    except Exception:
+        return 1.0 / 365.0
+
+
 def fetch_option_chain_wide(
     underlying: str,
     expiry_dash: str,
@@ -153,8 +170,9 @@ def fetch_option_chain_wide(
     from brokers.market_data_registry import get_active_provider
 
     provider = get_active_provider()
+    dividend_yield = get_dividend_yield(underlying)
 
-    if provider in ("UPSTOX", "SHOONYA", "BREEZE", "KITE", "KOTAK"):
+    if provider in ("UPSTOX", "SHOONYA", "BREEZE", "KITE", "KOTAK", "NSE_BSE"):
         chain = None
         chain_error = None
         try:
@@ -230,15 +248,14 @@ def fetch_option_chain_wide(
                 row["buy_quantity"] = q.get("buy_quantity")
                 row["sell_quantity"] = q.get("sell_quantity")
 
-        try:
-            expiry_dt = datetime.strptime(expiry_dash, "%d-%b-%Y").date()
-        except (TypeError, ValueError):
-            try:
-                expiry_dt = datetime.strptime(expiry_smart, "%d%b%Y").date()
-            except (TypeError, ValueError):
-                expiry_dt = date.today()
-        dte_years = max((expiry_dt - date.today()).days, 1) / 365.0
+        dte_years = _expiry_dte_years(expiry_dash, expiry_smart)
 
+        is_lots_source = (
+            provider == "NSE_BSE"
+            or chain.get("source") == "NSE_BSE"
+            or chain.get("oi_unit") == "lots"
+        )
+        chain_lot_size = None
         by_strike: dict[float, dict] = {}
         for row in rows:
             try:
@@ -260,6 +277,19 @@ def fetch_option_chain_wide(
             ltp = safe_float(row.get("ltp"))
             oi_now = safe_float(row.get("oi"))
             volume_now = safe_float(row.get("volume"))
+            row_is_lots = is_lots_source or row.get("oi_unit") == "lots"
+            row_vol_is_lots = is_lots_source or row.get("volume_unit") == "lots"
+            lot_size = None
+            if not row_is_lots or not row_vol_is_lots:
+                raw_row_lot = row.get("lot_size")
+                lot_size = raw_row_lot or _lot_size(underlying)
+                if raw_row_lot and chain_lot_size is None:
+                    try:
+                        parsed_lot = int(float(raw_row_lot))
+                        if parsed_lot > 0:
+                            chain_lot_size = parsed_lot
+                    except (TypeError, ValueError):
+                        pass
             # OI unit normalization — the DataFrame/_chg_oi() convention is
             # LOTS (contracts), same as NSE's anchor: build_master_table_nse()
             # re-multiplies by lot_size downstream to quantity for display.
@@ -275,15 +305,31 @@ def fetch_option_chain_wide(
             #
             # Kotak Neo's REST `open_int` is also underlying quantity (the
             # same unit as exchange OI), so it needs the same conversion.
-            if provider in ("UPSTOX", "SHOONYA", "KITE", "BREEZE", "KOTAK"):
-                lot_size = row.get("lot_size") or _lot_size(underlying)
-                if lot_size:
-                    oi_now = oi_now / lot_size
-                    # These broker quote feeds expose derivatives volume as
-                    # traded underlying quantity. The analytics contract is
-                    # contracts/lots, so normalize volume alongside OI.
-                    volume_now = volume_now / lot_size
-            chg_oi = _chg_oi(underlying, expiry_dash, strike_val, side, oi_now)
+            if (
+                not row_is_lots
+                and provider in ("UPSTOX", "SHOONYA", "KITE", "BREEZE", "KOTAK")
+                and lot_size
+            ):
+                oi_now = oi_now / lot_size
+            if (
+                not row_vol_is_lots
+                and provider in ("UPSTOX", "SHOONYA", "KITE", "BREEZE", "KOTAK")
+                and lot_size
+            ):
+                # These broker quote feeds expose derivatives volume as
+                # traded underlying quantity. The analytics contract is
+                # contracts/lots, so normalize volume alongside OI.
+                volume_now = volume_now / lot_size
+            raw_chg_oi = row.get("chg_oi")
+            chg_oi_val = safe_float(raw_chg_oi) if raw_chg_oi is not None else None
+            if chg_oi_val is not None and math.isfinite(chg_oi_val):
+                chg_oi = chg_oi_val if row_is_lots or not lot_size else (chg_oi_val / lot_size)
+                _OI_CHANGE_TRACKER.anchors[(underlying, expiry_dash, strike_val, side)] = (
+                    date.today(),
+                    float(oi_now or 0.0) - chg_oi,
+                )
+            else:
+                chg_oi = _chg_oi(underlying, expiry_dash, strike_val, side, oi_now)
             prev_oi = float(oi_now or 0.0) - chg_oi
             rec[f"{side}_OI"] = oi_now
             rec[f"{side}_ChgOI"] = chg_oi
@@ -300,6 +346,7 @@ def fetch_option_chain_wide(
                         dte_years,
                         r,
                         opt_type="C" if side == "CE" else "P",
+                        q=dividend_yield,
                     )
                     * 100.0,
                     2,
@@ -343,11 +390,14 @@ def fetch_option_chain_wide(
             rec[f"{side}_DepthBuy"] = depth_info["buy"]
             rec[f"{side}_DepthSell"] = depth_info["sell"]
 
-        return (
+        result_df = (
             pd.DataFrame(list(by_strike.values()))
             .sort_values("StrikePrice")
             .reset_index(drop=True)
         )
+        if chain_lot_size is not None:
+            result_df.attrs["lot_size"] = chain_lot_size
+        return result_df
 
     quote = market_data.get_spot_quote(underlying)
     if not quote:
@@ -380,10 +430,7 @@ def fetch_option_chain_wide(
         exchange, pairs, mode="FULL"
     )  # raw dicts, depth included
 
-    dte_years = (
-        max((datetime.strptime(expiry_smart, "%d%b%Y").date() - date.today()).days, 1)
-        / 365.0
-    )
+    dte_years = _expiry_dte_years(expiry_dash, expiry_smart)
 
     by_strike: dict[float, dict] = {}
     for (strike_val, side), info in strike_lookup.items():
@@ -429,18 +476,23 @@ def fetch_option_chain_wide(
                 dte_years,
                 r,
                 opt_type="C" if side == "CE" else "P",
+                q=dividend_yield,
             )
             * 100.0
             if spot and ltp
             else 0.0
         )
 
+        volume_now = safe_float(q.get("tradeVolume"))
+        if lot_size:
+            volume_now = volume_now / lot_size
+
         rec[f"{side}_OI"] = oi_now
         rec[f"{side}_ChgOI"] = chg_oi
         rec[f"{side}_PctChgOI"] = (
             round((chg_oi / prev_oi) * 100.0, 2) if prev_oi > 0 else 0.0
         )
-        rec[f"{side}_Volume"] = q.get("tradeVolume")
+        rec[f"{side}_Volume"] = volume_now
         rec[f"{side}_IV"] = round(iv, 2)
         rec[f"{side}_LTP"] = ltp
         rec[f"{side}_Change"] = q.get("netChange")

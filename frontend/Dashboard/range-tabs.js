@@ -5,9 +5,8 @@
 // dashboard-v26.html — the Option Chain modal (#range-tabs-chain), the
 // Greeks/GEX modal (#range-tabs-grk), and the IV Surface modal
 // (#range-tabs-iv).
-// switchChainRange() already treats every element whose id starts with
-// "range-tabs-" as one synced group (see chain-view.js), so the only
-// thing actually duplicated was the markup itself. This file is the one
+// switchChainRange() syncs the three Option Chain / Greeks / IV groups;
+// the Option Snapshot range has separate state and persistence. This file is the one
 // place that markup is defined; the HTML just leaves an empty
 // <div class="tab-group" id="range-tabs-XXX" data-range-tabs></div> in
 // each spot and this script fills all of them in on load.
@@ -25,6 +24,8 @@ const RANGE_TAB_OPTIONS = [
 ];
 const CHAIN_RANGE_STORAGE_KEY = 'mterminals.chainRange.v1';
 const CHAIN_RANGE_FALLBACK = 5;
+const SUMMARY_RANGE_STORAGE_KEY = 'mterminals.summaryRange.v1';
+const SUMMARY_RANGE_FALLBACK = 5;
 function getSavedChainRange() {
   try {
     const saved = Number(localStorage.getItem(CHAIN_RANGE_STORAGE_KEY));
@@ -36,6 +37,17 @@ function getSavedChainRange() {
   }
 }
 const RANGE_TAB_DEFAULT = getSavedChainRange();
+function getSavedSummaryRange() {
+  try {
+    const saved = Number(localStorage.getItem(SUMMARY_RANGE_STORAGE_KEY));
+    return RANGE_TAB_OPTIONS.some(function (option) { return option.value === saved; })
+      ? saved
+      : SUMMARY_RANGE_FALLBACK;
+  } catch (_) {
+    return SUMMARY_RANGE_FALLBACK;
+  }
+}
+const SUMMARY_RANGE_DEFAULT = getSavedSummaryRange();
 
 function buildRangeTabsHtml(options, defaultValue) {
   options = options || RANGE_TAB_OPTIONS;

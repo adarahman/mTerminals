@@ -19,17 +19,16 @@ import pandas as pd
 
 from oi.pricing import (
     ANNUAL_RISK_FREE_RATE,
+    DEFAULT_BASE_IV,
+    _IV_SKEW_FLOOR,
     _MIN_T_YEARS,
-    bs_delta,
-    bs_gamma,
-    bs_theta,
-    bs_vega,
-    get_iv_skew,
+    bs_greeks_vectorized,
 )
 
 __all__ = [
     "_atm_window",
     "compute_max_pain",
+    "compute_max_pain_from_oi",
     "compute_total_pcr",
     "compute_oi_change_pcr",
     "_build_greeks_table",
@@ -77,6 +76,23 @@ def _atm_window(df: pd.DataFrame, atm: float, strike_step: int,
 # O(n^2) calculation existed only inside oi_flow.py, used locally there)
 # ===========================================================================
 
+def compute_max_pain_from_oi(strikes, ce_oi: dict, pe_oi: dict):
+    """Canonical O(n^2) max-pain strike calculation shared across segments."""
+    if not strikes:
+        return None
+    best_strike, best_loss = None, None
+    for candidate in strikes:
+        loss = 0.0
+        for k in strikes:
+            if candidate > k:
+                loss += ce_oi.get(k, 0) * (candidate - k)
+            elif candidate < k:
+                loss += pe_oi.get(k, 0) * (k - candidate)
+        if best_loss is None or loss < best_loss:
+            best_loss, best_strike = loss, candidate
+    return best_strike
+
+
 def compute_max_pain(df: pd.DataFrame) -> float:
     chain = df.dropna(subset=['StrikePrice']).copy()
     chain['CE_OI'] = chain['CE_OI'].fillna(0)
@@ -85,19 +101,7 @@ def compute_max_pain(df: pd.DataFrame) -> float:
     strikes = chain['StrikePrice'].tolist()
     ce_oi = dict(zip(chain['StrikePrice'], chain['CE_OI']))
     pe_oi = dict(zip(chain['StrikePrice'], chain['PE_OI']))
-
-    best_strike, best_loss = None, None
-    for candidate in strikes:
-        loss = 0.0
-        for k in strikes:
-            if candidate > k:
-                loss += ce_oi[k] * (candidate - k)
-            elif candidate < k:
-                loss += pe_oi[k] * (k - candidate)
-        if best_loss is None or loss < best_loss:
-            best_loss, best_strike = loss, candidate
-
-    return best_strike
+    return compute_max_pain_from_oi(strikes, ce_oi, pe_oi)
 
 
 def compute_oi_change_pcr(df: pd.DataFrame) -> float:
@@ -140,65 +144,51 @@ def _build_greeks_table(df: pd.DataFrame, spot: float, base_iv: float,
     Set use_live_iv=False to restore the exact prior symmetric-IV behavior
     if a downstream consumer needs numbers to stay bit-identical.
     """
-    # master (oi_analysis.build_master_table_nse output) uses lowercase
-    # snake_case columns ('strike'/'ce_oi'/'pe_oi'); window uses the raw
-    # NSE-parser columns ('StrikePrice'/'CE_OI'/'PE_OI').
+    if df is None or df.empty:
+        return pd.DataFrame(columns=[
+            'Strike', 'cDelta', 'cGamma', 'cTheta', 'cVega',
+            'pDelta', 'pGamma', 'pTheta', 'pVega', 'netGEX',
+            'iv', 'ce_iv', 'pe_iv',
+        ])
+
     strike_col = 'strike' if 'strike' in df.columns else 'StrikePrice'
     ce_oi_col  = 'ce_oi'  if 'ce_oi'  in df.columns else 'CE_OI'
     pe_oi_col  = 'pe_oi'  if 'pe_oi'  in df.columns else 'PE_OI'
     ce_iv_col  = 'ce_iv'  if 'ce_iv'  in df.columns else 'CE_IV'
     pe_iv_col  = 'pe_iv'  if 'pe_iv'  in df.columns else 'PE_IV'
 
-    strikes = df[strike_col].tolist()
-    ce_oi = df[ce_oi_col].fillna(0).tolist()
-    pe_oi = df[pe_oi_col].fillna(0).tolist()
+    strikes_arr = pd.to_numeric(df[strike_col], errors='coerce').to_numpy(dtype=np.float64)
+    ce_oi_arr = pd.to_numeric(df[ce_oi_col], errors='coerce').fillna(0.0).to_numpy(dtype=np.float64)
+    pe_oi_arr = pd.to_numeric(df[pe_oi_col], errors='coerce').fillna(0.0).to_numpy(dtype=np.float64)
 
-    have_live_ce_iv = use_live_iv and ce_iv_col in df.columns
-    have_live_pe_iv = use_live_iv and pe_iv_col in df.columns
-    live_ce_iv = df[ce_iv_col].tolist() if have_live_ce_iv else None
-    live_pe_iv = df[pe_iv_col].tolist() if have_live_pe_iv else None
+    eff_base_iv = base_iv if base_iv > 0 else DEFAULT_BASE_IV
+    skew_iv_arr = np.maximum(eff_base_iv + (-0.0002) * (strikes_arr - spot), _IV_SKEW_FLOOR)
 
-    t_param = max(dte / 365.0, _MIN_T_YEARS)
+    def _leg_iv_arr(col_name: str) -> np.ndarray:
+        if not use_live_iv or col_name not in df.columns:
+            return skew_iv_arr
+        raw = pd.to_numeric(df[col_name], errors='coerce').to_numpy(dtype=np.float64)
+        valid = np.isfinite(raw) & (raw > 0)
+        normalized = np.where(raw > 1.0, raw / 100.0, raw)
+        return np.where(valid, normalized, skew_iv_arr)
+
+    ce_iv_arr = _leg_iv_arr(ce_iv_col)
+    pe_iv_arr = _leg_iv_arr(pe_iv_col)
+    t_arr = np.full(strikes_arr.shape, max(dte / 365.0, _MIN_T_YEARS), dtype=np.float64)
     r_param = ANNUAL_RISK_FREE_RATE
 
-    def _leg_iv(raw_list, i, fallback):
-        """Live IV for this strike/leg if usable, else the synthetic skew fallback."""
-        if raw_list is None:
-            return fallback
-        v = raw_list[i]
-        if v is None or (isinstance(v, float) and pd.isna(v)) or (isinstance(v, (int, float)) and v <= 0):
-            return fallback
-        v = float(v)
-        return v / 100.0 if v > 1.0 else v  # handle NSE's %-style IV storage (e.g. 14.2 -> 0.142)
+    c_d, c_g, c_t, c_v, *_ = bs_greeks_vectorized(spot, strikes_arr, t_arr, r_param, q, ce_iv_arr, "CE")
+    p_d, p_g, p_t, p_v, *_ = bs_greeks_vectorized(spot, strikes_arr, t_arr, r_param, q, pe_iv_arr, "PE")
+    gex_arr = (ce_oi_arr * c_g - pe_oi_arr * p_g) * lot_size * spot / 1_000_000_000
 
-    rows = []
-    for i, k in enumerate(strikes):
-        skew_iv = get_iv_skew(k, spot, base_iv)
-        ce_iv_eff = _leg_iv(live_ce_iv, i, skew_iv)
-        pe_iv_eff = _leg_iv(live_pe_iv, i, skew_iv)
-
-        c_d = bs_delta(spot, k, t_param, r_param, ce_iv_eff, "C", q)
-        p_d = bs_delta(spot, k, t_param, r_param, pe_iv_eff, "P", q)
-        c_g = bs_gamma(spot, k, t_param, r_param, ce_iv_eff, q)
-        p_g = bs_gamma(spot, k, t_param, r_param, pe_iv_eff, q)
-        c_t = bs_theta(spot, k, t_param, r_param, ce_iv_eff, "C", q)
-        p_t = bs_theta(spot, k, t_param, r_param, pe_iv_eff, "P", q)
-        c_v = bs_vega(spot, k, t_param, r_param, ce_iv_eff, q)
-        p_v = bs_vega(spot, k, t_param, r_param, pe_iv_eff, q)
-
-        # Each leg's own OI weighted by its own gamma — no longer collapses
-        # to gamma*(CE_OI-PE_OI) unless ce_iv_eff == pe_iv_eff for that strike.
-        gex_val = (ce_oi[i] * c_g - pe_oi[i] * p_g) * lot_size * spot / 1_000_000_000
-
-        rows.append({
-            'Strike': k,
-            'cDelta': c_d, 'cGamma': c_g, 'cTheta': c_t, 'cVega': c_v,
-            'pDelta': p_d, 'pGamma': p_g, 'pTheta': p_t, 'pVega': p_v,
-            'netGEX': gex_val,
-            'iv': ce_iv_eff,
-            'ce_iv': ce_iv_eff, 'pe_iv': pe_iv_eff,
-        })
-    return pd.DataFrame(rows)
+    return pd.DataFrame({
+        'Strike': df[strike_col].to_numpy(),
+        'cDelta': c_d, 'cGamma': c_g, 'cTheta': c_t, 'cVega': c_v,
+        'pDelta': p_d, 'pGamma': p_g, 'pTheta': p_t, 'pVega': p_v,
+        'netGEX': gex_arr,
+        'iv': ce_iv_arr,
+        'ce_iv': ce_iv_arr, 'pe_iv': pe_iv_arr,
+    })
 
 
 def _summarize_gex(greeks_table: pd.DataFrame) -> dict:

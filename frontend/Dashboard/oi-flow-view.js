@@ -214,26 +214,30 @@ class OiFlowView {
     const prefix = side === 'ce' ? 'ce' : 'pe';
     const suppliedRaw = row[`${prefix}CapitalFlow`];
     const changeRaw = row[`${prefix}ChgOI`];
+    const ltpRaw = row[`${prefix}LTP`];
     const supplied = suppliedRaw == null || suppliedRaw === '' ? NaN : Number(suppliedRaw);
     const change = changeRaw == null || changeRaw === '' ? NaN : Number(changeRaw);
-    const ltp = Number(row[`${prefix}LTP`]);
-    if(Number.isFinite(change) && change !== 0 && Number.isFinite(ltp)){
-      const derived = change * ltp;
-      if(!Number.isFinite(supplied) || supplied === 0) return derived;
-    }
+    const ltp = ltpRaw == null || ltpRaw === '' ? NaN : Number(ltpRaw);
+    if(Number.isFinite(change) && Number.isFinite(ltp)) return change * ltp;
     return Number.isFinite(supplied) ? supplied : null;
   };
   const totalFor = side => {
     const values = (chain || []).map(row => valueFor(row, side)).filter(value => value != null);
     return values.length ? values.reduce((sum, value) => sum + value, 0) : null;
   };
+  const rowCeFlow = totalFor('ce');
+  const rowPeFlow = totalFor('pe');
   const backendCe = Number(dashboardData?.totalCeCapitalFlow);
   const backendPe = Number(dashboardData?.totalPeCapitalFlow);
-  const ceFlow = Number.isFinite(backendCe) ? backendCe : totalFor('ce');
-  const peFlow = Number.isFinite(backendPe) ? backendPe : totalFor('pe');
+  const ceFlow = rowCeFlow != null ? rowCeFlow
+    : Number.isFinite(backendCe) ? backendCe : null;
+  const peFlow = rowPeFlow != null ? rowPeFlow
+    : Number.isFinite(backendPe) ? backendPe : null;
   const backendNet = Number(dashboardData?.netCapitalFlow);
-  const netFlow = Number.isFinite(backendNet) ? backendNet
-    : ceFlow == null || peFlow == null ? null : peFlow - ceFlow;
+  const netFlow = rowCeFlow != null && rowPeFlow != null
+    ? rowPeFlow - rowCeFlow
+    : ceFlow != null && peFlow != null ? peFlow - ceFlow
+    : Number.isFinite(backendNet) ? backendNet : null;
   const isCurrency = dashboardData?.instrument === 'CDS_FUT';
   const refreshDelta = isCurrency && dashboardData?.capitalFlowBaselineStatus === 'refresh_delta';
   const baselineUnavailable = isCurrency && dashboardData?.capitalFlowBaselineStatus !== 'ready' && !refreshDelta;
@@ -342,31 +346,30 @@ class OiFlowView {
     const prefix = side === 'ce' ? 'ce' : 'pe';
     const rawSupplied = row[`${prefix}CapitalFlow`];
     const rawChgOi = row[`${prefix}ChgOI`];
+    const rawLtp = row[`${prefix}LTP`];
     const supplied = rawSupplied == null || rawSupplied === '' ? NaN : Number(rawSupplied);
     const chgOi = rawChgOi == null || rawChgOi === '' ? NaN : Number(rawChgOi);
-    const ltp = Number(row[`${prefix}LTP`]);
-    if(Number.isFinite(chgOi) && chgOi !== 0 && Number.isFinite(ltp)){
-      const derived = chgOi * ltp;
-      if(!Number.isFinite(supplied) || supplied === 0) return derived;
-    }
+    const ltp = rawLtp == null || rawLtp === '' ? NaN : Number(rawLtp);
+    if(Number.isFinite(chgOi) && Number.isFinite(ltp)) return chgOi * ltp;
     return Number.isFinite(supplied) ? supplied : null;
   };
   const totalFlow = side => {
     const values = chain.map(row => capitalFlowFor(row, side)).filter(value => value != null);
     return values.length ? values.reduce((sum, value) => sum + value, 0) : null;
   };
-  // Prefer the engine's atomic rollups. Per-row fields can be patched one
-  // leg at a time by the live overlay, so summing them mid-patch produces
-  // a short-lived but incorrect total. Older payloads remain compatible
-  // through the row-derived fallback.
+  const rowCeFlow = totalFlow('ce');
+  const rowPeFlow = totalFlow('pe');
   const backendCeFlow = Number(dashboardData?.totalCeCapitalFlow);
   const backendPeFlow = Number(dashboardData?.totalPeCapitalFlow);
-  const totalCeFlow = Number.isFinite(backendCeFlow) ? backendCeFlow : totalFlow('ce');
-  const totalPeFlow = Number.isFinite(backendPeFlow) ? backendPeFlow : totalFlow('pe');
+  const totalCeFlow = rowCeFlow != null ? rowCeFlow
+    : Number.isFinite(backendCeFlow) ? backendCeFlow : null;
+  const totalPeFlow = rowPeFlow != null ? rowPeFlow
+    : Number.isFinite(backendPeFlow) ? backendPeFlow : null;
   const backendNetFlow = Number(dashboardData?.netCapitalFlow);
-  const netCapitalFlow = Number.isFinite(backendNetFlow)
-    ? backendNetFlow
-    : totalCeFlow == null || totalPeFlow == null ? null : totalPeFlow-totalCeFlow;
+  const netCapitalFlow = rowCeFlow != null && rowPeFlow != null
+    ? rowPeFlow - rowCeFlow
+    : totalCeFlow != null && totalPeFlow != null ? totalPeFlow - totalCeFlow
+    : Number.isFinite(backendNetFlow) ? backendNetFlow : null;
   const totalPremiumLocked = nullablePair('cePremiumLocked', 'pePremiumLocked');
   const totalPremiumTurnover = nullablePair('cePremiumTurnover', 'pePremiumTurnover');
   const totalNotionalExposure = nullablePair('ceNotionalExposure', 'peNotionalExposure');

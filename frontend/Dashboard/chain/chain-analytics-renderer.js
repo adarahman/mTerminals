@@ -237,6 +237,7 @@ function patchChainSummaryHeadlines(card, chain) {
       el.title = capital.flowScopeTitle;
     });
   }
+  card.querySelectorAll('.oi-snap-card[open]').forEach(_refreshOpenedSnapshotCard);
 }
 
 ChainView.prototype._rerenderChainPanels = function() {
@@ -251,6 +252,10 @@ ChainView.prototype._rerenderChainPanels = function() {
   }
   if(!_data) return;
   if(app.modal && typeof app.modal._updateOptionChainContext === 'function') app.modal._updateOptionChainContext();
+
+  // Market Pulse is a compact read of live price, flow, PCR and confirmation
+  // data, so keep it on the same tick cadence as the Option Snapshot.
+  patchOuterHtmlIfChanged('market-pulse', () => app.chain.buildMarketPulseHtml(_data));
 
   const chain          = getFilteredChain(_data);
   const atm            = activeAtm(_data);
@@ -395,7 +400,7 @@ ChainView.prototype._rerenderChainPanels = function() {
     // The compact Option Snapshot headlines change on every tick. Update
     // those values directly and defer the full summary template until its
     // expandable detail rows or chain table are open.
-    patchChainSummaryHeadlines(chainSummaryCard, chain);
+    patchChainSummaryHeadlines(chainSummaryCard, getFilteredChainForRange(_data, _summaryRange));
   } else patchOuterHtmlIfChanged('chain-summary-card', () => app.chain.buildChainSummaryHtml(_data), {
     guardKey: 'chainSummary',
     bindGuard: true,
@@ -406,9 +411,12 @@ ChainView.prototype._rerenderChainPanels = function() {
       // keep the current card mounted until the user finishes selecting.
       // The next tick after blur applies any values that changed meanwhile.
       const rangeSelectOpen = document.activeElement
-        && document.activeElement.matches('[data-chain-range-select]')
+        && document.activeElement.matches('[data-summary-range-select]')
         && card.contains(document.activeElement);
-      return rangeSelectOpen || Date.now() < _chainLedgerScrollState.activeUntil;
+      const optionRangeSelectOpen = document.activeElement
+        && document.activeElement.matches('[data-option-chain-range-select]')
+        && card.contains(document.activeElement);
+      return rangeSelectOpen || optionRangeSelectOpen || Date.now() < _chainLedgerScrollState.activeUntil;
     },
     preserveState: (card) => {
       const scroll = _bindChainLedgerScrollGuard(card);

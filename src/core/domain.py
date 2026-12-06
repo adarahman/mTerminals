@@ -143,6 +143,11 @@ class DecisionResult:
     # Canonical confidence contract shared by desktop/mobile.
     confidence_version: str = "v1"
     confidence_basis: dict[str, Any] = field(default_factory=dict)
+    # Price-action/key-level confirmation adjusts conviction only; it never
+    # votes directly in the directional composite.
+    price_action_confirmation: dict[str, Any] = field(default_factory=dict)
+    # Volume-weighted option-premium confirmation is separate from OI velocity.
+    volume_price_confirmation: dict[str, Any] = field(default_factory=dict)
     conflict_flag: bool = False
     action: str = ""
     action_type: str = "WAIT"
@@ -160,6 +165,9 @@ class DecisionResult:
     # Canonical execution/readiness summary shared by desktop and mobile.
     tradeability: str = "NO_TRADE"
     tradeability_reason: str = ""
+    readiness_gates: list[dict[str, Any]] = field(default_factory=list)
+    risk_plan: dict[str, Any] = field(default_factory=dict)
+    execution_eligible: bool = False
     confirmation_levels: dict[str, Any] = field(default_factory=dict)
     # Canonical market package. Populated by the decision builder.
     market: dict[str, Any] = field(default_factory=dict)
@@ -195,6 +203,8 @@ class DecisionResult:
             "confidence": self.confidence,
             "confidenceVersion": self.confidence_version,
             "confidenceBasis": self.confidence_basis,
+            "priceActionConfirmation": self.price_action_confirmation,
+            "volumePriceConfirmation": self.volume_price_confirmation,
             "conflictFlag": self.conflict_flag,
             "action": self.action,
             "actionType": self.action_type,
@@ -219,6 +229,9 @@ class DecisionResult:
             "importantLevels": self.important_levels,
             "tradeability": self.tradeability,
             "tradeabilityReason": self.tradeability_reason,
+            "readinessGates": self.readiness_gates,
+            "riskPlan": self.risk_plan,
+            "executionEligible": self.execution_eligible,
             "confirmationLevels": self.confirmation_levels,
             "market": self.market,
             "shortHorizon": self.short_horizon,

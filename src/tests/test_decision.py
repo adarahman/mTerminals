@@ -224,3 +224,101 @@ def test_spread_credit_deducts_hedge_premium():
     assert strategy["netPremium"] == 22.5
     assert strategy["maxProfit"] == 1462.5
     assert strategy["maxLoss"] == 1787.5
+
+
+def test_pin_risk_requires_expiry_proximity_so_grade_a_is_reachable():
+    far_expiry = detect_traps(
+        spot=24010, atm=24000, ce_wall=24300, pe_wall=23700, strike_step=50,
+        total_pcr=1.0, base_iv=DEFAULT_BASE_IV, india_vix=15.0,
+        vel_df=None, dte=3, max_pain=24000,
+    )
+    assert far_expiry["trap_str"] == "BALANCED"
+    assert far_expiry["trade_grade"] == "A"
+
+    expiry_day = detect_traps(
+        spot=24010, atm=24000, ce_wall=24300, pe_wall=23700, strike_step=50,
+        total_pcr=1.0, base_iv=DEFAULT_BASE_IV, india_vix=15.0,
+        vel_df=None, dte=0.5, max_pain=24000,
+    )
+    assert expiry_day["trap_str"] == "PIN_RISK"
+    assert expiry_day["trade_grade"] == "B"
+
+
+def test_combined_view_does_not_label_two_sided_writing_as_bullish():
+    from oi.oi_analysis import combined_view
+
+    assert combined_view("Writing BuildUp", "Writing BuildUp", 5, 5) == "Range Bound"
+    assert combined_view("Buying BuildUp", "Buying BuildUp", 5, 5) == "Mixed / Neutral"
+    assert combined_view("Short Covering", "Short Covering", 5, 5) == "Mixed / Neutral"
+    assert combined_view("Short Covering", "Writing BuildUp", 5, 5) == "Strong Bullish"
+    assert combined_view("Writing BuildUp", "Short Covering", 5, 5) == "Strong Bearish"
+
+
+def test_decision_engine_does_not_dilute_active_oi_velocity_with_flat_strikes():
+    from types import SimpleNamespace
+    from decision.decision_engine import DecisionEngine
+
+    rows = [{"window": 5, "strike": 24050, "ceNow": 1_000_000, "ceDOI": 0,
+             "peNow": 1_000_000, "peDOI": 200_000}]
+    for offset in range(1, 20):
+        rows.append({"window": 5, "strike": 24050 + offset * 50,
+                     "ceNow": 1_000_000, "ceDOI": 0, "peNow": 1_000_000, "peDOI": 0})
+    er = SimpleNamespace(
+        spot=24050, atm=24050, strike_step=50, lot_size=65, dte=3,
+        expiry="2026-08-13", total_pcr=1.0, oi_chg_pcr=1.0,
+        max_pain=24050, max_pain_dist=0, ce_wall=24300, pe_wall=23800,
+        india_vix=15, base_iv=0.14, iv_rank=45, basis=0,
+        bias="Neutral", fut_signal="", ce_premium=120, pe_premium=110,
+        atm_theta=-8, vel_df=pd.DataFrame(rows), vol_oi_ratios={},
+        smart_money_top=None, trade_grade="A", trap_warn="None",
+        wing_premiums=None, fut_oi=1000,
+    )
+    res = DecisionEngine().evaluate(er, {}).to_dict()
+    oi_contrib = next(c for c in res["contributors"] if c["key"] == "oi_velocity")
+    assert oi_contrib["score"] == 0.15
+
+
+def test_engine_walls_respect_spot_side_when_otm_oi_exists():
+    from decision.engine import build_engine_result
+
+    df = pd.DataFrame([
+        {"StrikePrice": 23900.0, "Expiry": "01-Dec-2026", "Spot": 24000.0,
+         "CE_OI": 9000, "CE_ChgOI": 0, "CE_Volume": 10, "CE_LTP": 150.0, "CE_Change": 0.0, "CE_IV": 14.0,
+         "PE_OI": 5000, "PE_ChgOI": 0, "PE_Volume": 10, "PE_LTP": 30.0, "PE_Change": 0.0, "PE_IV": 14.0},
+        {"StrikePrice": 24000.0, "Expiry": "01-Dec-2026", "Spot": 24000.0,
+         "CE_OI": 2000, "CE_ChgOI": 0, "CE_Volume": 10, "CE_LTP": 90.0, "CE_Change": 0.0, "CE_IV": 14.0,
+         "PE_OI": 2000, "PE_ChgOI": 0, "PE_Volume": 10, "PE_LTP": 85.0, "PE_Change": 0.0, "PE_IV": 14.0},
+        {"StrikePrice": 24100.0, "Expiry": "01-Dec-2026", "Spot": 24000.0,
+         "CE_OI": 4000, "CE_ChgOI": 0, "CE_Volume": 10, "CE_LTP": 35.0, "CE_Change": 0.0, "CE_IV": 14.0,
+         "PE_OI": 9000, "PE_ChgOI": 0, "PE_Volume": 10, "PE_LTP": 145.0, "PE_Change": 0.0, "PE_IV": 14.0},
+    ])
+    er = build_engine_result(df, df, None, None, None, "NIFTY", "01-Dec-2026", dte=3, lot_size=65)
+    assert er.ce_wall == 24100.0
+    assert er.pe_wall == 23900.0
+    assert er.wing_premiums["ce_sell"] == 35.0
+    assert er.wing_premiums["pe_sell"] == 30.0
+
+
+def test_suggest_strategy_uses_short_otm_leg_premiums_when_provided():
+    from decision.strategy_selection import suggest_strategy
+
+    name, strategy = suggest_strategy(
+        "BULLISH", "STRONG", 24000, 100,
+        ce_ltp=120.0, pe_ltp=115.0, lot_size=65,
+        expiry="01-Dec-2026", dte=3, vix_tag="NORMAL", iv_rank=45,
+        wing_ltp={"pe_sell": 62.0, "ce_sell": 65.0, "pe_buy": 32.0, "ce_buy": 35.0},
+    )
+    assert name == "Bull Put Spread"
+    assert strategy["legs"][0]["ltp"] == 62.0
+    assert strategy["legs"][1]["ltp"] == 32.0
+    assert strategy["netPremium"] == 30.0
+
+
+def test_expiry_dte_years_preserves_intraday_zero_dte_fraction():
+    from datetime import date
+    from application.market_pipeline.option_chain import _expiry_dte_years
+
+    today_dash = date.today().strftime("%d-%b-%Y")
+    today_smart = date.today().strftime("%d%b%Y").upper()
+    years = _expiry_dte_years(today_dash, today_smart)
+    assert 0.0 < years < (1.0 / 365.0)

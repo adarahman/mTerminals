@@ -490,6 +490,8 @@ def detect_traps(
     bear_trap_pcr_min:  float = T.PCR_BEAR,
     wall_proximity_pts: int   = 2,
     window: int = 5,
+    dte: float | None = None,
+    max_pain: float | None = None,
 ) -> dict:
     """
     vel_df schema/window handling: see score_oi_velocity()'s docstring —
@@ -543,11 +545,20 @@ def detect_traps(
             f"PE writers active + PCR {total_pcr:.2f}. Avoid naked PE shorts."
         )
 
-    if abs(spot - atm) <= strike_step * 1.0:
-        traps_active.append("PIN_RISK")
-        warnings.append(
-            f"Pin risk — spot ₹{spot:,.0f} within {abs(spot-atm):.0f} pts of ATM ₹{atm:,.0f}."
-        )
+    pin_expiry_active = dte is not None and dte <= 1
+    if pin_expiry_active:
+        if max_pain is not None and max_pain > 0:
+            pin_dist = abs(spot - max_pain)
+            if pin_dist <= max(T.MP_PIN, strike_step * 0.5):
+                traps_active.append("PIN_RISK")
+                warnings.append(
+                    f"Pin risk — spot ₹{spot:,.0f} within {pin_dist:.0f} pts of Max Pain ₹{max_pain:,.0f} ({dte:.1f}d to expiry)."
+                )
+        elif abs(spot - atm) <= strike_step * 0.25:
+            traps_active.append("PIN_RISK")
+            warnings.append(
+                f"Pin risk — spot ₹{spot:,.0f} within {abs(spot-atm):.0f} pts of ATM ₹{atm:,.0f} ({dte:.1f}d to expiry)."
+            )
 
     if tight_channel and both_sides_building:
         traps_active.append("SQUEEZE")

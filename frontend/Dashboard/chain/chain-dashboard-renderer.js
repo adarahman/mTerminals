@@ -10,6 +10,66 @@ ChainView.prototype.buildMarketOverviewHtml = function(activeSegment = app.ui.ma
   </div>`;
 };
 
+ChainView.prototype.buildMarketPulseHtml = function(d) {
+  const display = typeof resolveEquitySpotDisplay === 'function'
+    ? resolveEquitySpotDisplay(d)
+    : { spotChange: d.spotChange, spotChgPct: d.spotChgPct };
+  const finite = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
+  const signed = (value, digits = 0) => `${Number(value) > 0 ? '+' : ''}${Number(value).toLocaleString('en-IN', { maximumFractionDigits: digits })}`;
+  const move = finite(display.spotChgPct)
+    ? `${signed(display.spotChange || 0)} pts · ${signed(display.spotChgPct, 2)}%`
+    : 'Move unavailable';
+  const direction = finite(display.spotChgPct)
+    ? Number(display.spotChgPct) > 0 ? 'Advancing' : Number(display.spotChgPct) < 0 ? 'Declining' : 'Flat'
+    : 'Awaiting price data';
+  const directionTone = finite(display.spotChgPct) ? Number(display.spotChgPct) > 0 ? 'positive' : Number(display.spotChgPct) < 0 ? 'negative' : 'neutral' : 'neutral';
+
+  const velocity = (d.oiVelocity || []).find(block => Number(block.window) === 5);
+  const oiDelta = velocity?.rows?.reduce((sum, row) => sum + (Number(row.ceDOI) || 0) + (Number(row.peDOI) || 0), 0);
+  const volumeDelta = (d.chain || []).reduce((sum, row) => sum + (Number(row.ceVolChg) || 0) + (Number(row.peVolChg) || 0), 0);
+  const flowReady = Boolean(velocity?.rows?.length || (d.chain || []).some(row => finite(row.ceVolChg) || finite(row.peVolChg)));
+  const flowText = flowReady
+    ? `5m ΔOI ${Number.isFinite(oiDelta) ? signed(oiDelta) : '—'} · volume change ${signed(volumeDelta)}`
+    : 'OI / volume changes unavailable';
+  const confirmation = d.capitalConfirmation || {};
+  const futuresOptions = d.futuresOptionsDivergence || {};
+  const alignment = futuresOptions.status || confirmation.confirmation || 'Confirmation unavailable';
+  const alignmentTone = /aligned|confirmed/i.test(alignment) ? 'positive' : /divergence|conflict/i.test(alignment) ? 'caution' : 'neutral';
+  const pcr = finite(d.totalPCR) ? `PCR ${fmtN(d.totalPCR, 2)}` : 'PCR unavailable';
+  const oiPcr = finite(d.oiChgPCR) ? `ΔOI PCR ${fmtN(d.oiChgPCR, 2)}` : '';
+  const greeks = getVisibleRangeGreeks(d);
+  const flip = computeGammaFlip(greeks, activeAtm(d));
+  const netGex = computeNetGEX(greeks);
+  const gammaTone = netGex < 0 ? 'caution' : 'positive';
+  const gamma = `${netGex < 0 ? 'Short gamma' : 'Long gamma'} · Net GEX ${fmtN(netGex, 3)}B${flip ? ` · Flip ${fmtI(flip.strike)}` : ' · no flip in range'}`;
+  const theta = getThetaDecayMetric(greeks, activeAtm(d), d);
+  const thetaAttention = theta.available && (theta.thetaPct > THETA_DECAY_ALERT_THRESHOLD_PCT || theta.rising);
+  const thetaText = theta.available
+    ? `Theta ${fmtN(theta.thetaPct, 1)}%/day${thetaAttention ? (theta.thetaPct > THETA_DECAY_ALERT_THRESHOLD_PCT ? ' · Fast decay' : ' · Rising') : ''}`
+    : 'Theta alert unavailable';
+  const moveConflict = finite(display.spotChgPct) && /divergence|conflict/i.test(alignment);
+  const read = moveConflict
+    ? `${direction} price action; participation / options are not aligned. Check the confirmation detail.`
+    : `${direction} session move. Check participation and structure for context; confirmation is ${alignment.toLowerCase()}.`;
+
+  const item = (key, label, headline, detail, href, tone = 'neutral') => `
+    <button class="pulse-row pulse-row--${tone}" type="button" onclick="${href}" aria-label="${label}: ${headline}. Open details">
+      <span class="pulse-row-label">${label}</span>
+      <span class="pulse-row-main"><strong>${headline}</strong><small>${detail}</small></span>
+      <span class="pulse-row-link">Details <span aria-hidden="true">↗</span></span>
+    </button>`;
+
+  return `<section class="market-pulse" id="market-pulse" aria-label="Market Pulse summary">
+    <div class="market-pulse-heading"><div class="market-pulse-title-wrap"><span class="pulse-kicker pulse-read-trigger" tabindex="0" aria-label="The session at a glance. Show session read" aria-describedby="market-pulse-read">THE SESSION AT A GLANCE ⓘ</span><div class="market-pulse-read" id="market-pulse-read" role="tooltip">${escapeHtml(read)}</div></div></div>
+    <div class="pulse-rows">
+      ${item('direction', 'Direction', `${direction} · ${move}`, 'Spot session move', "openPriceChartModal()", directionTone)}
+      ${item('participation', 'Participation', flowText, 'Futures context in the header · option OI and volume activity', "secJump('zone-capital-flow')", flowReady ? 'neutral' : 'muted')}
+      ${item('structure', 'Structure', `${pcr}${oiPcr ? ` · ${oiPcr}` : ''}`, `${gamma} · ${thetaText}`, "openGreeksModal()", thetaAttention ? 'caution' : gammaTone)}
+      ${item('confirmation', 'Confirmation', alignment, futuresOptions.description || confirmation.confirmation || 'Compare price action with futures and option activity.', "secJump('zone-advanced-analytics')", alignmentTone)}
+    </div>
+  </section>`;
+};
+
 ChainView.prototype.patchTopBarAndDecision = function(d) {
   if (!d) return;
   if (window.dashboardInstrumentMode === 'currency' && window.currencyRates) d = window.currencyRates.projectPayload(d);
@@ -149,8 +209,9 @@ ChainView.prototype.refreshDecisionBoxGuarded = function(d) {
   if (!decEl) return;
 
   const detailNode = document.getElementById('decision-detail-card');
-  const decisionHoverActive = !!decEl.querySelector('.decision-evidence-hover:hover, .decision-evidence-hover:focus-within, .verdict-reason-hover:hover, .verdict-reason-hover:focus-within');
-  if (decisionHoverActive) return;
+  const riskPlanEditing = !!decEl.querySelector('[data-risk-plan]:focus-within');
+  if (riskPlanEditing) return;
+  const decisionHoverActive = !!decEl.querySelector('.decision-evidence-hover:hover, .decision-evidence-hover:focus-within, .verdict-reason-hover:hover, .verdict-reason-hover:focus-within, [data-risk-plan] summary:hover');
 
   // Build once, then refresh the docked supporting card independently from
   // the decision anchor so Active Signals stays current.
@@ -159,6 +220,16 @@ ChainView.prototype.refreshDecisionBoxGuarded = function(d) {
   const freshDecision = template.content.querySelector('#sec-decision');
   const freshDetail = template.content.querySelector('#decision-detail-card');
   const detailDock = document.getElementById('decision-detail-dock');
+
+  // Keep the hovered/focused decision card stable, but refresh its evidence
+  // popup from the newest snapshot. Previously the guard returned before
+  // rendering anything, leaving the open popup stale until pointer exit.
+  if (decisionHoverActive) {
+    const currentEvidence = decEl.querySelector('#decision-engine-evidence');
+    const freshEvidence = freshDecision && freshDecision.querySelector('#decision-engine-evidence');
+    if (currentEvidence && freshEvidence) currentEvidence.replaceWith(freshEvidence);
+    return;
+  }
 
   // Preserve expanded observations and avoid replacing a summary while it
   // has focus or is being activated by a pointer or keyboard.
@@ -362,7 +433,7 @@ ChainView.prototype.renderDashboard = function(d) {
   // Divider styling (was inline `style=`, repeated identically at all
   // four zone boundaries) moved to .zone-divider/.zone-divider--* in
   // layout.css as of step 5 — see that block for the weight rationale.
-  // Built here and mounted later beside Institutional Activity Crux.
+  // Build the collapsed Greeks-by-Moneyness detail beneath the Pulse summary.
   const greeksMoneynessHtml = this.buildGreeksMoneynessHtml(d);
 
   // ── LARGE EXECUTIVE BOXES (original 3-column positioning grid) ──
@@ -370,7 +441,7 @@ ChainView.prototype.renderDashboard = function(d) {
   // without immediately rebuilding this entire section on its first tick.
   const executiveDashboardHtml = renderExecutiveDashboard(d);
   h += `<div class="market-segment-content" data-market-segment="pulse" id="zone-structure"${marketSegmentVisible('pulse')?'':' hidden'}>
-    ${executiveDashboardHtml}
+    ${this.buildMarketPulseHtml(d)}
     ${greeksMoneynessHtml}
   </div>`;
 

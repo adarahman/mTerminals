@@ -13,6 +13,8 @@
 /* PDS-01 Compact layout: below 1280px every multi-column Dashboard zone
    becomes a single-column stack while preserving DOM/source order. */
 @media (max-width:1279px){
+  .pulse-rows{grid-template-columns:1fr;}
+  .market-pulse-heading{align-items:flex-start;flex-direction:column;gap:6px;}
   .exec-grid,
   .exec-grid--context,
   .capital-flow-grid,
@@ -24,10 +26,6 @@
   .three-col{grid-template-columns:1fr;}
   .exec-grid .exec-card.c-movers{grid-column:auto;}
   .decision-flow{grid-template-columns:1fr 1fr;row-gap:16px;}
-  /* Key Levels moves to the right column here — mirror that in the
-     verdict header so the mini chart stays above it. */
-  .verdict-top{grid-template-columns:repeat(2,minmax(0,1fr));}
-  .verdict-top>.verdict-conf{grid-column:1/-1;justify-self:end;}
   .short-horizon-grid{
     grid-template-columns:repeat(3,minmax(0,1fr));
     row-gap:14px;
@@ -56,7 +54,7 @@
   .db{padding-left: var(--space-6);} /* vertical rail collapses/overlays on narrow screens, see .sec-nav */
   .workspace-overview{grid-template-columns:1fr;gap:16px;padding:16px;}
   body[data-dashboard-destination="analytics"] .analytics-overview{grid-template-columns:1fr;gap:8px;padding:10px 12px;}
-  body[data-dashboard-destination="market"] .market-overview{grid-template-columns:1fr;gap:10px;padding:12px 14px;}
+  body[data-dashboard-destination="market"] .market-overview{grid-template-columns:1fr;gap:10px;padding:0;}
   .workspace-overview-copy p{max-width:620px;}
   .zone-divider{align-items:flex-start;gap:2px;}
   .zone-divider-title,.zone-divider-subtitle{width:100%;}
@@ -92,6 +90,7 @@
 }
 
 @media (max-width:640px){
+  .decision-engine-evidence-summary{grid-template-columns:repeat(3,minmax(0,1fr));}
   .db{padding:10px 12px 24px;}
   body.rail-collapsed .db{padding-left:12px;}
   .spot-block{min-width:0;flex:1 1 170px;}
@@ -196,6 +195,9 @@
    like exec-grid/row2), so it has more room before it actually needs to
    stack. */
 @media (max-width:640px){
+  .decision-engine-evidence-columns{grid-template-columns:minmax(0,1fr);gap:8px;}
+  .decision-engine-evidence-factors{padding:8px 0 0;border-left:0;border-top:1px solid var(--border-2);}
+  .decision-engine-evidence{max-height:calc(100vh - 32px);overflow:auto;}
   .dd-grid{grid-template-columns:1fr;}
   .short-horizon-head{
     display:block;

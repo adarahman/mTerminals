@@ -95,6 +95,8 @@ def suggest_strategy(
     wing_ltp = wing_ltp or {}
     pe_wing = wing_ltp.get("pe_buy")
     ce_wing = wing_ltp.get("ce_buy")
+    pe_sell_ltp = wing_ltp.get("pe_sell") if wing_ltp.get("pe_sell") is not None else pe_ltp
+    ce_sell_ltp = wing_ltp.get("ce_sell") if wing_ltp.get("ce_sell") is not None else ce_ltp
 
     def leg(strike, otype, action, ltp=0.0):
         return {"strike": strike, "type": otype, "action": action, "ltp": round(ltp, 2)}
@@ -124,8 +126,8 @@ def suggest_strategy(
             name = "Iron Condor"
             legs = [
                 leg(atm - 2*step, "PE", "BUY",  pe_wing or 0.0),
-                leg(atm -   step, "PE", "SELL", pe_ltp),
-                leg(atm +   step, "CE", "SELL", ce_ltp),
+                leg(atm -   step, "PE", "SELL", pe_sell_ltp),
+                leg(atm +   step, "CE", "SELL", ce_sell_ltp),
                 leg(atm + 2*step, "CE", "BUY",  ce_wing or 0.0),
             ]
             # Net credit = inner (sold) legs − outer (bought) legs.
@@ -133,57 +135,57 @@ def suggest_strategy(
             # otherwise report None instead of a fabricated 0.0 so the
             # UI can show "—" rather than implying a free trade.
             if pe_wing is not None and ce_wing is not None:
-                net = (ce_ltp + pe_ltp) - (ce_wing + pe_wing)
+                net = (ce_sell_ltp + pe_sell_ltp) - (ce_wing + pe_wing)
             else:
                 net = None
 
     elif bias == "BEARISH" and strength == "STRONG":
         name = "Bear Call Spread"
         legs = [
-            leg(atm +   step, "CE", "SELL", ce_ltp),
+            leg(atm +   step, "CE", "SELL", ce_sell_ltp),
             leg(atm + 2*step, "CE", "BUY",  ce_wing if ce_wing is not None else 0.0),
         ]
-        net = ce_ltp - ce_wing if ce_wing is not None else None
+        net = ce_sell_ltp - ce_wing if ce_wing is not None else None
 
     elif bias == "BEARISH":
         if iv_rank >= T.IV_MID:
             name = "Short Strangle"
             legs = [
-                leg(atm + step, "CE", "SELL", ce_ltp),
-                leg(atm - step, "PE", "SELL", pe_ltp),
+                leg(atm + step, "CE", "SELL", ce_sell_ltp),
+                leg(atm - step, "PE", "SELL", pe_sell_ltp),
             ]
-            net = ce_ltp + pe_ltp
+            net = ce_sell_ltp + pe_sell_ltp
         else:
             name = "Bear Call Spread"
             legs = [
-                leg(atm +   step, "CE", "SELL", ce_ltp),
+                leg(atm +   step, "CE", "SELL", ce_sell_ltp),
                 leg(atm + 2*step, "CE", "BUY",  ce_wing if ce_wing is not None else 0.0),
             ]
-            net = ce_ltp - ce_wing if ce_wing is not None else None
+            net = ce_sell_ltp - ce_wing if ce_wing is not None else None
 
     elif bias == "BULLISH" and strength == "STRONG":
         name = "Bull Put Spread"
         legs = [
-            leg(atm -   step, "PE", "SELL", pe_ltp),
+            leg(atm -   step, "PE", "SELL", pe_sell_ltp),
             leg(atm - 2*step, "PE", "BUY",  pe_wing if pe_wing is not None else 0.0),
         ]
-        net = pe_ltp - pe_wing if pe_wing is not None else None
+        net = pe_sell_ltp - pe_wing if pe_wing is not None else None
 
     else:   # BULLISH MODERATE
         if iv_rank >= T.IV_MID:
             name = "Short Strangle"
             legs = [
-                leg(atm - step, "PE", "SELL", pe_ltp),
-                leg(atm + step, "CE", "SELL", ce_ltp),
+                leg(atm - step, "PE", "SELL", pe_sell_ltp),
+                leg(atm + step, "CE", "SELL", ce_sell_ltp),
             ]
-            net = ce_ltp + pe_ltp
+            net = ce_sell_ltp + pe_sell_ltp
         else:
             name = "Bull Put Spread"
             legs = [
-                leg(atm -   step, "PE", "SELL", pe_ltp),
+                leg(atm -   step, "PE", "SELL", pe_sell_ltp),
                 leg(atm - 2*step, "PE", "BUY",  pe_wing if pe_wing is not None else 0.0),
             ]
-            net = pe_ltp - pe_wing if pe_wing is not None else None
+            net = pe_sell_ltp - pe_wing if pe_wing is not None else None
 
     net = round(net, 2) if net is not None else None
     max_profit = round(net * lot_size, 2) if (net is not None and net > 0) else None

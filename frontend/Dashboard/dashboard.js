@@ -279,6 +279,7 @@ window.doStickyRefresh = (...args) => app.data.doStickyRefresh(...args);
 window.renderDashboard = (...args) => panelManager.get('optionChain').refresh(...args);
 window.updateStickyNav = (...args) => app.chain.updateStickyNav(...args);
 window.switchChainRange = (...args) => app.chain.switchChainRange(...args);
+window.switchSummaryRange = (...args) => app.chain.switchSummaryRange(...args);
 window.switchVelTab = (...args) => app.chain.switchVelTab(...args);
 window.renderVelocity = (...args) => app.chain.renderVelocity(...args);
 window.switchGrkTab = (...args) => app.chain.switchGrkTab(...args);
@@ -420,6 +421,11 @@ Object.defineProperty(window, '_chainRange', {
   configurable: true,
   get() { return app.chain.chainRange; },
   set(v) { app.chain.chainRange = v; },
+});
+Object.defineProperty(window, '_summaryRange', {
+  configurable: true,
+  get() { return app.chain.summaryRange; },
+  set(v) { app.chain.summaryRange = v; },
 });
 Object.defineProperty(window, '_pcrVisible', {
   configurable: true,

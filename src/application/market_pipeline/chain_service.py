@@ -124,6 +124,9 @@ class ChainAnalyticsService:
         )
         dte = self._dte_calculator(resolved)
         engine_kwargs.pop("velocity_window_minutes", None)
+        default_lot_size = self._lot_sizes.get(symbol, None)
+        if default_lot_size is None:
+            default_lot_size = clean_frame.attrs.get("lot_size") or 65
         engine_result = self._engine_builder(
             df=frame,
             df_clean=clean_frame,
@@ -133,9 +136,7 @@ class ChainAnalyticsService:
             symbol=symbol,
             expiry=resolved,
             dte=dte,
-            lot_size=engine_kwargs.pop(
-                "lot_size", self._lot_sizes.get(symbol, 65)
-            ),
+            lot_size=engine_kwargs.pop("lot_size", default_lot_size),
             n_strikes_each_side=engine_kwargs.pop(
                 "n_strikes_each_side", runtime_config.strikes_each_side
             ),

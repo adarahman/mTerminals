@@ -115,7 +115,7 @@ def _handle_commodity_tick(state, tick):
         return
     if not feed_manager._feed_allowed("SMARTAPI"):
         return
-    meta = getattr(state, "commodity_tokens", {}).get(str(tick.get("token")))
+    meta = (getattr(state, "commodity_tokens", None) or {}).get(str(tick.get("token")))
     if not meta:
         return
     ltp = tick.get("last_traded_price")

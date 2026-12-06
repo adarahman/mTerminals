@@ -13,11 +13,16 @@ def test_minute_rsi_waits_for_enough_history_then_detects_oversold():
     reset_spot_rsi_history()
     start = datetime(2026, 9, 3, 9, 15, tzinfo=timezone.utc)
     result = None
-    for offset in range(15):
+    for offset in range(14):
         result = update_spot_rsi(
             "NIFTY", 24_000 - offset * 10,
             (start + timedelta(minutes=offset)).isoformat(),
         )
+        assert result is None
+    result = update_spot_rsi(
+        "NIFTY", 24_000 - 14 * 10,
+        (start + timedelta(minutes=14)).isoformat(),
+    )
     assert result == 0.0
 
 
