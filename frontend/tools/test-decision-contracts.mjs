@@ -18,7 +18,7 @@ assert.match(source, /price_action_confirmation/,
   'decision evidence must expose the price-action confirmation factor');
 assert.match(source, /volume_price_confirmation/,
   'decision evidence must expose the volume/price confirmation factor');
-assert.match(source, /\['futures', 'Futures positioning', 18\]/,
+assert.match(source, /\['futures', 'Futures positioning', 22\]/,
   'decision detail must retain a visible futures-positioning row when evidence is missing');
 assert.match(source, /dec\.degraded/, 'decision view must expose degraded state');
 assert.match(source, /dec\.missingInputs/, 'decision view must expose missing inputs');

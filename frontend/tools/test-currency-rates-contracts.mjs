@@ -38,8 +38,8 @@ assert.equal(projected.spot, 83.421);
 assert.equal(projected.spotChange, 0.036);
 assert.equal(projected.futuresExpiry, 'NEXT');
 assert.equal(projected.quoteError, 'CDS adapter unavailable');
-assert.match(topBar, /isCurrency \? fmtN\(d\.spotChange, 4\)/);
-assert.match(topBarRenderer, /isCurrency \? fmtN\(d\.spotChange, 4\)/);
+assert.match(topBar, /isCurrency \? fmtN\(spotDisplay\.spotChange, 4\)/);
+assert.match(topBarRenderer, /isCurrency \? fmtN\(spotDisplay\.spotChange, 4\)/);
 
 view.quoteError = '';
 view.selectFutureExpiry('FAR');

@@ -68,15 +68,19 @@ class RightPanelView {
 
 class ChainView {
   constructor() {
-    this.velWin = 5;
+    const uiSaved = typeof loadDashboardUiState === 'function' ? loadDashboardUiState() : {};
+    this.velWin = [5, 15, 30].includes(Number(uiSaved.velWin)) ? Number(uiSaved.velWin) : 5;
     this.centerChainOnATM = true;
-    this.grkView = 'delta';
+    this.grkView = ['delta', 'gamma', 'theta', 'vega', 'capital'].includes(uiSaved.grkView) ? uiSaved.grkView : 'delta';
     this.chainRange = RANGE_TAB_DEFAULT;
     this.summaryRange = SUMMARY_RANGE_DEFAULT;
-    this.greeksVisible = false;
+    this.greeksVisible = Boolean(uiSaved.greeksVisible);
     this.pcrVisible = false;
     this.selStrike = null;
     this.chainTableOpen = false;
+    this.chainLedgerView = ['positioning', 'greeks', 'depth', 'all'].includes(uiSaved.chainLedgerView)
+      ? uiSaved.chainLedgerView
+      : 'positioning';
     this.selectedExpiry = null;
     this.expiryViewCache = {};
     // Last spot value actually rendered — compared against the incoming
@@ -99,6 +103,7 @@ class ChainView {
 
   toggleGreeks(){
   _greeksVisible=!_greeksVisible;
+  if (typeof saveDashboardUiState === 'function') saveDashboardUiState({ greeksVisible: _greeksVisible });
   document.querySelectorAll('[id^="grk-row-"]').forEach(el=>{el.style.display=_greeksVisible?'':'none';});
   const icon=$i('grk-toggle-icon');
   const btn=$i('grk-toggle-btn');
@@ -213,6 +218,7 @@ class ChainView {
 
   switchVelTab(win, el) {
   _velWin = win;
+  if (typeof saveDashboardUiState === 'function') saveDashboardUiState({ velWin: win });
   ['vel-tabs-chain','vel-tabs-side'].forEach(gid => {
     const g = document.getElementById(gid);
     if(!g) return;
@@ -235,8 +241,9 @@ class ChainView {
 
   switchGrkTab(view,el){
   _grkView=view;
+  if (typeof saveDashboardUiState === 'function') saveDashboardUiState({ grkView: view });
   document.querySelectorAll('#grk-tabs .tab-btn').forEach(t=>t.classList.remove('active-grk'));
-  el.classList.add('active-grk');
+  if(el) el.classList.add('active-grk');
   renderGreeksGex(view);
 }
 }

@@ -148,7 +148,7 @@ _COMMODITY_OI_HISTORY_PATH = Path(CACHE_DIR) / "commodity_oi_history.parquet"
 _COMMODITY_OI_HISTORY_RETENTION_SECONDS = 35 * 60
 _COMMODITY_OI_HISTORY_FLUSH_SECONDS = 60
 _COMMODITY_QUOTE_METRICS_PATH = Path(CACHE_DIR) / "commodity_quote_metrics.parquet"
-_COMMODITY_QUOTE_METRICS_RETENTION_SECONDS = 35 * 60
+_COMMODITY_QUOTE_METRICS_RETENTION_SECONDS = 4 * 3600
 _COMMODITY_API_INSTANCES = weakref.WeakSet()
 
 
@@ -280,7 +280,7 @@ def _load_commodity_quote_metrics():
             for key in ("price", "oi", "volume"):
                 value = pd.to_numeric(row.get(key), errors="coerce")
                 sample[key] = float(value) if pd.notna(value) else None
-            histories.setdefault(symbol, deque(maxlen=20)).append(
+            histories.setdefault(symbol, deque(maxlen=480)).append(
                 (int(minute), sample)
             )
     except Exception as error:
@@ -341,6 +341,7 @@ class CommodityPricesApi:
         return web.json_response({"symbols": await asyncio.to_thread(self.supported_symbols)})
 
     def __init__(self, *, market_data=None, active_provider=None):
+        self._has_custom_market_data = market_data is not None
         self._market_data = (
             market_data if market_data is not None else self._active_market_data
         )
@@ -350,8 +351,20 @@ class CommodityPricesApi:
         self._chain_history = _load_commodity_oi_history()
         self._last_chain_history_flush = time.monotonic()
         _COMMODITY_API_INSTANCES.add(self)
-        self._quote_history = {}
         self._quote_metrics_history = _load_commodity_quote_metrics()
+        self._quote_history = {
+            symbol: deque(
+                (
+                    (minute, float(sample["price"]))
+                    for minute, sample in history
+                    if sample.get("price") and float(sample["price"]) > 0
+                ),
+                maxlen=480,
+            )
+            for symbol, history in self._quote_metrics_history.items()
+        }
+        self._quote_warmup_tasks = set()
+        self._quote_warmup_attempted = set()
         self._last_quote_metrics_flush = time.monotonic()
         self._previous_close_oi = {}
         self._previous_close_oi_retry_at = {}
@@ -397,23 +410,60 @@ class CommodityPricesApi:
             self._commodity_greeks_jobs.discard(key)
 
     def _observe_quote(self, symbol, quote):
-        """Keep one futures close per minute for the commodity 2–3m view."""
+        """Keep one futures close per epoch minute for short-horizon and oscillation views."""
         try:
             price = float(quote.get("LTP"))
         except (AttributeError, TypeError, ValueError):
             return []
-        if not price or price <= 0:
+        if not math.isfinite(price) or price <= 0:
             return list(self._quote_history.get(symbol, ()))
-        now = time.monotonic()
-        minute = int(now // 60)
-        history = self._quote_history.setdefault(symbol, deque(maxlen=8))
-        if history and minute - history[-1][0] > 1:
-            history.clear()
+        minute = int(time.time() // 60)
+        history = self._quote_history.setdefault(symbol, deque(maxlen=480))
         if history and history[-1][0] == minute:
             history[-1] = (minute, price)
         else:
             history.append((minute, price))
         return list(history)
+
+    async def _warmup_quote_history(self, symbol, expiry):
+        """Backfill today's 1-minute MCX futures closes when starting mid-session."""
+        key = (symbol, expiry)
+        try:
+            from brokers.smartapi.history import get_commodity_futures_candles
+
+            ist = ZoneInfo("Asia/Kolkata")
+            now_dt = datetime.now(ist)
+            fromdate = now_dt.replace(hour=9, minute=0, second=0, microsecond=0).strftime(
+                "%Y-%m-%d %H:%M"
+            )
+            todate = now_dt.strftime("%Y-%m-%d %H:%M")
+            candles = await asyncio.to_thread(
+                get_commodity_futures_candles,
+                symbol,
+                expiry,
+                "ONE_MINUTE",
+                fromdate,
+                todate,
+            )
+            if not candles:
+                return
+            merged = dict(self._quote_history.get(symbol, ()))
+            for candle in candles:
+                try:
+                    dt = datetime.fromisoformat(str(candle["timestamp"]).replace("Z", "+00:00"))
+                    close = float(candle["close"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if not math.isfinite(close) or close <= 0:
+                    continue
+                minute = int(dt.timestamp() // 60)
+                merged.setdefault(minute, close)
+            ordered = sorted(merged.items(), key=lambda item: item[0])[-480:]
+            self._quote_history[symbol] = deque(ordered, maxlen=480)
+        except Exception as exc:
+            logger.debug("[commodity] 1m oscillation warmup skipped for %s: %s", symbol, exc)
+        finally:
+            self._quote_warmup_tasks.discard(key)
 
     def _observe_quote_metrics(self, symbol, quote):
         """Return measured five-minute price, OI, and cumulative-volume changes."""
@@ -427,7 +477,7 @@ class CommodityPricesApi:
         # Wall-clock minute keys are persisted to Parquet and converted back
         # to recent history after a process restart.
         minute = int(time.time() // 60)
-        history = self._quote_metrics_history.setdefault(symbol, deque(maxlen=20))
+        history = self._quote_metrics_history.setdefault(symbol, deque(maxlen=480))
         try:
             oi = float(quote.get("OI"))
             if not math.isfinite(oi) or oi < 0:
@@ -1048,10 +1098,27 @@ class CommodityPricesApi:
         }
         chain["expiry"] = expiry
         chain["symbol"] = symbol
+        spot_val = chain.get("spot")
+        try:
+            if spot_val is not None and math.isfinite(float(spot_val)) and float(spot_val) > 0:
+                self._observe_quote(symbol, {"LTP": float(spot_val)})
+        except (TypeError, ValueError):
+            pass
         price_closes = [
             (float(minute), float(price))
             for minute, price in self._quote_history.get(symbol, ())
         ]
+        if (
+            not self._has_custom_market_data
+            and len(price_closes) < 60
+            and (symbol, expiry) not in self._quote_warmup_attempted
+            and (symbol, expiry) not in self._quote_warmup_tasks
+        ):
+            self._quote_warmup_attempted.add((symbol, expiry))
+            self._quote_warmup_tasks.add((symbol, expiry))
+            warmup_task = asyncio.create_task(self._warmup_quote_history(symbol, expiry))
+            self._commodity_greeks_tasks.add(warmup_task)
+            warmup_task.add_done_callback(self._commodity_greeks_tasks.discard)
         previous_rows, elapsed = self._observe_chain(symbol, expiry, chain)
         baseline_status = self._schedule_previous_close_oi(
             provider,

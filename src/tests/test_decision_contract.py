@@ -56,15 +56,24 @@ def test_decision_contract_has_provenance_and_visible_evidence():
 
     assert result["decisionTimestamp"] == "2026-08-08T10:00:00+05:30"
     assert result["stateVersion"].startswith("NIFTY:")
-    assert result["evidenceCoverage"] == 67
+    assert result["evidenceCoverage"] == 60
     assert result["degraded"] is False
-    assert result["missingInputs"] == ["oi_velocity", "capital_flow"]
+    assert set(result["missingInputs"]) == {
+        "oi_velocity",
+        "capital_flow",
+        "oversold_oi_support",
+    }
     assert len(result["contributors"]) == 7
-    assert result["contributors"][-2]["available"] is False
-    assert result["contributors"][-2]["score"] is None
-    assert result["contributors"][-2]["key"] == "capital_flow"
-    assert result["contributors"][-1]["key"] == "oversold_oi_support"
-    assert result["contributors"][-1]["state"] == "unavailable"
+    by_key = {item["key"]: item for item in result["contributors"]}
+    assert by_key["capital_flow"]["available"] is False
+    assert by_key["capital_flow"]["score"] is None
+    assert by_key["capital_flow"]["baseWeight"] == 16.0
+    assert by_key["capital_flow"]["weight"] == 0.0
+    assert round(sum(c["weight"] for c in result["contributors"]), 1) == 100.0
+    assert by_key["max_pain"]["available"] is True
+    assert by_key["max_pain"]["weight"] == 0.0
+    assert by_key["oversold_oi_support"]["state"] == "unavailable"
+    assert by_key["oversold_oi_support"]["weight"] == 0.0
     assert result["tradeGrade"] == "A"
     assert result["importantLevels"]["atm"] == 24000
 
@@ -77,7 +86,7 @@ def test_decision_contract_has_provenance_and_visible_evidence():
 
     # Canonical confidence contract shared by desktop and mobile.
     assert result["confidenceVersion"] == "v1"
-    assert result["confidenceBasis"]["evidenceCoverage"] == 67
+    assert result["confidenceBasis"]["evidenceCoverage"] == 60
     assert result["confidenceBasis"]["criticalInputsMissing"] is False
 
     # Canonical market package comes from the backend decision layer.
@@ -157,13 +166,74 @@ def test_capital_flow_contributes_ten_percent_without_being_required():
     bearish_flow = next(c for c in bearish["contributors"] if c["key"] == "capital_flow")
     assert neutral_flow["available"] is True
     assert neutral_flow["score"] == 0.0
-    assert bullish_flow["weight"] == 9.2
+    assert bullish_flow["baseWeight"] == 16.0
+    assert bullish_flow["weight"] == 21.9
     assert bullish_flow["score"] == 1.0
-    assert bullish_flow["weightedContribution"] == 0.092
+    assert bullish_flow["weightedContribution"] == 0.21918
     assert bearish_flow["score"] == -1.0
     assert bullish["confidenceBasis"]["composite"] > neutral["confidenceBasis"]["composite"]
     assert bearish["confidenceBasis"]["composite"] < neutral["confidenceBasis"]["composite"]
     assert bullish["degraded"] is False
+
+
+def test_evidence_coverage_and_oversold_reserve_avoid_zero_drag():
+    reset_spot_rsi_history()
+    vel_df = pd.DataFrame([{
+        "window": 5, "strike": 24000,
+        "ceNow": 1_000_000, "ceDOI": -100_000,
+        "peNow": 1_000_000, "peDOI": 150_000,
+    }])
+    start = datetime(2026, 8, 8, 9, 15, tzinfo=timezone.utc)
+    for idx in range(15):
+        update_spot_rsi(
+            "NIFTY_UP",
+            24_000 + idx * 10,
+            (start + timedelta(minutes=idx)).isoformat(),
+        )
+    normal = DecisionEngine().evaluate(
+        _engine_result(
+            symbol="NIFTY_UP",
+            dte=3,
+            vel_df=vel_df,
+            capital_metrics=_capital_metrics(10_000),
+        ),
+        {"_decision_timestamp": (start + timedelta(minutes=15)).isoformat()},
+    ).to_dict()
+    normal_by_key = {c["key"]: c for c in normal["contributors"]}
+    assert normal["evidenceCoverage"] == 100
+    assert normal_by_key["max_pain"]["weight"] == 0.0
+    assert normal_by_key["oversold_oi_support"]["state"] == "unconfirmed"
+    assert normal_by_key["oversold_oi_support"]["weight"] == 0.0
+    assert round(sum(c["weight"] for c in normal["contributors"]), 1) == 100.0
+
+    for idx in range(15):
+        update_spot_rsi(
+            "NIFTY_DOWN",
+            24_000 - idx * 20,
+            (start + timedelta(minutes=idx)).isoformat(),
+        )
+    master = pd.DataFrame([{"strike": 23650, "pe_signal": "Writing BuildUp"}])
+    oversold = DecisionEngine().evaluate(
+        _engine_result(
+            symbol="NIFTY_DOWN",
+            spot=23700,
+            atm=23700,
+            pe_wall=23650,
+            dte=2,
+            max_pain=24200,
+            max_pain_dist=500,
+            master=master,
+            vel_df=vel_df,
+            capital_metrics=_capital_metrics(10_000),
+        ),
+        {"_decision_timestamp": (start + timedelta(minutes=15)).isoformat()},
+    ).to_dict()
+    oversold_by_key = {c["key"]: c for c in oversold["contributors"]}
+    assert oversold["evidenceCoverage"] == 100
+    assert oversold_by_key["max_pain"]["weight"] == 4.6
+    assert oversold_by_key["oversold_oi_support"]["state"] == "confirmed"
+    assert oversold_by_key["oversold_oi_support"]["weight"] == 8.0
+    assert round(sum(c["weight"] for c in oversold["contributors"]), 1) == 100.0
 
 
 def test_directional_setup_fails_closed_below_execution_confidence():

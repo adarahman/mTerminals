@@ -207,3 +207,97 @@ def test_large_acceleration_with_negligible_velocity_does_not_create_direction()
     assert abs(result["price"]["velocityPctPerMin"]) < 0.03
     assert abs(result["price"]["accelerationPctPerMin2"]) > 0.03
     assert result["direction"] == "NEUTRAL"
+
+
+def test_oscillating_range_detects_one_hour_confined_reversals_across_intraday_gap():
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from analytics.oscillating_range import analyze_oscillating_range
+
+    ist = ZoneInfo("Asia/Kolkata")
+    start = datetime(2026, 8, 8, 9, 15, tzinfo=ist)
+    # 65-minute session with a mid-session 70-minute stall inside the same IST day
+    morning = [24000.0 + (25.0 if i % 6 < 3 else -25.0) for i in range(25)]
+    resumed = [24000.0 + (-25.0 if i % 6 < 3 else 25.0) for i in range(25)]
+    closes = [
+        (int((start + timedelta(minutes=i)).timestamp() // 60), price)
+        for i, price in enumerate(morning)
+    ] + [
+        (int((start + timedelta(minutes=95 + i)).timestamp() // 60), price)
+        for i, price in enumerate(resumed)
+    ]
+
+    result = analyze_oscillating_range("NIFTY", price_closes=closes)
+
+    assert result["status"] == "Oscillating range"
+    assert result["durationMinutes"] == 119
+    assert result["reversalCount"] >= 3
+    assert result["lower"] == 23975.0
+    assert result["upper"] == 24025.0
+
+
+def test_oscillating_range_separates_overnight_sessions():
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from analytics.oscillating_range import analyze_oscillating_range
+
+    ist = ZoneInfo("Asia/Kolkata")
+    day1 = datetime(2026, 8, 7, 14, 0, tzinfo=ist)
+    day2 = datetime(2026, 8, 8, 9, 15, tzinfo=ist)
+    closes = [
+        (int((day1 + timedelta(minutes=i)).timestamp() // 60), 24000.0)
+        for i in range(70)
+    ] + [
+        (int((day2 + timedelta(minutes=i)).timestamp() // 60), 24100.0)
+        for i in range(10)
+    ]
+
+    result = analyze_oscillating_range("NIFTY", price_closes=closes)
+
+    assert result["status"] == "Insufficient history"
+    assert result["sampleCount"] == 10
+
+
+def test_hydrate_spot_history_from_db_warms_minute_closes(tmp_path):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from types import SimpleNamespace
+    from analytics.oscillating_range import analyze_oscillating_range
+    from backtest import snapshot_logger
+
+    db_path = str(tmp_path / "snapshots.db")
+    history.reset_spot_rsi_history()
+    ist = ZoneInfo("Asia/Kolkata")
+    now_ist = datetime.now(ist).replace(second=0, microsecond=0)
+    start = now_ist.replace(hour=9, minute=15)
+    for i in range(65):
+        ts = (start + timedelta(minutes=i)).isoformat()
+        price = 24000.0 + (25.0 if i % 6 < 3 else -25.0)
+        er = SimpleNamespace(
+            symbol="NIFTY", expiry="2026-08-13", dte=3, spot=price, atm=24000,
+            strike_step=50, lot_size=65, india_vix=15.0,
+        )
+        snapshot_logger.log_decision_snapshot(
+            er,
+            {
+                "decisionTimestamp": ts,
+                "bias": "NEUTRAL",
+                "biasStrength": "WEAK",
+                "confidence": 20,
+                "conflictFlag": False,
+                "actionType": "WAIT",
+                "suggestedStrike": None,
+                "executeRecommended": False,
+                "strategyCaution": "",
+            },
+            db_path=db_path,
+        )
+
+    history.reset_spot_rsi_history()
+    loaded = history.hydrate_spot_history_from_db(
+        "NIFTY", db_path=db_path, reference_timestamp=(start + timedelta(minutes=65)).isoformat(),
+    )
+    assert loaded == 65
+    osc = analyze_oscillating_range("NIFTY")
+    assert osc["status"] == "Oscillating range"
+    assert osc["durationMinutes"] == 64

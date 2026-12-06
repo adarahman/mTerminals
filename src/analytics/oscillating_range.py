@@ -6,17 +6,37 @@ the Decision Engine's direction, confidence, action, or strategy selection.
 
 from __future__ import annotations
 
+from datetime import datetime
 from math import isfinite
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from analytics.oversold_oi_support import recent_spot_closes
 
 _WINDOW_MINUTES = 240
 _MIN_HISTORY_MINUTES = 60
+_MIN_SAMPLES = 20
 _MIN_REVERSALS = 3
 _REVERSAL_PCT = 0.06
-_MAX_RANGE_PCT = 0.80
-_MAX_DRIFT_TO_RANGE = 0.35
+_MAX_RANGE_PCT = 1.00
+_MAX_DRIFT_TO_RANGE = 0.40
+_IST = ZoneInfo("Asia/Kolkata")
+
+
+def _to_minute_timestamp(raw_timestamp: float) -> float:
+    """Normalize seconds/ms/minute timestamps to minute resolution."""
+    if raw_timestamp >= 1_000_000_000_000:
+        return raw_timestamp / 60_000.0
+    if raw_timestamp >= 1_000_000_000:
+        return raw_timestamp / 60.0
+    return raw_timestamp
+
+
+def _session_day(minute_ts: float):
+    """Return local IST calendar date for epoch minutes, else None."""
+    if minute_ts < 10_000_000:
+        return None
+    return datetime.fromtimestamp(minute_ts * 60.0, _IST).date()
 
 
 def _confirmed_reversals(prices: list[float], threshold_pct: float) -> int:
@@ -62,21 +82,32 @@ def analyze_oscillating_range(
         if price_closes is not None
         else recent_spot_closes(symbol, max_points=480)
     )
-    valid = []
+    deduped: dict[int, float] = {}
     for timestamp, price in observations:
         try:
-            timestamp, price = float(timestamp), float(price)
+            ts_num, price_num = float(timestamp), float(price)
         except (TypeError, ValueError):
             continue
-        if isfinite(timestamp) and isfinite(price) and price > 0:
-            valid.append((timestamp, price))
+        if isfinite(ts_num) and isfinite(price_num) and price_num > 0:
+            minute_ts = int(_to_minute_timestamp(ts_num))
+            deduped[minute_ts] = price_num
 
-    # Do not mix separate sessions if the process stayed alive overnight.
-    session = []
-    for point in valid:
-        if session and point[0] - session[-1][0] > 60:
-            session = []
-        session.append(point)
+    valid = sorted(deduped.items(), key=lambda item: item[0])
+
+    # Group into the latest trading session without wiping same-day restarts
+    # or mid-session stalls (a >60m gap during live trading is not overnight).
+    session: list[tuple[int, float]] = []
+    for minute_ts, price in valid:
+        if session:
+            prev_ts = session[-1][0]
+            prev_day = _session_day(prev_ts)
+            cur_day = _session_day(minute_ts)
+            if prev_day is not None and cur_day is not None:
+                if cur_day != prev_day:
+                    session = []
+            elif minute_ts - prev_ts > 360:
+                session = []
+        session.append((minute_ts, price))
 
     if session:
         latest_minute = session[-1][0]
@@ -97,7 +128,7 @@ def analyze_oscillating_range(
         "rangePct": None,
     }
 
-    if len(prices) < 30 or duration < _MIN_HISTORY_MINUTES:
+    if len(prices) < _MIN_SAMPLES or duration < _MIN_HISTORY_MINUTES:
         return result
 
     low, high = min(prices), max(prices)
@@ -105,7 +136,10 @@ def analyze_oscillating_range(
     width = high - low
     range_pct = (width / center * 100) if center else 0.0
     reversals = _confirmed_reversals(prices, _REVERSAL_PCT)
-    drift_to_range = abs(prices[-1] - prices[0]) / width if width else 0.0
+    half = len(prices) // 2
+    first_half_mean = sum(prices[:half]) / half
+    second_half_mean = sum(prices[half:]) / (len(prices) - half)
+    drift_to_range = abs(second_half_mean - first_half_mean) / width if width else 0.0
     oscillating = (
         reversals >= _MIN_REVERSALS
         and range_pct <= _MAX_RANGE_PCT

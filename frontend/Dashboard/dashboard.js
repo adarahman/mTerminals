@@ -89,6 +89,7 @@ window.toggleNavigationRail = (...args) => app.ui.toggleNavigationRail(...args);
  * dashboard sections, modals and trading panels remain authoritative.
  */
 window.desktopPrimaryNav = function(name, button) {
+  app.ui.cancelPendingModalRestore();
   switch (name) {
     case 'home':
       app.ui.switchDashboardDestination('home', button);
@@ -578,7 +579,40 @@ window.addEventListener('DOMContentLoaded', function(){
   const lbl = $i('ws-url-label');
   if(lbl) lbl.textContent = _wsUrl;
   panelManager.initAll();
+  if(typeof app.ui.applyPersistedNavBeforeData === 'function'){
+    app.ui.applyPersistedNavBeforeData();
+  }
   connectWebSocket();
+
+  let scrollSaveTimer = 0;
+  const persistWindowScroll = () => {
+    if(app.ui._restoringUiState || document.querySelector('.oc-modal.open')) return;
+    if(typeof saveDashboardUiState === 'function'){
+      saveDashboardUiState({ scrollY: Math.max(0, Math.round(window.scrollY || 0)) });
+    }
+  };
+  window.addEventListener('scroll', () => {
+    clearTimeout(scrollSaveTimer);
+    scrollSaveTimer = setTimeout(persistWindowScroll, 150);
+  }, { passive: true });
+  document.addEventListener('toggle', (event) => {
+    if(app.ui._restoringUiState) return;
+    const target = event.target;
+    if(!target || target.tagName !== 'DETAILS' || !target.id) return;
+    const dash = document.getElementById('dashboard');
+    if(!(dash && dash.contains(target)) && target.id !== 'rail-tools-menu') return;
+    const openDetails = Array.from(document.querySelectorAll('#dashboard details[id][open], #rail-tools-menu[open]'))
+      .map((node) => node.id)
+      .filter(Boolean);
+    if(typeof saveDashboardUiState === 'function') saveDashboardUiState({ openDetails });
+  }, true);
+  window.addEventListener('pagehide', () => {
+    persistWindowScroll();
+    const chainScroll = document.querySelector('#option-chain-table .oc-native-scroll');
+    if(chainScroll && typeof saveDashboardUiState === 'function'){
+      saveDashboardUiState({ optionChainScrollTop: chainScroll.scrollTop });
+    }
+  });
 });
 
 // ── DEFEAT BACK/FORWARD CACHE (bfcache) ──

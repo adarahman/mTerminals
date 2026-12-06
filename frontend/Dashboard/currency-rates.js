@@ -33,6 +33,11 @@ class CurrencyRatesView {
 
   open(symbol = this.symbol) {
     this.symbol = String(symbol || 'USDINR').toUpperCase();
+    if (typeof readPersistedMapEntry === 'function') {
+      this.expiry = readPersistedMapEntry('dashboard.currencyExpiries', this.symbol, '');
+      const savedFut = readPersistedMapEntry('dashboard.currencyFutureExpiries', this.symbol, 'NEAR').toUpperCase();
+      this.futuresExpiry = ['NEAR', 'NEXT', 'FAR'].includes(savedFut) ? savedFut : 'NEAR';
+    }
     if (this.timer !== null) window.clearInterval(this.timer);
     if (this.chainTimer !== null) window.clearInterval(this.chainTimer);
     this.refresh();
@@ -51,7 +56,13 @@ class CurrencyRatesView {
   select(symbol) {
     this.symbol = String(symbol || 'USDINR').toUpperCase();
     this._renderedTopBarKey = '';
-    this.expiry = '';
+    this.expiry = typeof readPersistedMapEntry === 'function'
+      ? readPersistedMapEntry('dashboard.currencyExpiries', this.symbol, '')
+      : '';
+    const savedFut = typeof readPersistedMapEntry === 'function'
+      ? readPersistedMapEntry('dashboard.currencyFutureExpiries', this.symbol, 'NEAR').toUpperCase()
+      : 'NEAR';
+    this.futuresExpiry = ['NEAR', 'NEXT', 'FAR'].includes(savedFut) ? savedFut : 'NEAR';
     this.latestQuote = null;
     this.latestChain = null;
     this.previousChainOi = null;
@@ -65,6 +76,9 @@ class CurrencyRatesView {
 
   selectExpiry(expiry) {
     this.expiry = String(expiry || '');
+    if (typeof savePersistedMapEntry === 'function') {
+      savePersistedMapEntry('dashboard.currencyExpiries', this.symbol, this.expiry);
+    }
     this.refreshChain();
   }
 
@@ -72,6 +86,9 @@ class CurrencyRatesView {
     const next = String(which || 'NEAR').toUpperCase();
     if (!['NEAR', 'NEXT', 'FAR'].includes(next) || next === this.futuresExpiry) return;
     this.futuresExpiry = next;
+    if (typeof savePersistedMapEntry === 'function') {
+      savePersistedMapEntry('dashboard.currencyFutureExpiries', this.symbol, next);
+    }
     this._renderedTopBarKey = '';
     this.latestQuote = null;
     this.latestChain = null;
@@ -201,6 +218,18 @@ class CurrencyRatesView {
             ltp: 0, vwap: 0, priceVsVwapPct: 0 },
           compression: { active: false, expanding: false,
             range3mPct: 0, previousRange3mPct: 0 },
+          oscillatingRange: {
+            status: 'Unavailable',
+            description: 'Intraday oscillation analysis is not available for currency feeds.',
+            durationMinutes: 0,
+            sampleCount: 0,
+            reversalCount: 0,
+            lower: null,
+            upper: null,
+            center: null,
+            rangePoints: null,
+            rangePct: null,
+          },
           evidence: ['Currency minute-history signal unavailable'],
         },
       },

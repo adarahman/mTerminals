@@ -226,16 +226,18 @@ def test_commodity_option_chain_defaults_to_nearest_expiry():
     analysis = payload["analysis"]
     assert analysis["verdict"] == "BULLISH"
     assert analysis["confidence"] > 0
-    assert analysis["evidence_coverage"] == 43
+    assert analysis["evidence_coverage"] == 44
     assert analysis["put_call_oi_ratio"] == 2.0
     assert analysis["call_oi"] == 100.0
     assert analysis["put_oi"] == 200.0
     assert analysis["call_oi_wall"] == 6000
     assert analysis["put_oi_wall"] == 6000
     contributors = {item["key"]: item for item in analysis["evidence_weights"]}
-    assert contributors["pcr"]["weight"] == 25
+    assert contributors["pcr"]["baseWeight"] == 20.0
+    assert contributors["pcr"]["weight"] == 47.6
     assert contributors["pcr"]["direction"] == "BULLISH"
-    assert contributors["futures"]["weight"] == 18
+    assert contributors["futures"]["baseWeight"] == 22.0
+    assert contributors["futures"]["weight"] == 52.4
     assert contributors["futures"]["direction"] == "BULLISH"
     assert contributors["oi_velocity"]["available"] is False
     assert "oi_velocity" in analysis["missing_inputs"]
@@ -858,3 +860,37 @@ def test_commodity_futures_expiries_are_available_for_breeze(monkeypatch):
     payload = json.loads(response.text)
     assert payload["provider"] == "BREEZE"
     assert payload["contracts"][0]["contract"] == "CRUDEOILFUT"
+
+
+def test_commodity_option_chain_exposes_oscillating_range_over_one_hour(monkeypatch):
+    chain = {
+        "atm_strike": 6000,
+        "spot": 6000,
+        "future_change_pct": 0.1,
+        "rows": [
+            {"strike": 6000, "type": "CE", "oi": 100, "ltp": 50, "volume": 20},
+            {"strike": 6000, "type": "PE", "oi": 120, "ltp": 50, "volume": 40},
+        ],
+    }
+    provider = _Provider(expiries=["31DEC2099"], chain=chain)
+    api = CommodityPricesApi(
+        market_data=lambda: provider,
+        active_provider=lambda: "SMARTAPI",
+    )
+    api._quote_history.clear()
+    base_minute = 29_940_000
+    monkeypatch.setattr("server.commodity_prices_api.time.time", lambda: (base_minute + 70) * 60.0)
+    for i in range(70):
+        price = 6000.0 + (12.0 if i % 6 < 3 else -12.0)
+        api._quote_history.setdefault("CRUDEOIL", deque(maxlen=480)).append((base_minute + i, price))
+    # Verify gaps longer than 1 minute do not clear accumulated session closes
+    api._observe_quote("CRUDEOIL", {"LTP": 6000.0})
+    assert len(api._quote_history["CRUDEOIL"]) == 71
+
+    response = asyncio.run(api.option_chain(_request()))
+    assert response.status == 200
+    payload = json.loads(response.text)
+    osc = payload["analysis"]["short_horizon"]["oscillatingRange"]
+    assert osc["status"] == "Oscillating range"
+    assert osc["durationMinutes"] == 70
+    assert osc["reversalCount"] >= 3

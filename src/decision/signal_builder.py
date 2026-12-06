@@ -221,8 +221,8 @@ def score_max_pain(spot, max_pain, dist, dte, atm_theta,
     elif dist < T.MP_GRAVITY:
         out.verdicts["maxPain"] = (f"₹{max_pain:,.0f} — Spot ₹{dist:.0f} {direction} · "
                                    f"mild mean-reversion pressure")
-        raw = -gap / T.MP_GRAVITY   # negative = above pain = mild bearish pull
-        return max(-0.15, min(0.15, raw))
+        raw = (-gap / T.MP_GRAVITY) * 0.25   # negative = above pain = mild bearish pull
+        return max(-0.25, min(0.25, raw))
 
     else:
         severity = "warn" if dist > 150 else "info"
@@ -231,8 +231,8 @@ def score_max_pain(spot, max_pain, dist, dte, atm_theta,
         out.active_signals.append(ActiveSignal(
             f"Spot ₹{dist:.0f} {direction} Max Pain — strong reversion before expiry",
             severity, 8, "max-pain:gravity"))
-        raw = -gap / (dist + 1e-9)
-        return max(-0.25, min(0.25, raw))
+        raw = (-gap / (dist + 1e-9)) * 0.50
+        return max(-0.50, min(0.50, raw))
 
 
 def score_oi_velocity(vel_df, spot: float, step: int,

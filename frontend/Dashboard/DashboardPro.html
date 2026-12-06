@@ -186,8 +186,10 @@
         <div class="option-chain-view-tabs" role="group" aria-label="Option chain metrics shown">
           <button type="button" class="option-chain-view-toggle active" data-chain-view="positioning" onclick="setOptionChainLedgerView('positioning',this)" aria-pressed="true">Positioning</button>
           <button type="button" class="option-chain-view-toggle" data-chain-view="greeks" onclick="setOptionChainLedgerView('greeks',this)" aria-pressed="false">Greeks</button>
+          <button type="button" class="option-chain-view-toggle" data-chain-view="depth" onclick="setOptionChainLedgerView('depth',this)" aria-pressed="false">Depth</button>
           <button type="button" class="option-chain-view-toggle" data-chain-view="all" onclick="setOptionChainLedgerView('all',this)" aria-pressed="false">All</button>
         </div>
+        <button type="button" id="option-chain-center-atm" class="option-chain-center-btn" onclick="centerOptionChainOnAtm()" title="Scroll Option Chain to ATM strike (Key: A)">★ ATM</button>
         <span>ATM Range</span>
         <div class="tab-group" id="range-tabs-chain" data-range-tabs></div>
         <span id="option-chain-expiry-meta" class="option-chain-expiry-meta" aria-label="Option chain expiry"></span>

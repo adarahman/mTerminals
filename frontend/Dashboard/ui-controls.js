@@ -31,6 +31,158 @@ const STICKY_GAP = 6; // matches .sec-nav / .top-bar margin-bottom
 const STICKY_BASE_TOP = 8; // matches .sec-nav's own `top`
 
 class UiControls {
+  constructor() {
+  const saved = typeof loadDashboardUiState === 'function' ? loadDashboardUiState() : {};
+  this._initialRestoreSnapshot = saved && typeof saved === 'object' ? { ...saved } : {};
+  this._navAndCardsRestored = false;
+  this._modalAndScrollRestored = false;
+  this._restoringUiState = false;
+  this.dashboardDestination = saved.destination || 'home';
+  this.marketSegment = saved.marketSegment || 'snapshot';
+  this.analyticsSegment = saved.analyticsSegment || 'overview';
+  this.dashboardWorkspace = saved.dashboardWorkspace || 'positioning';
+  this.marketAction = saved.marketAction || '';
+  }
+
+  _persistUiPatch(patch) {
+  if (this._restoringUiState || typeof saveDashboardUiState !== 'function') return;
+  saveDashboardUiState(patch);
+  }
+
+  _persistNavState() {
+  this._persistUiPatch({
+    destination: this.dashboardDestination || 'home',
+    marketSegment: this.marketSegment || 'snapshot',
+    analyticsSegment: this.analyticsSegment || 'overview',
+    dashboardWorkspace: this.dashboardWorkspace || 'positioning',
+    marketAction: this.marketAction || '',
+  });
+  }
+
+  cancelPendingModalRestore() {
+  this._modalAndScrollRestored = true;
+  }
+
+  applyPersistedNavBeforeData() {
+  const saved = this._initialRestoreSnapshot || {};
+  this._restoringUiState = true;
+  try {
+    if (saved.railCollapsed) {
+      document.body.classList.add('rail-collapsed');
+      const control = document.getElementById('rail-collapse-btn');
+      if (control) {
+        control.textContent = '›';
+        control.setAttribute('aria-expanded', 'false');
+        control.setAttribute('aria-label', 'Expand dashboard navigation');
+        control.title = 'Expand navigation';
+      }
+    }
+    this.switchDashboardDestination(this.dashboardDestination || 'home');
+    if (saved.chainLedgerView && typeof setOptionChainLedgerView === 'function') {
+      setOptionChainLedgerView(saved.chainLedgerView);
+    }
+    if (saved.tradePanels?.portfolioOpen && typeof togglePortfolioPanel === 'function') {
+      const panel = $i('pt-portfolio-panel');
+      if (panel && !panel.classList.contains('open')) togglePortfolioPanel();
+    }
+    if (saved.tradePanels?.orderOpen && typeof ptTogglePanelNear === 'function') {
+      const panel = $i('pt-order-panel');
+      if (panel && !panel.classList.contains('open')) ptTogglePanelNear('pt-order-panel', 'pt-order-toggle-btn');
+    }
+  } finally {
+    this._restoringUiState = false;
+  }
+  }
+
+  _isModalReadyForRestore(desc) {
+  if (!desc || !desc.id) return true;
+  const d = typeof _data !== 'undefined' ? _data : window.AppState?.wsState;
+  const hasChain = Boolean(d && Array.isArray(d.chain) && d.chain.length > 0);
+  switch (desc.id) {
+    case 'option-chain-modal':
+      return Boolean(document.getElementById('option-chain-table'));
+    case 'oi-flow-modal':
+    case 'iv-surface-modal':
+    case 'greeks-dashboard-modal':
+    case 'single-strike-detail-modal':
+    case 'strike-detail-report-modal':
+      return hasChain;
+    case 'price-chart-modal':
+      if (desc.kind === 'option') return hasChain;
+      if (desc.kind === 'benchmark') {
+        const bm = window.commodityPrices?.latestBenchmarks;
+        return Boolean(bm && Object.keys(bm).length > 0);
+      }
+      return Boolean(d);
+    default:
+      return true;
+  }
+  }
+
+  restoreAfterInitialRender() {
+  const saved = this._initialRestoreSnapshot;
+  if (!saved || (this._navAndCardsRestored && this._modalAndScrollRestored)) return;
+  const dash = document.getElementById('dashboard');
+  if (!dash || dash.style.display === 'none') return;
+
+  this._restoringUiState = true;
+  try {
+    if (!this._navAndCardsRestored) {
+      this._navAndCardsRestored = true;
+      this.switchDashboardDestination(this.dashboardDestination || 'home');
+      if (saved.velWin && typeof switchVelTab === 'function') {
+        document.querySelectorAll('#vel-tabs-chain .tab-btn, #vel-tabs-side .tab-btn').forEach(btn => {
+          btn.classList.toggle('active-vel', btn.textContent.trim() === `${saved.velWin}m`);
+        });
+      }
+      if (saved.grkView && typeof document !== 'undefined') {
+        document.querySelectorAll('#grk-tabs .tab-btn').forEach(btn => {
+          const fn = btn.getAttribute('onclick') || '';
+          btn.classList.toggle('active-grk', fn.includes(`'${saved.grkView}'`));
+        });
+      }
+      if (saved.oiFlowMode) {
+        const lbl = document.getElementById('oi-flow-label');
+        if (lbl && typeof oiFlowLabel === 'function') lbl.textContent = oiFlowLabel(saved.oiFlowMode);
+        document.querySelectorAll('#oi-flow-tabs .tab-btn').forEach(btn => {
+          const fn = btn.getAttribute('onclick') || '';
+          btn.classList.toggle('active-oif', fn.includes(`'${saved.oiFlowMode}'`));
+        });
+      }
+      if (Array.isArray(saved.openDetails)) {
+        saved.openDetails.forEach((id) => {
+          const el = id ? document.getElementById(id) : null;
+          if (el && el.tagName === 'DETAILS') {
+            el.open = true;
+            if (id === 'scenario-analysis-card' && typeof _data !== 'undefined' && window.updateScenarioPnlChart) {
+              requestAnimationFrame(() => window.updateScenarioPnlChart(_data, true));
+            }
+          }
+        });
+      }
+    }
+
+    if (!this._modalAndScrollRestored) {
+      const activeModal = saved.activeModal;
+      if (activeModal && activeModal.id) {
+        if (!this._isModalReadyForRestore(activeModal)) return;
+        this._modalAndScrollRestored = true;
+        if (typeof app !== 'undefined' && app.modal && typeof app.modal.restorePersistedModals === 'function') {
+          app.modal.restorePersistedModals(activeModal, saved.modalStack, saved.optionChainScrollTop);
+        }
+      } else {
+        this._modalAndScrollRestored = true;
+        const y = Number(saved.scrollY);
+        if (Number.isFinite(y) && y > 0 && !document.querySelector('.oc-modal.open')) {
+          requestAnimationFrame(() => window.scrollTo({ top: y, behavior: 'auto' }));
+        }
+      }
+    }
+  } finally {
+    this._restoringUiState = false;
+  }
+  }
+
   updateStickyOffsets(){
   const root = document.documentElement.style;
   const topBar = $i('sec-topbar');
@@ -112,6 +264,7 @@ class UiControls {
     control.setAttribute('aria-label', collapsed ? 'Expand dashboard navigation' : 'Collapse dashboard navigation');
     control.title = collapsed ? 'Expand navigation' : 'Collapse navigation';
   }
+  this._persistUiPatch({ railCollapsed: collapsed });
   requestAnimationFrame(()=>{
     updateStickyOffsets();
     if(window.resizeGreeksMoneynessChart) resizeGreeksMoneynessChart('greeksChart');
@@ -134,6 +287,7 @@ class UiControls {
 
   this.dashboardDestination = next;
   document.body.dataset.dashboardDestination = next;
+  this._persistNavState();
 
   /*
    * Desktop information architecture
@@ -253,6 +407,7 @@ class UiControls {
   const allowed = new Set(['option-chain','oi-flow']);
   if(!allowed.has(action)) return;
   this.marketAction = action;
+  this._persistNavState();
   }
 
   scrollExpandedCardIntoView(card){
@@ -271,14 +426,10 @@ class UiControls {
     this.marketSegment = marketSegmentByTarget[id];
     this.marketAction = '';
     this.switchDashboardWorkspace('positioning');
+  } else if(workspaceByTarget[id]){
+    this.switchDashboardWorkspace(workspaceByTarget[id]);
   }
-  const workspaceByTarget = {
-    'zone-capital-flow':'flow',
-    'zone-institutional':'institutional',
-    'zone-advanced-analytics':'advanced',
-    'zone-confirmation':'validation'
-  };
-  if(workspaceByTarget[id]) this.switchDashboardWorkspace(workspaceByTarget[id]);
+  this._persistNavState();
   const segmentNavSelector = marketSegmentByTarget[id]
     ? '.market-segment-nav'
     : workspaceByTarget[id]

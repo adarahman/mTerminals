@@ -642,8 +642,15 @@ window.ptToggleLiveMode = ptToggleLiveMode;
 // (see DashboardPro.html; they're documented as sec-btns in #sec-nav-bar).
 function ptSyncToggleBtnActive(panelId, btnId){
   const panel = $i(panelId), btn = $i(btnId);
-  if(!panel || !btn) return;
-  btn.classList.toggle('active', panel.classList.contains('open'));
+  if(panel && btn) btn.classList.toggle('active', panel.classList.contains('open'));
+  if(typeof saveDashboardUiState === 'function' && !(typeof app !== 'undefined' && app.ui?._restoringUiState)){
+    saveDashboardUiState({
+      tradePanels: {
+        portfolioOpen: Boolean($i('pt-portfolio-panel')?.classList.contains('open')),
+        orderOpen: Boolean($i('pt-order-panel')?.classList.contains('open')),
+      },
+    });
+  }
 }
 
 // Single close path for both panels' ✕ buttons, so closing always also

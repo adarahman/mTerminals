@@ -1005,33 +1005,20 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
         ? 'conditional'
         : 'no-trade';
     const contributors = Array.isArray(dec.contributors) ? dec.contributors : [];
-    // Required evidence must remain visible even when a degraded/legacy
-    // decision payload omits contributor records. Otherwise the most useful
-    // diagnostic (for example, missing futures OI) disappears from the very
-    // panel intended to explain incomplete evidence.
-    // Backend contributor records carry the authoritative weights. Keep
-    // these fallbacks aligned with each producer for legacy/incomplete
-    // payloads: the main equity engine reserves 8% for oversold/OI support
-    // and scales the shared factors to 92%; the standalone analyzer uses
-    // the shared base weights without that reserve.
-    const requiredEvidence = (isCommodity ? [
-      ['pcr', 'PCR positioning', 25],
-      ['futures', 'Futures positioning', 18],
+    // Required evidence remains visible even when a degraded/legacy decision
+    // payload omits contributor records. Backend contributor records carry
+    // normalized effective weights (summing active available factors to 100%)
+    // plus baseline target weights (`baseWeight`) across the unified model.
+    const requiredEvidence = [
+      ['oi_velocity', 'OI velocity', 22],
+      ['futures', 'Futures positioning', 22],
+      ['pcr', 'PCR positioning', 20],
+      ['capital_flow', 'Capital flow', 16],
+      ['engine_bias', 'Combined market bias', 15],
       ['max_pain', 'Max-pain gravity', 5],
-      ['oi_velocity', 'OI velocity', 17],
-      ['capital_flow', 'Capital flow', 10],
-    ] : [
-      ['pcr', 'PCR positioning', 23],
-      ['engine_bias', 'Combined market bias', 23],
-      ['futures', 'Futures positioning', 16.6],
-      ['max_pain', 'Max-pain gravity', 4.6],
-      ['oi_velocity', 'OI velocity', 15.6],
-      ['capital_flow', 'Capital flow', 9.2],
-      ['oversold_oi_support', 'Oversold + OI Support', 8],
-    ]);
-    const visibleContributors = contributors.filter(c =>
-      !(isCommodity && c && c.key === 'engine_bias')
-    );
+      ...(!isCommodity ? [['oversold_oi_support', 'Oversold + OI Support', 0]] : []),
+    ];
+    const visibleContributors = contributors.slice();
     const contributorKeys = new Set(visibleContributors.map(c => c && c.key));
     requiredEvidence.forEach(([key, label, weight]) => {
       if (!contributorKeys.has(key)) {
@@ -1096,8 +1083,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
         : `Risk plan saved. Setup blocked: ${remainingBlocker || tradeabilityReason}`)
       : tradeabilityReason;
     const decisionDegraded = dec.degraded === true;
-    const decisionMissing = Array.isArray(dec.missingInputs)
-      ? dec.missingInputs.filter(key => !(isCommodity && key === 'engine_bias')) : [];
+    const decisionMissing = Array.isArray(dec.missingInputs) ? dec.missingInputs : [];
     const feedState = (window.AppState && AppState.feedState) || {};
     const partialData = feedState.quality === 'PARTIAL';
     const partialMissing = Array.isArray(feedState.missing) ? feedState.missing : [];
@@ -1142,13 +1128,6 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
     const bearishSignalCount = directionalFamilies.filter(f => f.direction === 'bearish').reduce((sum,f) => sum+f.count,0);
     const directionalSignalCount = bullishSignalCount + bearishSignalCount;
     const dominantSignalDirection = bearishSignalCount > bullishSignalCount ? 'Bearish' : bullishSignalCount > bearishSignalCount ? 'Bullish' : 'Mixed';
-    const dominantSignalCount = Math.max(bullishSignalCount, bearishSignalCount);
-    const activeSignalAgreement = directionalSignalCount ? Math.round(dominantSignalCount / directionalSignalCount * 100) : 0;
-    const activeSignalRead = directionalSignalCount === 0
-      ? 'No directional CE/PE structure is available.'
-      : dominantSignalDirection === 'Mixed'
-        ? 'Bullish and bearish option structures are balanced; wait for separation.'
-        : `${dominantSignalDirection} structure · ${activeSignalAgreement}% agreement across classified strike observations.`;
 
     // ── Risk row (Trade Grade / IV Regime / CE Wall / PE Wall / Trap
     // Warning) — previously its own standalone "🛡️ Risk Dashboard"
@@ -1270,10 +1249,18 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
               return `<div class="decision-engine-evidence-factor-row decision-engine-evidence-confirmation" title="${escapeHtml(c.detail || '')}"><span class="decision-engine-evidence-factor-name">${escapeHtml(c.label)}</span><span class="decision-engine-evidence-factor-value" style="color:${confirmationColor};">${escapeHtml(state)}${adjustmentLabel}</span><strong class="decision-engine-evidence-factor-weight">—</strong></div>`;
             }
             const contribution = Number(c.weightedContribution);
+            const weightPct = Number(c.weight) || 0;
+            const baseWeightPct = Number(c.baseWeight);
             const available = c.available !== false && c.weightedContribution != null && Number.isFinite(contribution);
-            const color = !available ? 'var(--text-tertiary)' : contribution > 0 ? 'var(--pos)' : contribution < 0 ? 'var(--neg)' : 'var(--text-tertiary)';
-            const value = available ? `${contribution > 0 ? '+' : ''}${contribution.toFixed(5)}` : 'Unavailable';
-            return `<div class="decision-engine-evidence-factor-row"><span class="decision-engine-evidence-factor-name">${escapeHtml(c.label || c.key || 'Evidence')}</span><span class="decision-engine-evidence-factor-value" style="color:${color};">${value}</span><strong class="decision-engine-evidence-factor-weight">${Number(c.weight)||0}%</strong></div>`;
+            const contextOnly = available && weightPct <= 0;
+            const color = !available || contextOnly ? 'var(--text-tertiary)' : contribution > 0 ? 'var(--pos)' : contribution < 0 ? 'var(--neg)' : 'var(--text-tertiary)';
+            const value = contextOnly
+              ? 'Context only'
+              : available ? `${contribution > 0 ? '+' : ''}${contribution.toFixed(5)}` : 'Unavailable';
+            const weightTitle = Number.isFinite(baseWeightPct) && baseWeightPct > 0 && baseWeightPct !== weightPct
+              ? ` title="${escapeHtml(`Effective ${weightPct}% (baseline ${baseWeightPct}%)`)}"`
+              : '';
+            return `<div class="decision-engine-evidence-factor-row"${weightTitle}><span class="decision-engine-evidence-factor-name">${escapeHtml(c.label || c.key || 'Evidence')}</span><span class="decision-engine-evidence-factor-value" style="color:${color};">${value}</span><strong class="decision-engine-evidence-factor-weight">${weightPct}%</strong></div>`;
           }).join('')}
             </div>
           </section>
@@ -1529,20 +1516,17 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
 
   </div>
 
-  <!-- ── Supporting signals and levels; mounted at the dashboard end ── -->
-  <details class="card decision-detail-card" id="decision-detail-card" style="margin-bottom:10px;">
-    <summary class="decision-detail-summary">
-      <span class="card-head"><span class="ic">🧭</span>Active Signals</span>
-      <span class="decision-detail-crux">${sigs.length} observations · ${escapeHtml(activeSignalRead)}</span>
-      <span class="chev" aria-hidden="true">⌄</span>
-    </summary>
+  <!-- ── Supporting signals; mounted always-expanded at the dashboard end ── -->
+  <section class="card decision-detail-card" id="decision-detail-card" style="margin-bottom:10px;" aria-label="Active Signals">
     <div class="detail-body">
 
       <!-- Key levels are shown in the top decision grid. -->
       <div class="dd-grid dd-grid-signals">
         <div class="dd-col">
-          <div class="dd-col-title">Active Signals · ${sigs.length} observations · ${escapeHtml(signalFreshness)}</div>
-          <div style="font-size:9px;color:var(--text-tertiary);margin:-2px 0 6px;">Observed ${escapeHtml(signalObservedLabel)}</div>
+          <div class="dd-col-title" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <span><span class="ic">🧭</span> Active Signals · ${sigs.length} observations · ${escapeHtml(signalFreshness)}</span>
+            <span style="font-size:9px;font-weight:500;color:var(--text-tertiary);text-transform:none;letter-spacing:0;white-space:nowrap;">Observed ${escapeHtml(signalObservedLabel)}</span>
+          </div>
           ${hasTrapWarn ? `
           <div class="dd-trap">
             <span class="ic">\u26A0</span>
@@ -1550,31 +1534,24 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
             <span class="txt" title="${escapeHtml(risk.trapWarn)}">${escapeHtml(risk.trapWarn)}</span>
           </div>` : ''}
           ${sigs.length ? `
-          <div class="signal-cluster-summary ${dominantSignalDirection.toLowerCase()}">
-            <div><span>Dominant read</span><strong>${activeSignalRead}</strong></div>
-            <div class="signal-direction-counts"><span class="bullish">Bullish ${bullishSignalCount}</span><span class="bearish">Bearish ${bearishSignalCount}</span></div>
-          </div>
           <div class="signal-family-grid" aria-label="Grouped active signal families">
             ${[...signalFamilies.values()].sort((a,b)=>b.count-a.count).map(f=>`<div class="signal-family ${f.direction}"><span>${escapeHtml(f.label)}</span><strong>${f.count}</strong></div>`).join('')}
           </div>
-          <details class="signal-observation-details">
-            <summary>View ${sigs.length} strike-level observations</summary>
-            <div class="dd-sig-list">
-            ${sigs.map(s=>`
-              <div class="dd-sig" data-signal-id="${escapeHtml(s.id || s.text)}">
-                <span style="color:${sevClr(s.severity)};font-weight:700;flex-shrink:0;">${sevDot(s.severity)}</span>
-                <span style="color:${s.severity==='warn'||s.severity==='ok'?'var(--text-primary)':'var(--text-tertiary)'};">${escapeHtml(s.text)}</span>
-                <span style="margin-left:auto;font-size:8px;font-weight:800;color:${sevClr(s.severity)};">${s.severity==='warn'?'WARNING':s.severity==='ok'?'CONFIRM':'INFO'}</span>
-              </div>`).join('')}
-            </div>
-          </details>` : '<div class="dd-empty">No active signals.</div>'}
+          <div class="dd-sig-list">
+          ${sigs.map(s=>`
+            <div class="dd-sig" data-signal-id="${escapeHtml(s.id || s.text)}">
+              <span style="color:${sevClr(s.severity)};font-weight:700;flex-shrink:0;">${sevDot(s.severity)}</span>
+              <span style="color:${s.severity==='warn'||s.severity==='ok'?'var(--text-primary)':'var(--text-tertiary)'};">${escapeHtml(s.text)}</span>
+              <span style="margin-left:auto;font-size:8px;font-weight:800;color:${sevClr(s.severity)};">${s.severity==='warn'?'WARNING':s.severity==='ok'?'CONFIRM':'INFO'}</span>
+            </div>`).join('')}
+          </div>` : '<div class="dd-empty">No active signals.</div>'}
         </div>
 
 
       </div>
 
     </div>
-  </details>
+  </section>
 </div>`;
 };
 
@@ -1725,6 +1702,36 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
     const tot = (totB != null || totA != null) ? ' (' + (totB != null ? fmtCrLK(totB) : '—') + '/' + (totA != null ? fmtCrLK(totA) : '—') + ')' : '';
     return px(bid, bidQ) + ' / ' + px(ask, askQ) + tot;
   };
+  const ceWallStrike = Number(d.ceWall) || 0;
+  const peWallStrike = Number(d.peWall) || 0;
+  const maxPainStrike = Number(d.maxPain) || 0;
+  const spotPrice = Number(d.spot) || 0;
+  const atmStrikeVal = activeAtm(d);
+  const symEsc = escapeHtml(d.symbol || 'NIFTY');
+  const expEsc = escapeHtml(d.expiry || '');
+  const maxLedgerOi = Math.max(1, ...ledgerChain.map(r => Math.max(Number(r.ceOI) || 0, Number(r.peOI) || 0)));
+  const maxLedgerChgOi = Math.max(1, ...ledgerChain.map(r => Math.max(Math.abs(Number(r.ceChgOI) || 0), Math.abs(Number(r.peChgOI) || 0))));
+  const barPct = (val, maxVal) => maxVal > 0 && Number.isFinite(Number(val))
+    ? Math.min(100, Math.max(0, Math.round((Math.abs(Number(val)) / maxVal) * 100)))
+    : 0;
+  const renderLtpCell = (side, r) => {
+    const isCe = side === 'ce';
+    const sideLabel = isCe ? 'CE' : 'PE';
+    const ltp = r[side + 'LTP'];
+    const chg = r[side + 'Chg'];
+    const chgPct = r[side + 'ChgPct'];
+    const strike = Number(r.strike);
+    const ltpArg = ltp == null ? 'null' : Number(ltp);
+    const chgArg = chg == null ? 'null' : Number(chg);
+    const pctArg = chgPct == null ? 'null' : Number(chgPct);
+    const chartCall = `openOptionChartModal('${symEsc}','${expEsc}',${strike},'${sideLabel}',${ltpArg},${chgArg},${pctArg})`;
+    const changeHtml = chg == null
+      ? '<small>—</small>'
+      : `<small class="${changeClass(chg)}" title="${formatLtpPercent(chgPct)}">${isCommodity ? formatLtpAmount(chg) : signedFmt(chg)}</small>`;
+    const primaryClick = isCommodity ? chartCall : `ptOpenQuickOrder(event,${strike},'${sideLabel}',${ltpArg})`;
+    const primaryLabel = isCommodity ? `Open ${fmtI(strike)} ${sideLabel} chart` : `Buy or sell ${fmtI(strike)} ${sideLabel}`;
+    return `<td class="ltp ${side}"><div class="oc-ltp-cell"><button type="button" class="pt-ltp-click" onclick="event.stopPropagation();${primaryClick}" aria-label="${primaryLabel}"><strong>${fmtN(ltp, 2)}</strong>${changeHtml}<span class="oc-ltp-depth">${fmtDepthLine(r, side)}</span></button>${isCommodity ? '' : `<span role="button" tabindex="0" class="oc-ltp-chart-btn" onclick="event.stopPropagation();${chartCall}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();${chartCall}}" aria-label="Open ${fmtI(strike)} ${sideLabel} live chart" title="Open ${fmtI(strike)} ${sideLabel} chart">📈</span>`}</div></td>`;
+  };
 
   return `
   <div class="section-card sc-green" id="chain-summary-card">
@@ -1818,7 +1825,7 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
       <div class="oc-native-scroll">
         <table class="oc-ledger-table" data-view="${ledgerView}" aria-label="Option Chain ledger by strike">
           <colgroup>
-            <col class="c-sig"><col class="c-vol"><col class="c-iv"><col class="c-prem"><col class="c-ltp">${isCommodity ? '' : '<col class="c-ltp">'}<col class="c-strike"><col class="c-oi"><col class="c-chg"><col class="c-capital">
+            <col class="c-sig"><col class="c-vol"><col class="c-iv"><col class="c-prem"><col class="c-ltp"><col class="c-ltp"><col class="c-strike"><col class="c-oi"><col class="c-chg"><col class="c-capital">
             <col class="c-delta"><col class="c-gamma"><col class="c-theta"><col class="c-vega"><col class="c-foot"><col class="c-struct"><col class="c-depth">
           </colgroup>
           <thead>
@@ -1827,13 +1834,11 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
               <th class="oc-metric activity positioning">Volume <small>PE / CE</small></th>
               <th class="oc-metric activity positioning greeks">IV <small>PE / CE</small></th>
               <th class="oc-metric activity positioning">Premium ₹ <small>PE / CE</small></th>
-              ${isCommodity
-                ? '<th class="ltp">LTP <small>PE / CE</small></th>'
-                : '<th class="ce">CE LTP <small>change</small></th><th class="pe">PE LTP <small>change</small></th>'}
+              <th class="ce">CE LTP <small>change</small></th><th class="pe">PE LTP <small>change</small></th>
               <th class="strike">Strike <small>PCR</small></th>
               <th class="oc-metric positioning">Open Int <small>PE / CE</small></th>
               <th class="oc-metric positioning">Chg OI <small>${window.dashboardInstrumentMode === 'currency' ? 'PE / CE · since update' : 'PE / CE'}</small></th>
-              <th class="oc-metric positioning">Capital Flow <small>${isCommodity?'Day ΔOI × LTP':window.dashboardInstrumentMode==='currency'?'PE / CE · since update':'PE / CE'}</small></th>
+              <th class="oc-metric positioning">Capital Flow <small>${d.instrument==='MCX_FUT'?'Day ΔOI × LTP':window.dashboardInstrumentMode==='currency'?'PE / CE · since update':'PE / CE'}</small></th>
               <th class="oc-metric greeks">Delta <small>PE / CE</small></th>
               <th class="oc-metric greeks">Gamma <small>PE / CE</small></th>
               <th class="oc-metric greeks">Theta <small>PE / CE</small></th>
@@ -1844,21 +1849,16 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
             </tr>
           </thead>
           <tbody>
-            ${ledgerChain.map(r => { const sig=chainCombinedSignal(r.ceSignal,r.peSignal); const isAtm=r.strike===activeAtm(d); const g=greeksByStrike.get(Number(r.strike))||{}; const structure=structureByStrike[Number(r.strike)]; const structureText=structure?structure.text:(isAtm?'ATM':'—'); const structureStyle=structure&&structure.color?` style="color:${structure.color}"`:''; const oiWinner=(Number(r.peOI)||0)===(Number(r.ceOI)||0)?'':((Number(r.peOI)||0)>(Number(r.ceOI)||0)?'pe':'ce'); const chgWinner=Math.abs(Number(r.peChgOI)||0)===Math.abs(Number(r.ceChgOI)||0)?'':(Math.abs(Number(r.peChgOI)||0)>Math.abs(Number(r.ceChgOI)||0)?'pe':'ce'); return `<tr class="oc-ledger-row ${isAtm?'atm':''}" data-strike="${Number(r.strike)}">
+            ${ledgerChain.map((r, rowIdx) => { const strikeNum=Number(r.strike); const sig=chainCombinedSignal(r.ceSignal,r.peSignal); const isAtm=strikeNum===atmStrikeVal; const g=greeksByStrike.get(strikeNum)||{}; const structure=structureByStrike[Number(r.strike)]; const structureText=structure?structure.text:(isAtm?'ATM':'—'); const structureStyle=structure&&structure.color?` style="color:${structure.color}"`:''; const oiWinner=(Number(r.peOI)||0)===(Number(r.ceOI)||0)?'':((Number(r.peOI)||0)>(Number(r.ceOI)||0)?'pe':'ce'); const chgWinner=Math.abs(Number(r.peChgOI)||0)===Math.abs(Number(r.ceChgOI)||0)?'':(Math.abs(Number(r.peChgOI)||0)>Math.abs(Number(r.ceChgOI)||0)?'pe':'ce'); const itmClass=spotPrice>0?(strikeNum<spotPrice?' itm-ce':strikeNum>spotPrice?' itm-pe':''):''; const nextStrike=rowIdx<ledgerChain.length-1?Number(ledgerChain[rowIdx+1].strike):null; const isSpotBelow=spotPrice>0&&nextStrike!=null&&((strikeNum<=spotPrice&&nextStrike>spotPrice)||(strikeNum>=spotPrice&&nextStrike<spotPrice)); const badges=[]; if(ceWallStrike>0&&strikeNum===ceWallStrike)badges.push('<span class="oc-strike-badge ce" title="Call OI Resistance Wall">CE WALL</span>'); if(peWallStrike>0&&strikeNum===peWallStrike)badges.push('<span class="oc-strike-badge pe" title="Put OI Support Wall">PE WALL</span>'); if(maxPainStrike>0&&strikeNum===maxPainStrike)badges.push('<span class="oc-strike-badge mp" title="Max Pain Level">MP</span>'); const strikeBadges=badges.length?`<span class="oc-strike-badges">${badges.join('')}</span>`:''; return `<tr class="oc-ledger-row ${isAtm?'atm':''}${itmClass}${isSpotBelow?' spot-below':''}" data-strike="${strikeNum}">
               <td class="oc-metric positioning signal"><span class="oc-ledger-signal ${sig.cls||''}">${escapeHtml(sig.label||'Mixed')}</span></td>
               <td class="oc-metric activity positioning"><div class="oc-ledger-stack"><span class="pe">${fmtCrLK(r.peVol)}</span><span class="ce">${fmtCrLK(r.ceVol)}</span></div></td>
               <td class="oc-metric activity positioning greeks"><div class="oc-ledger-stack"><span class="pe">${fmtN(r.peIV,2)}%</span><span class="ce">${fmtN(r.ceIV,2)}%</span></div></td>
               <td class="oc-metric activity positioning"><div class="oc-ledger-stack"><span class="pe">₹${fmtCrLK(r.pePremiumLocked)}</span><span class="ce">₹${fmtCrLK(r.cePremiumLocked)}</span></div></td>
-              ${isCommodity
-                ? `<td class="ltp"><div class="oc-ledger-stack">
-                    <span class="side-value pe ltp-change-row"><strong>${fmtN(r.peLTP,2)}</strong><small class="${changeClass(r.peChg)}" title="${formatLtpPercent(r.peChgPct)}">${formatLtpAmount(r.peChg)}</small></span>
-                    <span class="side-value ce ltp-change-row"><strong>${fmtN(r.ceLTP,2)}</strong><small class="${changeClass(r.ceChg)}" title="${formatLtpPercent(r.ceChgPct)}">${formatLtpAmount(r.ceChg)}</small></span>
-                  </div></td>`
-                : `<td class="ltp ce"><button type="button" class="pt-ltp-click" onclick="event.stopPropagation();ptOpenQuickOrder(event,${Number(r.strike)},'CE',${r.ceLTP==null?'null':Number(r.ceLTP)})" aria-label="Buy or sell ${fmtI(r.strike)} CE"><strong>${fmtN(r.ceLTP,2)}</strong><small class="${r.ceChg>=0?'up':'down'}">${r.ceChg==null?'—':signedFmt(r.ceChg)}</small><span class="oc-ltp-depth">${fmtDepthLine(r,'ce')}</span></button></td>
-                  <td class="ltp pe"><button type="button" class="pt-ltp-click" onclick="event.stopPropagation();ptOpenQuickOrder(event,${Number(r.strike)},'PE',${r.peLTP==null?'null':Number(r.peLTP)})" aria-label="Buy or sell ${fmtI(r.strike)} PE"><strong>${fmtN(r.peLTP,2)}</strong><small class="${r.peChg>=0?'up':'down'}">${r.peChg==null?'—':signedFmt(r.peChg)}</small><span class="oc-ltp-depth">${fmtDepthLine(r,'pe')}</span></button></td>`}
-              <td class="strike"><button type="button" onclick="event.stopPropagation();openOptionChainAtStrike(${Number(r.strike)})" aria-label="Open Strike Detail for ${fmtI(r.strike)}"><strong>${fmtI(r.strike)}</strong><small>PCR ${r.ceOI?fmtN((r.peOI||0)/r.ceOI,2):'—'}</small></button></td>
-              <td class="oc-metric positioning"><div class="oc-ledger-stack"><span class="side-value pe ${oiWinner==='pe'?'dominant':''}">${fmtCrLK(r.peOI)}</span><span class="side-value ce ${oiWinner==='ce'?'dominant':''}">${fmtCrLK(r.ceOI)}</span></div></td>
-              <td class="oc-metric positioning"><div class="oc-ledger-stack"><span class="side-value pe ${chgWinner==='pe'?'dominant':''}">${hasOiChangeData?signedFmt(r.peChgOI):'—'}</span><span class="side-value ce ${chgWinner==='ce'?'dominant':''}">${hasOiChangeData?signedFmt(r.ceChgOI):'—'}</span></div></td>
+              ${renderLtpCell('ce', r)}
+              ${renderLtpCell('pe', r)}
+              <td class="strike"><button type="button" onclick="event.stopPropagation();openOptionChainAtStrike(${Number(r.strike)})" aria-label="Open Strike Detail for ${fmtI(r.strike)}"><strong>${fmtI(r.strike)}</strong><small>PCR ${r.ceOI?fmtN((r.peOI||0)/r.ceOI,2):'—'}</small>${strikeBadges}</button></td>
+              <td class="oc-metric positioning"><div class="oc-ledger-stack"><span class="side-value pe oc-oi-bar ${oiWinner==='pe'?'dominant':''}" style="--oc-bar:${barPct(r.peOI,maxLedgerOi)}%">${fmtCrLK(r.peOI)}</span><span class="side-value ce oc-oi-bar ${oiWinner==='ce'?'dominant':''}" style="--oc-bar:${barPct(r.ceOI,maxLedgerOi)}%">${fmtCrLK(r.ceOI)}</span></div></td>
+              <td class="oc-metric positioning"><div class="oc-ledger-stack"><span class="side-value pe oc-oi-bar ${chgWinner==='pe'?'dominant':''}" style="--oc-bar:${hasOiChangeData?barPct(r.peChgOI,maxLedgerChgOi):0}%">${hasOiChangeData?signedFmt(r.peChgOI):'—'}</span><span class="side-value ce oc-oi-bar ${chgWinner==='ce'?'dominant':''}" style="--oc-bar:${hasOiChangeData?barPct(r.ceChgOI,maxLedgerChgOi):0}%">${hasOiChangeData?signedFmt(r.ceChgOI):'—'}</span></div></td>
              <td class="oc-metric positioning"><div class="oc-ledger-stack"><span class="side-value pe">${fmtCapital(rowCapitalFlow(r.peChgOI, r.peLTP, r.peCapitalFlow))}</span><span class="side-value ce">${fmtCapital(rowCapitalFlow(r.ceChgOI, r.ceLTP, r.ceCapitalFlow))}</span></div></td>
               <td class="oc-metric greeks"><div class="oc-ledger-stack"><span class="pe">${fmtN(g.pDelta,3)}</span><span class="ce">${fmtN(g.cDelta,3)}</span></div></td>
               <td class="oc-metric greeks"><div class="oc-ledger-stack"><span class="pe">${fmtN(g.pGamma,5)}</span><span class="ce">${fmtN(g.cGamma,5)}</span></div></td>

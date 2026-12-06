@@ -42,6 +42,12 @@ class CommodityPricesView {
       const nextSymbol = String(symbol).toUpperCase();
       if (nextSymbol !== this.symbol) this._resetForSymbol(nextSymbol);
       this.symbol = nextSymbol;
+    }
+    if (typeof readPersistedMapEntry === 'function') {
+      this.expiry = readPersistedMapEntry('dashboard.commodityExpiries', this.symbol, '');
+      const savedFut = readPersistedMapEntry('dashboard.commodityFutureExpiries', this.symbol, '');
+      if (savedFut) this.futureExpiry = savedFut;
+    } else {
       this.expiry = '';
     }
     window.commodityActiveSymbol = this.symbol;
@@ -202,6 +208,9 @@ class CommodityPricesView {
 
   selectExpiry(expiry) {
     this.expiry = String(expiry || '').toUpperCase();
+    if (typeof savePersistedMapEntry === 'function') {
+      savePersistedMapEntry('dashboard.commodityExpiries', this.symbol, this.expiry);
+    }
     this._refreshOptionChain(this.symbol);
   }
 
@@ -209,6 +218,9 @@ class CommodityPricesView {
     const selected = String(expiry || '');
     if (!selected || selected === this.futureExpiry) return;
     this.futureExpiry = selected;
+    if (typeof savePersistedMapEntry === 'function') {
+      savePersistedMapEntry('dashboard.commodityFutureExpiries', this.symbol, selected);
+    }
     this._refreshQuote(this.symbol);
   }
 
@@ -231,7 +243,12 @@ class CommodityPricesView {
     this.latestProvider = '';
     this.latestChainPayload = null;
     this.latestAnalysis = {};
-    this.futureExpiry = '';
+    this.expiry = typeof readPersistedMapEntry === 'function'
+      ? readPersistedMapEntry('dashboard.commodityExpiries', symbol, '')
+      : '';
+    this.futureExpiry = typeof readPersistedMapEntry === 'function'
+      ? readPersistedMapEntry('dashboard.commodityFutureExpiries', symbol, '')
+      : '';
     this.futureExpiries = [];
     this._newsExpanded = false;
     const cached = this.quoteCache.get(symbol);
@@ -283,11 +300,6 @@ class CommodityPricesView {
       futureExpiryPicker.replaceChildren(new Option('Loading futures…', ''));
       futureExpiryPicker.disabled = true;
     }
-    const chainStatus = document.getElementById('commodity-chain-status');
-    if (chainStatus) {
-      chainStatus.dataset.tone = '';
-      chainStatus.textContent = `Refreshing ${symbol} option chain…`;
-    }
   }
 
   _restoreCachedSymbolView(symbol) {
@@ -305,11 +317,6 @@ class CommodityPricesView {
     this.expiry = cached.payload.expiry || '';
     this._renderSharedOptionChain(cached.payload);
     this._renderAnalysis(this.latestAnalysis);
-    const status = document.getElementById('commodity-chain-status');
-    if (status) {
-      status.dataset.tone = 'stale';
-      status.textContent = `Updating ${symbol} option chain…`;
-    }
   }
 
   _clearOptionChain() {
@@ -336,11 +343,6 @@ class CommodityPricesView {
     }
     this._clearOptionChain();
     this._renderAnalysis({ optionsUnavailable: true });
-    const status = document.getElementById('commodity-chain-status');
-    if (status) {
-      status.dataset.tone = 'unavailable';
-      status.textContent = `Options unavailable for ${symbol}.`;
-    }
   }
 
   _quoteMatchesSelectedSymbol(quote) {
@@ -1204,11 +1206,6 @@ class CommodityPricesView {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 15000);
     this.chainLoading = true;
-    const status = document.getElementById('commodity-chain-status');
-    if (status && !document.querySelector('#commodity-chain-shared .oc-ledger-row')) {
-      status.dataset.tone = '';
-      status.textContent = 'Loading option chain…';
-    }
     const query = new URLSearchParams({ symbol });
     if (requestedExpiry) query.set('expiry', requestedExpiry);
     const load = (async () => { try {
@@ -1377,43 +1374,26 @@ class CommodityPricesView {
     const data = this._toSharedDashboardData();
     if (typeof _data !== 'undefined') _data = data;
     this._renderSharedMarketPulse(data);
+    // Keep one physical #option-chain-table mounted inside the modal while open;
+    // patch its rows in place through the shared _rerenderChainPanels path.
+    if (host.querySelector('#chain-summary-card') && typeof chainView._rerenderChainPanels === 'function') {
+      chainView._rerenderChainPanels();
+      return;
+    }
     const template = document.createElement('template');
     template.innerHTML = chainView.buildChainSummaryHtml(data).trim();
-    const freshTable = template.content.querySelector('#option-chain-table');
     const modal = document.getElementById('option-chain-modal');
-    const modalBody = document.getElementById('option-chain-modal-body');
-    const modalTable = modalBody && modalBody.querySelector('#option-chain-table');
-    if (modal && modal.classList.contains('open') && modalTable && freshTable) {
-      const scroll = modalTable.querySelector('.oc-native-scroll');
-      const oldRow = scroll && Array.from(scroll.querySelectorAll('[data-strike]'))
-        .find((row) => row.getBoundingClientRect().bottom > scroll.getBoundingClientRect().top);
-      const anchorStrike = oldRow ? oldRow.dataset.strike : null;
-      const anchorOffset = oldRow && scroll
-        ? oldRow.getBoundingClientRect().top - scroll.getBoundingClientRect().top
-        : 0;
-      const focusedStrike = modalTable.querySelector('[data-strike].focused')?.dataset.strike;
-      const oldScrollTop = scroll ? scroll.scrollTop : 0;
-      freshTable.hidden = false;
-      const replacement = freshTable.cloneNode(true);
-      if (focusedStrike) {
-        Array.from(replacement.querySelectorAll('[data-strike]'))
-          .find((row) => row.dataset.strike === focusedStrike)?.classList.add('focused');
-      }
-      modalTable.replaceWith(replacement);
-      requestAnimationFrame(() => {
-        const newScroll = replacement.querySelector('.oc-native-scroll');
-        if (!newScroll) return;
-        const newRow = anchorStrike == null ? null
-          : Array.from(newScroll.querySelectorAll('[data-strike]'))
-            .find((row) => row.dataset.strike === anchorStrike);
-        if (newRow) {
-          const offset = newRow.getBoundingClientRect().top - newScroll.getBoundingClientRect().top;
-          newScroll.scrollTop += offset - anchorOffset;
-        } else {
-          newScroll.scrollTop = oldScrollTop;
+    const modalTable = modal?.classList.contains('open')
+      ? document.querySelector('#option-chain-modal-body #option-chain-table')
+      : null;
+    if (modalTable) {
+      const freshTable = template.content.querySelector('#option-chain-table');
+      if (freshTable) {
+        if (typeof _patchExpandedLedgerRows === 'function') {
+          _patchExpandedLedgerRows(modalTable, freshTable);
         }
-      });
-      freshTable.remove();
+        freshTable.remove();
+      }
     }
     host.replaceChildren(template.content);
   }
@@ -1564,8 +1544,7 @@ class CommodityPricesView {
       ...item,
       weightedContribution: item.weightedContribution,
     }));
-    const missingInputs = (analysis.missing_inputs || [])
-      .filter((input) => input !== 'engine_bias');
+    const missingInputs = analysis.missing_inputs || [];
     const pcr = analysis.put_call_oi_ratio;
     const expiry = payload.expiry || quote.Expiry || '';
     const atmIV = rawChain.atm_iv == null || rawChain.atm_iv === ''
@@ -1697,6 +1676,7 @@ class CommodityPricesView {
           oi: short.oi || {},
           futures: short.futures || {},
           compression: short.compression || {},
+          ...(short.oscillatingRange ? { oscillatingRange: short.oscillatingRange } : {}),
           evidence: Array.isArray(short.evidence) ? short.evidence : [],
         } : null,
       },
@@ -1779,7 +1759,16 @@ class CommodityPricesView {
     chainView._bindDecisionDetailGuard();
     const ui = typeof app !== 'undefined' && app.ui;
     if (ui && typeof ui.switchDashboardDestination === 'function') {
-      ui.switchDashboardDestination(document.body.dataset.dashboardDestination || 'home');
+      const savedRestoring = ui._restoringUiState;
+      ui._restoringUiState = true;
+      try {
+        ui.switchDashboardDestination(document.body.dataset.dashboardDestination || ui.dashboardDestination || 'home');
+      } finally {
+        ui._restoringUiState = savedRestoring;
+      }
+      if (typeof ui.restoreAfterInitialRender === 'function') {
+        ui.restoreAfterInitialRender();
+      }
     }
     this.refreshBenchmarks();
   }

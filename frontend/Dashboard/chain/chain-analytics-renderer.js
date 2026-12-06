@@ -6,38 +6,68 @@ function _bindChainLedgerScrollGuard(card) {
   const scroll = card && card.querySelector('.oc-native-scroll');
   if(!scroll || scroll.dataset.scrollGuardBound === '1') return scroll;
   scroll.dataset.scrollGuardBound = '1';
+  let saveScrollTimer = 0;
   scroll.addEventListener('scroll', () => {
     _chainLedgerScrollState.top = scroll.scrollTop;
     _chainLedgerScrollState.left = scroll.scrollLeft;
     // Trackpad momentum produces several events after the fingers lift.
     // Keep the live-tick renderer away until that gesture has settled.
     _chainLedgerScrollState.activeUntil = Date.now() + 1200;
+    if (typeof app !== 'undefined' && app.modal) app.modal._optionChainScrollTop = scroll.scrollTop;
+    if (typeof saveDashboardUiState === 'function') {
+      clearTimeout(saveScrollTimer);
+      saveScrollTimer = setTimeout(() => {
+        saveDashboardUiState({ optionChainScrollTop: scroll.scrollTop });
+      }, 150);
+    }
   }, { passive: true });
   return scroll;
 }
 
 function _patchExpandedLedgerRows(currentTable, freshTable) {
   if(!currentTable || !freshTable) return;
-  const currentRows = Array.from(currentTable.querySelectorAll('tbody tr'));
+  const currentTbody = currentTable.querySelector('tbody');
   const freshRows = Array.from(freshTable.querySelectorAll('tbody tr'));
-  if(currentRows.length !== freshRows.length) return;
-  currentRows.forEach((row, rowIndex) => {
-    const freshRow = freshRows[rowIndex];
+  if(!currentTbody) return;
+  const currentByStrike = new Map(
+    Array.from(currentTbody.querySelectorAll('tr[data-strike]'))
+      .map((row) => [String(row.dataset.strike), row])
+  );
+  const nextRows = [];
+  freshRows.forEach((freshRow) => {
+    const strikeKey = String(freshRow.dataset.strike || '');
+    const existing = strikeKey ? currentByStrike.get(strikeKey) : null;
+    if (!existing) {
+      nextRows.push(freshRow.cloneNode(true));
+      return;
+    }
+    const wasFocused = existing.classList.contains('focused');
     // Preserve each physical row/cell so the modal's scroll target remains
     // stable; update only the live contents and presentation attributes.
-    row.className = freshRow.className;
-    row.hidden = freshRow.hidden;
-    Array.from(row.cells).forEach((cell, cellIndex) => {
-      const freshCell = freshRow.cells[cellIndex];
-      if(!freshCell) return;
-      if(cell.innerHTML !== freshCell.innerHTML) cell.innerHTML = freshCell.innerHTML;
-      cell.className = freshCell.className;
-      const style = freshCell.getAttribute('style');
-      if(style == null) cell.removeAttribute('style'); else cell.setAttribute('style', style);
-      const title = freshCell.getAttribute('title');
-      if(title == null) cell.removeAttribute('title'); else cell.setAttribute('title', title);
-    });
+    existing.className = freshRow.className + (wasFocused ? ' focused' : '');
+    existing.hidden = freshRow.hidden;
+    if (existing.cells.length === freshRow.cells.length) {
+      Array.from(existing.cells).forEach((cell, cellIndex) => {
+        const freshCell = freshRow.cells[cellIndex];
+        if(!freshCell) return;
+        if(cell.innerHTML !== freshCell.innerHTML) cell.innerHTML = freshCell.innerHTML;
+        cell.className = freshCell.className;
+        const style = freshCell.getAttribute('style');
+        if(style == null) cell.removeAttribute('style'); else cell.setAttribute('style', style);
+        const title = freshCell.getAttribute('title');
+        if(title == null) cell.removeAttribute('title'); else cell.setAttribute('title', title);
+      });
+    } else {
+      existing.innerHTML = freshRow.innerHTML;
+    }
+    nextRows.push(existing);
   });
+  const currentOrder = Array.from(currentTbody.children);
+  const sameOrder = currentOrder.length === nextRows.length
+    && currentOrder.every((node, idx) => node === nextRows[idx]);
+  if (!sameOrder) {
+    currentTbody.replaceChildren(...nextRows);
+  }
 }
 
 ChainView.prototype.renderVelocity = function(win) {
@@ -129,6 +159,9 @@ ChainView.prototype.renderIvSurfaceModal = function() {
     sel.dataset.pendingExpiryTime = Date.now().toString();
   }
 
+  if (typeof savePersistedMapEntry === 'function') {
+    savePersistedMapEntry('dashboard.equityExpiries', _data.symbol, selectedExpiry);
+  }
   const base = (_wsUrl || '').split('?')[0];
   const params = new URLSearchParams((_wsUrl || '').split('?')[1] || '');
   params.set('expiry', selectedExpiry);
@@ -396,7 +429,7 @@ ChainView.prototype._rerenderChainPanels = function() {
     const freshBadge = freshCard && freshCard.querySelector('.oi-snap-badge');
     if(currentBadge && freshBadge) currentBadge.textContent = freshBadge.textContent;
     chainSummaryCard.dataset.lastHtml = freshHtml;
-  } else if (chainSummaryCard && !snapshotDetailsOpen) {
+  } else if (chainSummaryCard && !snapshotDetailsOpen && chainSummaryCard.querySelector('.oi-snap-grid')) {
     // The compact Option Snapshot headlines change on every tick. Update
     // those values directly and defer the full summary template until its
     // expandable detail rows or chain table are open.

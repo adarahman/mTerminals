@@ -1052,6 +1052,9 @@ ChainView.prototype.renderDashboard = function(d) {
     // at whatever 0×0 box it first measured while the card was closed.
     if(window.bindScenarioPnlChartToggle) window.bindScenarioPnlChartToggle();
   }));
+  if(typeof app !== 'undefined' && app.ui && typeof app.ui.restoreAfterInitialRender === 'function'){
+    app.ui.restoreAfterInitialRender();
+  }
 };
 
 ChainView.prototype.sizeAndScrollChain = function(prevScrollTop) {

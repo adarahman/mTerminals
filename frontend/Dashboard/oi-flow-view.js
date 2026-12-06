@@ -6,9 +6,15 @@
 
 class OiFlowView {
   constructor() {
-    this.oiFlowMode = 'oi';
-    this.nativeChartMode = 'combined';
-    this.nativeChartView = 'butterfly';
+    const uiSaved = typeof loadDashboardUiState === 'function' ? loadDashboardUiState() : {};
+    this.oiFlowMode = ['oi', 'chg', 'vel'].includes(uiSaved.oiFlowMode) ? uiSaved.oiFlowMode : 'oi';
+    this.nativeChartMode = ['combined', 'oi', 'chg', 'vel'].includes(uiSaved.nativeChartMode)
+      ? uiSaved.nativeChartMode
+      : 'combined';
+    this.nativeChartView = uiSaved.nativeChartView === 'bar' ? 'bar' : 'butterfly';
+    this.nativeVelocityWindow = [5, 15, 30].includes(Number(uiSaved.nativeVelocityWindow))
+      ? Number(uiSaved.nativeVelocityWindow)
+      : null;
   }
 
   buildOiTopMoversStrip(chain, velByStrike, mode){
@@ -116,6 +122,7 @@ class OiFlowView {
 
   switchOiFlowTab(mode,el){
   _oiFlowMode=mode;
+  if (typeof saveDashboardUiState === 'function') saveDashboardUiState({ oiFlowMode: mode });
   const grp=el?el.closest('#oi-flow-tabs'):document.getElementById('oi-flow-tabs');
   if(grp){grp.querySelectorAll('.tab-btn').forEach(b=>b.classList.remove('active-oif'));}
   if(el) el.classList.add('active-oif');
@@ -177,18 +184,23 @@ class OiFlowView {
 }
 
   switchNativeChart(mode, el){
+  if (typeof saveDashboardUiState === 'function') saveDashboardUiState({ nativeChartMode: mode });
   this.renderNativeChart(mode);
   if(el) el.focus();
 }
 
   setNativeVelocity(windowMin, el){
   this.nativeVelocityWindow=Number(windowMin)||null;
+  if (typeof saveDashboardUiState === 'function') {
+    saveDashboardUiState({ nativeChartMode: 'chg', nativeVelocityWindow: this.nativeVelocityWindow });
+  }
   this.renderNativeChart('chg');
   if(el) el.focus();
 }
 
   switchNativeView(view, el){
   this.nativeChartView=view==='bar'?'bar':'butterfly';
+  if (typeof saveDashboardUiState === 'function') saveDashboardUiState({ nativeChartView: this.nativeChartView });
   this.renderNativeChart(this.nativeChartMode);
   if(el) el.focus();
 }

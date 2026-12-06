@@ -47,6 +47,8 @@ from decision.confidence import derive_bias, compute_confidence
 from decision.evidence import (
     DECISION_EVIDENCE_LABELS,
     DECISION_EVIDENCE_WEIGHTS,
+    OVERSOLD_SUPPORT_KEY,
+    OVERSOLD_SUPPORT_WEIGHT,
     aggregate_evidence,
 )
 from decision.short_horizon import detect_short_horizon
@@ -389,34 +391,51 @@ class DecisionEngine:
                 if not item.startswith("5m OI velocity")
             ]
 
-        # ── Conflict detection ────────────────────────────────────────────────
-        # A conflict exists when directional sub-scores point opposite ways strongly
-        # Reserve 8% of the composite for oversold + OI support below. Scale
-        # the shared evidence weights into the remaining 92% so the complete
-        # decision score has one consistent 100% weight budget.
-        # Preserve the current 8% support allocation pending adequate
-        # forward validation; don't tune weights on a short/noisy sample.
-        oversold_weight = 0.08
+        # ── Weighted evidence aggregation ─────────────────────────────────────
+        # Situational oversold + OI support only reserves 8% when RSI <= 30
+        # triggers; during normal sessions it carries 0% weight so it does not
+        # dilute active directional scores. Likewise, Max Pain only activates
+        # inside the final two sessions (dte <= 2); outside expiry it stays
+        # available for diagnostics at 0% directional weight.
+        oversold_triggered = oversold_support["state"] in {"confirmed", "invalidated"}
+        oversold_weight = OVERSOLD_SUPPORT_WEIGHT if oversold_triggered else 0.0
         core_weight_scale = 1.0 - oversold_weight
+        max_pain_active = dte <= 2
         weights = {
-            key: weight * core_weight_scale
+            key: (
+                0.0
+                if (key == "max_pain" and not max_pain_active)
+                else weight * core_weight_scale
+            )
             for key, weight in DECISION_EVIDENCE_WEIGHTS.items()
         }
+        weights[OVERSOLD_SUPPORT_KEY] = oversold_weight
+        base_weights = {
+            **{
+                key: (0.0 if (key == "max_pain" and not max_pain_active) else weight)
+                for key, weight in DECISION_EVIDENCE_WEIGHTS.items()
+            },
+            OVERSOLD_SUPPORT_KEY: OVERSOLD_SUPPORT_WEIGHT if oversold_triggered else 0.0,
+        }
         availability = {
-            "pcr": total_pcr > 0,
-            "engine_bias": bool(bias_str.strip()),
+            "oi_velocity": vel_df is not None and not getattr(vel_df, "empty", False),
             # A valid futures quote with flat OI is neutral evidence, not a
             # missing required input. Only absence of futures OI degrades.
             "futures": futures_oi > 0,
-            "max_pain": spot > 0 and max_pain > 0,
-            "oi_velocity": vel_df is not None and not getattr(vel_df, "empty", False),
-            "smart_money": smart_money_top is not None and not getattr(smart_money_top, "empty", False),
+            "pcr": total_pcr > 0,
             "capital_flow": capital_flow_available,
+            "engine_bias": bool(bias_str.strip()),
+            "max_pain": spot > 0 and max_pain > 0,
+            OVERSOLD_SUPPORT_KEY: oversold_support["state"] != "unavailable",
         }
         score_map = {
-            "pcr": pcr_score, "engine_bias": bias_score, "futures": fut_score,
-            "max_pain": mp_score, "oi_velocity": oi_score, "smart_money": sm_score,
+            "oi_velocity": oi_score,
+            "futures": fut_score,
+            "pcr": pcr_score,
             "capital_flow": capital_flow_score,
+            "engine_bias": bias_score,
+            "max_pain": mp_score,
+            OVERSOLD_SUPPORT_KEY: float(oversold_support["score"]),
         }
         labels = DECISION_EVIDENCE_LABELS
         required = {"pcr", "engine_bias", "futures", "max_pain"}
@@ -425,36 +444,24 @@ class DecisionEngine:
             scores=score_map,
             availability=availability,
             labels=labels,
-            # Conflict applies to core evidence only, so preserve the same
-            # relative threshold after scaling its total weight to 92%.
-            conflict_weight_threshold=0.20 * core_weight_scale,
+            base_weights=base_weights,
+            normalize=True,
+            conflict_weight_threshold=0.20,
         )
         out.missing_inputs = evidence["missingInputs"]
         critical_missing = any(key in required for key in out.missing_inputs)
         out.degraded = critical_missing
-        oversold_available = oversold_support["state"] != "unavailable"
-        out.evidence_coverage = round(
-            evidence["evidenceCoverage"]
-            + (oversold_weight * 100 if oversold_available else 0)
-        )
+        out.evidence_coverage = evidence["evidenceCoverage"]
         out.contributors = evidence["contributors"]
-        out.contributors.append({
-            "key": "oversold_oi_support",
-            "label": "Oversold + OI Support",
-            "available": oversold_support["state"] != "unavailable",
-            "weight": round(oversold_weight * 100),
-            "score": oversold_support["score"] if oversold_support["state"] != "unavailable" else None,
-            # Match aggregate_evidence precision so small but real support
-            # scores remain visible instead of rounding to zero.
-            "weightedContribution": round(
-                oversold_support["score"] * oversold_weight, 5
-            )
-            if oversold_support["state"] != "unavailable" else None,
-            "state": oversold_support["state"],
-            "detail": oversold_support.get("detail", ""),
-            "rsi": oversold_support.get("rsi"),
-            "evidence": oversold_support.get("evidence", []),
-        })
+        for contributor in out.contributors:
+            if contributor.get("key") == OVERSOLD_SUPPORT_KEY:
+                contributor.update({
+                    "state": oversold_support["state"],
+                    "detail": oversold_support.get("detail", ""),
+                    "rsi": oversold_support.get("rsi"),
+                    "evidence": oversold_support.get("evidence", []),
+                })
+                break
 
         pos = evidence["positiveContributors"]
         neg = evidence["negativeContributors"]
@@ -465,12 +472,8 @@ class DecisionEngine:
                 "⚠ Sub-signals are split — reduce size or wait for alignment",
                 "warn", 0, "decision:conflict"))
 
-        # ── Composite score (conviction-weighted) ─────────────────────────────
-        # Core evidence uses 92% of the score; oversold support owns the
-        # remaining 8%. Capital flow is normalized against premium locked.
+        # ── Composite score (normalized over available active evidence) ───────
         composite = evidence["composite"]
-        composite += oversold_support["score"] * oversold_weight
-        composite = max(-1.0, min(1.0, composite))
 
         if oversold_support["state"] == "confirmed":
             out.active_signals.append(ActiveSignal(

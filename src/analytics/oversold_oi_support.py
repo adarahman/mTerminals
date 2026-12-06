@@ -5,14 +5,19 @@ from __future__ import annotations
 from collections import defaultdict, deque
 from datetime import datetime
 from math import isfinite
+import os
+import sqlite3
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
 RSI_PERIOD = 14
 RSI_OVERSOLD = 30.0
+_IST = ZoneInfo("Asia/Kolkata")
 # Retain a full trading session so multi-hour range analysis can reuse this
 # canonical minute series without creating a second spot-history store.
 _minute_closes: dict[str, deque[tuple[int, float]]] = defaultdict(lambda: deque(maxlen=480))
+_hydrated_symbols: set[str] = set()
 
 
 def _minute(timestamp: str) -> int | None:
@@ -90,9 +95,80 @@ def evaluate_oversold_oi_support(*, rsi: float | None, spot: float, pe_wall: flo
     return result
 
 
+def seed_spot_closes(symbol: str, closes: list[tuple[int, float]]) -> int:
+    """Merge ordered 1-minute (minute_bucket, price) closes into memory."""
+    if not symbol or not closes:
+        return 0
+    existing = dict(_minute_closes[symbol])
+    added = 0
+    for minute, price in closes:
+        try:
+            m = int(minute)
+            p = float(price)
+        except (TypeError, ValueError):
+            continue
+        if not isfinite(p) or p <= 0:
+            continue
+        if m not in existing:
+            added += 1
+        existing.setdefault(m, p)
+    ordered = sorted(existing.items(), key=lambda item: item[0])[-480:]
+    _minute_closes[symbol] = deque(ordered, maxlen=480)
+    return added
+
+
+def hydrate_spot_history_from_db(
+    symbol: str,
+    *,
+    db_path: str | None = None,
+    reference_timestamp: str | None = None,
+) -> int:
+    """Warm `_minute_closes[symbol]` once from today's persisted snapshots."""
+    if not symbol or symbol in _hydrated_symbols:
+        return 0
+    _hydrated_symbols.add(symbol)
+    if not db_path or not os.path.isfile(db_path):
+        return 0
+    target_day = None
+    if reference_timestamp:
+        try:
+            dt = datetime.fromisoformat(str(reference_timestamp).replace("Z", "+00:00"))
+            target_day = (dt.astimezone(_IST) if dt.tzinfo else dt.replace(tzinfo=_IST)).date()
+        except ValueError:
+            target_day = None
+    if target_day is None:
+        target_day = datetime.now(_IST).date()
+
+    closes: list[tuple[int, float]] = []
+    try:
+        with sqlite3.connect(db_path) as conn:
+            rows = conn.execute(
+                "SELECT snapshot_time, spot FROM decision_snapshots "
+                "WHERE symbol = ? AND spot > 0 "
+                "ORDER BY snapshot_time DESC LIMIT 1200",
+                (symbol,),
+            ).fetchall()
+    except sqlite3.Error:
+        return 0
+
+    for snapshot_time, spot in reversed(rows):
+        try:
+            dt = datetime.fromisoformat(str(snapshot_time).replace("Z", "+00:00"))
+            row_day = (dt.astimezone(_IST) if dt.tzinfo else dt.replace(tzinfo=_IST)).date()
+        except ValueError:
+            continue
+        if row_day != target_day:
+            continue
+        minute = int(dt.timestamp() // 60)
+        closes.append((minute, float(spot)))
+
+    return seed_spot_closes(symbol, closes)
+
+
 def reset_spot_rsi_history() -> None:
     """Test/session reset hook."""
     _minute_closes.clear()
+    _hydrated_symbols.clear()
 
 
 def recent_spot_closes(

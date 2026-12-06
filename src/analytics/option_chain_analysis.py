@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from analytics.oscillating_range import analyze_oscillating_range
 from decision.basic_scores import score_engine_bias, score_pcr
 from decision.confidence import compute_confidence, derive_bias
 from decision.evidence import (
@@ -19,6 +20,7 @@ from decision.evidence import (
 from decision.short_horizon import detect_short_horizon
 from decision.signal_builder import score_capital_flow, score_max_pain, score_oi_velocity
 from oi.chain_metrics import compute_max_pain_from_oi
+from oi.oi_analysis import classify_buildup, combined_view, signal_strength
 
 _HISTORY_WINDOW_SECONDS = 300
 _SHORT_HORIZON_WINDOW_SECONDS = 180
@@ -186,6 +188,61 @@ def _short_horizon_oi_score(chain, snapshots, now_monotonic):
     return max(-1.0, min(1.0, imbalance / 0.01)), True, age, matched
 
 
+def _atm_engine_bias_score(chain, previous_rows, spot):
+    """Compute unified ATM CE/PE combined_view score when prior OI+LTP exist."""
+    if not previous_rows:
+        return 0.0, False
+    rows = chain.get("rows") or []
+    if not rows:
+        return 0.0, False
+    prev_map = {
+        (str(row.get("type") or "").upper(), _number(row.get("strike"))): row
+        for row in previous_rows
+        if _number(row.get("strike")) is not None
+    }
+    by_strike = {}
+    for row in rows:
+        side = str(row.get("type") or "").upper()
+        strike = _number(row.get("strike"))
+        if side not in {"CE", "PE"} or strike is None:
+            continue
+        by_strike.setdefault(strike, {})[side] = row
+    if not by_strike:
+        return 0.0, False
+    ref_spot = spot if (spot is not None and spot > 0) else _number(chain.get("atm_strike"))
+    if ref_spot is None or ref_spot <= 0:
+        ordered = sorted(by_strike)
+        ref_spot = ordered[len(ordered) // 2]
+    atm_strike = min(by_strike, key=lambda s: abs(s - ref_spot))
+    pair = by_strike.get(atm_strike, {})
+    ce_row, pe_row = pair.get("CE"), pair.get("PE")
+    if not ce_row or not pe_row:
+        return 0.0, False
+
+    def _side_signal(row, side):
+        prev = prev_map.get((side, atm_strike))
+        oi = _number(row.get("oi"))
+        ltp = _number(row.get("ltp"))
+        old_oi = _number(prev.get("oi")) if prev else None
+        old_ltp = _number(prev.get("ltp")) if prev else None
+        if oi is None or ltp is None or old_oi is None or old_ltp is None:
+            return None
+        oi_chg = oi - old_oi
+        price_chg = ltp - old_ltp
+        oi_pct = (oi_chg / old_oi * 100.0) if old_oi > 0 else 0.0
+        vol = _number(row.get("volume")) or 0.0
+        sig = classify_buildup(price_chg, oi_chg)
+        strength = signal_strength(price_chg, oi_pct, vol, True)
+        return sig, strength
+
+    ce_res = _side_signal(ce_row, "CE")
+    pe_res = _side_signal(pe_row, "PE")
+    if ce_res is None or pe_res is None:
+        return 0.0, False
+    bias_label = combined_view(ce_res[0], pe_res[0], ce_res[1], pe_res[1])
+    return score_engine_bias(bias_label), True
+
+
 def analyze_option_chain(chain: dict, *, previous_rows=None, elapsed_seconds=None,
                          price_closes=None, required_evidence=None, evidence_labels=None,
                          short_horizon_snapshots=None, short_horizon_now=None):
@@ -221,14 +278,37 @@ def analyze_option_chain(chain: dict, *, previous_rows=None, elapsed_seconds=Non
         pain_score = score_max_pain(spot, pain, abs(spot-pain), dte, 0.0,
                                     SimpleNamespace(verdicts={}, active_signals=[]))
     vel, vel_ok, flow, flow_ok = _history_scores(normalized_chain, prev_norm, elapsed_seconds)
-    scores = {"pcr": pcr_score, "engine_bias": 0.0, "futures": fut_score,
-              "max_pain": pain_score, "oi_velocity": vel, "capital_flow": flow}
-    available = {"pcr": raw_pcr is not None, "engine_bias": False,
-                 "futures": fut_change is not None,
-                 "max_pain": pain is not None and spot is not None and spot > 0,
-                 "oi_velocity": vel_ok, "capital_flow": flow_ok}
-    evidence = aggregate_evidence(weights=DECISION_EVIDENCE_WEIGHTS, scores=scores,
-        availability=available, labels={**DECISION_EVIDENCE_LABELS, **(evidence_labels or {})})
+    bias_score, bias_ok = _atm_engine_bias_score(normalized_chain, prev_norm, spot)
+    max_pain_active = dte <= 2
+    weights = {
+        key: (0.0 if (key == "max_pain" and not max_pain_active) else weight)
+        for key, weight in DECISION_EVIDENCE_WEIGHTS.items()
+    }
+    base_weights = {
+        key: (0.0 if (key == "max_pain" and not max_pain_active) else weight)
+        for key, weight in DECISION_EVIDENCE_WEIGHTS.items()
+    }
+    scores = {
+        "oi_velocity": vel, "futures": fut_score, "pcr": pcr_score,
+        "capital_flow": flow, "engine_bias": bias_score, "max_pain": pain_score,
+    }
+    available = {
+        "oi_velocity": vel_ok,
+        "futures": fut_change is not None,
+        "pcr": raw_pcr is not None,
+        "capital_flow": flow_ok,
+        "engine_bias": bias_ok,
+        "max_pain": pain is not None and spot is not None and spot > 0,
+    }
+    evidence = aggregate_evidence(
+        weights=weights,
+        scores=scores,
+        availability=available,
+        labels={**DECISION_EVIDENCE_LABELS, **(evidence_labels or {})},
+        base_weights=base_weights,
+        normalize=True,
+        conflict_weight_threshold=0.20,
+    )
     pos, neg = evidence["positiveContributors"], evidence["negativeContributors"]
     # Keep conflict policy centralized with weighted evidence aggregation.
     # A raw contributor-count check here would bypass its weight threshold.
@@ -252,6 +332,10 @@ def analyze_option_chain(chain: dict, *, previous_rows=None, elapsed_seconds=Non
             oi_score=short_oi if short_oi_ok else 0.0,
             fut_score=fut_score if fut_change is not None else 0.0,
             fut_ltp=spot or 0.0, price_closes=price_closes)
+        short["oscillatingRange"] = analyze_oscillating_range(
+            str(chain.get("symbol") or "MARKET"),
+            price_closes=price_closes,
+        )
         short["oi"].update({"available": short_oi_ok, "windowSeconds": short_oi_age,
                             "matchedLegs": short_oi_legs,
                             "source": "matched near-ATM chain snapshots"})

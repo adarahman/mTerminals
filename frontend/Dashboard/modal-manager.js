@@ -31,6 +31,90 @@ class ModalManager {
     this._modalInvokers = new WeakMap();
     this._modalKeyHandlers = new WeakMap();
     this._modalBackdropHandlers = new WeakMap();
+    this._modalDescriptors = new WeakMap();
+    const uiSaved = typeof loadDashboardUiState === 'function' ? loadDashboardUiState() : {};
+    const savedScrollTop = Number(uiSaved.optionChainScrollTop);
+    this._optionChainScrollTop = uiSaved.optionChainScrollTop != null && Number.isFinite(savedScrollTop)
+      ? savedScrollTop
+      : undefined;
+  }
+
+  _persistModalState(){
+  if (typeof saveDashboardUiState !== 'function') return;
+  if (typeof app !== 'undefined' && app.ui && app.ui._restoringUiState) return;
+  const activeModal = this._activeModal
+    ? (this._modalDescriptors.get(this._activeModal) || { id: this._activeModal.id || null })
+    : null;
+  const modalStack = this._modalStack
+    .map((entry) => this._modalDescriptors.get(entry.modal) || (entry.modal ? { id: entry.modal.id || null } : null))
+    .filter((entry) => entry && entry.id);
+  saveDashboardUiState({ activeModal, modalStack });
+  }
+
+  restorePersistedModals(activeModal, modalStack = [], savedChainScrollTop = null){
+  const sequence = [...(Array.isArray(modalStack) ? modalStack : []), activeModal]
+    .filter((entry) => entry && entry.id);
+  if (!sequence.length) return;
+  sequence.forEach((desc) => this._openByDescriptor(desc, savedChainScrollTop));
+  this._persistModalState();
+  }
+
+  _openByDescriptor(desc, savedChainScrollTop = null){
+  switch (desc.id) {
+    case 'option-chain-modal':
+      if (savedChainScrollTop != null && Number.isFinite(Number(savedChainScrollTop))) {
+        this._optionChainScrollTop = Number(savedChainScrollTop);
+      }
+      this.openOptionChainModal();
+      return;
+    case 'oi-flow-modal':
+      this.openOIDashboardModal();
+      return;
+    case 'price-chart-modal':
+      if (desc.kind === 'ticker') {
+        this.openEquityTickerChart(desc.symbol, desc.price, desc.pct);
+      } else if (desc.kind === 'benchmark') {
+        this.openBenchmarkChartModal(desc.benchmarkKey);
+      } else if (desc.kind === 'option') {
+        this.openOptionChartModal(desc.symbol, desc.expiry, desc.strike, desc.optType, desc.ltp, desc.change, desc.changePct);
+      } else {
+        this.openPriceChartModal();
+      }
+      return;
+    case 'greeks-dashboard-modal':
+      this.openGreeksModal();
+      return;
+    case 'fiidii-dashboard-modal':
+      this.openFiiDiiModal();
+      return;
+    case 'iv-surface-modal':
+      this.openIvSurfaceModal();
+      return;
+    case 'strat-payoff-modal':
+      this.openStratPayoffModal();
+      return;
+    case 'strat-payoff-chart-modal':
+      this.openStratPayoffChartModal();
+      return;
+    case 'sim-gex-modal':
+      this.openSimGexModal();
+      return;
+    case 'simulator-focus-modal':
+      this.openSimulatorFocusModal();
+      return;
+    case 'vol-oi-velocity-modal':
+      this.openVolOiVelocityModal();
+      return;
+    case 'single-strike-detail-modal':
+      if (Number.isFinite(Number(desc.strike))) this.openStrikeDetailReportModal(desc.strike);
+      return;
+    case 'strike-detail-report-modal':
+      this.openInstitutionalStrikeReportModal();
+      return;
+    case 'greeks-chart-modal':
+      this.openGreeksChartModal();
+      return;
+  }
   }
 
   // Defensive guard shared by every open*Modal() method below: closes any
@@ -80,10 +164,17 @@ class ModalManager {
   }
 
   if(!this._restoringModal && invoker && invoker.isConnected) this._modalInvokers.set(modal, invoker);
+  if(!(typeof app !== 'undefined' && app.ui && app.ui._restoringUiState)){
+    if(typeof app !== 'undefined' && app.ui && typeof app.ui.cancelPendingModalRestore === 'function'){
+      app.ui.cancelPendingModalRestore();
+    }
+  }
 
   this._activeModal = modal;
   this._activeCloseFn = typeof closeFn === 'function' ? closeFn : null;
   this._activeReopenFn = options && typeof options.reopenFn === 'function' ? options.reopenFn : null;
+  this._modalDescriptors.set(modal, (options && options.persistDescriptor) || { id: modal.id || null });
+  this._persistModalState();
   // These analytical surfaces are full-page focus workspaces, not popup
   // dialogs. Keep the existing ids/open functions for compatibility while
   // exposing the correct navigation semantics to assistive technology.
@@ -179,6 +270,7 @@ class ModalManager {
   }
 
   if(this._transitioningModal) return;
+  this._persistModalState();
 
   const invoker = this._modalInvokers.get(modal);
   this._modalInvokers.delete(modal);
@@ -192,6 +284,7 @@ class ModalManager {
       } finally {
         this._restoringModal = false;
       }
+      this._persistModalState();
       if(prev.modal && prev.invoker && prev.invoker.isConnected){
         this._modalInvokers.set(prev.modal, prev.invoker);
       }
@@ -215,14 +308,52 @@ class ModalManager {
   table.hidden = false;
   host.appendChild(table);
   if(typeof app !== 'undefined' && app.chain) app.chain.chainTableOpen = true;
+  if(typeof setOptionChainLedgerView === 'function' && typeof app !== 'undefined' && app.chain){
+    setOptionChainLedgerView(app.chain.chainLedgerView || 'positioning');
+  }
   this._updateOptionChainContext();
   this._openModal(modal, () => this.closeOptionChainModal(), {
     reopenFn: () => this.openOptionChainModal(),
   });
   const scroll = table.querySelector('.oc-native-scroll');
-  if(scroll && Number.isFinite(this._optionChainScrollTop)){
-    const savedTop = this._optionChainScrollTop;
-    requestAnimationFrame(() => { scroll.scrollTop = savedTop; });
+  if(scroll){
+    if(Number.isFinite(this._optionChainScrollTop)){
+      const savedTop = this._optionChainScrollTop;
+      requestAnimationFrame(() => { scroll.scrollTop = savedTop; });
+    } else if(typeof centerOptionChainOnAtm === 'function'){
+      requestAnimationFrame(() => { centerOptionChainOnAtm('auto'); });
+    }
+  }
+  if(!modal._ocNavWired){
+    modal._ocNavWired = true;
+    modal.addEventListener('keydown', (e) => {
+      if(!modal.classList.contains('open')) return;
+      const tag = e.target && e.target.tagName;
+      if(tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      const rows = Array.from(modal.querySelectorAll('#option-chain-table .oc-ledger-row'));
+      if(!rows.length) return;
+      if(e.key === 'ArrowDown' || e.key === 'ArrowUp'){
+        e.preventDefault();
+        const curIdx = rows.findIndex((r) => r.classList.contains('focused'));
+        const atmIdx = Math.max(0, rows.findIndex((r) => r.classList.contains('atm')));
+        const baseIdx = curIdx >= 0 ? curIdx : atmIdx;
+        const nextIdx = e.key === 'ArrowDown'
+          ? Math.min(rows.length - 1, baseIdx + 1)
+          : Math.max(0, baseIdx - 1);
+        rows.forEach((r) => r.classList.remove('focused'));
+        rows[nextIdx].classList.add('focused');
+        rows[nextIdx].scrollIntoView({ block: 'nearest' });
+      } else if(e.key === 'a' || e.key === 'A' || e.key === 'Home'){
+        e.preventDefault();
+        if(typeof centerOptionChainOnAtm === 'function') centerOptionChainOnAtm('smooth');
+      } else if(e.key === 'Enter'){
+        const focused = modal.querySelector('#option-chain-table .oc-ledger-row.focused');
+        if(focused && e.target.closest('button') == null && typeof openOptionChainAtStrike === 'function'){
+          e.preventDefault();
+          openOptionChainAtStrike(focused.dataset.strike);
+        }
+      }
+    });
   }
 }
 
@@ -372,6 +503,9 @@ class ModalManager {
   if(table){
     const scroll = table.querySelector('.oc-native-scroll');
     this._optionChainScrollTop = scroll ? scroll.scrollTop : 0;
+    if (typeof saveDashboardUiState === 'function') {
+      saveDashboardUiState({ optionChainScrollTop: this._optionChainScrollTop });
+    }
     table.hidden = true;
     if(card) card.appendChild(table);
   }
@@ -417,7 +551,9 @@ class ModalManager {
       expiry:'',
     };
   priceChart.setContext(context);
-  this._openModal(modal,()=>this.closePriceChartModal());
+  this._openModal(modal,()=>this.closePriceChartModal(),{
+    persistDescriptor:{id:'price-chart-modal',kind:'spot'},
+  });
   priceChart.ensureMounted();
   const orderPanel=document.getElementById('pc-order-panel');
   if(orderPanel) orderPanel.hidden=isCommodity||isCurrency;
@@ -447,7 +583,9 @@ class ModalManager {
   const lastPrice=Number(price);
   const pct=Number(changePct);
   priceChart.setContext(context);
-  this._openModal(modal,()=>this.closePriceChartModal());
+  this._openModal(modal,()=>this.closePriceChartModal(),{
+    persistDescriptor:{id:'price-chart-modal',kind:'ticker',symbol:key,price:lastPrice,pct},
+  });
   priceChart.ensureMounted();
   const orderPanel=document.getElementById('pc-order-panel');
   if(orderPanel) orderPanel.hidden=true;
@@ -476,16 +614,18 @@ class ModalManager {
   if(pop) pop.style.display='none';
   const modal=document.getElementById('price-chart-modal');
   if(!modal)return;
+  const liveVal=Number(ltp);
   const context={symbol:sym,instrument:'OPT',expiry:exp,strike:strikeNum,optType:side};
   priceChart.setContext(context);
-  this._openModal(modal,()=>this.closePriceChartModal());
+  this._openModal(modal,()=>this.closePriceChartModal(),{
+    persistDescriptor:{id:'price-chart-modal',kind:'option',symbol:sym,expiry:exp,strike:strikeNum,optType:side,ltp:liveVal,change,changePct},
+  });
   priceChart.ensureMounted();
   const orderPanel=document.getElementById('pc-order-panel');
   if(orderPanel) orderPanel.hidden=true;
   const title=modal.querySelector('.oc-modal-title');
   const strikeLabel=strikeNum.toLocaleString('en-IN');
   if(title) title.textContent=`📈 ${sym} ${strikeLabel} ${side} · ${exp}`;
-  const liveVal=Number(ltp);
   if(Number.isFinite(liveVal)&&liveVal>0){
     priceChart.addTick(liveVal,Date.now(),null,context);
   }
@@ -589,7 +729,9 @@ class ModalManager {
   if(!modal)return;
   const context={symbol:key,instrument:'BENCHMARK',expiry:''};
   priceChart.setContext(context);
-  this._openModal(modal,()=>this.closePriceChartModal());
+  this._openModal(modal,()=>this.closePriceChartModal(),{
+    persistDescriptor:{id:'price-chart-modal',kind:'benchmark',benchmarkKey:key},
+  });
   priceChart.ensureMounted();
   const orderPanel=document.getElementById('pc-order-panel');
   if(orderPanel) orderPanel.hidden=true;
@@ -1020,6 +1162,7 @@ class ModalManager {
   if(window.eventBus) window.eventBus.emit('strike:select', { strike: n, source: 'strike-detail' });
   this._openModal(modal, () => this.closeStrikeDetailReportModal(), {
     reopenFn: () => this.openStrikeDetailReportModal(n),
+    persistDescriptor: { id: 'single-strike-detail-modal', strike: n },
   });
   document.addEventListener('keydown', _strikeDetailReportEscHandler);
   return true;

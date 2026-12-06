@@ -16,10 +16,10 @@ def derive_bias(score: float, conflict: bool) -> Tuple[str, str]:
     Direction always comes from the weighted composite `score` — never
     from the raw pos/neg sub-signal headcount used to set `conflict`.
     Those two checks measure different things (weighted magnitude vs.
-    unweighted count) and can legitimately disagree: e.g. PCR + engine
-    bias (46% of the effective score) can be strongly bullish while
-    futures, max-pain, OI velocity, capital flow, and oversold support
-    lean just past the 0.15 noise floor in the other direction.
+    unweighted count) and can legitimately disagree: e.g. PCR + futures +
+    OI velocity (carrying the largest normalized share) can be strongly bullish while
+    max-pain, capital flow, and engine bias lean just past the 0.15 noise floor
+    in the other direction.
     Smart-money turnover/OI context is excluded from both calculations.
     Discarding the composite's direction in that case would mislabel a
     genuinely bullish read as flatly "CONFLICTED".

@@ -256,10 +256,10 @@ test('Commodities workspace shows a live compact price chart', async ({ page }) 
   await expect(commodityCapitalFlow).toContainText('−₹210');
   await expect(commodityCapitalFlow).toContainText('Premium turnover');
   const commodityChainCells = await commodityChainRow.locator('td').allTextContents();
-  expect(commodityChainCells[7]).toContain('-20');
-  expect(commodityChainCells[7]).toContain('+10');
-  expect(commodityChainCells[8]).toContain('-₹160');
-  expect(commodityChainCells[8]).toContain('+₹50');
+  expect(commodityChainCells[8]).toContain('-20');
+  expect(commodityChainCells[8]).toContain('+10');
+  expect(commodityChainCells[9]).toContain('-₹160');
+  expect(commodityChainCells[9]).toContain('+₹50');
   const chartOiChangePcr = page.locator('#price-chart-context-grid [data-fc="positioning"]')
     .locator('.focus-context-row').nth(1).locator('b');
   await expect(chartOiChangePcr).toHaveText('-2');
@@ -586,6 +586,22 @@ test('Option Snapshot header opens and closes the native chain table', async ({ 
   await page.locator('#option-chain-modal [data-chain-view="greeks"]').click();
   await expect(table.getByRole('columnheader', { name: /Delta/ })).toBeVisible();
   await expect(table.getByRole('columnheader', { name: /Vega/ })).toBeVisible();
+  await page.locator('#option-chain-modal [data-chain-view="depth"]').click();
+  await expect(table.getByRole('columnheader', { name: /Signal/ })).toBeVisible();
+  await expect(table.getByRole('columnheader', { name: /Depth/ })).toBeVisible();
+  expect(await table.evaluate((el) => {
+    const ths = Array.from(el.querySelectorAll('thead th'))
+      .filter((th) => getComputedStyle(th).display !== 'none');
+    const firstRowTds = Array.from(el.querySelectorAll('tbody tr:first-child td'))
+      .filter((td) => getComputedStyle(td).display !== 'none');
+    return {
+      headers: ths.length,
+      cells: firstRowTds.length,
+      first: ths[0]?.textContent?.trim(),
+      last: ths[ths.length - 1]?.textContent?.trim(),
+    };
+  })).toMatchObject({ headers: 7, cells: 7 });
+  await page.locator('#option-chain-modal [data-chain-view="positioning"]').click();
   await table.locator('.oc-ledger-row td.ltp.ce button').first().click();
   await expect(page.locator('#pt-quick-popover')).toBeVisible();
   await page.locator('#pt-quick-popover .pt-qp-close').click();
@@ -851,4 +867,83 @@ test('clicking a commodity world benchmark pill opens its live USD Price Chart',
 
   await page.keyboard.press('Escape');
   await expect(modal).not.toHaveClass(/open/);
+});
+
+test('Active Signals is always expanded with Observed right-aligned in header', async ({ page }) => {
+  await openDashboard(page);
+  await page.evaluate(() => {
+    window.parseAndRender(JSON.stringify({
+      symbol: 'NIFTY', expiry: '31-DEC-2099', spot: 24800, atm: 24800,
+      chain: [{ strike: 24800, ceLTP: 100, peLTP: 120 }],
+      greeks: [], lastUpdated: new Date().toISOString(),
+      signals: [
+        { id: 's1', text: 'PE writing at 24800', severity: 'ok' },
+        { id: 's2', text: 'Call unwinding near ATM', severity: 'info' },
+      ],
+      decision: {
+        bias: 'BULLISH', confidence: 72,
+        activeSignals: [
+          { id: 's1', text: 'PE writing at 24800', severity: 'ok' },
+          { id: 's2', text: 'Call unwinding near ATM', severity: 'info' },
+        ],
+        signalFreshness: 'LIVE',
+        signalObservedAt: new Date('2026-12-06T23:16:49+05:30').toISOString(),
+      },
+    }));
+  });
+  const card = page.locator('#decision-detail-card');
+  await expect(card).toBeVisible();
+  expect(await card.evaluate((el) => el.tagName)).toBe('SECTION');
+  await expect(card).not.toContainText('agreement across classified strike observations');
+  await expect(card.locator('.dd-col-title')).toContainText('Active Signals · 2 observations · LIVE');
+  await expect(card.locator('.dd-col-title')).toContainText('Observed');
+  await expect(card.locator('.dd-sig-list')).toBeVisible();
+  const headerPos = await card.locator('.dd-col-title > span').evaluateAll((spans) => ({
+    leftBox: spans[0].getBoundingClientRect(),
+    rightBox: spans[1].getBoundingClientRect(),
+  }));
+  expect(headerPos.rightBox.left).toBeGreaterThanOrEqual(headerPos.leftBox.right - 2);
+  expect(Math.abs(headerPos.rightBox.top - headerPos.leftBox.top)).toBeLessThan(8);
+});
+
+test('page refresh preserves active workspace, ledger view, open modal, and equity selection', async ({ page }) => {
+  await page.routeWebSocket('**/ws*', (ws) => {
+    const requestedSym = new URL(ws.url()).searchParams.get('symbol') || 'NIFTY';
+    ws.send(JSON.stringify({
+      type: 'full', version: 'v1',
+      payload: {
+        symbol: requestedSym, expiry: '31-DEC-2099', futuresExpiry: 'NEXT',
+        spot: 52100, atm: 52100,
+        chain: [{ strike: 52100, atm: true, ceLTP: 210, peLTP: 195 }],
+        greeks: [{ strike: 52100, cDelta: 0.52, pDelta: -0.48, netGEX: 12 }],
+        lastUpdated: new Date().toISOString(),
+      },
+    }));
+  });
+  await openDashboard(page);
+  await page.locator('button[data-primary-nav="market"]').click();
+  await page.locator('.market-segment-nav [data-market-key="pulse"]').click();
+  await page.evaluate(() => {
+    window.switchActiveIndex('BANKNIFTY');
+    window.setFuturesExpiry('NEXT');
+    window.openOptionChainModal();
+    window.setOptionChainLedgerView('depth');
+  });
+  await expect(page.locator('#option-chain-modal')).toHaveClass(/open/);
+  await expect(page.locator('#option-chain-modal .option-chain-view-toggle[data-chain-view="depth"]')).toHaveClass(/active/);
+
+  await page.reload();
+  await expect(page.locator('#option-chain-modal')).toHaveClass(/open/);
+  await expect(page.locator('#option-chain-modal .option-chain-view-toggle[data-chain-view="depth"]')).toHaveClass(/active/);
+  const state = await page.evaluate(() => ({
+    dest: document.body.dataset.dashboardDestination,
+    seg: window.app?.ui?.marketSegment,
+    view: window.app?.chain?.chainLedgerView,
+    wsUrl: window._wsUrl,
+  }));
+  expect(state.dest).toBe('market');
+  expect(state.seg).toBe('pulse');
+  expect(state.view).toBe('depth');
+  expect(state.wsUrl).toContain('symbol=BANKNIFTY');
+  expect(state.wsUrl).toContain('futuresExpiry=NEXT');
 });

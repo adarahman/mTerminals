@@ -710,6 +710,9 @@ function switchActiveIndex(sym) {
   if (!sym || String(sym).toUpperCase() === String(window.AppState?.wsState?.symbol || '').toUpperCase()) return;
   const requestedSymbol = String(sym).toUpperCase();
   if (window.dashboardInstrumentMode === 'currency') return;
+  try {
+    localStorage.setItem('dashboard.equitySymbol', requestedSymbol);
+  } catch (_) {}
   // Mask the previous symbol's price immediately and make DataService wait
   // for a matching full baseline before rendering the replacement market.
   if (typeof window.beginSymbolSwitch === 'function') window.beginSymbolSwitch(sym);
@@ -920,6 +923,7 @@ window.patchIndexTicker = patchIndexTicker;
 // contract and never the EQ analytical reference.
 function setFuturesExpiry(exp) {
   if (exp !== 'NEAR' && exp !== 'NEXT' && exp !== 'FAR') return;
+  try { localStorage.setItem('dashboard.futuresExpiry', exp); } catch (_) {}
   const [base, query] = (_wsUrl || '').split('?');
   const params = new URLSearchParams(query || '');
   params.delete('priceSource');

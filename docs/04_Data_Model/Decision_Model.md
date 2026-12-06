@@ -24,18 +24,20 @@ adjustments remain isolated and cannot mutate the decision baseline.
 
 ## Current model policy
 
-Keep the existing intraday directional weights unchanged until the archived
-forward outcomes and strategy replay are large enough to support calibration.
-The base evidence weights are scaled to leave 8% for Oversold + OI Support;
-the resulting effective allocation is:
+All instruments (Equity, Commodities, Currency) share the same core intraday
+directional weights, normalized over the currently available active factors so
+missing optional inputs reduce `evidenceCoverage` (and therefore confidence)
+without distorting directional composite strength:
 
-- PCR positioning: 23%
-- Combined market bias: 23%
-- Futures positioning: 16.6%
-- OI velocity: 15.6%
-- Capital flow: 9.2%
-- Max-pain gravity: 4.6%
-- Oversold + OI Support: 8%
+- OI velocity: 22%
+- Futures positioning: 22%
+- PCR positioning: 20%
+- Capital flow: 16%
+- Combined market bias: 15%
+- Max-pain gravity: 5% (active only when `DTE <= 2`; context-only `0%` earlier)
+- Oversold + OI Support: situational 8% allocation only when `RSI <= 30` triggers
+  (scaling core weights to 92%); `0%` weight outside oversold conditions so
+  normal sessions are not diluted.
 
 These factors form the directional composite. Price-action and volume/price
 confirmation remain bounded confidence adjustments, not additional weighted
