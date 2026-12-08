@@ -56,8 +56,11 @@ class ServerRuntimeServices:
 
     def start_live_services(self, loop) -> None:
         state = self.runtime_state
-        if state.USE_SMARTAPI and self.feed_manager._feed_allowed(state.LIVE_FEED_PROVIDER):
-            self.feed_manager._start_live_feed(state.LIVE_FEED_PROVIDER, loop)
+        selection = getattr(state, "MARKET_SELECTION", None)
+        provider = getattr(selection, "data_source", None) or state.LIVE_FEED_PROVIDER
+        if state.USE_SMARTAPI and self.feed_manager._feed_allowed(provider):
+            state.LIVE_FEED_PROVIDER = provider
+            self.feed_manager._start_live_feed(provider, loop)
         elif state.USE_SMARTAPI:
             logger.info(
                 f"websocket overlay not started "

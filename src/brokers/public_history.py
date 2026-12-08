@@ -29,6 +29,59 @@ _INDEX_TICKERS = {
     "MIDCPNIFTY": "NIFTY_MID_SELECT.NS",
 }
 _INTERVAL_SECONDS = {"1m": 60, "5m": 300, "15m": 900, "60m": 3600, "1d": 86400}
+_IST_OFFSET_SECONDS = 5 * 3600 + 30 * 60
+_NSE_HOURLY_OFFSET_SECONDS = 45 * 60
+
+
+def _normalize_cash_rows(rows: list, interval: str) -> list:
+    """Fold unaligned trailing quote bars into their canonical candle bucket."""
+    if not rows:
+        return []
+    step = _INTERVAL_SECONDS[interval]
+    buckets: dict[int, dict] = {}
+    for row in sorted(rows, key=lambda item: int(item.get("t") or 0)):
+        raw_t = row.get("t")
+        if raw_t is None:
+            continue
+        ts_s = int(raw_t) // 1000
+        if interval == "1d":
+            key = (ts_s + _IST_OFFSET_SECONDS) // step
+            bucket_ms = int(raw_t)
+        elif interval == "60m":
+            offset = _NSE_HOURLY_OFFSET_SECONDS
+            bucket_s = ((ts_s - offset) // step) * step + offset
+            key = bucket_s
+            bucket_ms = bucket_s * 1000
+        else:
+            bucket_s = (ts_s // step) * step
+            key = bucket_s
+            bucket_ms = bucket_s * 1000
+        try:
+            o = float(row["o"])
+            h = float(row["h"])
+            l = float(row["l"])
+            c = float(row["c"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        raw_v = row.get("v")
+        v = float(raw_v) if raw_v is not None else None
+        existing = buckets.get(key)
+        if existing is None:
+            buckets[key] = {
+                "t": bucket_ms,
+                "o": o,
+                "h": h,
+                "l": l,
+                "c": c,
+                "v": v,
+            }
+        else:
+            existing["h"] = max(existing["h"], h)
+            existing["l"] = min(existing["l"], l)
+            existing["c"] = c
+            if v is not None:
+                existing["v"] = (existing["v"] or 0.0) + v
+    return [buckets[key] for key in sorted(buckets)]
 
 
 def _ticker(symbol: str) -> str:
@@ -81,7 +134,7 @@ def fetch_public_history(
         raise ValueError(f"Unsupported public-history interval: {interval}")
 
     path = _cache_path(symbol, instrument, expiry, interval, days, cache_dir)
-    cached = _read_cache(path)
+    cached = _normalize_cash_rows(_read_cache(path), interval)
     now = int(time.time())
     requested_start = now - max(1, int(days)) * 86400
     step = _INTERVAL_SECONDS[interval]
@@ -120,9 +173,7 @@ def fetch_public_history(
                 "l": float(values[2]), "c": float(values[3]),
                 "v": float(volumes[i]) if i < len(volumes) and volumes[i] is not None else None,
             })
-        merged = {int(row["t"]): row for row in cached if row.get("t") is not None}
-        merged.update({row["t"]: row for row in fresh})
-        rows = [merged[key] for key in sorted(merged)]
+        rows = _normalize_cash_rows([*cached, *fresh], interval)
         if rows:
             _write_cache(path, rows)
         return rows

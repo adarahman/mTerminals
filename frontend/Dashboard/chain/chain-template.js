@@ -1058,7 +1058,10 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
     const riskPlan = dec.riskPlan && typeof dec.riskPlan === 'object' ? dec.riskPlan : {};
     const riskContext = {symbol: d.symbol || '', expiry: d.expiry || ''};
     const riskPlanKey = window.ptDecisionRiskPlanKey ? window.ptDecisionRiskPlanKey(dec, riskContext) : '';
-    const riskDraft = window.ptGetDecisionRiskPlan ? window.ptGetDecisionRiskPlan(dec, riskContext) : {};
+    const riskAutoFillOn = window.ptIsRiskPlanAutoFillEnabled ? window.ptIsRiskPlanAutoFillEnabled() : false;
+    const riskDraft = window.ptResolveDecisionRiskPlan
+      ? window.ptResolveDecisionRiskPlan(d, dec, riskContext)
+      : (window.ptGetDecisionRiskPlan ? window.ptGetDecisionRiskPlan(dec, riskContext) : {});
     const riskGateFields = {
       risk_invalidation: Boolean(String(riskDraft.invalidation || '').trim()),
       risk_position_size: Number.isInteger(Number(riskDraft.positionSizeLots)) && Number(riskDraft.positionSizeLots) > 0,
@@ -1366,6 +1369,138 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
 
     const shHasData = !!dec.shortHorizon || window.dashboardInstrumentMode === 'equity';
     const shAvailable = !!dec.shortHorizon;
+    const shHasOsc = shAvailable && Object.prototype.hasOwnProperty.call(sh, 'oscillatingRange');
+    const shOsc = (shHasOsc && sh.oscillatingRange && typeof sh.oscillatingRange === 'object') ? sh.oscillatingRange : {};
+    const shOscStatus = String(shOsc.status || 'Insufficient history');
+    const shOscColor = shOscStatus === 'Oscillating range' ? 'var(--warn)' : 'var(--text-tertiary)';
+    const shOscHasRange = shOsc.rangePoints != null && Number.isFinite(Number(shOsc.rangePoints));
+    const shOscDuration = Number(shOsc.durationMinutes) || 0;
+    const shOscDurationLabel = shOscDuration >= 60
+      ? `${Math.floor(shOscDuration / 60)}h ${shOscDuration % 60}m`
+      : `${shOscDuration}m`;
+    const shOscDetailNote = shOscHasRange
+      ? `${shOsc.description || 'Multi-hour intraday price range.'} ${shOsc.reversalCount || 0} confirmed reversals over ${shOscDurationLabel}; observational context, not a breakout prediction.`
+      : `${shOsc.description || 'Collecting intraday price history.'} Collected ${shOscDurationLabel} of minute history (${shOsc.sampleCount || 0} samples); at least one hour is required.`;
+    const strategiesList = Array.isArray(d.strategies) ? d.strategies : [];
+    const autoStrategy = dec.autoStrategy && typeof dec.autoStrategy === 'object' ? dec.autoStrategy : {};
+    const autoStrategyLegs = Array.isArray(autoStrategy.legs) ? autoStrategy.legs : [];
+    const suggestedStrategyName = String(dec.suggestedStrategy || autoStrategy.name || '').trim();
+    const matchedStrategy = suggestedStrategyName
+      ? strategiesList.find(st => String((st && st.name) || '').trim().toLowerCase() === suggestedStrategyName.toLowerCase())
+      : strategiesList[0];
+    const legSig = legs => (Array.isArray(legs) ? legs : [])
+      .map(l => `${String(l && l.action || '').toUpperCase()}:${Number(l && l.strike)}:${String(l && l.type || '').toUpperCase()}`)
+      .sort()
+      .join('|');
+    const matchedLegs = matchedStrategy && Array.isArray(matchedStrategy.legs) ? matchedStrategy.legs : [];
+    const matchedLegsMatchAuto = !autoStrategyLegs.length || (matchedLegs.length === autoStrategyLegs.length && legSig(matchedLegs) === legSig(autoStrategyLegs));
+    const strategyGrade = matchedStrategy && matchedStrategy.grade ? String(matchedStrategy.grade).trim() : '';
+    const autoLegSummary = autoStrategyLegs.length
+      ? `${suggestedStrategyName || 'Suggested setup'} — ${autoStrategyLegs.map(leg => {
+          const act = String(leg && leg.action || '').toLowerCase();
+          const strike = leg && leg.strike != null ? fmtI(Number(leg.strike)) : '—';
+          const typ = String(leg && leg.type || '').toUpperCase();
+          const prem = leg && leg.ltp != null && Number.isFinite(Number(leg.ltp)) && Number(leg.ltp) > 0
+            ? ` ₹${fmtN(Number(leg.ltp), 1)}` : '';
+          return `${act} ${strike} ${typ}${prem}`;
+        }).join(', ')}${autoStrategy.netPremium != null && Number.isFinite(Number(autoStrategy.netPremium))
+          ? `. ${Number(autoStrategy.netPremium) >= 0 ? 'Net credit' : 'Net debit'} ₹${fmtN(Math.abs(Number(autoStrategy.netPremium)), 1)}.`
+          : '.'}`
+      : '';
+    const strategyRationale = String(
+      (matchedLegsMatchAuto && matchedStrategy && matchedStrategy.rationale)
+      || autoLegSummary
+      || dec.strategyCaution
+      || visibleTradeabilityReason
+      || ''
+    ).trim();
+    const strategyMetaItems = [];
+    if (autoStrategy.netPremium != null && Number.isFinite(Number(autoStrategy.netPremium))) {
+      const netPrem = Number(autoStrategy.netPremium);
+      strategyMetaItems.push(`${netPrem >= 0 ? 'Net credit' : 'Net debit'} ₹${fmtN(Math.abs(netPrem), 1)}`);
+    } else if (matchedStrategy && matchedStrategy.maxProfit) {
+      strategyMetaItems.push(`Max profit ${escapeHtml(String(matchedStrategy.maxProfit))}`);
+    }
+    if (autoStrategy.maxLoss != null && Number.isFinite(Number(autoStrategy.maxLoss))) {
+      strategyMetaItems.push(`Max loss ₹${fmtI(Math.round(Number(autoStrategy.maxLoss)))}`);
+    } else if (matchedStrategy && matchedStrategy.maxLoss) {
+      strategyMetaItems.push(`Max loss ${escapeHtml(String(matchedStrategy.maxLoss))}`);
+    }
+    if (autoStrategy.ivRegime) {
+      const ivRankText = autoStrategy.ivRank != null && Number.isFinite(Number(autoStrategy.ivRank))
+        ? ` (${fmtN(Number(autoStrategy.ivRank), 0)})`
+        : '';
+      strategyMetaItems.push(`IV ${escapeHtml(autoStrategy.ivRegime)}${ivRankText}`);
+    }
+    const strategyLegChips = autoStrategyLegs.map(leg => {
+      const action = String(leg && leg.action || '').toUpperCase();
+      const tone = action === 'BUY' ? 'buy' : 'sell';
+      const strike = leg && leg.strike != null ? fmtI(Number(leg.strike)) : '—';
+      const type = String(leg && leg.type || '').toUpperCase();
+      const ltpText = leg && leg.ltp != null && Number.isFinite(Number(leg.ltp)) && Number(leg.ltp) > 0
+        ? ` @ ₹${fmtN(Number(leg.ltp), 1)}`
+        : '';
+      return `<span class="dd-strategy-leg ${tone}"><strong>${escapeHtml(action)}</strong> ${escapeHtml(strike)} ${escapeHtml(type)}${ltpText}</span>`;
+    }).join('');
+    const showStrategySummary = !isCommodity || Boolean(suggestedStrategyName) || autoStrategyLegs.length > 0;
+    const strategySummaryHtml = showStrategySummary ? `
+      <div class="dd-strategy-summary" aria-label="Suggested strategy summary">
+        <div class="dd-strategy-head">
+          <div class="dd-strategy-title">
+            <span class="dd-strategy-kicker">Suggested Strategy</span>
+            <strong class="dd-strategy-name">${escapeHtml(suggestedStrategyName || (d.optionsUnavailable ? 'Unavailable (options offline)' : 'Wait — no directional setup'))}</strong>
+            ${strategyGrade ? `<span class="dd-strategy-grade">Grade ${escapeHtml(strategyGrade)}</span>` : ''}
+            <span class="dd-strategy-status ${riskDraft.complete ? 'conditional' : tradeabilityCls}">${escapeHtml(visibleTradeability)}</span>
+          </div>
+          ${(strategiesList.length || (!isCommodity && !d.optionsUnavailable))
+            ? `<button type="button" class="dd-strategy-jump" onclick="secJump('strategy-simulator-card')">Payoff &amp; Simulator →</button>`
+            : ''}
+        </div>
+        ${(strategyLegChips || strategyMetaItems.length) ? `
+        <div class="dd-strategy-meta">
+          ${strategyLegChips}
+          ${strategyMetaItems.length ? `<span class="dd-strategy-stats">${strategyMetaItems.join(' · ')}</span>` : ''}
+        </div>` : ''}
+        ${strategyRationale ? `<div class="dd-strategy-rationale">${escapeHtml(strategyRationale)}</div>` : ''}
+      </div>` : '';
+
+    const riskExample = window.ptComputeAutoRiskPlan ? window.ptComputeAutoRiskPlan(d, dec) : null;
+    const fmtExampleLevel = (n) => Number(n).toLocaleString('en-IN', {
+      maximumFractionDigits: Number.isInteger(Number(n)) ? 0 : 2,
+    });
+    const lotSizeNum = Number(d.lotSize);
+    const exampleLots = riskExample?.positionSizeLots || '1';
+    const exampleMaxLossNum = riskExample?.maximumLoss || (autoStrategy.maxLoss != null && Number.isFinite(Number(autoStrategy.maxLoss)) && Number(autoStrategy.maxLoss) > 0
+      ? Math.round(Number(autoStrategy.maxLoss))
+      : autoStrategy.netPremium != null && Number.isFinite(Number(autoStrategy.netPremium)) && Number(autoStrategy.netPremium) !== 0 && Number.isFinite(lotSizeNum) && lotSizeNum > 0
+        ? Math.max(100, Math.round(Math.abs(Number(autoStrategy.netPremium)) * lotSizeNum * 0.5))
+        : Math.max(500, Math.round((Number.isFinite(lotSizeNum) && lotSizeNum > 0 ? lotSizeNum : 50) * 35)));
+    const exampleInvalidation = riskExample?.invalidation || (biasIsBull
+      ? (wallBuild.peStrike != null ? `Spot below ${fmtExampleLevel(wallBuild.peStrike)} (PE wall)` : atm ? `Spot below ${fmtExampleLevel(atm)}` : 'Spot breaks intraday support')
+      : biasIsBear
+        ? (wallBuild.ceStrike != null ? `Spot above ${fmtExampleLevel(wallBuild.ceStrike)} (CE wall)` : atm ? `Spot above ${fmtExampleLevel(atm)}` : 'Spot breaks intraday resistance')
+        : (wallBuild.peStrike != null && wallBuild.ceStrike != null
+          ? `Spot breaks ${fmtExampleLevel(wallBuild.peStrike)}–${fmtExampleLevel(wallBuild.ceStrike)} range`
+          : atm ? `Spot breaks outside ${fmtExampleLevel(atm)} straddle band` : 'Spot breaks intraday range'));
+    const exampleTarget = biasIsBull && wallBuild.ceStrike != null
+      ? `target ${fmtExampleLevel(wallBuild.ceStrike)} (CE wall)`
+      : biasIsBear && wallBuild.peStrike != null
+        ? `target ${fmtExampleLevel(wallBuild.peStrike)} (PE wall)`
+        : 'target 50% max profit';
+    const exampleExitPlan = riskExample?.exitPlan || `Stop at invalidation or ₹${fmtExampleLevel(exampleMaxLossNum)}; ${exampleTarget}; exit by ${isCommodity ? '23:15' : '15:15'}`;
+    const lotHint = riskExample?.lotHint || (Number.isFinite(lotSizeNum) && lotSizeNum > 0 ? `1 (${lotSizeNum.toLocaleString('en-IN')} qty/lot)` : '1 lot');
+
+    const capitalConfirmation = d.capitalConfirmation || {};
+    const futuresOptionsDiv = d.futuresOptionsDivergence || {};
+    const confirmationStatus = futuresOptionsDiv.status || capitalConfirmation.confirmation || 'Confirmation unavailable';
+    const confirmationTone = /aligned|confirmed/i.test(confirmationStatus)
+      ? 'positive'
+      : /divergence|conflict|futures.*\+.*options/i.test(confirmationStatus)
+        ? 'caution'
+        : 'neutral';
+    const confirmationTitle = futuresOptionsDiv.description
+      || capitalConfirmation.confirmation
+      || 'Compare price action with futures and option activity.';
 
     return `
 <!-- Single root wrapper is required here: chain-renderer.js's live-tick
@@ -1411,20 +1546,29 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
         ${d.futSignal && d.futSignal !== bias ? `<div class="verdict-fut">Fut: <strong style="color:${biasCls(d.futSignal).includes('bull')?'var(--pos)':biasCls(d.futSignal).includes('bear')?'var(--neg)':'var(--warn)'}">${d.futSignal}</strong></div>` : ''}
         ${decisionEvidenceHtml}
         <details class="decision-risk-plan" data-risk-plan data-risk-plan-key="${escapeHtml(riskPlanKey)}" data-risk-symbol="${escapeHtml(riskContext.symbol)}" data-risk-expiry="${escapeHtml(riskContext.expiry)}" data-execution-eligible="${dec.executionEligible === true}" data-blocking-reason="${escapeHtml(remainingBlocker || tradeabilityReason)}" aria-label="Per-trade risk plan" ${riskDraft.complete ? '' : 'open'}>
-          <summary class="decision-risk-plan-heading"><strong>Before entry: complete your risk plan</strong><span class="decision-risk-plan-state">${riskDraft.complete ? (dec.executionEligible ? 'Complete' : 'Plan complete · setup blocked') : 'Required'}</span></summary>
-          <p class="decision-risk-plan-help">Type your own limits and exit conditions. Each field saves automatically for this setup.</p>
-          <div class="decision-risk-plan-grid">
-            <label>1 · Invalidation point<input data-risk-field="invalidation" type="text" value="${escapeHtml(riskDraft.invalidation || '')}" placeholder="e.g. Spot below 24,000" oninput="ptSaveDecisionRiskPlan(this)"><small>What price or event proves the setup wrong?</small></label>
-            <label>2 · Position size<input data-risk-field="positionSizeLots" type="number" min="1" step="1" value="${escapeHtml(riskDraft.positionSizeLots || '')}" placeholder="Number of lots" oninput="ptSaveDecisionRiskPlan(this)"><small>How many lots will you take?</small></label>
-            <label>3 · Maximum loss<input data-risk-field="maximumLoss" type="number" min="0.01" step="0.01" value="${escapeHtml(riskDraft.maximumLoss || '')}" placeholder="₹ amount" oninput="ptSaveDecisionRiskPlan(this)"><small>Largest loss you will accept.</small></label>
-            <label>4 · Exit plan<input data-risk-field="exitPlan" type="text" value="${escapeHtml(riskDraft.exitPlan || '')}" placeholder="e.g. Stop ₹X; target ₹Y; exit by 3:15" oninput="ptSaveDecisionRiskPlan(this)"><small>State your stop, target, and time exit.</small></label>
+          <summary class="decision-risk-plan-heading"><strong>${riskDraft.complete ? 'Per-trade risk plan' : 'Before entry: complete your risk plan'}</strong><span class="decision-risk-plan-state">${riskDraft.complete ? (dec.executionEligible ? 'Complete' : 'Plan complete · setup blocked') : 'Required'}</span></summary>
+          <div class="decision-risk-plan-help">
+            <span>Type your own limits and exit conditions, or let the algo auto-fill from capital &amp; OI levels.</span>
+            <span class="decision-risk-plan-actions">
+              <button type="button" class="decision-risk-plan-autofill-btn${riskAutoFillOn ? ' active' : ''}" aria-pressed="${riskAutoFillOn ? 'true' : 'false'}" onclick="ptToggleDecisionRiskPlanAutoFill(this)" title="Automatically compute and keep all four fields filled using 1.5% capital sizing and live OI levels unless manually edited">${riskAutoFillOn ? 'Auto-fill: ON' : 'Auto-fill: OFF'}</button>
+              <button type="button" class="decision-risk-plan-example-btn" onclick="ptFillDecisionRiskPlanExample(this)" title="Populate all four fields once with an example based on the current setup — review and adjust to your own limits">Fill example</button>
+            </span>
           </div>
-          <div class="decision-risk-plan-status" aria-live="polite">${riskDraft.complete ? (dec.executionEligible ? 'Saved for this setup. The user-triggered paper strategy is available.' : `Saved. Setup blocked: ${escapeHtml(remainingBlocker || tradeabilityReason)}`) : `Complete ${riskDraft.missing && riskDraft.missing.length ? riskDraft.missing.map(escapeHtml).join(', ') : 'all four fields'} to enable the user-triggered paper strategy action.`}</div>
+          <div class="decision-risk-plan-grid">
+            <label>1 · Invalidation point<input data-risk-field="invalidation" data-risk-example="${escapeHtml(exampleInvalidation)}" type="text" value="${escapeHtml(riskDraft.invalidation || '')}" placeholder="e.g. ${escapeHtml(exampleInvalidation)}" oninput="ptSaveDecisionRiskPlan(this)"><small>What price or event proves the setup wrong?</small></label>
+            <label>2 · Position size<input data-risk-field="positionSizeLots" data-risk-example="${exampleLots}" type="number" min="1" step="1" value="${escapeHtml(riskDraft.positionSizeLots || '')}" placeholder="e.g. ${escapeHtml(lotHint)}" oninput="ptSaveDecisionRiskPlan(this)"><small>How many lots will you take?</small></label>
+            <label>3 · Maximum loss<input data-risk-field="maximumLoss" data-risk-example="${exampleMaxLossNum}" type="number" min="0.01" step="0.01" value="${escapeHtml(riskDraft.maximumLoss || '')}" placeholder="e.g. ${exampleMaxLossNum}" oninput="ptSaveDecisionRiskPlan(this)"><small>Largest loss you will accept (₹).</small></label>
+            <label>4 · Exit plan<input data-risk-field="exitPlan" data-risk-example="${escapeHtml(exampleExitPlan)}" type="text" value="${escapeHtml(riskDraft.exitPlan || '')}" placeholder="e.g. ${escapeHtml(exampleExitPlan)}" oninput="ptSaveDecisionRiskPlan(this)"><small>State your stop, target, and time exit.</small></label>
+          </div>
+          <div class="decision-risk-plan-status" aria-live="polite">${riskDraft.complete ? (dec.executionEligible ? (riskDraft.source === 'algo' ? 'Auto-filled by risk algo (1.5% capital cap). Review or edit anytime; user-triggered paper strategy is available.' : 'Saved for this setup. The user-triggered paper strategy is available.') : `${riskDraft.source === 'algo' ? 'Auto-filled by risk algo' : 'Saved'}. Setup blocked: ${escapeHtml(remainingBlocker || tradeabilityReason)}`) : `Complete ${riskDraft.missing && riskDraft.missing.length ? riskDraft.missing.map(escapeHtml).join(', ') : 'all four fields'} to enable the user-triggered paper strategy action.`}</div>
         </details>
       </div>
       ${this._buildMiniChartHtml(d)}
       <section class="decision-flow-block decision-flow-levels verdict-key-levels">
-        <div class="decision-flow-label">Key Levels</div>
+        <div class="decision-flow-levels-head">
+          <div class="decision-flow-label">Key Levels</div>
+          <button type="button" class="decision-confirmation-chip decision-confirmation-chip--${confirmationTone}" onclick="secJump('zone-advanced-analytics')" title="${escapeHtml(confirmationTitle)}" aria-label="Confirmation: ${escapeHtml(confirmationStatus)}. Open Advanced Analytics"><span>Confirmation</span><strong>${escapeHtml(confirmationStatus)}</strong></button>
+        </div>
         <div class="decision-flow-level-grid">
           <div><span>ATM</span><strong>${atm?fmtI(atm):'—'}</strong></div>
           <div><span>Max Pain</span><strong>${d.maxPain!=null?fmtI(d.maxPain):'—'}</strong></div>
@@ -1510,6 +1654,21 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
           <strong>${escapeHtml(shCompressionText)}</strong>
         </div>
       </div>
+      ${shHasOsc ? `
+      <div class="short-horizon-osc" aria-label="Intraday oscillation context">
+        <div class="short-horizon-osc-head">
+          <span class="short-horizon-osc-kicker">Intraday Oscillation</span>
+          <strong class="short-horizon-osc-status" style="color:${shOscColor};">${escapeHtml(shOscStatus)}</strong>
+          <span class="advanced-analytics-info" tabindex="0" role="img" aria-label="${escapeHtml(shOscDetailNote)}" title="${escapeHtml(shOscDetailNote)}">i</span>
+        </div>
+        ${shOscHasRange ? `
+        <div class="short-horizon-osc-stats">
+          <div class="short-horizon-metric"><span>Observed band</span><strong>${fmtN(shOsc.lower, 2)} – ${fmtN(shOsc.upper, 2)}</strong></div>
+          <div class="short-horizon-metric"><span>Width / midpoint</span><strong>${fmtN(shOsc.rangePoints, 1)} pts / ${fmtN(shOsc.center, 2)}</strong></div>
+          <div class="short-horizon-metric"><span>Reversals</span><strong>${Number(shOsc.reversalCount) || 0} over ${escapeHtml(shOscDurationLabel)}</strong></div>
+        </div>` : `
+        <div class="short-horizon-osc-note">${escapeHtml(shOsc.description || `Collected ${shOscDurationLabel} of minute history (${shOsc.sampleCount || 0} samples); at least one hour is required.`)}</div>`}
+      </div>` : ''}
       ` : ''}
     </section>
     ` : ''}
@@ -1519,6 +1678,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
   <!-- ── Supporting signals; mounted always-expanded at the dashboard end ── -->
   <section class="card decision-detail-card" id="decision-detail-card" style="margin-bottom:10px;" aria-label="Active Signals">
     <div class="detail-body">
+      ${strategySummaryHtml}
 
       <!-- Key levels are shown in the top decision grid. -->
       <div class="dd-grid dd-grid-signals">

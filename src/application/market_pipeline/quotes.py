@@ -127,11 +127,67 @@ _INDEX_LAST_GOOD: dict[str, dict] = {}
 _INDEX_TICK_CANDIDATES: dict[str, dict] = {}
 _INDEX_MAX_TICK_PCT = 5.0
 _INDEX_CONFIRM_POLLS = 3
+_LAST_BATCH_PROVIDER: str | None = None
+
+
+def reset_batch_quote_cache() -> None:
+    """Drop per-provider index/batch quote caches on provider switch."""
+    global _LAST_BATCH_PROVIDER
+    _LAST_BATCH_PROVIDER = None
+    _INDEX_LAST_GOOD.clear()
+    _INDEX_TICK_CANDIDATES.clear()
+    _BATCH_CACHE.refill({})
+    _INDEX_QUOTES._cache.refill({})
+
+
+def _normalize_index_quote_row(row: dict | None) -> dict | None:
+    """Normalize provider-specific quote dicts (e.g. Upstox/Kotak) to {ltp, close, ...}."""
+    if not isinstance(row, dict) or not row:
+        return row
+    ltp = safe_float(
+        row.get("ltp")
+        if row.get("ltp") is not None
+        else (
+            row.get("last_price")
+            if row.get("last_price") is not None
+            else (
+                row.get("lastPrice")
+                if row.get("lastPrice") is not None
+                else row.get("last_traded_price")
+            )
+        )
+    )
+    ohlc = row.get("ohlc") if isinstance(row.get("ohlc"), dict) else {}
+    close = safe_float(
+        row.get("close")
+        if row.get("close") is not None
+        else (
+            ohlc.get("close")
+            if ohlc.get("close") is not None
+            else row.get("previous_close")
+        )
+    )
+    if (
+        row.get("ltp") == ltp
+        and row.get("close") == close
+        and ltp is not None
+    ):
+        return row
+    normalized = dict(row)
+    if ltp is not None:
+        normalized["ltp"] = ltp
+    if close is not None:
+        normalized["close"] = close
+    for key in ("open", "high", "low"):
+        if normalized.get(key) is None and ohlc.get(key) is not None:
+            normalized[key] = safe_float(ohlc.get(key))
+    return normalized
 
 
 def _guard_index_quotes(quotes):
     accepted = {}
-    for symbol, quote in (quotes or {}).items():
+    for symbol, raw_quote in (quotes or {}).items():
+        quote = _normalize_index_quote_row(raw_quote)
         ltp = safe_float((quote or {}).get("ltp"))
         last = _INDEX_LAST_GOOD.get(symbol)
         if ltp is None or ltp <= 0:
@@ -200,10 +256,16 @@ def fetch_all_pills_and_vix_batched():
 
 
 def _fetch_all_pills_and_vix_batched_locked():
+    global _LAST_BATCH_PROVIDER
+    active_provider = get_active_provider()
+    if _LAST_BATCH_PROVIDER != active_provider:
+        reset_batch_quote_cache()
+        _LAST_BATCH_PROVIDER = active_provider
+
     index_tokens = market_data.index_tokens()
     pairs_by_exchange = _index_pairs_by_exchange(
         index_tokens,
-        include_vix=get_active_provider() == "SMARTAPI",
+        include_vix=active_provider == "SMARTAPI",
     )
     if not pairs_by_exchange:
         return {}
@@ -213,7 +275,7 @@ def _fetch_all_pills_and_vix_batched_locked():
             "rate_limit_max_retries": 1,
             "rate_limit_backoff_s": 0.25,
         }
-        if get_active_provider() == "SMARTAPI"
+        if active_provider == "SMARTAPI"
         else {}
     )
     quotes = {}

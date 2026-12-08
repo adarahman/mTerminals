@@ -221,14 +221,20 @@ def test_option_contract_history_resolves_exchange_and_isolates_ce_pe_cache():
         "symbol": "SENSEX", "range": "5m", "instrument": "OPT",
         "expiry": "11-Dec-2026", "strike": "84000", "optType": "CE",
     })))
+    mcx_resp = asyncio.run(api.history(SimpleNamespace(query={
+        "symbol": "CRUDEOIL", "range": "5m", "instrument": "OPT",
+        "expiry": "20-Jul-2026", "strike": "6000", "optType": "CE",
+    })))
 
     assert ce_resp.status == 200
     assert ce_resp.headers["X-MTerminals-Instrument"] == "OPT"
     assert _response_json(ce_resp)[0]["c"] == 105.0
     assert _response_json(pe_resp)[0]["c"] == 205.0
     assert _response_json(bse_resp)[0]["c"] == 105.0
+    assert _response_json(mcx_resp)[0]["c"] == 105.0
     assert calls == [
         ("NIFTY", "10DEC2026", 25800, "CE", "FIVE_MINUTE", "NFO"),
         ("NIFTY", "10DEC2026", 25800, "PE", "FIVE_MINUTE", "NFO"),
         ("SENSEX", "11DEC2026", 84000, "CE", "FIVE_MINUTE", "BFO"),
+        ("CRUDEOIL", "20JUL2026", 6000, "CE", "FIVE_MINUTE", "MCX"),
     ]

@@ -389,13 +389,30 @@ function ptEstimateMarginBlocked(positions, wsState){
 // two can never drift out of sync with each other.
 function ptLiveReprice(pf, d){
   if(!pf || !pf.positions || !d) return pf;
+  const activeExpiryNorm = ptNormalizeExpiry(d.expiry);
   pf.positions.forEach(p=>{
     let liveLtp = null;
     if(p.instrument_type === 'INDEX'){
       liveLtp = parseFloat(d.spot) || null;
+    } else if(p.instrument_type === 'FUT'){
+      const posExpiryNorm = ptNormalizeExpiry(p.expiry);
+      if(!posExpiryNorm || posExpiryNorm === activeExpiryNorm){
+        liveLtp = parseFloat(d.futLTP) || null;
+      }
     } else if(p.instrument_type === 'CE' || p.instrument_type === 'PE'){
-      let rows = (d.chains && p.expiry && d.chains[p.expiry]) ? d.chains[p.expiry]
-        : ((!p.expiry || p.expiry === d.expiry) ? (d.chain||[]) : []);
+      const posExpiryNorm = ptNormalizeExpiry(p.expiry);
+      let rows = [];
+      if(d.chains && p.expiry){
+        if(d.chains[p.expiry]){
+          rows = d.chains[p.expiry];
+        } else if(posExpiryNorm){
+          const matchedKey = Object.keys(d.chains).find(k => ptNormalizeExpiry(k) === posExpiryNorm);
+          if(matchedKey) rows = d.chains[matchedKey];
+        }
+      }
+      if(!rows.length && (!posExpiryNorm || posExpiryNorm === activeExpiryNorm)){
+        rows = d.chain || [];
+      }
       const row = rows.find(r=>r.strike === p.strike);
       if(row) liveLtp = p.instrument_type === 'CE' ? row.ceLTP : row.peLTP;
     }
@@ -417,13 +434,27 @@ function ptLiveReprice(pf, d){
       }
     }
     if(liveLtp != null && symMatches){
-      const lot = ptGetLotSize(p.symbol);
+      const lot = ptUnitsPerLot(p.symbol, p.instrument_type, p.lot_size);
       if(lot == null){
         ptWarnUnresolvedLot(p.symbol);
       } else {
         p.last_price = liveLtp;
         p.unrealized_pnl = (liveLtp - p.avg_price) * p.net_qty_lots * lot;
         p._live = true;
+        p._brokerLtp = false;
+      }
+    } else if(liveLtp == null && (p.last_price == null || p._brokerLtp) && typeof window.ptResolveBrokerPositionLtp === 'function'){
+      const brokerLtp = window.ptResolveBrokerPositionLtp(p);
+      if(brokerLtp != null){
+        const lot = ptUnitsPerLot(p.symbol, p.instrument_type, p.lot_size);
+        if(lot == null){
+          ptWarnUnresolvedLot(p.symbol);
+        } else {
+          p.last_price = brokerLtp;
+          p.unrealized_pnl = (brokerLtp - p.avg_price) * p.net_qty_lots * lot;
+          p._live = false;
+          p._brokerLtp = true;
+        }
       }
     }
   });
@@ -540,6 +571,23 @@ function ptPnlClass(v){
   return v > 0 ? 'pt-pos' : (v < 0 ? 'pt-neg' : '');
 }
 
+const _PT_MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+function ptNormalizeExpiry(expiry){
+  const raw = String(expiry || '').trim();
+  if(!raw) return '';
+  let m = raw.match(/^(\d{2})[- ]?([A-Za-z]{3})[- ]?(\d{4})$/);
+  if(m){
+    const mon = _PT_MONTHS.find(x => x.toUpperCase() === m[2].toUpperCase());
+    if(mon) return m[1] + '-' + mon + '-' + m[3];
+  }
+  m = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if(m){
+    const mon = _PT_MONTHS[Number(m[2]) - 1];
+    if(mon) return m[3] + '-' + mon + '-' + m[1];
+  }
+  return raw;
+}
+
 // Compact "DD-Mon" rendering of the "DD-Mon-YYYY" expiry strings used
 // throughout the option chain — expiry is the single most important field
 // for a CE/PE/FUT order or position (and the defining field of a calendar
@@ -547,7 +595,8 @@ function ptPnlClass(v){
 // must never be silently dropped from the trade log / positions tables.
 function ptFmtExpiry(expiry){
   if(!expiry) return '—';
-  const parts = String(expiry).split('-');
+  const norm = ptNormalizeExpiry(expiry);
+  const parts = String(norm).split('-');
   return parts.length >= 2 ? (parts[0]+'-'+parts[1]) : expiry;
 }
 

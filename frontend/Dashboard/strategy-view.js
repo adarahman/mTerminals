@@ -54,7 +54,8 @@ class StrategyView {
   const isCredit = netVal >= 0;
 
   // ── PAYOFF CURVE ──
-  const range    = Math.max(atm * 0.05, 600);
+  const strikeStep = _data.strikeStep || _data.step || 50;
+  const range    = Math.max(atm * 0.05, strikeStep * 6);
   const center   = selectedStrike || spot || atm;
   const xMin     = center - range;
   const xMax     = center + range;
@@ -126,11 +127,13 @@ class StrategyView {
   const _drawPayoffOnCanvas = (canvasId) => {
   const canvas = document.getElementById(canvasId);
   if(!canvas) return;
+  const parentWidth = canvas.parentElement ? canvas.parentElement.clientWidth : 0;
+  if(!Number.isFinite(parentWidth) || parentWidth <= 28) return;
 
   // HiDPI — only resets the canvas (which clears the 2D context and is
   // what caused the visible flash) when the on-screen size actually
   // changed; every other tick just redraws onto the existing surface.
-  const W0 = canvas.parentElement.clientWidth - 28;
+  const W0 = parentWidth - 28;
   const H0 = parseInt(canvas.getAttribute('data-h'),10) || 280;
   const ctx = sizeCanvasIfChanged(canvas, W0, H0);
   const W = W0, H = H0;
@@ -292,9 +295,30 @@ class StrategyView {
       </span>`;
     }).join('');
     const executionReason = decision.strategyCaution || decision.tradeabilityReason || 'Decision Engine does not recommend execution.';
+    const engineMetaParts = [];
+    if (engineStrategy.netPremium != null && Number.isFinite(Number(engineStrategy.netPremium))) {
+      const prem = Number(engineStrategy.netPremium);
+      engineMetaParts.push(`${prem >= 0 ? 'Net credit' : 'Net debit'} ₹${fmtN(Math.abs(prem), 1)}`);
+    }
+    if (engineStrategy.maxProfit != null && Number.isFinite(Number(engineStrategy.maxProfit))) {
+      engineMetaParts.push(`Max profit ₹${fmtI(Math.round(Number(engineStrategy.maxProfit)))}`);
+    }
+    if (engineStrategy.maxLoss != null && Number.isFinite(Number(engineStrategy.maxLoss))) {
+      engineMetaParts.push(`Max loss ₹${fmtI(Math.round(Number(engineStrategy.maxLoss)))}`);
+    }
+    if (engineStrategy.ivRegime) {
+      const rankPart = engineStrategy.ivRank != null && Number.isFinite(Number(engineStrategy.ivRank))
+        ? ` (${fmtN(Number(engineStrategy.ivRank), 0)})`
+        : '';
+      engineMetaParts.push(`IV ${escapeHtml(engineStrategy.ivRegime)}${rankPart}`);
+    }
+    const engineMetaHtml = engineMetaParts.length
+      ? `<span class="strategy-engine-meta">${engineMetaParts.join(' · ')}</span>`
+      : '';
     const enginePickHtml = `<div style="flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:7px 0;border-top:1px solid var(--border);">
       <strong style="font-size:11px;">Decision Engine pick · ${escapeHtml(engineStrategy.name || 'Unavailable')}</strong>
       ${engineLegPills || '<span style="font-size:10px;color:var(--muted);">No strategy legs available.</span>'}
+      ${engineMetaHtml}
       <button type="button" onclick="ptExecuteDecisionStrategy()" title="Submits the Decision Engine strategy shown here; the payoff preview selection does not change these legs"
         ${executionReady && engineLegs.length ? '' : 'disabled'}
         style="cursor:${executionReady && engineLegs.length ? 'pointer' : 'not-allowed'};font-size:10px;font-weight:800;padding:3px 9px;border-radius:5px;
@@ -356,7 +380,13 @@ class StrategyView {
         <span style="color:${ac};">₹${fmtN(ltp,2)}</span>
       </span>`;
     }).join('');
-    const previewHeading = `<div class="strategy-preview-heading">${nameTag}${expiryPill}${staleExpiryWarn}${multiExpiryWarn}${pillsHtml}</div>`;
+    const gradeBadge = s.grade
+      ? `<span class="strategy-grade-badge">Grade ${escapeHtml(s.grade)}</span>`
+      : '';
+    const rationaleHtml = s.rationale
+      ? `<div class="strategy-rationale">${escapeHtml(s.rationale)}</div>`
+      : '';
+    const previewHeading = `<div class="strategy-preview-heading">${nameTag}${gradeBadge}${expiryPill}${staleExpiryWarn}${multiExpiryWarn}${pillsHtml}</div>${rationaleHtml}`;
     setHtmlIfChanged(legsEl, previewHeading + enginePickHtml);
   }
 }
@@ -378,8 +408,8 @@ class StrategyView {
   if(_data && _data.chain){
     chainStrikes = _data.chain.map(r=>r.strike).filter(Boolean).sort((a,b)=>a-b);
   } else if(strikes.length){
-    // fallback: ±10 strikes around ATM in steps of 50
-    const step = 50;
+    // fallback: ±10 strikes around ATM
+    const step = (_data && (_data.strikeStep || _data.step)) || 50;
     for(let i=-10;i<=10;i++) chainStrikes.push(atm + i*step);
   }
   const selectedVal = (_selStrike!=null && chainStrikes.includes(_selStrike)) ? _selStrike : atm;

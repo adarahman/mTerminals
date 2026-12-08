@@ -57,14 +57,7 @@ class DashboardWebSocketHandler:
 
         websocket = self._websocket_factory(heartbeat=20)
         await websocket.prepare(request)
-        self._clients.add(websocket)
         reconnect = request.query.get("reconnect") == "1"
-        self._metrics.websocket_connected(
-            self._connected_count(), reconnect=reconnect
-        )
-        started_at = time.monotonic()
-        self._log_connected()
-
         query_result = await self._query_controller.apply(request.query)
         await self._send_handshake(
             websocket,
@@ -73,6 +66,14 @@ class DashboardWebSocketHandler:
                 and not query_result.futures_reference_switched
             ),
         )
+        if getattr(websocket, "closed", False):
+            return websocket
+        self._clients.add(websocket)
+        self._metrics.websocket_connected(
+            self._connected_count(), reconnect=reconnect
+        )
+        started_at = time.monotonic()
+        self._log_connected()
 
         try:
             async for message in websocket:

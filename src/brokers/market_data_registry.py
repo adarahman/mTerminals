@@ -308,6 +308,13 @@ def set_active_provider(name: str) -> bool:
     _active_provider_name = name
     _active_provider_instance = candidate
 
+    try:
+        from application.market_pipeline.quotes import reset_batch_quote_cache
+
+        reset_batch_quote_cache()
+    except ImportError:
+        pass
+
     broker_event(
         logger,
         provider=name,

@@ -145,7 +145,10 @@ def build_core_runtime(
         commit_selection=feed_manager._commit_symbol_selection,
         signal_refresh=runtime_state.SYMBOL_SWITCH_EVENT.set,
         live_feed_enabled=lambda: runtime_state.USE_SMARTAPI,
-        live_feed_provider=lambda: runtime_state.LIVE_FEED_PROVIDER,
+        live_feed_provider=lambda: (
+            runtime_state.MARKET_SELECTION.data_source
+            or runtime_state.LIVE_FEED_PROVIDER
+        ),
         restart_feed=feed_manager._restart_live_feed,
     )
     data_source_switcher = DataSourceSwitcher(

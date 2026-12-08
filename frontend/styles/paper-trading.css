@@ -178,9 +178,10 @@
 #pt-portfolio-panel .focus-context-row{font-size:var(--fs-sm);}
 #pt-portfolio-panel .focus-context-label{font-size:var(--fs-xs);}
 #pt-portfolio-panel .pt-table-scroll{border:1px solid rgba(91,192,174,.16);border-radius:8px;background:rgba(3,10,14,.32);}
-#pt-portfolio-panel #pt-live-positions-table{min-width:980px;}
-#pt-portfolio-panel #pt-live-orders-table{min-width:960px;}
-#pt-portfolio-panel #pt-positions-table{min-width:820px;}
+#pt-portfolio-panel #pt-live-positions-table{min-width:1120px;}
+#pt-portfolio-panel #pt-live-orders-table{min-width:1040px;}
+#pt-portfolio-panel #pt-broker-trades-table{min-width:980px;}
+#pt-portfolio-panel #pt-positions-table{min-width:860px;}
 #pt-portfolio-panel .pt-live-order-time{font-size:10px;letter-spacing:-.045em;}
 #pt-portfolio-panel #pt-live-positions-table .pt-live-contract-cell{overflow:hidden;white-space:nowrap;}
 #pt-portfolio-panel .pt-live-contract-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;letter-spacing:-.035em;line-height:1.3;}
@@ -189,16 +190,16 @@
 #pt-portfolio-panel #pt-live-orders-table .pt-live-order-symbol-cell{overflow:hidden;white-space:nowrap;}
 #pt-portfolio-panel .pt-live-order-symbol{font-size:11px;letter-spacing:-.055em;}
 #pt-portfolio-panel .pt-live-order-exchange{font-size:9px;opacity:.6;letter-spacing:-.04em;}
-#pt-portfolio-panel #pt-orders-table{min-width:1120px;}
+#pt-portfolio-panel #pt-orders-table{min-width:1160px;}
 #pt-portfolio-panel .pt-table{font-size:var(--fs-base);}
 #pt-portfolio-panel .pt-table thead th{font-size:var(--fs-sm);padding:8px 10px;}
 #pt-portfolio-panel .pt-live-sort{font:inherit;color:inherit;text-transform:inherit;letter-spacing:inherit;background:none;border:0;padding:0;cursor:pointer;}
 #pt-portfolio-panel .pt-live-sort:hover,#pt-portfolio-panel .pt-live-sort:focus-visible{color:var(--text-primary,#fff);text-decoration:underline;text-underline-offset:3px;}
-#pt-portfolio-panel .pt-table th,#pt-portfolio-panel .pt-table td{overflow:visible;text-overflow:clip;padding:8px 10px;}
+#pt-portfolio-panel .pt-table th,#pt-portfolio-panel .pt-table td{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:8px 10px;}
 #pt-portfolio-panel .pt-side-badge{font-size:var(--fs-sm);}
 #pt-portfolio-panel .pt-table th{background:#11272a;color:#a9c9c2;border-color:rgba(91,192,174,.18);}
 #pt-portfolio-panel .pt-table tbody tr:hover{background:rgba(91,192,174,.07);}
-#pt-portfolio-panel #pt-orders-table th:last-child,#pt-portfolio-panel #pt-orders-table td:last-child{position:sticky;right:0;width:72px;text-align:center;border-left:1px solid rgba(91,192,174,.2);}
+#pt-portfolio-panel #pt-orders-table th:last-child,#pt-portfolio-panel #pt-orders-table td:last-child{position:sticky;right:0;width:88px;text-align:center;border-left:1px solid rgba(91,192,174,.2);}
 #pt-portfolio-panel #pt-orders-table th:last-child{z-index:3;background:#11272a;}
 #pt-portfolio-panel #pt-orders-table td:last-child{z-index:2;background:#0c1719;}
 #pt-portfolio-panel #pt-orders-table tbody tr:nth-child(even) td:last-child{background:#102022;}

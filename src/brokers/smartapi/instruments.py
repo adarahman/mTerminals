@@ -712,6 +712,22 @@ def get_commodity_option_contracts(
     )
 
 
+def get_commodity_option_contract(
+    underlying: str,
+    expiry: str,
+    strike: float,
+    opt_type: str,
+    refresh: bool = False,
+) -> Optional[dict]:
+    """Resolve an exact MCX CE/PE contract token by strike and expiry."""
+    global _default_resolver
+    if refresh or _default_resolver is None:
+        _default_resolver = InstrumentResolver().load(force_refresh=refresh)
+    return _default_resolver.get_commodity_execution_contract(
+        underlying, opt_type, expiry, strike=strike
+    )
+
+
 def get_available_expiries(underlying: str, refresh: bool = False) -> list[str]:
     """Future expiries from the public instrument master in display format."""
     global _default_resolver

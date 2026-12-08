@@ -32,6 +32,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Literal, Optional
 
 from infrastructure.paths import CACHE_DIR
@@ -107,6 +108,39 @@ def _fmt_strike(strike: float | None) -> str:
         return ""
     s = float(strike)
     return str(int(s)) if s == int(s) else repr(s)
+
+
+def _normalize_dash_expiry(expiry: str) -> str:
+    """Normalize broker-compact expiry strings (e.g. '15DEC2026') to '15-Dec-2026'."""
+    text = (expiry or "").strip()
+    if not text:
+        return ""
+    for fmt in ("%d-%b-%Y", "%d%b%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(text, fmt).strftime("%d-%b-%Y")  # noqa: DTZ007
+        except ValueError:
+            continue
+    return text
+
+
+def _lookup_price(
+    current_prices: dict[str, float],
+    *,
+    instrument_key: str,
+    symbol: str,
+    expiry: str,
+    strike: float | None,
+    instrument_type: str,
+) -> float | None:
+    ltp = current_prices.get(instrument_key)
+    if ltp is not None or not expiry:
+        return ltp
+    norm_expiry = _normalize_dash_expiry(expiry)
+    if norm_expiry and norm_expiry != expiry:
+        return current_prices.get(
+            _instrument_key(symbol, norm_expiry, strike, instrument_type)
+        )
+    return None
 
 
 def _instrument_key(symbol: str, expiry: str, strike: float | None,
@@ -676,7 +710,14 @@ class PaperTradingEngine:
         out = []
         for row in rows:
             d = dict(row)
-            ltp = current_prices.get(row["instrument_key"])
+            ltp = _lookup_price(
+                current_prices,
+                instrument_key=row["instrument_key"],
+                symbol=row["symbol"],
+                expiry=row["expiry"],
+                strike=row["strike"],
+                instrument_type=row["instrument_type"],
+            )
             d["last_price"] = ltp
             # Must match the *_apply_fill_to_position realized-P&L formula
             # (pnl_per_lot * closed_qty * lot_size) — this was previously

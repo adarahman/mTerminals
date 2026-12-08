@@ -224,18 +224,27 @@ class PriceChartEngine {
 
   addTick(price, t, vwap, sourceContext = null){
     const activeContext = this._getContext();
+    const incomingInstrument = sourceContext
+      && ['OPT', 'MCX_FUT', 'CDS_FUT', 'BENCHMARK'].includes(sourceContext.instrument)
+      ? sourceContext.instrument : 'EQ';
     const incomingContext = sourceContext
       ? {
         symbol: String(sourceContext.symbol || '').trim().toUpperCase(),
-        instrument: ['MCX_FUT', 'CDS_FUT', 'BENCHMARK'].includes(sourceContext.instrument) ? sourceContext.instrument : 'EQ',
-        expiry: ['MCX_FUT', 'CDS_FUT'].includes(sourceContext.instrument)
+        instrument: incomingInstrument,
+        expiry: ['OPT', 'MCX_FUT', 'CDS_FUT'].includes(incomingInstrument)
           ? String(sourceContext.expiry || '').trim().toUpperCase()
           : '',
+        strike: incomingInstrument === 'OPT' && sourceContext.strike != null
+          ? Number(sourceContext.strike) : '',
+        optType: incomingInstrument === 'OPT'
+          ? String(sourceContext.optType || '').trim().toUpperCase() : '',
       }
       : {
         symbol: (AppState.wsState && AppState.wsState.symbol) || PRICE_CHART_DEFAULT_SYMBOL,
         instrument: 'EQ',
         expiry: '',
+        strike: '',
+        optType: '',
       };
     if(this._contextKey(incomingContext) !== this._contextKey(activeContext)) return;
     const previousTick = this.chartData.getLastTick();

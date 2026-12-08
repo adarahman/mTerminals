@@ -78,12 +78,29 @@ def build_market_runtime(
     fetch_provider_spot_quotes: Callable[[str], dict],
     store_provider_spot_quotes: Callable[[str, dict], None],
 ) -> MarketRuntime:
+    def _fetch_spot_quote(symbol: str):
+        return market_data.get_spot_quote(symbol)
+
+    def _fetch_spot_quotes_batch(symbols):
+        batch_fn = getattr(market_data, "get_index_quotes_batch", None)
+        if callable(batch_fn):
+            return batch_fn(symbols)
+        out = {}
+        for sym in symbols:
+            try:
+                quote = market_data.get_spot_quote(sym)
+            except Exception:
+                quote = None
+            if quote:
+                out[sym] = quote
+        return out
+
     index_quotes = IndexQuoteLoop(
         enabled=runtime_state.USE_INDEX_QUOTES,
         symbols=index_symbols,
         active_symbol=lambda: runtime_state.MARKET_SELECTION.symbol,
-        get_spot_quote=market_data.get_spot_quote,
-        get_spot_quotes_batch=getattr(market_data, "get_index_quotes_batch", None),
+        get_spot_quote=_fetch_spot_quote,
+        get_spot_quotes_batch=_fetch_spot_quotes_batch,
         broadcast=broadcast,
         index_quotes=runtime_state.INDEX_QUOTES,
         poll_seconds=runtime_state.INDEX_QUOTE_SECONDS,
@@ -135,7 +152,10 @@ def build_market_runtime(
         pipeline_status=runtime_state.PIPELINE_STATUS,
         broadcast=broadcast,
         use_broker_services=lambda: runtime_state.USE_SMARTAPI,
-        live_feed_provider=lambda: runtime_state.LIVE_FEED_PROVIDER,
+        live_feed_provider=lambda: (
+            runtime_state.MARKET_SELECTION.data_source
+            or runtime_state.LIVE_FEED_PROVIDER
+        ),
         data_source=lambda: runtime_state.MARKET_SELECTION.data_source,
         feed_allowed=feed_allowed,
         fetch_all_eod=fetch_all_eod,

@@ -124,15 +124,6 @@
       <section id="commodity-option-chain" class="commodity-option-chain dashboard-workspace" data-dashboard-workspace="positioning" data-market-segment="snapshot" aria-label="Commodity option snapshot" title="Option chain refreshes every 10 seconds while this screen is open." tabindex="-1">
         <div id="zone-market-snapshot"><div id="commodity-chain-shared"></div></div>
       </section>
-      <section id="commodity-analytics" class="commodity-analytics dashboard-workspace" data-dashboard-workspace="institutional" aria-label="Commodity analytics">
-        <div class="commodity-analytics-heading">Option open-interest buildup · calls / puts</div>
-        <div class="commodity-analytics-grid commodity-oi-velocity-grid">
-          <div><span>5 minute</span><strong id="commodity-oi-velocity-5">Collecting</strong></div>
-          <div><span>15 minute</span><strong id="commodity-oi-velocity-15">Collecting</strong></div>
-          <div><span>30 minute</span><strong id="commodity-oi-velocity-30">Collecting</strong></div>
-        </div>
-        <p id="commodity-analytics-reason" class="commodity-analytics-reason">Change in call and put open interest across the selected expiry.</p>
-      </section>
       <details class="commodity-news" data-dashboard-workspace="positioning" open>
         <summary>
           <span>Latest commodity news</span>
@@ -326,21 +317,24 @@
           <div class="fd-panel">
             <div class="fd-panel-head">
               <span class="fd-panel-title">FII / DII NET FLOW — 30D</span>
-              <span class="fd-panel-meta">₹ CRORE</span>
+              <span class="fd-panel-meta" id="fdFlowMeta">₹ CRORE</span>
             </div>
             <div class="fd-flow-body">
-              <div class="fd-flow-chart"><canvas id="fdFlowCanvas" role="img" aria-label="FII and DII cash-market flow in Indian rupees over time">FII and DII flow values are listed in the surrounding report.</canvas></div>
+              <div class="fd-flow-chart">
+                <canvas id="fdFlowCanvas" role="img" aria-label="FII and DII cash-market flow in Indian rupees over time">FII and DII flow values are listed in the surrounding report.</canvas>
+                <div class="fd-flow-tooltip" id="fdFlowTooltip" role="status" aria-live="polite" hidden></div>
+              </div>
               <div class="fd-flow-legend">
                 <div class="fd-legend-item">
                   <span class="fd-legend-key"><span class="fd-swatch" style="background:var(--fd-violet)"></span>FII (CASH)</span>
                   <span class="fd-legend-val" id="fdLegendFii">--</span>
                 </div>
                 <div class="fd-legend-item">
-                  <span class="fd-legend-key"><span class="fd-swatch" style="background:var(--fd-grey)"></span>DII</span>
+                  <span class="fd-legend-key"><span class="fd-swatch" style="background:var(--fd-dii)"></span>DII</span>
                   <span class="fd-legend-val" id="fdLegendDii">--</span>
                 </div>
                 <div class="fd-legend-item">
-                  <span class="fd-legend-key">NET (30D)</span>
+                  <span class="fd-legend-key" id="fdLegendNetKey">NET (LATEST)</span>
                   <span class="fd-legend-val" id="fdLegendNet">--</span>
                 </div>
               </div>
@@ -350,7 +344,7 @@
           <div class="fd-panel">
             <div class="fd-panel-head">
               <span class="fd-panel-title">FII LONG-SHORT RATIO &amp; PARTICIPANT OI</span>
-              <span class="fd-panel-meta">FUTURES · % OF TOTAL</span>
+              <span class="fd-panel-meta">FII FUT L/S · TOTAL F&amp;O OI %</span>
             </div>
             <div class="fd-gauge-wrap">
               <div class="fd-gauge-readout">

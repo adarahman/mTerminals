@@ -1185,15 +1185,106 @@ window.ptExecuteDecisionStrategy = ptExecuteDecisionStrategy;
 // strategy path above; backend automatic execution still requires the
 // canonical executeRecommended flag, which remains false until a server-side
 // risk-plan workflow exists.
-function ptDecisionRiskPlanKey(decision, context = {}){
-  if(context.key) return context.key;
+const PT_RISK_PLAN_AUTOFILL_KEY = 'mterminals-risk-plan-autofill-v1';
+
+function ptFormatRiskExampleLevel(value){
+  const n = Number(value);
+  if(!Number.isFinite(n)) return '—';
+  return n.toLocaleString('en-IN', {
+    maximumFractionDigits: Number.isInteger(n) ? 0 : 2,
+  });
+}
+
+function ptIsRiskPlanAutoFillEnabled(){
+  try { return localStorage.getItem(PT_RISK_PLAN_AUTOFILL_KEY) === 'true'; }
+  catch (_) { return false; }
+}
+
+function ptSetRiskPlanAutoFillEnabled(enabled){
+  try { localStorage.setItem(PT_RISK_PLAN_AUTOFILL_KEY, enabled ? 'true' : 'false'); }
+  catch (_) { /* Storage may be disabled. */ }
+}
+
+function ptComputeAutoRiskPlan(data, decision){
+  const d = data || _data || {};
+  const dec = decision || d.decision || {};
+  const auto = dec.autoStrategy && typeof dec.autoStrategy === 'object' ? dec.autoStrategy : {};
+  const levels = dec.confirmationLevels && typeof dec.confirmationLevels === 'object' ? dec.confirmationLevels : {};
+  const bias = String(dec.bias || d.compositeBias || '').toUpperCase();
+  const isBull = bias === 'BULLISH';
+  const isBear = bias === 'BEARISH';
+  const isCommodity = d.instrument === 'MCX_FUT' || window.dashboardInstrumentMode === 'commodity';
+  const spot = Number(d.spot) || 0;
+  const atm = Number(d.atm) || (typeof activeAtm === 'function' ? Number(activeAtm(d)) : 0) || Math.round(spot);
+  const peWall = d.peWall != null && Number.isFinite(Number(d.peWall)) ? Number(d.peWall) : (levels.belowSupport != null ? Number(levels.belowSupport) : null);
+  const ceWall = d.ceWall != null && Number.isFinite(Number(d.ceWall)) ? Number(d.ceWall) : (levels.aboveResistance != null ? Number(levels.aboveResistance) : null);
+  const lotSizeNum = Number(d.lotSize);
+  const lotSize = Number.isFinite(lotSizeNum) && lotSizeNum > 0 ? lotSizeNum : 50;
+  const netPrem = Number(auto.netPremium);
+  const explicitMaxLoss = Number(auto.maxLoss);
+  const isCredit = Number.isFinite(netPrem) && netPrem > 0;
+  const perLotRisk = Number.isFinite(explicitMaxLoss) && explicitMaxLoss > 0
+    ? explicitMaxLoss
+    : Number.isFinite(netPrem) && netPrem !== 0
+      ? Math.max(100, Math.abs(netPrem) * lotSize * (isCredit ? 1.5 : 0.5))
+      : Math.max(500, (spot > 0 ? spot * 0.005 : 35) * lotSize);
+
+  const wsState = typeof AppState !== 'undefined' ? AppState.wsState : null;
+  const fundSummary = typeof window.ptComputeFundSummary === 'function' ? window.ptComputeFundSummary(wsState) : null;
+  const availableFund = fundSummary && Number.isFinite(Number(fundSummary.fund)) && Number(fundSummary.fund) > 0
+    ? Number(fundSummary.fund)
+    : (typeof PT_STARTING_CAPITAL === 'number' ? PT_STARTING_CAPITAL : 500000);
+  const riskBudget = availableFund * 0.015;
+  const confidence = Number(dec.confidence) || 0;
+  const dte = Number(d.dte);
+  const rawLots = perLotRisk > 0 ? Math.max(1, Math.min(5, Math.floor(riskBudget / perLotRisk) || 1)) : 1;
+  const positionSizeLots = String((dte === 0 || confidence < 55) ? 1 : rawLots);
+  const maximumLoss = String(Math.max(100, Math.round(perLotRisk * Number(positionSizeLots))));
+
+  const invalidation = isBull
+    ? (peWall != null ? `Spot below ${ptFormatRiskExampleLevel(peWall)} (PE wall)` : atm ? `Spot below ${ptFormatRiskExampleLevel(atm)}` : 'Spot breaks intraday support')
+    : isBear
+      ? (ceWall != null ? `Spot above ${ptFormatRiskExampleLevel(ceWall)} (CE wall)` : atm ? `Spot above ${ptFormatRiskExampleLevel(atm)}` : 'Spot breaks intraday resistance')
+      : (peWall != null && ceWall != null
+        ? `Spot breaks ${ptFormatRiskExampleLevel(peWall)}–${ptFormatRiskExampleLevel(ceWall)} range`
+        : atm ? `Spot breaks outside ${ptFormatRiskExampleLevel(atm)} straddle band` : 'Spot breaks intraday range');
+
+  const target = isBull && ceWall != null
+    ? `target ${ptFormatRiskExampleLevel(ceWall)} (CE wall)`
+    : isBear && peWall != null
+      ? `target ${ptFormatRiskExampleLevel(peWall)} (PE wall)`
+      : isCredit ? 'target 50% credit' : 'target 1.5x risk';
+  const exitTime = isCommodity ? '23:15' : (dte === 0 ? '15:00' : '15:15');
+  const exitPlan = `Stop at invalidation or ₹${ptFormatRiskExampleLevel(maximumLoss)}; ${target}; exit by ${exitTime}`;
+  const lotHint = Number.isFinite(lotSizeNum) && lotSizeNum > 0
+    ? `1 (${lotSizeNum.toLocaleString('en-IN')} qty/lot)`
+    : '1 lot';
+
+  return { invalidation, positionSizeLots, maximumLoss, exitPlan, lotHint };
+}
+
+function ptLegacyDecisionRiskPlanKey(decision, context = {}){
   const d = decision || {};
   return ['mterminals-risk-plan-v1', context.symbol || _data?.symbol || '', context.expiry || _data?.expiry || '',
     d.actionType || '', d.suggestedStrike == null ? '' : d.suggestedStrike].join(':');
 }
+
+function ptDecisionRiskPlanKey(decision, context = {}){
+  if(context.key) return context.key;
+  const symbol = String(context.symbol || _data?.symbol || '').trim().toUpperCase();
+  const expiry = String(context.expiry || _data?.expiry || '').trim().toUpperCase() || 'DEFAULT';
+  return ['mterminals-risk-plan-v1', symbol, expiry].join(':');
+}
+
 function ptGetDecisionRiskPlan(decision, context = {}){
   try {
-    const value = JSON.parse(localStorage.getItem(ptDecisionRiskPlanKey(decision, context)) || '{}');
+    const stableKey = ptDecisionRiskPlanKey(decision, context);
+    let raw = localStorage.getItem(stableKey);
+    if(!raw){
+      const legacyKey = ptLegacyDecisionRiskPlanKey(decision, context);
+      if(legacyKey !== stableKey) raw = localStorage.getItem(legacyKey);
+    }
+    const value = JSON.parse(raw || '{}');
     const lots = Number(value.positionSizeLots);
     const loss = Number(value.maximumLoss);
     const complete = Boolean(String(value.invalidation || '').trim())
@@ -1208,10 +1299,31 @@ function ptGetDecisionRiskPlan(decision, context = {}){
     return {...value, complete, missing};
   } catch (_) { return {complete:false}; }
 }
+
+function ptResolveDecisionRiskPlan(data, decision, context = {}){
+  const saved = ptGetDecisionRiskPlan(decision, context);
+  const autoFillOn = ptIsRiskPlanAutoFillEnabled();
+  if(!autoFillOn) return saved;
+  if(saved.complete && saved.source === 'manual') return saved;
+  const algo = ptComputeAutoRiskPlan(data, decision);
+  const next = {
+    invalidation: algo.invalidation,
+    positionSizeLots: algo.positionSizeLots,
+    maximumLoss: algo.maximumLoss,
+    exitPlan: algo.exitPlan,
+    source: 'algo',
+  };
+  try {
+    localStorage.setItem(ptDecisionRiskPlanKey(decision, context), JSON.stringify(next));
+  } catch (_) { /* Storage may be disabled. */ }
+  return ptGetDecisionRiskPlan(decision, context);
+}
+
 function ptDecisionRiskPlanReady(decision){
   return ptGetDecisionRiskPlan(decision).complete === true;
 }
-function ptSaveDecisionRiskPlan(input){
+
+function ptSaveDecisionRiskPlan(input, source = 'manual'){
   // Use the form containing the edited field. Commodity and primary
   // dashboards can temporarily leave more than one decision surface in the
   // document, so selecting the first plan globally can save against a
@@ -1221,17 +1333,19 @@ function ptSaveDecisionRiskPlan(input){
     || document.querySelector('[data-risk-plan]');
   if(!box || !_data) return;
   const decision = _data.decision || {};
-  const plan = {};
-  box.querySelectorAll('[data-risk-field]').forEach(input => { plan[input.dataset.riskField] = input.value.trim(); });
+  const plan = { source };
+  box.querySelectorAll('[data-risk-field]').forEach(field => { plan[field.dataset.riskField] = field.value.trim(); });
   const context = {symbol: box.dataset.riskSymbol, expiry: box.dataset.riskExpiry, key: box.dataset.riskPlanKey};
   const key = box.dataset.riskPlanKey || ptDecisionRiskPlanKey(decision, context);
   try { localStorage.setItem(key, JSON.stringify(plan)); }
   catch (_) { /* Storage may be disabled; execution remains blocked. */ }
   const saved = ptGetDecisionRiskPlan(decision, context);
+  const heading = box.querySelector('.decision-risk-plan-heading > strong');
   const summary = box.querySelector('.decision-risk-plan-state');
   const status = box.querySelector('.decision-risk-plan-status');
   const setupEligible = box.dataset.executionEligible === 'true';
-  if(summary) summary.textContent = saved.complete ? (setupEligible ? 'Complete' : 'Plan complete · setup blocked') : 'Required before entry';
+  if(heading) heading.textContent = saved.complete ? 'Per-trade risk plan' : 'Before entry: complete your risk plan';
+  if(summary) summary.textContent = saved.complete ? (setupEligible ? 'Complete' : 'Plan complete · setup blocked') : 'Required';
   const verdict = box.closest('.verdict')?.querySelector('.verdict-tradeability')
     || document.querySelector('.verdict-tradeability');
   if(verdict && saved.complete){
@@ -1245,14 +1359,53 @@ function ptSaveDecisionRiskPlan(input){
   }
   if(status) status.textContent = saved.complete
     ? (setupEligible
-      ? 'Saved for this setup. The user-triggered paper strategy is available.'
-      : `Saved. Setup blocked: ${box.dataset.blockingReason || 'another readiness check is failing.'}`)
+      ? (saved.source === 'algo'
+        ? 'Auto-filled by risk algo (1.5% capital cap). Review or edit anytime; user-triggered paper strategy is available.'
+        : 'Saved for this setup. The user-triggered paper strategy is available.')
+      : `${saved.source === 'algo' ? 'Auto-filled by risk algo' : 'Saved'}. Setup blocked: ${box.dataset.blockingReason || 'another readiness check is failing.'}`)
     : 'Complete all four fields to enable the user-triggered paper strategy action.';
 }
+
+function ptFillDecisionRiskPlanExample(trigger, source = 'manual'){
+  const box = trigger?.closest?.('[data-risk-plan]')
+    || document.querySelector('[data-risk-plan]');
+  if(!box) return;
+  const computed = _data ? ptComputeAutoRiskPlan(_data, _data.decision || {}) : null;
+  let firstInput = null;
+  box.querySelectorAll('[data-risk-field]').forEach((input) => {
+    const fieldName = input.dataset.riskField;
+    const val = (computed && computed[fieldName]) || input.dataset.riskExample || '';
+    if(val) input.value = val;
+    if(!firstInput) firstInput = input;
+  });
+  if(firstInput) ptSaveDecisionRiskPlan(firstInput, source);
+}
+
+function ptToggleDecisionRiskPlanAutoFill(trigger){
+  const next = !ptIsRiskPlanAutoFillEnabled();
+  ptSetRiskPlanAutoFillEnabled(next);
+  const box = trigger?.closest?.('[data-risk-plan]')
+    || document.querySelector('[data-risk-plan]');
+  if(box){
+    const btn = box.querySelector('.decision-risk-plan-autofill-btn');
+    if(btn){
+      btn.classList.toggle('active', next);
+      btn.setAttribute('aria-pressed', next ? 'true' : 'false');
+      btn.textContent = next ? 'Auto-fill: ON' : 'Auto-fill: OFF';
+    }
+    if(next) ptFillDecisionRiskPlanExample(trigger, 'algo');
+  }
+}
+
 window.ptDecisionRiskPlanKey = ptDecisionRiskPlanKey;
 window.ptGetDecisionRiskPlan = ptGetDecisionRiskPlan;
+window.ptResolveDecisionRiskPlan = ptResolveDecisionRiskPlan;
+window.ptComputeAutoRiskPlan = ptComputeAutoRiskPlan;
+window.ptIsRiskPlanAutoFillEnabled = ptIsRiskPlanAutoFillEnabled;
 window.ptDecisionRiskPlanReady = ptDecisionRiskPlanReady;
 window.ptSaveDecisionRiskPlan = ptSaveDecisionRiskPlan;
+window.ptFillDecisionRiskPlanExample = ptFillDecisionRiskPlanExample;
+window.ptToggleDecisionRiskPlanAutoFill = ptToggleDecisionRiskPlanAutoFill;
 
 // BUGFIX: the symbol/expiry/strike/LTP sync below used to live AFTER the
 // `if(!wsState.portfolio) return;` guard in the orchestrator, which meant

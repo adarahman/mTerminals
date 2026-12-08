@@ -947,3 +947,229 @@ test('page refresh preserves active workspace, ledger view, open modal, and equi
   expect(state.wsUrl).toContain('symbol=BANKNIFTY');
   expect(state.wsUrl).toContain('futuresExpiry=NEXT');
 });
+
+test('commodity strategy and active signals remain visible across quote and chain polls', async ({ page }) => {
+  await page.routeWebSocket('**/ws*', (ws) => {
+    ws.send(JSON.stringify({
+      type: 'full',
+      version: 'v1',
+      payload: {
+        symbol: 'NIFTY', expiry: '31-DEC-2099', futuresExpiry: 'NEAR',
+        spot: 24800, atm: 24800,
+        chain: [{ strike: 24800, atm: true, ceLTP: 120, peLTP: 115 }],
+        greeks: [{ strike: 24800, cDelta: 0.5, pDelta: -0.5, netGEX: 5 }],
+        lastUpdated: new Date().toISOString(),
+      },
+    }));
+  });
+  await page.route('**/api/commodities/**', async (route) => {
+    const url = route.request().url();
+    if (url.includes('/api/commodities/symbols')) {
+      return route.fulfill({ json: { symbols: ['CRUDEOIL', 'NATURALGAS', 'GOLD'] } });
+    }
+    if (url.includes('/api/commodities/futures-expiries')) {
+      return route.fulfill({ json: { contracts: [{ which: 'NEAR', expiry: '20-Jul-2026' }] } });
+    }
+    if (url.includes('/api/commodities/quote')) {
+      return route.fulfill({
+        json: {
+          provider: 'SMARTAPI',
+          quote: {
+            Underlying: 'CRUDEOIL', Contract: 'CRUDEOIL20JUL26FUT',
+            LTP: 6012, Change: 45, PctChange: 0.75, LotSize: 100,
+            Expiry: '20-Jul-2026', Open: 5980, High: 6030, Low: 5960,
+            Volume: 12000, OI: 8400, FiveMinute: { available: false },
+          },
+        },
+      });
+    }
+    if (url.includes('/api/commodities/option-chain')) {
+      return route.fulfill({
+        json: {
+          provider: 'SMARTAPI',
+          symbol: 'CRUDEOIL',
+          expiry: '20JUL2026',
+          expiries: ['20JUL2026'],
+          chain: {
+            symbol: 'CRUDEOIL',
+            expiry: '20JUL2026',
+            spot: 6012,
+            atm_strike: 6000,
+            strike_step: 50,
+            lot_size: 100,
+            rows: [
+              { strike: 5950, type: 'CE', oi: 200, oi_change: -20, ltp: 95, net_change: 8, volume: 40 },
+              { strike: 5950, type: 'PE', oi: 900, oi_change: 150, ltp: 32, net_change: -6, volume: 120 },
+              { strike: 6000, type: 'CE', oi: 800, oi_change: 50, ltp: 62, net_change: -4, volume: 200 },
+              { strike: 6000, type: 'PE', oi: 1100, oi_change: 220, ltp: 60, net_change: -7.5, volume: 250 },
+            ],
+            strategies: [
+              {
+                name: 'Bull Call Spread',
+                grade: 'A',
+                rationale: 'Defined-risk bullish spread.',
+                legs: [
+                  { action: 'BUY', strike: 6000, type: 'CE', lots: 1, ltp: 62 },
+                  { action: 'SELL', strike: 6050, type: 'CE', lots: 1, ltp: 38 },
+                ],
+                netCredit: -24,
+              },
+            ],
+            suggested_strategy: 'Bull Call Spread',
+            auto_strategy: {
+              name: 'Bull Call Spread',
+              legs: [
+                { action: 'BUY', strike: 6000, type: 'CE', lots: 1, ltp: 62 },
+                { action: 'SELL', strike: 6050, type: 'CE', lots: 1, ltp: 38 },
+              ],
+              netPremium: -24,
+            },
+            active_signals: [
+              { id: 'regime:long build-up', text: 'MCX futures regime: Long Build-up', severity: 'ok' },
+              { id: 'strike:6000:pe:writing buildup', text: 'Strike 6000 PE writing (Writing BuildUp)', severity: 'ok' },
+            ],
+          },
+          analysis: {
+            verdict: 'BULLISH',
+            bias_strength: 'MODERATE',
+            confidence: 74,
+            put_call_oi_ratio: 1.4,
+            active_signals: [
+              { id: 'regime:long build-up', text: 'MCX futures regime: Long Build-up', severity: 'ok' },
+              { id: 'strike:6000:pe:writing buildup', text: 'Strike 6000 PE writing (Writing BuildUp)', severity: 'ok' },
+            ],
+          },
+        },
+      });
+    }
+    return route.fulfill({ json: {} });
+  });
+
+  const pageErrors = await openDashboard(page);
+  await page.evaluate(() => {
+    window.setDashboardInstrumentMode('commodity');
+  });
+
+  const detailCard = page.locator('#decision-detail-card');
+  const strategySummary = detailCard.locator('.dd-strategy-summary');
+  const activeSignals = detailCard.locator('.dd-sig-list');
+  await expect(strategySummary).toBeVisible();
+  await expect(strategySummary).toContainText('Bull Call Spread');
+  await expect(activeSignals).toBeVisible();
+  await expect(activeSignals).toContainText('MCX futures regime: Long Build-up');
+
+  // Wait past multiple 1s quote refreshes & live quote ticks to verify persistence.
+  await page.evaluate(() => {
+    window.commodityPrices.applyLiveQuote({
+      symbol: 'CRUDEOIL',
+      quote: {
+        Underlying: 'CRUDEOIL', Contract: 'CRUDEOIL20JUL26FUT',
+        LTP: 6018, Change: 51, PctChange: 0.85, LotSize: 100, Expiry: '20-Jul-2026',
+      },
+    });
+  });
+  await page.waitForTimeout(2300);
+  await expect(strategySummary).toBeVisible();
+  await expect(activeSignals).toBeVisible();
+
+  await strategySummary.locator('.dd-strategy-jump').click();
+  const simCard = page.locator('#strategy-simulator-card');
+  const secStrats = page.locator('#sec-strats');
+  await expect(simCard).toBeVisible();
+  await expect(secStrats).toBeVisible();
+  await page.waitForTimeout(1200);
+  await expect(secStrats).toBeVisible();
+  expect(pageErrors).toEqual([]);
+});
+
+test('commodity option chain chart opens option contract instead of futures across live quotes', async ({ page }) => {
+  const historyRequests = [];
+  await page.routeWebSocket('**/ws*', () => {});
+  await page.route('**/api/history**', async (route) => {
+    historyRequests.push(route.request().url());
+    return route.fulfill({ json: [] });
+  });
+  await page.route('**/api/commodities/**', async (route) => {
+    const url = route.request().url();
+    if (url.includes('/api/commodities/symbols')) {
+      return route.fulfill({ json: { symbols: ['CRUDEOIL'] } });
+    }
+    if (url.includes('/api/commodities/futures-expiries')) {
+      return route.fulfill({ json: { contracts: [{ which: 'NEAR', expiry: '20-Jul-2026' }] } });
+    }
+    if (url.includes('/api/commodities/quote')) {
+      return route.fulfill({
+        json: {
+          provider: 'SMARTAPI',
+          quote: {
+            Underlying: 'CRUDEOIL', Contract: 'CRUDEOIL20JUL26FUT',
+            LTP: 6012, Change: 45, PctChange: 0.75, LotSize: 100,
+            Expiry: '20-Jul-2026', Open: 5980, High: 6030, Low: 5960,
+            Volume: 12000, OI: 8400, FiveMinute: { available: false },
+          },
+        },
+      });
+    }
+    if (url.includes('/api/commodities/option-chain')) {
+      return route.fulfill({
+        json: {
+          provider: 'SMARTAPI',
+          symbol: 'CRUDEOIL',
+          expiry: '20JUL2026',
+          expiries: ['20JUL2026'],
+          chain: {
+            symbol: 'CRUDEOIL',
+            expiry: '20JUL2026',
+            spot: 6012,
+            atm_strike: 6000,
+            strike_step: 50,
+            lot_size: 100,
+            rows: [
+              { strike: 6000, type: 'CE', oi: 800, oi_change: 50, ltp: 62, net_change: 4, pct_change: 6.9, volume: 200 },
+              { strike: 6000, type: 'PE', oi: 1100, oi_change: 220, ltp: 58, net_change: -3, pct_change: -4.9, volume: 250 },
+            ],
+          },
+          analysis: { verdict: 'BULLISH', bias_strength: 'MODERATE', confidence: 74, put_call_oi_ratio: 1.38 },
+        },
+      });
+    }
+    return route.fulfill({ json: {} });
+  });
+
+  const pageErrors = await openDashboard(page);
+  await page.evaluate(() => {
+    window.setDashboardInstrumentMode('commodity');
+  });
+  await page.locator('button[data-primary-nav="market"]').click();
+  await page.locator('#chain-summary-card button', { hasText: 'Option Chain' }).click();
+  const chainModal = page.locator('#option-chain-modal');
+  await expect(chainModal).toHaveClass(/open/);
+  const ceChartBtn = chainModal.locator('td.ltp.ce button.pt-ltp-click').first();
+  await expect(ceChartBtn).toBeVisible();
+  await ceChartBtn.click();
+
+  const chartModal = page.locator('#price-chart-modal');
+  await expect(chartModal).toHaveClass(/open/);
+  await expect(chartModal.locator('.oc-modal-title')).toContainText('CRUDEOIL 6,000 CE · 20JUL2026');
+  await expect(chartModal.locator('#price-chart-context-grid')).toContainText('Option Contract');
+
+  // Fire live futures quote ticks and wait past the 1s quote polling interval:
+  // the chart must remain scoped to CRUDEOIL 6000 CE (OPT), never MCX_FUT.
+  await page.evaluate(() => {
+    window.commodityPrices.applyLiveQuote({
+      symbol: 'CRUDEOIL',
+      quote: {
+        Underlying: 'CRUDEOIL', Contract: 'CRUDEOIL20JUL26FUT',
+        LTP: 6025, Change: 58, PctChange: 0.97, LotSize: 100, Expiry: '20-Jul-2026',
+      },
+    });
+  });
+  await page.waitForTimeout(1300);
+  const ctxAfterQuote = await page.evaluate(() => window.priceChart._getContext());
+  expect(ctxAfterQuote.instrument).toBe('OPT');
+  expect(ctxAfterQuote.strike).toBe(6000);
+  expect(ctxAfterQuote.optType).toBe('CE');
+  await expect(chartModal.locator('#price-chart-context-grid')).toContainText('Option Contract');
+  expect(historyRequests.some((u) => u.includes('instrument=OPT') && u.includes('strike=6000') && u.includes('optType=CE'))).toBe(true);
+  expect(pageErrors).toEqual([]);
+});

@@ -29,6 +29,10 @@ assert.match(scenario, /P&amp;L \/ unit \(gross\)/,
   'scenario payoff must identify its unit and gross basis');
 assert.match(scenario, /excludes lot multiplier, brokerage, taxes, fees and slippage/,
   'scenario payoff assumptions must disclose excluded costs');
+assert.match(scenario, /title="\$\{scenarioEstimateNote\}"[\s\S]*Scenario P&amp;L/,
+  'scenario estimate note must move to header hover info instead of a separate footer line');
+assert.doesNotMatch(scenario, /<div class="legend-foot"[^>]*>Scenario estimate only/,
+  'scenario card must not render the duplicate legend-foot disclaimer block');
 assert.match(backtest, /snapshotCount/,
   'backtest must show the historical sample size');
 assert.match(backtest, /transaction costs.*excluded/s,

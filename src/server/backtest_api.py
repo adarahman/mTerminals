@@ -40,6 +40,7 @@ async def handle_backtest(
             max_trades_per_symbol_per_day=int_param("maxTradesPerSymbolPerDay", 10),
             use_account_guard=enabled("useAccountGuard"),
             override_execute_recommended=enabled("overrideExecuteRecommended"),
+            include_spreads=enabled("includeSpreads"),
         )
     except Exception as exc:
         logger.error(f"[http] /api/backtest failed for {symbol}: {exc}")

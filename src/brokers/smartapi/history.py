@@ -234,10 +234,17 @@ def get_commodity_futures_candles(underlying, expiry, interval, fromdate, todate
 def get_option_candles(underlying, expiry_ddmmmyyyy, strike, opt_type, interval,
                         fromdate, todate, exchange="NFO"):
     """e.g. get_option_candles('NIFTY', '31JUL2026', 24200, 'CE', 'FIVE_MINUTE', ...)"""
-    resolved = find_option_token(underlying, expiry_ddmmmyyyy, strike, opt_type, exchange)
-    if not resolved:
+    if str(exchange or "").upper() == "MCX":
+        from brokers.smartapi.instruments import get_commodity_option_contract
+
+        resolved = get_commodity_option_contract(
+            underlying, expiry_ddmmmyyyy, strike, opt_type
+        )
+    else:
+        resolved = find_option_token(underlying, expiry_ddmmmyyyy, strike, opt_type, exchange)
+    if not resolved or not resolved.get("token"):
         return []
-    return fetch_candles_chunked(exchange, resolved["token"], interval, fromdate, todate)
+    return fetch_candles_chunked(exchange, str(resolved["token"]), interval, fromdate, todate)
 
 
 def get_option_oi_history(underlying, expiry_ddmmmyyyy, strike, opt_type, interval,

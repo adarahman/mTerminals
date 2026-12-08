@@ -150,6 +150,67 @@ const checks = [
   ]);
 }
 
+{
+  const uiControlsSrc = fs.readFileSync(
+    new URL('../Dashboard/ui-controls.js', import.meta.url),
+    'utf8',
+  );
+  const zones = {
+    'zone-capital-flow': { id: 'zone-capital-flow', tagName: 'DIV', style: {}, closest: () => null, getBoundingClientRect: () => ({ top: 100 }) },
+    'zone-institutional': { id: 'zone-institutional', tagName: 'DIV', style: {}, closest: () => null, getBoundingClientRect: () => ({ top: 100 }) },
+    'zone-advanced-analytics': { id: 'zone-advanced-analytics', tagName: 'DIV', style: {}, closest: () => null, getBoundingClientRect: () => ({ top: 100 }) },
+    'zone-confirmation': { id: 'zone-confirmation', tagName: 'DIV', style: {}, closest: () => null, getBoundingClientRect: () => ({ top: 100 }) },
+    'advanced-analytics-card': { id: 'advanced-analytics-card', tagName: 'DETAILS', open: false },
+  };
+  const workspaces = ['flow', 'institutional', 'advanced', 'validation'].map((k) => ({
+    dataset: { dashboardWorkspace: k },
+    hidden: true,
+  }));
+  const segButtons = ['flow', 'institutional', 'advanced', 'validation'].map((k) => {
+    const cls = new Set();
+    return {
+      dataset: { segmentKey: k },
+      attrs: {},
+      classList: { toggle: (name, on) => (on ? cls.add(name) : cls.delete(name)), contains: (name) => cls.has(name) },
+      setAttribute(name, val) { this.attrs[name] = val; },
+      removeAttribute(name) { delete this.attrs[name]; },
+    };
+  });
+  const uiCtx = vm.createContext({
+    document: {
+      documentElement: {},
+      body: { dataset: {} },
+      getElementById: (id) => zones[id] || null,
+      querySelectorAll: (sel) => {
+        if (sel === '[data-dashboard-workspace]') return workspaces;
+        if (sel === '.analytics-segment-nav [data-segment-key]') return segButtons;
+        return [];
+      },
+    },
+    window: { scrollY: 0, scrollTo() {} },
+    getComputedStyle: () => ({ getPropertyValue: () => '60' }),
+    requestAnimationFrame: () => {},
+    setTimeout: () => {},
+    updateStickyOffsets: () => {},
+  });
+  vm.runInContext(`${uiControlsSrc}\nthis.UiControls = UiControls;`, uiCtx);
+  const ui = new uiCtx.UiControls();
+
+  ui.secJump('zone-capital-flow');
+  const flowOk = ui.analyticsSegment === 'flow' && !workspaces[0].hidden && workspaces[1].hidden;
+  ui.secJump('zone-institutional');
+  const instOk = ui.analyticsSegment === 'institutional' && !workspaces[1].hidden && workspaces[0].hidden;
+  ui.secJump('zone-advanced-analytics');
+  const advOk = ui.analyticsSegment === 'advanced' && !workspaces[2].hidden && zones['advanced-analytics-card'].open === true;
+  ui.secJump('zone-confirmation');
+  const valOk = ui.analyticsSegment === 'validation' && !workspaces[3].hidden && segButtons[3].attrs['aria-current'] === 'page';
+
+  checks.push([
+    'analytics segment tabs switch workspaces via secJump without missing target map',
+    flowOk && instOk && advOk && valOk,
+  ]);
+}
+
 let failed = 0;
 for (const [name, ok] of checks) {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}`);

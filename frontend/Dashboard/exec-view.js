@@ -561,11 +561,11 @@ class ExecView {
     return `<strong style="color:var(--txt);">${fmtN(net,0)}</strong> <span style="color:${clr};font-size:0.8em;">(${fmtSigned(chg)})</span>`;
   }, 'Put Net OI minus Call Net OI (both long − short); parenthetical is day-over-day change vs ' + (s.compare_date||'—'));
 
-  const dayChgRow = metricRow('Day Chg', (p) => {
+  const dayChgRow = metricRow('Index Fut Day Chg', (p) => {
     const netChg = s[`${p}_index_fut_net_chg`];
     const clr = netChg > 0 ? 'var(--green)' : netChg < 0 ? 'var(--red)' : 'var(--txt3)';
     return `<strong style="color:${clr};">${fmtSigned(netChg)}</strong>`;
-  }, `Change vs prior trading day (${s.compare_date||'—'})`);
+  }, `Index futures net OI change vs prior trading day (${s.compare_date||'—'})`);
 
   const ratioRow = metricRow('Long/Short Ratio', (p) => {
     const ratio    = s[`${p}_index_fut_long_short_ratio`];
@@ -588,10 +588,10 @@ class ExecView {
       <thead>${headerRow}</thead>
       <tbody>
         ${netOiRow}
+        ${dayChgRow}
         ${optCallNetRow}
         ${optPutNetRow}
         ${optNetOiRow}
-        ${dayChgRow}
         ${ratioRow}
         ${pcrRow}
       </tbody>

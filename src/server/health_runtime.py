@@ -25,12 +25,16 @@ class RuntimeHealthSnapshot:
     def _feed_connections(self) -> tuple[bool, bool, bool]:
         smartapi = upstox = shoonya = False
         if self._state.USE_SMARTAPI:
-            provider = self._state.LIVE_FEED_PROVIDER
+            selection = getattr(self._state, "MARKET_SELECTION", None)
+            provider = (
+                getattr(selection, "data_source", None)
+                or self._state.LIVE_FEED_PROVIDER
+            )
             if provider == "UPSTOX":
                 upstox = self._state.FEEDS["UPSTOX"].connected
             elif provider == "SHOONYA":
                 shoonya = self._state.FEEDS["SHOONYA"].connected
-            else:
+            elif provider == "SMARTAPI":
                 smartapi = self._state.FEEDS["SMARTAPI"].connected
         return smartapi, upstox, shoonya
 

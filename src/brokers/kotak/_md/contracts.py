@@ -8,6 +8,8 @@ from ``.scrip_master``. Also enumerates expiries for an underlying.
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from datetime import datetime
 
 from brokers.kotak.client import _session
@@ -61,25 +63,53 @@ def _normalize_scrip_row(raw: dict) -> dict | None:
     }
 
 
+_CONTRACTS_TTL_SECONDS = 30.0
+_CONTRACTS_CACHE_LOCK = threading.Lock()
+_CONTRACTS_INFLIGHT: dict[tuple[str, str], threading.Lock] = {}
+_CONTRACTS_CACHE: dict[tuple[str, str, int, int], tuple[float, list[dict]]] = {}
+
+
 def _contracts_for(underlying: str) -> list[dict]:
     """Use Neo's own segment-aware search/cache before manual CSV parsing."""
+    symbol = underlying.upper()
     segment = _fo_segment(underlying)
-    try:
-        result = _session.client.search_scrip(
-            exchange_segment=segment,
-            symbol=underlying.upper(),
-            expiry="",
-            option_type="CE,PE,FUT",
-            strike_price="",
-            ignore_50multiple=False,
-        )
-        raw_rows = result if isinstance(result, list) else (result or {}).get("data", [])
-        rows = [row for item in raw_rows if (row := _normalize_scrip_row(item))]
+    client = getattr(_session, "client", None)
+    search_fn = getattr(client, "search_scrip", None)
+    cache_key = (segment, symbol, id(client), id(search_fn))
+
+    now = time.monotonic()
+    with _CONTRACTS_CACHE_LOCK:
+        cached = _CONTRACTS_CACHE.get(cache_key)
+        if cached is not None and (now - cached[0]) < _CONTRACTS_TTL_SECONDS:
+            return cached[1]
+        key_lock = _CONTRACTS_INFLIGHT.setdefault((segment, symbol), threading.Lock())
+
+    with key_lock:
+        now = time.monotonic()
+        with _CONTRACTS_CACHE_LOCK:
+            cached = _CONTRACTS_CACHE.get(cache_key)
+            if cached is not None and (now - cached[0]) < _CONTRACTS_TTL_SECONDS:
+                return cached[1]
+        rows: list[dict] = []
+        try:
+            result = _session.client.search_scrip(
+                exchange_segment=segment,
+                symbol=symbol,
+                expiry="",
+                option_type="CE,PE,FUT",
+                strike_price="",
+                ignore_50multiple=False,
+            )
+            raw_rows = result if isinstance(result, list) else (result or {}).get("data", [])
+            rows = [row for item in raw_rows if (row := _normalize_scrip_row(item))]
+        except Exception as exc:
+            logger.info("[kotak_market_data] search_scrip(%s, %s) unavailable: %s", segment, underlying, exc)
+        if not rows:
+            rows = [row for row in _load_fo_scrips(segment) if row.get("name") == symbol]
         if rows:
-            return rows
-    except Exception as exc:
-        logger.info("[kotak_market_data] search_scrip(%s, %s) unavailable: %s", segment, underlying, exc)
-    return [row for row in _load_fo_scrips(segment) if row.get("name") == underlying.upper()]
+            with _CONTRACTS_CACHE_LOCK:
+                _CONTRACTS_CACHE[cache_key] = (time.monotonic(), rows)
+        return rows
 
 
 from brokers.numeric_helpers import round_to_strike as _round_to_strike  # noqa: E402  (was a local copy; see numeric_helpers.py)

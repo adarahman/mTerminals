@@ -173,3 +173,50 @@ def test_bridge_tick_skips_unchanged_snapshot_broadcasts():
         assert len(sent) == 3
 
     asyncio.run(exercise())
+
+
+def test_bridge_sectors_aggregate_constituent_change():
+    bridge = _bridge(Mock())
+    bridge._market_api.FNO_STOCK_INDEX = "SECURITIES IN F&O"
+    bridge._market_api.fetch_all_indices.return_value = pd.DataFrame([
+        {"Symbol": "INFY", "% Change": 0.6},
+        {"Symbol": "TCS", "% Change": 0.2},
+        {"Symbol": "RELIANCE", "% Change": -0.9},
+        {"Symbol": "ONGC", "% Change": -0.3},
+    ])
+
+    sectors = {s["name"]: s for s in bridge._fetch_sectors()}
+
+    assert sectors["IT"]["tag"] == "+0.4%"
+    assert sectors["IT"]["cls"] == "tag-long"
+    assert sectors["ENERGY"]["tag"] == "-0.6%"
+    assert sectors["ENERGY"]["cls"] == "tag-short"
+    assert sectors["AUTO"]["tag"] == "—"
+    assert sectors["AUTO"]["cls"] == "tag-neutral"
+
+
+def test_institutional_analytics_cache_expires_and_invalidates(monkeypatch):
+    from application import institutional_analytics_cache as cache
+
+    cache.invalidate()
+    calls = {"bias": 0}
+
+    def fake_bias(_dt):
+        calls["bias"] += 1
+        return {"cash": {"latestDate": f"day-{calls['bias']}"}}
+
+    now = [100.0]
+    monkeypatch.setattr(cache, "get_market_bias_report", fake_bias)
+    monkeypatch.setattr(cache.time, "monotonic", lambda: now[0])
+
+    assert cache.get_cached_bias()["cash"]["latestDate"] == "day-1"
+    assert cache.get_cached_bias()["cash"]["latestDate"] == "day-1"
+    assert calls["bias"] == 1
+
+    now[0] += cache._CACHE_TTL_SECONDS + 1.0
+    assert cache.get_cached_bias()["cash"]["latestDate"] == "day-2"
+    assert calls["bias"] == 2
+
+    cache.invalidate()
+    assert cache.get_cached_bias()["cash"]["latestDate"] == "day-3"
+    assert calls["bias"] == 3

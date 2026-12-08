@@ -513,21 +513,35 @@ class CommodityPricesView {
     };
     const priceChartModal = document.getElementById('price-chart-modal');
     const priceChartOpen = priceChartModal?.classList.contains('open');
-    const viewingBenchmark = window.priceChart?._getContext?.().instrument === 'BENCHMARK';
-    if (window.priceChart && priceChartOpen && !viewingBenchmark) {
+    const activeChartCtx = window.priceChart?._getContext?.();
+    const viewingBenchmark = activeChartCtx?.instrument === 'BENCHMARK';
+    const viewingOption = activeChartCtx?.instrument === 'OPT';
+    if (window.priceChart && priceChartOpen && !viewingBenchmark && !viewingOption) {
       // Keep the chart keyed to the selected futures contract. Otherwise a
       // quote for a newly selected expiry is rejected as belonging to the
       // previously plotted contract.
       window.priceChart.setContext(chartContext);
     }
-    const chartPrice = Number(sharedData.spot);
-    if (window.priceChart && Number.isFinite(chartPrice) && chartPrice > 0) {
-      window.priceChart.addTick(chartPrice, Date.now(), null, chartContext);
-    }
     const modalManager = typeof app !== 'undefined' && app.modal;
-    if (priceChartOpen && !viewingBenchmark && modalManager
-        && typeof modalManager.updatePriceChartLiveContext === 'function') {
-      modalManager.updatePriceChartLiveContext(sharedData);
+    if (priceChartOpen && viewingOption && activeChartCtx) {
+      const optRow = (sharedData.chain || []).find((r) => Number(r.strike) === Number(activeChartCtx.strike));
+      const optKey = activeChartCtx.optType === 'CE' ? 'ceLTP' : 'peLTP';
+      const optLtp = optRow ? Number(optRow[optKey]) : NaN;
+      if (window.priceChart && Number.isFinite(optLtp) && optLtp > 0) {
+        window.priceChart.addTick(optLtp, Date.now(), null, activeChartCtx);
+      }
+      if (modalManager && typeof modalManager.updateOptionChartContext === 'function') {
+        modalManager.updateOptionChartContext(sharedData, activeChartCtx);
+      }
+    } else {
+      const chartPrice = Number(sharedData.spot);
+      if (window.priceChart && Number.isFinite(chartPrice) && chartPrice > 0) {
+        window.priceChart.addTick(chartPrice, Date.now(), null, chartContext);
+      }
+      if (priceChartOpen && !viewingBenchmark && modalManager
+          && typeof modalManager.updatePriceChartLiveContext === 'function') {
+        modalManager.updatePriceChartLiveContext(sharedData);
+      }
     }
     const modal = document.getElementById('option-chain-modal');
     if (modal?.classList.contains('open') && typeof app !== 'undefined' && app.modal) {
@@ -1205,6 +1219,7 @@ class CommodityPricesView {
     if (existing) return existing;
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), 15000);
+    const status = document.getElementById('commodity-chain-status');
     this.chainLoading = true;
     const query = new URLSearchParams({ symbol });
     if (requestedExpiry) query.set('expiry', requestedExpiry);
@@ -1221,17 +1236,39 @@ class CommodityPricesView {
           }
           return;
         }
+        if (response.status === 400 && requestedExpiry
+            && /expiry is not available/i.test(payload.error || '')) {
+          if (window.dashboardInstrumentMode === 'commodity' && symbol === this.symbol
+              && requestedExpiry === this.expiry) {
+            this.expiry = '';
+            if (typeof savePersistedMapEntry === 'function') {
+              savePersistedMapEntry('dashboard.commodityExpiries', symbol, '');
+            }
+            if (this.chainRetryTimer !== null) window.clearTimeout(this.chainRetryTimer);
+            this.chainRetryTimer = window.setTimeout(() => {
+              this.chainRetryTimer = null;
+              if (window.dashboardInstrumentMode === 'commodity' && symbol === this.symbol) {
+                this._refreshOptionChain(symbol);
+              }
+            }, 0);
+          }
+          return;
+        }
         throw new Error(payload.error || `Option-chain request failed (${response.status}).`);
       }
       if (window.dashboardInstrumentMode !== 'commodity'
           || symbol !== this.symbol
           || (requestedExpiry && requestedExpiry !== this.expiry)) return;
-      this.latestChainPayload = payload;
-      this.latestAnalysis = payload.analysis || {};
       if (!(payload.chain?.rows || []).length) {
         throw new Error('No option quotes are available right now. Retrying…');
       }
+      this.latestChainPayload = payload;
+      this.latestAnalysis = payload.analysis || {};
       this.chainCache.set(symbol, { payload, receivedAt: Date.now() });
+      if (this.chainRetryTimer !== null) {
+        window.clearTimeout(this.chainRetryTimer);
+        this.chainRetryTimer = null;
+      }
       if (!requestedExpiry) this.expiry = payload.expiry;
       const expiryPicker = document.getElementById('commodity-expiry');
       if (expiryPicker) {
@@ -1254,20 +1291,22 @@ class CommodityPricesView {
       }
     } catch (error) {
       if (window.dashboardInstrumentMode === 'commodity'
-          && symbol === this.symbol && requestedExpiry === this.expiry && status) {
+          && symbol === this.symbol && requestedExpiry === this.expiry) {
         const cached = this.latestChainPayload;
         const cachedMatchesRequest = cached
           && String(cached.symbol || '').toUpperCase() === symbol
           && Array.isArray(cached.chain?.rows) && cached.chain.rows.length > 0
           && (!requestedExpiry
             || this._normalizeExpiry(cached.expiry) === this._normalizeExpiry(requestedExpiry));
-        status.dataset.tone = cachedMatchesRequest ? 'stale' : 'error';
-        const errorMessage = error.name === 'AbortError'
-          ? 'Option-chain refresh timed out.'
-          : error.message || 'Unable to load commodity option chain.';
-        status.textContent = cachedMatchesRequest
-          ? `Showing cached ${symbol} chain · refresh delayed`
-          : errorMessage;
+        if (status) {
+          status.dataset.tone = cachedMatchesRequest ? 'stale' : 'error';
+          const errorMessage = error.name === 'AbortError'
+            ? 'Option-chain refresh timed out.'
+            : error.message || 'Unable to load commodity option chain.';
+          status.textContent = cachedMatchesRequest
+            ? `Showing cached ${symbol} chain · refresh delayed`
+            : errorMessage;
+        }
         if (!cachedMatchesRequest) this._clearOptionChain();
         if (this.chainRetryTimer !== null) window.clearTimeout(this.chainRetryTimer);
         this.chainRetryTimer = window.setTimeout(() => {
@@ -1377,7 +1416,7 @@ class CommodityPricesView {
     // Keep one physical #option-chain-table mounted inside the modal while open;
     // patch its rows in place through the shared _rerenderChainPanels path.
     if (host.querySelector('#chain-summary-card') && typeof chainView._rerenderChainPanels === 'function') {
-      chainView._rerenderChainPanels();
+      this._ensureAnalyticsWorkspaces(data);
       return;
     }
     const template = document.createElement('template');
@@ -1396,57 +1435,28 @@ class CommodityPricesView {
       }
     }
     host.replaceChildren(template.content);
+    this._ensureAnalyticsWorkspaces(data);
   }
 
   _renderAnalysis(analysis) {
     this.latestAnalysis = analysis || {};
-    this._renderCommodityAnalytics();
     const sharedData = this._toSharedDashboardData();
+    if (typeof _data !== 'undefined') _data = sharedData;
     this._renderSharedMarketPulse(sharedData);
-    const decision = document.getElementById('sec-decision');
     const chainView = typeof app !== 'undefined' && app.chain;
+    const dashboard = document.getElementById('dashboard');
+    if (dashboard && !dashboard.querySelector('#workspace-advanced')) {
+      this.renderDashboard();
+      return;
+    }
+    const decision = document.getElementById('sec-decision');
     if (decision && chainView && typeof chainView.refreshDecisionBoxGuarded === 'function') {
       chainView.refreshDecisionBoxGuarded(sharedData);
     } else {
       this.renderDashboard();
+      return;
     }
-  }
-
-  _renderCommodityAnalytics() {
-    const set = (id, value) => {
-      const element = document.getElementById(id);
-      if (element) element.textContent = value == null || value === '' ? '—' : String(value);
-    };
-    const blocks = this.latestChainPayload?.chain?.oi_velocity || [];
-    const sharedData = this._toSharedDashboardData();
-    const visibleChain = typeof getFilteredChain === 'function'
-      ? getFilteredChain(sharedData)
-      : sharedData.chain || [];
-    const visibleStrikes = new Set(visibleChain.map((row) => Number(row.strike)));
-    [5, 15, 30].forEach((windowMinutes) => {
-      const block = blocks.find((item) => Number(item.window) === windowMinutes);
-      const rows = (block?.rows || []).filter((row) =>
-        visibleStrikes.has(Number(row.strike))
-      );
-      const ce = rows.reduce((sum, row) => sum + (Number(row.ceDOI) || 0), 0);
-      const pe = rows.reduce((sum, row) => sum + (Number(row.peDOI) || 0), 0);
-      const format = (value) => `${value > 0 ? '+' : ''}${Math.round(value).toLocaleString('en-IN')}`;
-      const valueElement = document.getElementById(`commodity-oi-velocity-${windowMinutes}`);
-      if (valueElement) {
-        valueElement.textContent = rows.length
-          ? `${format(ce)} CE · ${format(pe)} PE`
-          : 'Collecting history';
-        const periodLabel = valueElement.parentElement?.querySelector('span');
-        if (periodLabel) {
-          periodLabel.textContent = rows.length
-            ? `${windowMinutes} minute · Net PE−CE ${format(pe - ce)}`
-            : `${windowMinutes} minute`;
-        }
-      }
-    });
-    set('commodity-analytics-reason', this.latestChainPayload?.chain?.oi_velocity?.some((item) => item.rows?.length)
-      ? `Selected strike range · same PE−CE calculation as Market OI Flow · ${this._formatExpiry(this.expiry)}.`
-      : 'Collecting option-chain snapshots; horizon totals appear after enough history builds.');
+    this._ensureAnalyticsWorkspaces(sharedData);
   }
 
   _toSharedDashboardData() {
@@ -1500,6 +1510,17 @@ class CommodityPricesView {
       row[`${side}IV`] = contract.iv == null ? null : Number(contract.iv);
       const oiChange = contract.oi_change == null ? null : Number(contract.oi_change);
       row[`${side}ChgOI`] = Number.isFinite(oiChange) ? oiChange : null;
+      const backendRowSig = rawChain.row_signals && rawChain.row_signals[String(row.strike)];
+      const explicitSig = backendRowSig && backendRowSig[`${side}Signal`];
+      if (explicitSig) {
+        row[`${side}Signal`] = explicitSig;
+      } else if (Number.isFinite(oiChange) && Number.isFinite(netChange)) {
+        row[`${side}Signal`] = (oiChange > 0 && netChange > 0) ? 'Buying BuildUp'
+          : (oiChange > 0 && netChange < 0) ? 'Writing BuildUp'
+          : (oiChange < 0 && netChange > 0) ? 'Short Covering'
+          : (oiChange < 0 && netChange < 0) ? 'Long Unwinding'
+          : '';
+      }
       row[`${side}CapitalFlow`] = Number.isFinite(oiChange) && Number.isFinite(ltp)
         ? oiChange * ltp
         : null;
@@ -1573,11 +1594,73 @@ class CommodityPricesView {
     const hasCapitalFlow = chain.some((row) => row.ceCapitalFlow != null || row.peCapitalFlow != null);
     const netCapitalFlow = hasCapitalFlow ? (totalPeCapitalFlow - totalCeCapitalFlow) : null;
     const spotPctVal = Number(quote.PctChange);
-    const priceVote = Number.isFinite(spotPctVal) && Math.abs(spotPctVal) >= 0.03
-      ? (spotPctVal > 0 ? 1 : -1) : 0;
+    const priceChgPct = Number.isFinite(spotPctVal)
+      ? spotPctVal
+      : (Number.isFinite(Number(rawChain.future_change_pct)) ? Number(rawChain.future_change_pct) : 0);
+    const priceVote = Math.abs(priceChgPct) >= 0.03 ? (priceChgPct > 0 ? 1 : -1) : 0;
     const capitalVote = netCapitalFlow != null && netCapitalFlow !== 0
       ? (netCapitalFlow > 0 ? 1 : -1) : 0;
+    const lotSizeNum = Math.max(1, Number(rawChain.lot_size) || Number(quote.LotSize) || 1);
+    const fallbackVolOiRatios = {};
+    let totalVolScaled = 0;
+    let totalOiAll = 0;
+    let ceCapWall = 0, ceCapMax = 0, peCapWall = 0, peCapMax = 0;
+    const capRows = [];
+    let totalCapitalLocked = 0;
+    chain.forEach((row) => {
+      const ceOi = Number(row.ceOI) || 0;
+      const peOi = Number(row.peOI) || 0;
+      const ceVol = Number(row.ceVol) || 0;
+      const peVol = Number(row.peVol) || 0;
+      totalVolScaled += (ceVol + peVol) * lotSizeNum;
+      totalOiAll += ceOi + peOi;
+      fallbackVolOiRatios[String(row.strike)] = {
+        ce: ceOi > 0 ? Number(((ceVol * lotSizeNum) / ceOi).toFixed(3)) : 0,
+        pe: peOi > 0 ? Number(((peVol * lotSizeNum) / peOi).toFixed(3)) : 0,
+        ce_vol: ceVol,
+        pe_vol: peVol,
+      };
+      const ceLocked = Number(row.cePremiumLocked) || 0;
+      const peLocked = Number(row.pePremiumLocked) || 0;
+      if (ceLocked > ceCapMax) { ceCapMax = ceLocked; ceCapWall = Number(row.strike) || 0; }
+      if (peLocked > peCapMax) { peCapMax = peLocked; peCapWall = Number(row.strike) || 0; }
+      const strikeLocked = ceLocked + peLocked;
+      if (strikeLocked > 0) {
+        totalCapitalLocked += strikeLocked;
+        capRows.push({ strike: Number(row.strike), capitalLocked: strikeLocked });
+      }
+    });
+    capRows.sort((a, b) => b.capitalLocked - a.capitalLocked);
+    const topCapStrikes = capRows.slice(0, 5);
+    const topCapSum = topCapStrikes.reduce((sum, item) => sum + item.capitalLocked, 0);
+    const fallbackCapConc = totalCapitalLocked > 0
+      ? {
+          topStrikes: topCapStrikes,
+          topCapital: topCapSum,
+          totalCapital: totalCapitalLocked,
+          concentrationPct: Number(((topCapSum / totalCapitalLocked) * 100).toFixed(1)),
+        }
+      : {};
+    const backendRegime = rawChain.market_regime && typeof rawChain.market_regime === 'object'
+      ? rawChain.market_regime
+      : null;
+    const marketRegime = backendRegime && backendRegime.regime
+      ? backendRegime
+      : {
+          regime: 'Indeterminate',
+          confidence: 0,
+          description: 'Reading market — waiting on futures OI baseline.',
+          price_chg_pct: Number(priceChgPct.toFixed(3)),
+          fut_oi_chg_pct: Number(rawChain.fut_oi_chg_pct) || 0,
+        };
+    const regimeVote = /Long Build-up|Short Covering/.test(marketRegime.regime)
+      ? 1
+      : /Short Build-up|Long Unwinding/.test(marketRegime.regime)
+        ? -1
+        : 0;
     const verdictVote = analysis.verdict === 'BULLISH' ? 1 : analysis.verdict === 'BEARISH' ? -1 : 0;
+    const volumeRatio = totalOiAll > 0 ? Number((totalVolScaled / totalOiAll).toFixed(4)) : null;
+    const volumeElevated = volumeRatio !== null && volumeRatio > 0.12;
     const confirmationStatus = (capitalVote && priceVote)
       ? (capitalVote === priceVote
           ? (verdictVote === priceVote ? `Confirmed ${priceVote > 0 ? 'Bullish' : 'Bearish'}` : 'Aligned')
@@ -1586,6 +1669,214 @@ class CommodityPricesView {
           : analysis.verdict === 'BEARISH' ? 'Bearish Evidence'
           : analysis.verdict === 'NEUTRAL' ? 'Conflict / Mixed'
           : 'Waiting for alignment');
+    const backendConf = rawChain.capital_confirmation && typeof rawChain.capital_confirmation === 'object'
+      ? rawChain.capital_confirmation
+      : null;
+    const capitalConfirmation = backendConf && backendConf.confirmation
+      ? backendConf
+      : {
+          confirmation: confirmationStatus,
+          capitalVote,
+          regimeVote,
+          priceVote,
+          volumeElevated,
+          volumeRatio,
+        };
+    const futuresSide = regimeVote > 0 ? 'Bullish' : regimeVote < 0 ? 'Bearish' : 'Neutral';
+    const optionsSide = capitalVote > 0 ? 'Bullish' : capitalVote < 0 ? 'Bearish' : 'Neutral';
+    const backendDiv = rawChain.futures_options_divergence && typeof rawChain.futures_options_divergence === 'object'
+      ? rawChain.futures_options_divergence
+      : null;
+    const futuresOptionsDivergence = backendDiv && backendDiv.status
+      ? backendDiv
+      : {
+          status: (futuresSide === 'Neutral' || optionsSide === 'Neutral')
+            ? 'Insufficient Data'
+            : (futuresSide === optionsSide ? 'Aligned' : `${futuresSide} Futures + ${optionsSide} Options`),
+          futuresSide,
+          optionsSide,
+          description: analysis.reason || 'Regime or capital flow not established yet.',
+        };
+    const backendSmartMoney = rawChain.smart_money_summary && typeof rawChain.smart_money_summary === 'object'
+      ? rawChain.smart_money_summary
+      : null;
+    const smartMoneySummary = backendSmartMoney && backendSmartMoney.bias
+      ? backendSmartMoney
+      : {
+          bias: futuresSide,
+          confidence: Number(marketRegime.confidence) || 0,
+          regime: marketRegime.regime || 'Indeterminate',
+          netCapitalFlow: netCapitalFlow ?? 0,
+          capitalConfirms: (futuresSide === 'Neutral' || optionsSide === 'Neutral')
+            ? null
+            : futuresSide === optionsSide,
+          futOiChgPct: Number(rawChain.fut_oi_chg_pct) || 0,
+          summary: marketRegime.description || '',
+        };
+    const derivedAtmSkew = Number.isFinite(Number(rawChain.atm_skew))
+      ? Number(rawChain.atm_skew)
+      : (atmRow && Number.isFinite(Number(atmRow.ceIV)) && Number.isFinite(Number(atmRow.peIV))
+          ? Number((Number(atmRow.peIV) - Number(atmRow.ceIV)).toFixed(2))
+          : undefined);
+    const spotNum = Number(quote.LTP) || Number(rawChain.spot) || 0;
+    const atmNum = atmStrikeVal || (atmRow ? Number(atmRow.strike) : 0);
+    const stepNum = Number(rawChain.strike_step) || Math.min(...steps, 200);
+    const chainByStrike = new Map(chain.map(r => [Number(r.strike), r]));
+    const legLtp = (type, strikeVal) => {
+      const row = chainByStrike.get(Number(strikeVal));
+      if (!row) return 0;
+      return Number(type === 'CE' ? row.ceLTP : row.peLTP) || 0;
+    };
+    const buildFallbackStrategies = () => {
+      if (!chain.length || !atmNum || !stepNum) return [];
+      const mkLeg = (type, strikeVal, action) => ({
+        type, strike: strikeVal, action, lots: 1, ltp: legLtp(type, strikeVal), expiry,
+      });
+      const creditOf = (legs) => Number(legs.reduce((sum, l) => sum + (l.action === 'SELL' ? l.ltp : -l.ltp), 0).toFixed(2));
+      const straddleLegs = [mkLeg('CE', atmNum, 'SELL'), mkLeg('PE', atmNum, 'SELL')];
+      const straddleCred = creditOf(straddleLegs);
+      const icLegs = [
+        mkLeg('PE', atmNum - 2 * stepNum, 'BUY'),
+        mkLeg('PE', atmNum - stepNum, 'SELL'),
+        mkLeg('CE', atmNum + stepNum, 'SELL'),
+        mkLeg('CE', atmNum + 2 * stepNum, 'BUY'),
+      ];
+      const icCred = creditOf(icLegs);
+      const icLoss = Number((stepNum - icCred).toFixed(2));
+      const bullLegs = [mkLeg('CE', atmNum, 'BUY'), mkLeg('CE', atmNum + stepNum, 'SELL')];
+      const bullDeb = Number((-creditOf(bullLegs)).toFixed(2));
+      const bullProf = Number((stepNum - bullDeb).toFixed(2));
+      const bearShortStrike = chainByStrike.has(atmNum + 2 * stepNum) ? atmNum + stepNum : atmNum;
+      const bearLongStrike = bearShortStrike + stepNum;
+      const bearLegs = [mkLeg('CE', bearShortStrike, 'SELL'), mkLeg('CE', bearLongStrike, 'BUY')];
+      const bearCred = creditOf(bearLegs);
+      const bearLoss = Number((stepNum - bearCred).toFixed(2));
+      const out = [
+        {
+          name: 'Iron Condor',
+          grade: 'B',
+          rationale: `Range strategy around ATM ${atmNum} (±${stepNum} short / ±${2 * stepNum} wings). Net credit ₹${icCred.toFixed(0)}.`,
+          legs: icLegs,
+          netCredit: icCred,
+          maxProfit: `₹${icCred.toFixed(0)}`,
+          maxLoss: `₹${icLoss.toFixed(0)}`,
+          breakevens: [Math.round(atmNum - stepNum - icCred), Math.round(atmNum + stepNum + icCred)],
+        },
+        {
+          name: 'Short Straddle',
+          grade: 'B',
+          rationale: `ATM ${atmNum} CE + PE short straddle collecting ₹${straddleCred.toFixed(0)} per unit.`,
+          legs: straddleLegs,
+          netCredit: straddleCred,
+          maxProfit: `₹${straddleCred.toFixed(0)}`,
+          maxLoss: 'Unlimited',
+          breakevens: [Math.round(atmNum - straddleCred), Math.round(atmNum + straddleCred)],
+        },
+        {
+          name: 'Bull Call Spread',
+          grade: bias === 'BULLISH' ? 'A' : 'B',
+          rationale: `Defined-risk bullish debit spread (${atmNum} / ${atmNum + stepNum} CE). Net debit ₹${bullDeb.toFixed(0)}, max profit ₹${bullProf.toFixed(0)}.`,
+          legs: bullLegs,
+          netCredit: -bullDeb,
+          maxProfit: `₹${bullProf.toFixed(0)}`,
+          maxLoss: `₹${bullDeb.toFixed(0)}`,
+          breakevens: [Math.round(atmNum + bullDeb)],
+        },
+        {
+          name: 'Bear Call Spread',
+          grade: bias === 'BEARISH' ? 'A' : 'B',
+          rationale: `Defined-risk bearish credit spread (${bearShortStrike} / ${bearLongStrike} CE). Net credit ₹${bearCred.toFixed(0)}, max loss ₹${bearLoss.toFixed(0)}.`,
+          legs: bearLegs,
+          netCredit: bearCred,
+          maxProfit: `₹${bearCred.toFixed(0)}`,
+          maxLoss: `₹${bearLoss.toFixed(0)}`,
+          breakevens: [Math.round(bearShortStrike + bearCred)],
+        },
+      ];
+      if (bias === 'BULLISH') return [out[2], out[0], out[1], out[3]];
+      if (bias === 'BEARISH') return [out[3], out[0], out[1], out[2]];
+      return out;
+    };
+    const resolvedStrategies = Array.isArray(rawChain.strategies) && rawChain.strategies.length
+      ? rawChain.strategies
+      : buildFallbackStrategies();
+    const resolvedSuggestedStrategy = String(
+      rawChain.suggested_strategy || (resolvedStrategies[0] && resolvedStrategies[0].name) || ''
+    );
+    const resolvedAutoStrategy = (rawChain.auto_strategy && typeof rawChain.auto_strategy === 'object' && Object.keys(rawChain.auto_strategy).length)
+      ? rawChain.auto_strategy
+      : (resolvedStrategies[0]
+          ? {
+              name: resolvedStrategies[0].name,
+              legs: resolvedStrategies[0].legs || [],
+              netPremium: resolvedStrategies[0].netCredit ?? null,
+              expiry,
+              dte,
+              lotSize: lotSizeNum,
+            }
+          : {});
+    const backendSignals = Array.isArray(analysis.active_signals) && analysis.active_signals.length
+      ? analysis.active_signals
+      : (Array.isArray(rawChain.active_signals) ? rawChain.active_signals : []);
+    const signalObservedAt = payload.captured_at || payload.fetched_at || new Date().toISOString();
+    const resolvedActiveSignals = [];
+    const seenSignalKeys = new Set();
+    const pushSignal = (id, text, severity = 'info') => {
+      const key = String(id || text || '').trim().toLowerCase();
+      if (!key || !text || seenSignalKeys.has(key)) return;
+      seenSignalKeys.add(key);
+      resolvedActiveSignals.push({
+        id: id || key,
+        text: String(text),
+        severity: ['warn', 'ok', 'info'].includes(severity) ? severity : 'info',
+        observedAt: signalObservedAt,
+      });
+    };
+    backendSignals.forEach((sig) => {
+      if (sig && sig.text) {
+        pushSignal(sig.id || sig.text, sig.text, sig.severity || 'info');
+      }
+    });
+    if (!resolvedActiveSignals.length && chain.length) {
+      if (marketRegime.regime && marketRegime.regime !== 'Indeterminate') {
+        const regSev = /Long Build-up|Short Covering/.test(marketRegime.regime)
+          ? 'ok'
+          : /Short Build-up|Long Unwinding/.test(marketRegime.regime)
+            ? 'warn' : 'info';
+        pushSignal(`regime:${marketRegime.regime.toLowerCase()}`, `MCX futures regime: ${marketRegime.regime}`, regSev);
+      }
+      if (pcr != null && Number.isFinite(Number(pcr))) {
+        const pcrNum = Number(pcr);
+        pushSignal(
+          'pcr:summary',
+          pcrNum >= 1.2 ? `PCR ${pcrNum.toFixed(2)} — Put-heavy OI positioning`
+            : pcrNum <= 0.8 ? `PCR ${pcrNum.toFixed(2)} — Call-heavy OI positioning`
+            : `PCR ${pcrNum.toFixed(2)} — Balanced option OI`,
+          pcrNum >= 1.2 ? 'ok' : pcrNum <= 0.8 ? 'warn' : 'info'
+        );
+      }
+      if (capitalConfirmation.confirmation && capitalConfirmation.confirmation !== 'Waiting for alignment') {
+        pushSignal(
+          `cap:${capitalConfirmation.confirmation.toLowerCase()}`,
+          `Capital flow status: ${capitalConfirmation.confirmation}`,
+          /Divergence|Conflict/i.test(capitalConfirmation.confirmation)
+            ? 'warn'
+            : /Confirmed|Aligned/i.test(capitalConfirmation.confirmation) ? 'ok' : 'info'
+        );
+      }
+      if (futuresOptionsDivergence.status && !['Aligned', 'Insufficient Data'].includes(futuresOptionsDivergence.status)) {
+        pushSignal(`div:${futuresOptionsDivergence.status.toLowerCase()}`, `Futures–Options divergence: ${futuresOptionsDivergence.status}`, 'warn');
+      }
+      const nearRows = chain.slice().sort((a, b) => Math.abs(a.strike - atmNum) - Math.abs(b.strike - atmNum)).slice(0, 4);
+      nearRows.forEach((r) => {
+        if (r.ceSignal) {
+          pushSignal(`ce:${r.strike}:${r.ceSignal}`, `Strike ${r.strike} CE ${r.ceSignal}`, /Writing/i.test(r.ceSignal) ? 'warn' : 'ok');
+        }
+        if (r.peSignal) {
+          pushSignal(`pe:${r.strike}:${r.peSignal}`, `Strike ${r.strike} PE ${r.peSignal}`, /Writing/i.test(r.peSignal) ? 'ok' : 'warn');
+        }
+      });
+    }
     const data = {
       instrumentMode: 'commodity',
       symbol: this.symbol,
@@ -1615,8 +1906,17 @@ class CommodityPricesView {
       expiry,
       dte,
       lotSize: Number(rawChain.lot_size) || Number(quote.LotSize) || undefined,
-      atm: atmStrikeVal || (atmRow ? Number(atmRow.strike) : 0),
-      strikeStep: Number(rawChain.strike_step) || Math.min(...steps, 200),
+      atm: atmNum,
+      strikeStep: stepNum,
+      step: stepNum,
+      ctx: {
+        spot: spotNum,
+        atm: atmNum,
+        baseIv: Number.isFinite(atmIV) ? atmIV : 15,
+      },
+      strategies: resolvedStrategies,
+      fiiDiiSentiment: {},
+      fiiDiiBias: {},
       chain,
       totalPCR: undefined,
       oiChgPCR,
@@ -1624,13 +1924,28 @@ class CommodityPricesView {
       putPremium: atmRow?.peLTP ?? undefined,
       greeks: greeksList,
       atmIV: Number.isFinite(atmIV) ? atmIV : undefined,
+      atmSkew: derivedAtmSkew,
       atmDelta: atmGreek?.cDelta ?? undefined,
       atmGamma: atmGreek?.cGamma ?? undefined,
       atmTheta: atmGreek?.cTheta ?? undefined,
       atmVega: atmGreek?.cVega ?? undefined,
       netCapitalFlow: netCapitalFlow ?? undefined,
-      capitalConfirmation: { confirmation: confirmationStatus },
-      futuresOptionsDivergence: { status: confirmationStatus, description: analysis.reason || '' },
+      volOiRatios: (rawChain.vol_oi_ratios && Object.keys(rawChain.vol_oi_ratios).length)
+        ? rawChain.vol_oi_ratios
+        : fallbackVolOiRatios,
+      footprintRanked: Array.isArray(rawChain.footprint_ranked) ? rawChain.footprint_ranked : [],
+      capitalConcentration: (rawChain.capital_concentration && Array.isArray(rawChain.capital_concentration.topStrikes) && rawChain.capital_concentration.topStrikes.length)
+        ? rawChain.capital_concentration
+        : fallbackCapConc,
+      capitalCeWallStrike: Number(rawChain.capital_ce_wall_strike) || ceCapWall,
+      capitalPeWallStrike: Number(rawChain.capital_pe_wall_strike) || peCapWall,
+      futOi: rawChain.fut_oi ?? quote.OI ?? undefined,
+      futOiChg: rawChain.fut_oi_chg ?? undefined,
+      futOiChgPct: rawChain.fut_oi_chg_pct ?? undefined,
+      marketRegime,
+      smartMoneySummary,
+      capitalConfirmation,
+      futuresOptionsDivergence,
       oiVelocity: Array.isArray(rawChain.oi_velocity) ? rawChain.oi_velocity : [],
       compositeBias: bias,
       optionsUnavailable,
@@ -1659,12 +1974,15 @@ class CommodityPricesView {
         tradeability: 'NO_TRADE',
         tradeabilityReason: analysis.reason || 'Waiting for commodity option-chain evidence.',
         strategyCaution: 'MCX analysis is informational; verify contract liquidity and broker execution.',
+        suggestedStrategy: resolvedSuggestedStrategy,
+        autoStrategy: resolvedAutoStrategy,
+        executeRecommended: false,
         verdicts: {
           pcr: pcr == null ? '—' : `${pcr} — Put / call open interest`,
           vix: 'Unavailable — not applicable to MCX contracts',
           atmIV: Number.isFinite(atmIV) ? `${atmIV.toFixed(2)}%` : undefined,
         },
-        activeSignals: [],
+        activeSignals: resolvedActiveSignals,
         shortHorizon: short ? {
           horizon: short.horizon || '2–3m',
           direction: short.direction || 'NEUTRAL',
@@ -1684,7 +2002,63 @@ class CommodityPricesView {
     if (typeof computeRangeChainTotals === 'function') {
       data.totalPCR = computeRangeChainTotals(getFilteredChain(data)).pcr;
     }
+    if (typeof computeNetGEX === 'function' && typeof getVisibleRangeGreeks === 'function') {
+      data.totalGEX = computeNetGEX(getVisibleRangeGreeks(data));
+    }
     return data;
+  }
+
+  _ensureAnalyticsWorkspaces(data = this._toSharedDashboardData()) {
+    const dashboard = document.getElementById('dashboard');
+    const chainView = typeof app !== 'undefined' && app.chain;
+    if (!dashboard || !chainView || typeof chainView.buildAnalyticsWorkspacesHtml !== 'function') return;
+    const hasWorkspaces = Boolean(dashboard.querySelector('#workspace-advanced'));
+    if (!hasWorkspaces) {
+      const ui = typeof app !== 'undefined' && app.ui;
+      const activeDest = ui?.dashboardDestination || document.body.dataset.dashboardDestination || 'home';
+      const activeSeg = ui?.analyticsSegment || 'overview';
+      const visibleWorkspaces = new Set(
+        activeDest === 'analytics' && activeSeg !== 'overview' ? [activeSeg] : []
+      );
+      dashboard.insertAdjacentHTML(
+        'beforeend',
+        chainView.buildAnalyticsWorkspacesHtml(data, {
+          includeOverview: true,
+          activeAnalyticsSegment: activeSeg,
+          visibleWorkspaces,
+        }) + '<div id="decision-detail-dock" class="market-bottom-detail"></div>'
+      );
+      if (typeof renderVelocity === 'function') renderVelocity(typeof _velWin !== 'undefined' ? _velWin : 5);
+      if (typeof simInit === 'function' && document.getElementById('sim-gex-canvas')) simInit();
+    } else {
+      const simCard = document.getElementById('strategy-simulator-card');
+      const hasStratsUi = Boolean(document.getElementById('sec-strats'));
+      const wantsStratsUi = Array.isArray(data.strategies) && data.strategies.length > 0;
+      const stratsSig = wantsStratsUi
+        ? `${data.symbol || ''}:${data.expiry || ''}:${data.strategies.map(s => `${s.name || ''}`).join('|')}`
+        : '';
+      const stratsChanged = simCard && (hasStratsUi !== wantsStratsUi || simCard.dataset.stratsSig !== stratsSig);
+      if (simCard && stratsChanged && typeof chainView.buildStratSimulatorHtml === 'function') {
+        const wasOpen = simCard.open;
+        const headEl = simCard.querySelector('.card-head');
+        if (headEl) {
+          headEl.innerHTML = `<span class="ic">🧪</span>${wantsStratsUi ? 'Strategy Payoff &amp; ' : ''}Institutional F&amp;O Simulator<span class="fill"></span>`;
+        }
+        const bodyEl = simCard.querySelector('.detail-body');
+        if (bodyEl) bodyEl.innerHTML = chainView.buildStratSimulatorHtml(data);
+        simCard.dataset.stratsSig = stratsSig;
+        simCard.open = wasOpen;
+        if (wantsStratsUi && typeof renderStratPayoff === 'function') renderStratPayoff();
+        if (typeof simInit === 'function' && document.getElementById('sim-gex-canvas')) simInit();
+      }
+      if (typeof chainView._rerenderChainPanels === 'function') {
+        chainView._rerenderChainPanels();
+      }
+      if (wantsStratsUi && document.getElementById('strategy-simulator-card')?.open
+          && typeof renderStratPayoff === 'function') {
+        renderStratPayoff();
+      }
+    }
   }
 
   renderDashboard() {
@@ -1742,6 +2116,17 @@ class CommodityPricesView {
       );
     }
     dashboard.append(slot);
+    this._ensureAnalyticsWorkspaces(data);
+    // Keep #decision-detail-card docked outside #sec-decision so subsequent
+    // refreshDecisionBoxGuarded() swaps never orphan or remove Suggested Strategy
+    // and Active Signals when replacing #sec-decision.
+    const decisionDetail = dashboard.querySelector('#sec-decision #decision-detail-card');
+    const decisionDetailDock = document.getElementById('decision-detail-dock');
+    if (decisionDetail && decisionDetailDock) {
+      const oldDocked = decisionDetailDock.querySelector('#decision-detail-card');
+      if (oldDocked) oldDocked.replaceWith(decisionDetail);
+      else decisionDetailDock.appendChild(decisionDetail);
+    }
     // Pin the quote/stats card directly under the top bar (above the
     // decision panel) — it ships inside the lower dashboard slot but is
     // more useful at-a-glance up top. It's a #dashboard sibling, so the

@@ -291,7 +291,9 @@ class CurrencyRatesView {
       }
       const priceChartModal = document.getElementById('price-chart-modal');
       const modalManager = typeof app !== 'undefined' && app.modal;
-      if (priceChartModal?.classList.contains('open') && modalManager) {
+      const activeInst = window.priceChart?._getContext?.().instrument;
+      if (priceChartModal?.classList.contains('open') && modalManager
+          && activeInst !== 'OPT' && activeInst !== 'BENCHMARK') {
         modalManager.updatePriceChartLiveContext(
           this.projectPayload(window.AppState?.wsState || {})
         );

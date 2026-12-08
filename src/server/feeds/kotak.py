@@ -66,6 +66,8 @@ def resolve_chain_tokens(
         report(f"[kotak] Could not build ATM chain for {symbol}, skipping feed")
         return None
 
+    from brokers.kotak._md.constants import _BSE_INDEX_NAMES, _INDEX_NAMES
+
     instrument_meta = {
         str(row["token"]): {
             "strike": row["strike"],
@@ -75,10 +77,21 @@ def resolve_chain_tokens(
         }
         for row in chain["rows"]
     }
-    # Spot/index overlay: Kotak's index websocket names are not yet encoded
-    # here (live-verify the exact trading-symbol the feed expects); the spot
-    # continues to arrive via the existing NSE/BSE poll until then.
-    return instrument_meta, resolved_expiry, None
+    index_name = (
+        _BSE_INDEX_NAMES.get(symbol) if is_bse(symbol) else _INDEX_NAMES.get(symbol)
+    )
+    index_token = None
+    if index_name:
+        index_token = index_name
+        instrument_meta[index_token] = {
+            "strike": None,
+            "option_type": "INDEX",
+            "exchange_segment": "bse_cm" if is_bse(symbol) else "nse_cm",
+            "is_index": True,
+        }
+    else:
+        report(f"[kotak] No index name mapping for {symbol}; spot remains REST-polled")
+    return instrument_meta, resolved_expiry, index_token
 
 
 def _build_subscribe_payload(instrument_meta: dict) -> list[dict]:
@@ -114,9 +127,9 @@ def start_new_feed(
         spawn_thread, wait_for_connection, report,
         build_subscriptions=_build_subscribe_payload,
         stream_kwargs={"mode": "full"},
-        format_started=lambda count, symbol, _index, resolved_expiry: (
-            f"[kotak] Streaming {count} {symbol} option legs "
-            f"(expiry {resolved_expiry})"
+        format_started=lambda count, symbol, index, resolved_expiry: (
+            f"[kotak] Streaming {count - (1 if index else 0)} {symbol} option legs"
+            f"{' + spot' if index else ''} (expiry {resolved_expiry})"
         ),
     )
 
@@ -133,7 +146,7 @@ def switch_existing_feed(
     resolved = resolve(target_symbol, strikes_around_atm, expiry)
     if resolved is None:
         return False
-    instrument_meta, resolved_expiry, _index_key = resolved
+    instrument_meta, resolved_expiry, index_key = resolved
     new_payload = _build_subscribe_payload(instrument_meta)
 
     if state.instruments:
@@ -146,9 +159,10 @@ def switch_existing_feed(
     state.instruments = new_payload
     state.current_expiry = resolved_expiry
 
+    option_count = len(new_payload) - (1 if index_key else 0)
     report(
-        f"[kotak] Switched stream to {len(new_payload)} {target_symbol} option legs "
-        f"(expiry {resolved_expiry})"
+        f"[kotak] Switched stream to {option_count} {target_symbol} option legs"
+        f"{' + spot' if index_key else ''} (expiry {resolved_expiry})"
     )
     return True
 

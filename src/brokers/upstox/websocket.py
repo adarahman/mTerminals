@@ -160,6 +160,7 @@ class UpstoxTickStream:
         self._on_tick_cb = on_tick
         self._on_error_cb = on_error
         self._on_close_cb = on_close
+        self._tick_listeners = []
         self._auto_reconnect_interval = auto_reconnect_interval
         self._auto_reconnect_retries = auto_reconnect_retries
 
@@ -234,6 +235,7 @@ class UpstoxTickStream:
     def _handle_reconnect_stopped(self, *args):
         logger.error(f"[upstox_ws] Auto-reconnect exhausted its retry count, giving up: {args}")
         self._connected.clear()
+        self._closed_event.set()
         if self._on_close_cb:
             self._on_close_cb()
 
@@ -275,7 +277,25 @@ class UpstoxTickStream:
         if atp is not None:
             tick["average_traded_price"] = atp
 
+        market_ohlc = (ff.get("marketOHLC") or {}).get("ohlc") or []
+        daily_ohlc = next(
+            (bar for bar in market_ohlc if isinstance(bar, dict) and bar.get("interval") == "1d"),
+            market_ohlc[0] if market_ohlc and isinstance(market_ohlc[0], dict) else None,
+        )
+        if daily_ohlc:
+            for src_key, dst_key in (
+                ("open", "open_price_of_the_day"),
+                ("high", "high_price_of_the_day"),
+                ("low", "low_price_of_the_day"),
+            ):
+                if daily_ohlc.get(src_key) is not None:
+                    tick[dst_key] = daily_ohlc[src_key]
+
         return tick
+
+    def add_tick_listener(self, listener):
+        if listener not in self._tick_listeners:
+            self._tick_listeners.append(listener)
 
     def _handle_message(self, message):
         if not isinstance(message, dict) or message.get("type") != "live_feed":
@@ -294,6 +314,11 @@ class UpstoxTickStream:
                     self._on_tick_cb(tick)
                 except Exception as e:
                     logger.error(f"[upstox_ws] on_tick callback error: {e}")
+            for listener in list(self._tick_listeners):
+                try:
+                    listener(tick)
+                except Exception as e:
+                    logger.error(f"[upstox_ws] tick listener error: {e}")
 
     def _handle_error(self, error):
         if self._closing:
@@ -334,6 +359,9 @@ class UpstoxTickStream:
         if self._connected.is_set() and self._streamer is not None:
             self._streamer.change_mode(list(instrument_keys), mode)
 
+    def is_alive(self) -> bool:
+        return not self._closing and not self._closed_event.is_set()
+
     def run_forever(self):
         """Blocks the calling thread until close() is called. connect()
         itself is non-blocking (see its docstring) — this just parks the
@@ -342,9 +370,12 @@ class UpstoxTickStream:
         pattern SmartTickStream uses, even though the underlying SDK
         doesn't require a dedicated blocking thread the way
         SmartWebSocketV2 does."""
-        if self._streamer is None:
-            self.connect()
-        self._closed_event.wait()
+        try:
+            if self._streamer is None:
+                self.connect()
+            self._closed_event.wait()
+        finally:
+            self._closed_event.set()
 
     def run_forever_with_reconnect(self, *_args, **_kwargs):
         """Kept for symmetry with SmartTickStream's identically named method.

@@ -279,6 +279,7 @@ function togglePortfolioPanel(){
     panel.classList.contains('open') || !!document.querySelector('.oc-modal.open'));
   if(opening){
     if(_ptPortfolioView === 'live') ptRefreshLiveView();
+    else ptRefreshBrokerPositions();
     if(AppState.wsState) renderPaperTradingPanel(AppState.wsState);
   }
 }
@@ -543,9 +544,13 @@ function ptRenderPositionsTable(view){
     const lotSize = ptUnitsPerLot(p.symbol, p.instrument_type, p.lot_size);
     if(lotSize == null) ptWarnUnresolvedLot(p.symbol);
     const netUnits = lotSize == null ? '—' : Number(p.net_qty_lots) * lotSize;
-    const qtyTitle = lotSize == null ? 'Lot size unresolved' : Math.abs(Number(p.net_qty_lots)) + ' lots';
-    return '<tr><td>'+p.symbol+'</td><td title="'+(p.expiry||'')+'">'+expCell+'</td><td>'+label+'</td><td title="'+qtyTitle+'">'+netUnits+'</td>'
-      + '<td>'+ptFmtN(p.avg_price)+'</td><td>'+ptFmtN(p.last_price)+(p._live?' <span title="live" style="color:var(--pos,#2ecc71);">●</span>':'')+'</td>'
+    const absLots = Math.abs(Number(p.net_qty_lots));
+    const qtyTitle = lotSize == null ? 'Lot size unresolved' : absLots + ' lots';
+    const lotsSub = (lotSize != null && lotSize > 1)
+      ? ' <span style="font-size:11px;opacity:.68;">('+absLots+'L)</span>'
+      : '';
+    return '<tr><td>'+p.symbol+'</td><td title="'+(p.expiry||'')+'">'+expCell+'</td><td>'+label+'</td><td title="'+qtyTitle+'">'+netUnits+lotsSub+'</td>'
+      + '<td>'+ptFmtN(p.avg_price)+'</td><td>'+ptFmtN(p.last_price)+(p._live?' <span title="live" style="color:var(--pos,#2ecc71);">●</span>':(p._brokerLtp?' <span title="Broker position LTP" style="opacity:.6;">●</span>':''))+'</td>'
       + '<td class="'+ptPnlClass(p.unrealized_pnl)+'">'+ptFmtN(p.unrealized_pnl)+'</td>'
       + '<td>'+exitBtn+'</td></tr>';
   }).join('') || '<tr><td colspan="8" style="text-align:center;opacity:.5">No open positions</td></tr>';
@@ -826,6 +831,9 @@ async function ptRefreshBrokerPositions(){
     const data = await res.json();
     if(!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
     ptRenderBrokerPositions(data.positions || [], data.realised_total);
+    if(AppState.wsState && typeof renderPaperTradingPanel === 'function'){
+      renderPaperTradingPanel(AppState.wsState);
+    }
   }catch(e){
     setHtmlIfChanged(tbody, '<tr><td colspan="9" style="text-align:center;opacity:.6">'
       +ptEscAttr('Positions unavailable: ' + (e && e.message || e))+'</td></tr>');
@@ -833,11 +841,37 @@ async function ptRefreshBrokerPositions(){
 }
 window.ptRefreshBrokerPositions = ptRefreshBrokerPositions;
 
+function ptResolveBrokerPositionLtp(pos){
+  if(!pos || !_ptBrokerPositionsCache.length) return null;
+  const sym = String(pos.symbol || '').trim().toUpperCase();
+  const exp = ptNormalizeExpiry(pos.expiry || '');
+  const itype = String(pos.instrument_type || '').trim().toUpperCase();
+  const strike = pos.strike != null ? Number(pos.strike) : null;
+  for(const bp of _ptBrokerPositionsCache){
+    const ltp = Number(bp && bp.ltp);
+    if(!Number.isFinite(ltp) || ltp <= 0) continue;
+    const c = ptParseContract(bp.symbol, bp);
+    if(String(c.underlying || '').trim().toUpperCase() !== sym) continue;
+    const bpType = String(c.instrumentType || '').trim().toUpperCase();
+    if(itype === 'CE' || itype === 'PE'){
+      if(bpType !== itype) continue;
+      if(exp && ptNormalizeExpiry(c.expiry) !== exp) continue;
+      if(strike != null && Number(c.strike) !== strike) continue;
+      return ltp;
+    }
+    if(itype === 'FUT' && bpType === 'FUT'){
+      if(!exp || ptNormalizeExpiry(c.expiry) === exp) return ltp;
+    }
+  }
+  return null;
+}
+window.ptResolveBrokerPositionLtp = ptResolveBrokerPositionLtp;
+
 // "NIFTY01DEC2626000CE" → { underlying:'NIFTY', expiry:'01DEC26', strike:26000, type:'CE' }
 // Falls back gracefully for futures/equity symbols we can't parse.
 function ptParseContract(symbol, p){
   const sym = String(symbol || '');
-  const m = sym.match(/^([A-Za-z]+?)(\d{2}[A-Za-z]{3}\d{2,4})(?:(\d+(?:\.\d+)?)(CE|PE)|FUT)?$/);
+  const m = sym.match(/^([A-Za-z]+?)(\d{2}[A-Za-z]{3}(?:\d{4}(?=(?:CE|PE|FUT|$))|\d{2}))(?:(\d+(?:\.\d+)?)(CE|PE)|FUT)?$/);
   const underlying = (m && m[1]) || String(p.underlying || '').toUpperCase()
     || sym.replace(/\d.*$/, '') || sym;
   const rawExpiry = String(p.expiry || (m && m[2]) || '');
@@ -975,13 +1009,18 @@ function ptRenderBrokerPositions(positions, realisedTotal){
     const lotSize = Number(p.lot_size) || ptGetLotSize(c.underlying);
     const canExit = !closed && !!c.instrumentType && !!c.expiry && Number.isFinite(lotSize)
       && lotSize > 0 && Math.abs(qty) % lotSize === 0;
+    const liveLots = (!closed && Number.isFinite(lotSize) && lotSize > 1 && Math.abs(qty) % lotSize === 0)
+      ? Math.abs(qty) / lotSize : null;
+    const liveLotsSub = liveLots != null
+      ? ' <span style="font-size:11px;opacity:.68;" title="'+ptFmtN(liveLots,0)+' lot'+(liveLots===1?'':'s')+'">('+ptFmtN(liveLots,0)+'L)</span>'
+      : '';
     return '<tr'+(closed?' style="opacity:.55"':'')+'><td class="pt-live-contract-cell" title="'+ptEscAttr(c.sym)+'"><div class="pt-live-contract-name">'+ptEscAttr(c.desc)+'</div>'
       +'<div class="pt-live-contract-symbol">'+ptEscAttr(c.sym)
       +(p.exchange ? ' · '+ptEscAttr(String(p.exchange)) : '')+'</div></td>'
       +'<td><span class="pt-side-badge '+sideCls+'">'+sideTxt+'</span></td>'
-      +'<td>'+(closed?'—':((qty>0?'+':'')+ptFmtN(qty,0)))+'</td><td>'+ptFmtN(p.avg_buy_price,2)+'</td><td>'+ptFmtN(p.avg_sell_price,2)+'</td><td>'+ptFmtN(p.ltp,2)+'</td>'
+      +'<td title="'+(liveLots!=null?(ptFmtN(liveLots,0)+' lots'):'')+'">'+(closed?'—':((qty>0?'+':'')+ptFmtN(qty,0)+liveLotsSub))+'</td><td>'+ptFmtN(p.avg_buy_price,2)+'</td><td>'+ptFmtN(p.avg_sell_price,2)+'</td><td>'+ptFmtN(p.ltp,2)+'</td>'
       +'<td class="'+pnlCls+'" title="'+(closed?'Realised':'Unrealised')+' P&L">'
-      +(pnl==null?'—':ptFmtN(pnl,2))+'</td><td class="pt-neg" title="Estimated charges on executed trades for this contract">'+(_ptBrokerPositionCharges.has(String(p.symbol||'').toUpperCase())?'−'+ptFmtN(_ptBrokerPositionCharges.get(String(p.symbol||'').toUpperCase()),2):'—')+'</td><td>'+(closed?'':('<div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap"><select data-live-exit-type="'+list.indexOf(p)+'" style="max-width:78px;font-size:12px"><option value="MARKET">Market</option><option value="LIMIT">Limit</option></select><input data-live-exit-price="'+list.indexOf(p)+'" type="number" min="0.01" step="0.05" placeholder="Price" disabled style="width:74px;font-size:12px"><button type="button" data-live-exit-index="'+list.indexOf(p)+'" '+(canExit?'':'disabled')+' title="'+(canExit?'Review and place a confirmed '+ 'Market or Limit exit order':'Contract or lot size could not be resolved safely')+'" style="padding:4px 10px;border:0;border-radius:4px;background:var(--neg,#e74c3c);color:#fff;font-size:12px;font-weight:800;cursor:'+(canExit?'pointer':'default')+';opacity:'+(canExit?'1':'.4')+'">Exit</button></div>'))+'</td></tr>';
+      +(pnl==null?'—':ptFmtN(pnl,2))+'</td><td class="pt-neg" title="Estimated charges on executed trades for this contract">'+(_ptBrokerPositionCharges.has(String(p.symbol||'').toUpperCase())?'−'+ptFmtN(_ptBrokerPositionCharges.get(String(p.symbol||'').toUpperCase()),2):'—')+'</td><td>'+(closed?'':('<div style="display:flex;gap:4px;align-items:center;flex-wrap:nowrap"><select data-live-exit-type="'+list.indexOf(p)+'" style="max-width:70px;font-size:11px"><option value="MARKET">Market</option><option value="LIMIT">Limit</option></select><input data-live-exit-price="'+list.indexOf(p)+'" type="number" min="0.01" step="0.05" placeholder="Price" disabled style="width:62px;font-size:11px"><button type="button" data-live-exit-index="'+list.indexOf(p)+'" '+(canExit?'':'disabled')+' title="'+(canExit?'Review and place a confirmed '+ 'Market or Limit exit order':'Contract or lot size could not be resolved safely')+'" style="padding:4px 8px;border:0;border-radius:4px;background:var(--neg,#e74c3c);color:#fff;font-size:11px;font-weight:800;cursor:'+(canExit?'pointer':'default')+';opacity:'+(canExit?'1':'.4')+'">Exit</button></div>'))+'</td></tr>';
   }).join('') || '<tr><td colspan="9" style="text-align:center;opacity:.5">No positions</td></tr>';
   setHtmlIfChanged(tbody, rows);
 

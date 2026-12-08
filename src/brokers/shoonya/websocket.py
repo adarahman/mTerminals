@@ -98,9 +98,11 @@ class ShoonyaTickStream:
         self._on_tick_cb = on_tick
         self._on_error_cb = on_error
         self._on_close_cb = on_close
+        self._tick_listeners = []
 
         self._connected = threading.Event()
         self._closing = False
+        self._closed_event = threading.Event()
 
         # Desired subscription STATE (mirrors SmartTickStream's/
         # UpstoxTickStream's self._desired) — replayed in full on every
@@ -193,6 +195,10 @@ class ShoonyaTickStream:
             return None
         return out
 
+    def add_tick_listener(self, listener):
+        if listener not in self._tick_listeners:
+            self._tick_listeners.append(listener)
+
     def _handle_tick(self, message):
         if not isinstance(message, dict) or message.get("t") not in _TICK_MESSAGE_TYPES:
             return  # not a touchline/depth tick (e.g. an 'ok' subscribe ack)
@@ -208,6 +214,11 @@ class ShoonyaTickStream:
                 self._on_tick_cb(tick)
             except Exception as e:
                 logger.error(f"[shoonya_ws] on_tick callback error: {e}")
+        for listener in list(self._tick_listeners):
+            try:
+                listener(tick)
+            except Exception as e:
+                logger.error(f"[shoonya_ws] tick listener error: {e}")
 
     def _handle_error(self, error):
         if self._closing:
@@ -264,42 +275,50 @@ class ShoonyaTickStream:
         while self._connected.is_set() and not self._closing:
             time.sleep(0.5)
 
+    def is_alive(self) -> bool:
+        return not self._closing and not self._closed_event.is_set()
+
     def run_forever_with_reconnect(self, initial_backoff=3, max_backoff=60):
         """Outer retry loop — same shape as SmartTickStream's. Doesn't
         assume the underlying NorenApi websocket has its own auto-
         reconnect (undocumented either way in ShoonyaApi-Py's own docs),
         so this supplies one explicitly rather than assuming it exists."""
         backoff = initial_backoff
-        if not self._connected.is_set():
-            try:
-                self.connect()
-            except Exception as e:
-                logger.error(f"[shoonya_ws] connect() raised: {e}")
+        try:
+            if not self._connected.is_set():
+                try:
+                    self.connect()
+                except Exception as e:
+                    logger.error(f"[shoonya_ws] connect() raised: {e}")
 
-        while not self._closing:
-            if not self._connected.wait(timeout=1):
-                continue
-            # Connected — wait here until it drops or we're told to close.
-            while self._connected.is_set() and not self._closing:
-                time.sleep(0.5)
-            if self._closing:
-                break
-            backoff_wait = backoff
-            logger.warning(f"[shoonya_ws] Disconnected, reconnecting in {backoff_wait}s...")
-            time.sleep(backoff_wait)
-            backoff = min(backoff * 2, max_backoff)
-            try:
-                self.connect()
-            except Exception as e:
-                logger.error(f"[shoonya_ws] Reconnect failed: {e}")
-                continue
-            else:
-                backoff = initial_backoff
+            while not self._closing:
+                if not self._connected.wait(timeout=1):
+                    continue
+                # Connected — wait here until it drops or we're told to close.
+                while self._connected.is_set() and not self._closing:
+                    time.sleep(0.5)
+                if self._closing:
+                    break
+                backoff_wait = backoff
+                logger.warning(f"[shoonya_ws] Disconnected, reconnecting in {backoff_wait}s...")
+                if self._closed_event.wait(timeout=backoff_wait):
+                    break
+                backoff = min(backoff * 2, max_backoff)
+                try:
+                    self.connect()
+                except Exception as e:
+                    logger.error(f"[shoonya_ws] Reconnect failed: {e}")
+                    continue
+                else:
+                    backoff = initial_backoff
 
-        logger.info("[shoonya_ws] Stream loop exited (intentional close)")
+            logger.info("[shoonya_ws] Stream loop exited (intentional close)")
+        finally:
+            self._closed_event.set()
 
     def close(self):
         self._closing = True
+        self._closed_event.set()
         close_fn = getattr(_session.api, "close_websocket", None)
         if callable(close_fn):
             try:

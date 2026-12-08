@@ -71,10 +71,19 @@ class BrokerFeedManager:
     @property
     def running(self) -> bool:
         state = self._state
-        return (
-            getattr(state, "stream", None) is not None
-            and getattr(state, "aggregator", None) is not None
-        )
+        stream = getattr(state, "stream", None)
+        if stream is None or getattr(state, "aggregator", None) is None:
+            return False
+        is_alive = getattr(stream, "is_alive", None)
+        if callable(is_alive):
+            return bool(is_alive())
+        closed_event = getattr(stream, "_closed_event", None)
+        if closed_event is not None and closed_event.is_set():
+            return False
+        thread = getattr(state, "thread", None)
+        if thread is not None and hasattr(thread, "is_alive") and not thread.is_alive():
+            return False
+        return True
 
     @property
     def connected(self) -> bool:
@@ -215,6 +224,12 @@ def _stop_active_broker_feed(provider: str) -> bool:
     """Best-effort unsubscribe when deactivating a streaming provider.
     The synchronous feed_manager._feed_allowed gate remains authoritative for stopping
     payloads; this cleanup releases broker subscription bandwidth."""
+    try:
+        from server.feeds import live_updates
+
+        live_updates.clear_pending(provider)
+    except Exception:
+        pass
     return feed_lifecycle.stop(
         provider,
         {k: m.stop_blocking for k, m in runtime_state.FEEDS.items()},
@@ -226,9 +241,12 @@ def _commit_symbol_selection(new_symbol, new_expiry):
     runtime_state.MARKET_SELECTION.select_symbol(new_symbol, new_expiry)
     runtime_state.LAST_PAYLOAD = None
     runtime_state.LAST_SENT = None
+    runtime_state.BASELINE_ID = None
 
 
 def _commit_data_source(new_source):
     runtime_state.MARKET_SELECTION.select_data_source(new_source)
+    runtime_state.LIVE_FEED_PROVIDER = new_source
     runtime_state.LAST_PAYLOAD = None
     runtime_state.LAST_SENT = None
+    runtime_state.BASELINE_ID = None

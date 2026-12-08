@@ -20,6 +20,7 @@ import aiohttp
 import pandas as pd
 from aiohttp import web
 
+from analytics.commodity_chain_analytics import build_commodity_chain_analytics
 from analytics.commodity_greeks import attach_commodity_greeks
 from analytics.commodity_option_analysis import analyze_commodity_option_chain
 from infrastructure.paths import CACHE_DIR
@@ -533,6 +534,33 @@ class CommodityPricesApi:
             ),
         }
         return result
+
+    def _futures_oi_summary(self, symbol, recent_quote=None):
+        """Derive session futures OI and % change from quote-metrics history."""
+        latest_oi = None
+        if isinstance(recent_quote, dict):
+            try:
+                val = float(recent_quote.get("OI"))
+                if math.isfinite(val) and val >= 0:
+                    latest_oi = val
+            except (TypeError, ValueError):
+                latest_oi = None
+        history = self._quote_metrics_history.get(symbol) or ()
+        oi_points = [
+            float(sample["oi"])
+            for _, sample in history
+            if isinstance(sample, dict) and sample.get("oi") is not None
+        ]
+        if latest_oi is None and oi_points:
+            latest_oi = oi_points[-1]
+        if latest_oi is None:
+            return None, None, None, False
+        baseline_oi = oi_points[0] if oi_points else None
+        if baseline_oi is None or baseline_oi <= 0 or len(oi_points) < 2:
+            return latest_oi, 0.0, 0.0, False
+        oi_chg = latest_oi - baseline_oi
+        oi_chg_pct = (oi_chg / baseline_oi) * 100.0
+        return latest_oi, round(oi_chg, 2), round(oi_chg_pct, 2), True
 
     def _observe_chain(self, symbol, expiry, chain):
         now = time.monotonic()
@@ -1161,6 +1189,34 @@ class CommodityPricesApi:
         chain["oi_velocity"] = self._oi_velocity(symbol, expiry)
         if chain["flow_baseline_status"] == "pending":
             chain["flow_baseline_status"] = baseline_status
+        recent_fut_quote = recent_quote[1] if (quote_is_fresh and isinstance(recent_quote, tuple)) else None
+        fut_oi, fut_oi_chg, fut_oi_chg_pct, has_fut_oi = self._futures_oi_summary(
+            symbol, recent_quote=recent_fut_quote
+        )
+        analysis = analyze_commodity_option_chain(
+            chain,
+            previous_rows=previous_rows,
+            elapsed_seconds=elapsed,
+            price_closes=price_closes,
+            short_horizon_snapshots=list(self._chain_history.get((symbol, expiry), ())),
+            short_horizon_now=time.monotonic(),
+        )
+        chain_analytics = build_commodity_chain_analytics(
+            chain,
+            fut_oi=fut_oi,
+            fut_oi_chg=fut_oi_chg,
+            fut_oi_chg_pct=fut_oi_chg_pct,
+            has_fut_oi=has_fut_oi,
+            bias=analysis.get("verdict") or "NEUTRAL",
+            bias_strength=analysis.get("bias_strength") or "WEAK",
+            analysis=analysis,
+        )
+        chain.update(chain_analytics)
+        if chain_analytics.get("active_signals"):
+            analysis = {
+                **analysis,
+                "active_signals": chain_analytics["active_signals"],
+            }
         return web.json_response(
             {
                 "provider": provider_name,
@@ -1168,14 +1224,7 @@ class CommodityPricesApi:
                 "expiry": expiry,
                 "expiries": expiries,
                 "chain": chain,
-                "analysis": analyze_commodity_option_chain(
-                    chain,
-                    previous_rows=previous_rows,
-                    elapsed_seconds=elapsed,
-                    price_closes=price_closes,
-                    short_horizon_snapshots=list(self._chain_history.get((symbol, expiry), ())),
-                    short_horizon_now=time.monotonic(),
-                ),
+                "analysis": analysis,
             }
         )
 

@@ -28,6 +28,23 @@ def configure(*, broadcast, portfolio_broadcaster):
     _PORTFOLIO_BROADCASTER = portfolio_broadcaster
 
 
+def clear_pending(provider: str | None = None) -> None:
+    """Discard queued coalesced tick bursts for a stopped/all provider(s)."""
+    if provider is None:
+        keys = list(_PENDING_UPDATES)
+    else:
+        keys = [provider]
+    for key in keys:
+        pending = _PENDING_UPDATES.pop(key, None)
+        task = _COALESCE_TASKS.pop(key, None)
+        if task is not None and not task.done():
+            task.cancel()
+        if pending:
+            for waiter in pending.get("waiters", ()):
+                if not waiter.done():
+                    waiter.set_result(None)
+
+
 def parse_expiry(expiry_str):
     """Normalize the expiry formats emitted by supported providers."""
     for fmt in ("%d%b%Y", "%d-%b-%Y", "%d-%B-%Y", "%Y-%m-%d"):

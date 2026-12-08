@@ -1,6 +1,7 @@
 """Daily cached institutional sentiment and market-bias analytics."""
 
 import logging
+import time
 from datetime import datetime
 
 from storage.caches import MemoCache
@@ -17,15 +18,26 @@ try:
 except ImportError:
     get_market_bias_report = None
 
+_CACHE_TTL_SECONDS = 300.0
 _SENTIMENT_CACHE = MemoCache()
 _BIAS_CACHE = MemoCache()
+_CACHE_EXPIRY = {"sentiment": 0.0, "bias": 0.0}
+
+
+def invalidate() -> None:
+    """Clear daily institutional caches so fresh post-close EOD files take effect."""
+    _SENTIMENT_CACHE.clear()
+    _BIAS_CACHE.clear()
+    _CACHE_EXPIRY["sentiment"] = 0.0
+    _CACHE_EXPIRY["bias"] = 0.0
 
 
 def get_cached_sentiment():
     if get_feature_for_trading_day is None:
         return None
     today = datetime.now().date()
-    if today not in _SENTIMENT_CACHE:
+    now = time.monotonic()
+    if today not in _SENTIMENT_CACHE or now >= _CACHE_EXPIRY["sentiment"]:
         try:
             features = get_feature_for_trading_day(datetime.now())
         except Exception as error:
@@ -33,6 +45,7 @@ def get_cached_sentiment():
             features = None
         _SENTIMENT_CACHE.clear()
         _SENTIMENT_CACHE.set(today, features)
+        _CACHE_EXPIRY["sentiment"] = now + _CACHE_TTL_SECONDS
     return _SENTIMENT_CACHE.get(today)
 
 
@@ -40,7 +53,8 @@ def get_cached_bias():
     if get_market_bias_report is None:
         return None
     today = datetime.now().date()
-    if today not in _BIAS_CACHE:
+    now = time.monotonic()
+    if today not in _BIAS_CACHE or now >= _CACHE_EXPIRY["bias"]:
         try:
             report = get_market_bias_report(datetime.now())
         except Exception as error:
@@ -48,6 +62,7 @@ def get_cached_bias():
             report = None
         _BIAS_CACHE.clear()
         _BIAS_CACHE.set(today, report)
+        _CACHE_EXPIRY["bias"] = now + _CACHE_TTL_SECONDS
     return _BIAS_CACHE.get(today)
 
 

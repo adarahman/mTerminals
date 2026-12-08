@@ -7,6 +7,7 @@ import time
 
 from market.quotes.tick_aggregator import TickAggregator
 from server import runtime_state
+from server.feeds import commodity as commodity_feeds
 from server.feeds import live_updates, resolution
 from server.feeds.kotak import (
     FeedState as KotakFeedState,
@@ -40,6 +41,15 @@ def _resolve(provider, symbol, strikes_around_atm, expiry=None):
     return resolver(symbol, strikes_around_atm, expiry, report=_report)
 
 
+def _subscribe_commodity_async(provider, state, loop):
+    threading.Thread(
+        target=commodity_feeds.subscribe_commodity_futures,
+        args=(provider, state, loop),
+        kwargs={"report": _report},
+        daemon=True,
+    ).start()
+
+
 def _start_upstox(state, loop, symbol, strikes_around_atm, expiry):
     from brokers.upstox.websocket import UpstoxTickStream
 
@@ -58,6 +68,7 @@ def _start_upstox(state, loop, symbol, strikes_around_atm, expiry):
         time.sleep,
         _report,
     )
+    commodity_feeds.subscribe_commodity_futures("UPSTOX", state, loop, report=_report)
 
 
 def _switch_upstox(state, symbol, strikes_around_atm, expiry):
@@ -68,6 +79,9 @@ def _switch_upstox(state, symbol, strikes_around_atm, expiry):
         expiry,
         lambda *args: _resolve("UPSTOX", *args),
         _report,
+    )
+    commodity_feeds.subscribe_commodity_futures(
+        "UPSTOX", state, getattr(state, "loop", None), report=_report
     )
 
 
@@ -89,6 +103,7 @@ def _start_shoonya(state, loop, symbol, strikes_around_atm, expiry):
         time.sleep,
         _report,
     )
+    _subscribe_commodity_async("SHOONYA", state, loop)
 
 
 def _switch_shoonya(state, symbol, strikes_around_atm, expiry):
@@ -100,6 +115,7 @@ def _switch_shoonya(state, symbol, strikes_around_atm, expiry):
         lambda *args: _resolve("SHOONYA", *args),
         _report,
     )
+    _subscribe_commodity_async("SHOONYA", state, getattr(state, "loop", None))
 
 
 def _start_kotak(state, loop, symbol, strikes_around_atm, expiry):
@@ -120,6 +136,7 @@ def _start_kotak(state, loop, symbol, strikes_around_atm, expiry):
         time.sleep,
         _report,
     )
+    _subscribe_commodity_async("KOTAK", state, loop)
 
 
 def _switch_kotak(state, symbol, strikes_around_atm, expiry):
@@ -131,6 +148,7 @@ def _switch_kotak(state, symbol, strikes_around_atm, expiry):
         lambda *args: _resolve("KOTAK", *args),
         _report,
     )
+    _subscribe_commodity_async("KOTAK", state, getattr(state, "loop", None))
 
 
 def provider_specs():

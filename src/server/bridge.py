@@ -137,14 +137,23 @@ class DashboardBridge:
             result = []
             for name, symbols in SECTOR_MAP.items():
                 stocks = []
+                matched_pcts = []
                 for symbol in symbols:
                     row = by_symbol.get(symbol) or {}
                     try:
                         pct = float(row.get("% Change", 0))
                     except (TypeError, ValueError):
                         pct = 0.0
+                    if row:
+                        matched_pcts.append(pct)
                     stocks.append({"n": symbol, "v": f"{'+' if pct >= 0 else ''}{pct:.1f}%", "dir": "up" if pct >= 0 else "down"} if row else {"n": symbol, "v": "—", "dir": "flat"})
-                result.append({"name": name, "tag": "—", "cls": "tag-neutral", "stocks": stocks})
+                if matched_pcts:
+                    avg_pct = sum(matched_pcts) / len(matched_pcts)
+                    tag = f"{'+' if avg_pct >= 0 else ''}{avg_pct:.1f}%"
+                    cls = "tag-long" if avg_pct > 0 else ("tag-short" if avg_pct < 0 else "tag-neutral")
+                else:
+                    tag, cls = "—", "tag-neutral"
+                result.append({"name": name, "tag": tag, "cls": cls, "stocks": stocks})
             return result
         except Exception as exc:
             logger.warning(f"sector fetch failed: {exc}")
@@ -157,13 +166,13 @@ class DashboardBridge:
             if not report.get("available"):
                 return None, None
             participants, colors = report["participants"], {
-                "fii": "var(--violet)", "pro": "var(--amber)",
-                "retail": "var(--grey)", "dii": "var(--green)",
+                "fii": "var(--fd-violet)", "pro": "var(--info-strong)",
+                "retail": "var(--fd-grey)", "dii": "var(--fd-dii)",
             }
             keys = ("fii", "pro", "retail", "dii")
             totals = {key: sum(participants[key]["raw"].get(field, 0.0) for field in ("total_long_contracts", "total_short_contracts")) for key in keys}
             total = sum(totals.values()) or 1.0
-            oi = [{"name": key.upper(), "pct": round(totals[key] / total * 1000) / 10, "color": colors[key], "trend": "LONG BUILD" if participants[key]["derived"]["index_fut_net"] >= 0 else "SHORT BUILD", "dir": "up" if participants[key]["derived"]["index_fut_net"] >= 0 else "down"} for key in keys]
+            oi = [{"name": key.upper(), "pct": round(totals[key] / total * 1000) / 10, "color": colors[key], "trend": "NET LONG" if participants[key]["derived"]["index_fut_net"] >= 0 else "NET SHORT", "dir": "up" if participants[key]["derived"]["index_fut_net"] >= 0 else "down"} for key in keys]
             raw = participants["fii"]["raw"]
             long, short = raw.get("future_index_long", 0.0), raw.get("future_index_short", 0.0)
             return (round(long / (long + short) * 1000) / 10 if long + short else None), oi
@@ -201,9 +210,9 @@ class DashboardBridge:
 
     async def _refresh_all(self):
         await self._refresh(self._sectors, 20, self._fetch_sectors, "value")
-        await self._refresh(self._oi, 6 * 3600, self._fetch_oi, "ratio", "value")
-        await self._refresh(self._flow, 6 * 3600, self._fetch_flow, "value")
-        await self._refresh(self._bias, 6 * 3600, self._fetch_bias, "value")
+        await self._refresh(self._oi, 300, self._fetch_oi, "ratio", "value")
+        await self._refresh(self._flow, 300, self._fetch_flow, "value")
+        await self._refresh(self._bias, 300, self._fetch_bias, "value")
         await self._refresh(self._futures, 5, self._fetch_futures, "value")
 
     def snapshot(self):

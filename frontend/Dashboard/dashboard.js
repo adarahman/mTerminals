@@ -142,9 +142,7 @@ window.desktopPrimaryNav = function(name, button) {
       app.ui.switchDashboardDestination('analytics', button);
 
       requestAnimationFrame(() => {
-        const target = window.dashboardInstrumentMode === 'commodity'
-          ? document.getElementById('commodity-analytics')
-          : document.querySelector('.analytics-overview');
+        const target = document.querySelector('.analytics-overview');
 
         if (target) {
           const offset =

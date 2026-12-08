@@ -283,4 +283,9 @@ def stop_feed(
             report(f"[smartapi] MCX unsubscribe failed during shutdown: {exc}")
     state.commodity_tokens = None
     state.tokens = None
+    state.index_token = None
+    state.index_exchange = None
+    state.futures_token = None
+    state.futures_exchange = None
+    state.exchange = None
     return attempted

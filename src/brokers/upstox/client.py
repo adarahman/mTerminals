@@ -326,6 +326,12 @@ def _scope_for_exchange(exchange: str) -> str:
     return ex
 
 
+import threading as _dump_threading
+
+_INSTRUMENT_DUMP_LOCK = _dump_threading.Lock()
+_INSTRUMENT_DUMP_MEM_CACHE: dict[tuple[str, str], tuple[int, int, list]] = {}
+
+
 def _instrument_dump_path(scope: str) -> Path:
     return _CACHE_DIR / f"{scope.upper()}.json"
 
@@ -338,16 +344,31 @@ def _load_instrument_dump(
     Upstox regenerates this file around 6 AM IST; a ~20h cache window
     keeps a single overnight download from serving stale contracts into
     the next session without re-fetching on every call."""
+    scope_key = scope.upper()
     dump_path = _instrument_dump_path(scope)
-    if not force_refresh and dump_path.exists():
-        age_hours = (time.time() - dump_path.stat().st_mtime) / 3600
-        if age_hours < max_age_hours:
-            try:
-                return json.loads(dump_path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                pass  # fall through and re-download
+    cache_key = (scope_key, str(dump_path))
 
-    url = f"{ASSETS_BASE}/{scope.upper()}.json.gz"
+    if not force_refresh and dump_path.exists():
+        try:
+            stat = dump_path.stat()
+            age_hours = (time.time() - stat.st_mtime) / 3600
+            if age_hours < max_age_hours:
+                with _INSTRUMENT_DUMP_LOCK:
+                    cached = _INSTRUMENT_DUMP_MEM_CACHE.get(cache_key)
+                if cached and cached[0] == stat.st_mtime_ns and cached[1] == stat.st_size:
+                    return cached[2]
+                rows = json.loads(dump_path.read_text(encoding="utf-8"))
+                with _INSTRUMENT_DUMP_LOCK:
+                    _INSTRUMENT_DUMP_MEM_CACHE[cache_key] = (
+                        stat.st_mtime_ns,
+                        stat.st_size,
+                        rows,
+                    )
+                return rows
+        except (OSError, ValueError):
+            pass  # fall through and re-download
+
+    url = f"{ASSETS_BASE}/{scope_key}.json.gz"
     response = requests.get(url, timeout=60)
     if response.status_code != 200:
         if dump_path.exists():
@@ -355,12 +376,33 @@ def _load_instrument_dump(
                 "[upstox_client] instrument master refresh failed (%s), using stale cache",
                 response.status_code,
             )
-            return json.loads(dump_path.read_text(encoding="utf-8"))
+            rows = json.loads(dump_path.read_text(encoding="utf-8"))
+            try:
+                stat = dump_path.stat()
+                with _INSTRUMENT_DUMP_LOCK:
+                    _INSTRUMENT_DUMP_MEM_CACHE[cache_key] = (
+                        stat.st_mtime_ns,
+                        stat.st_size,
+                        rows,
+                    )
+            except OSError:
+                pass
+            return rows
         raise UpstoxError(f"Instrument master download failed: {response.status_code}")
 
     rows = json.loads(gzip.decompress(response.content).decode("utf-8"))
     _CACHE_DIR.mkdir(parents=True, exist_ok=True)
     dump_path.write_text(json.dumps(rows, separators=(",", ":")), encoding="utf-8")
+    try:
+        stat = dump_path.stat()
+        with _INSTRUMENT_DUMP_LOCK:
+            _INSTRUMENT_DUMP_MEM_CACHE[cache_key] = (
+                stat.st_mtime_ns,
+                stat.st_size,
+                rows,
+            )
+    except OSError:
+        pass
     logger.info(
         "[upstox_client] cached %d instrument rows for scope=%s", len(rows), scope
     )

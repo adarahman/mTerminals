@@ -707,6 +707,14 @@ function _refreshOpenedAnalyticsCard(card) {
 
 document.addEventListener('toggle', (event) => {
   const card = event.target;
-  if (!card || !_lazyAnalyticsCards[card.id] || !card.open) return;
+  if (!card || !card.open) return;
+  if (card.id === 'strategy-simulator-card') {
+    requestAnimationFrame(() => {
+      if (window.renderStratPayoff) window.renderStratPayoff();
+      if (window.simUpdate) window.simUpdate();
+    });
+    return;
+  }
+  if (!_lazyAnalyticsCards[card.id]) return;
   requestAnimationFrame(() => _refreshOpenedAnalyticsCard(card));
 }, true);

@@ -38,19 +38,25 @@
 // ============ STATE ============
 let fdFlowSeries = { fii: new Array(30).fill(0), dii: new Array(30).fill(0) };
 let fdOiData = [
-  { name: 'FII',    pct: 0, colorVar: '--fd-violet', trend: '--', dir: 'flat' },
-  { name: 'PRO',    pct: 0, colorVar: '--amber',      trend: '--', dir: 'flat' },
-  { name: 'RETAIL', pct: 0, colorVar: '--fd-grey',    trend: '--', dir: 'flat' },
-  { name: 'DII',    pct: 0, colorVar: '--green',      trend: '--', dir: 'flat' },
+  { name: 'FII',    pct: 0, colorVar: '--fd-violet',  trend: '--', dir: 'flat' },
+  { name: 'PRO',    pct: 0, colorVar: '--info-strong', trend: '--', dir: 'flat' },
+  { name: 'RETAIL', pct: 0, colorVar: '--fd-grey',     trend: '--', dir: 'flat' },
+  { name: 'DII',    pct: 0, colorVar: '--fd-dii',      trend: '--', dir: 'flat' },
 ];
 let fdSectors = [];
 let _fdLiveDataReceived = false;
+let _fdFoSourceDate = null;
+let _fdHoveredFlowIdx = -1;
+let _fdFlowHoverCanvas = null;
 
 // Resolve a CSS custom prop (e.g. '--fd-violet') to its computed value —
 // same approach FII-DII.html used for canvas fill colors (canvas can't
 // read var() directly).
 function _fdCssVar(name) {
-  return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#7c8798';
+  const scope = document.querySelector?.('.fd-report') || document.documentElement;
+  const val = getComputedStyle(scope).getPropertyValue(name).trim()
+    || getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return val || '#7c8798';
 }
 
 // ============ HELPER: terminal-style block bar ============
@@ -79,7 +85,7 @@ function fdRenderRatioBar(input) {
   if (typeof pct !== 'number' || Number.isNaN(pct)) return;
 
   const barEl = document.getElementById('fdRatioBar');
-  if (barEl) barEl.innerHTML = fdBlockBar(pct, 22, null, false);
+  if (barEl) barEl.innerHTML = fdBlockBar(pct, 22, _fdCssVar('--fd-violet'), false);
 
   const pctEl = document.getElementById('fdGaugePct');
   if (pctEl) pctEl.textContent = pct.toFixed(1) + '%';
@@ -108,13 +114,16 @@ function fdClassToken(value) {
 function fdRenderOI(data) {
   const el = document.getElementById('fdOiRows');
   if (!el) return;
-  el.innerHTML = data.map(o => `
+  el.innerHTML = data.map(o => {
+    const color = _fdCssVar(o.colorVar);
+    return `
     <div class="fd-oi-row">
-      <span class="fd-oi-name">${escapeHtml(o.name)}</span>
-      <span class="fd-ascii-bar fd-small">${fdBlockBar(o.pct, 16, _fdCssVar(o.colorVar))}</span>
+      <span class="fd-oi-name"><span class="fd-swatch" style="background:${escapeHtml(color)}"></span>${escapeHtml(o.name)}</span>
+      <span class="fd-ascii-bar fd-small">${fdBlockBar(o.pct, 16, color)}</span>
       <span class="fd-oi-trend fd-${fdClassToken(o.dir)}">${escapeHtml(o.trend)}</span>
     </div>
-  `).join('');
+  `;
+  }).join('');
 }
 
 // ============ RENDER: sector heatmap ============
@@ -144,29 +153,116 @@ function fdFmtCr(n) {
   const sign = n >= 0 ? '+' : '-';
   return sign + Math.abs(Math.round(n)).toLocaleString('en-IN');
 }
-function fdRenderFlowLegend() {
-  const fiiLatest = fdFlowSeries.fii[fdFlowSeries.fii.length - 1] || 0;
-  const diiLatest = fdFlowSeries.dii[fdFlowSeries.dii.length - 1] || 0;
-  const net = fiiLatest + diiLatest;
+function fdRenderFlowLegend(hoverIdx = _fdHoveredFlowIdx) {
+  const fiiArr = Array.isArray(fdFlowSeries.fii) ? fdFlowSeries.fii : [];
+  const diiArr = Array.isArray(fdFlowSeries.dii) ? fdFlowSeries.dii : [];
+  const dates = Array.isArray(fdFlowSeries.dates) ? fdFlowSeries.dates : [];
+  const hasHover = Number.isInteger(hoverIdx) && hoverIdx >= 0 && hoverIdx < fiiArr.length;
+  const activeIdx = hasHover ? hoverIdx : fiiArr.length - 1;
+  const fiiVal = Number(fiiArr[activeIdx]) || 0;
+  const diiVal = Number(diiArr[activeIdx]) || 0;
+  const net = fiiVal + diiVal;
+  const net30d = fiiArr.reduce((sum, v, i) => sum + (Number(v) || 0) + (Number(diiArr[i]) || 0), 0);
+  const activeDate = activeIdx >= 0 && dates[activeIdx] ? dates[activeIdx] : '';
 
   const fiiEl = document.getElementById('fdLegendFii');
   const diiEl = document.getElementById('fdLegendDii');
   const netEl = document.getElementById('fdLegendNet');
+  const netKeyEl = document.getElementById('fdLegendNetKey');
+  const metaEl = document.getElementById('fdFlowMeta');
   if (!fiiEl || !diiEl || !netEl) return;
 
-  fiiEl.textContent = fdFmtCr(fiiLatest);
-  fiiEl.className = 'fd-legend-val ' + (fiiLatest >= 0 ? 'fd-up' : 'fd-down');
-  diiEl.textContent = fdFmtCr(diiLatest);
-  diiEl.className = 'fd-legend-val ' + (diiLatest >= 0 ? 'fd-up' : 'fd-down');
+  fiiEl.textContent = fdFmtCr(fiiVal);
+  fiiEl.className = 'fd-legend-val ' + (fiiVal >= 0 ? 'fd-up' : 'fd-down');
+  diiEl.textContent = fdFmtCr(diiVal);
+  diiEl.className = 'fd-legend-val ' + (diiVal >= 0 ? 'fd-up' : 'fd-down');
   netEl.textContent = fdFmtCr(net);
   netEl.className = 'fd-legend-val ' + (net >= 0 ? 'fd-up' : 'fd-down');
+  if (netKeyEl) {
+    netKeyEl.textContent = hasHover ? `NET (${activeDate || 'DAY'})` : 'NET (LATEST)';
+  }
+  if (metaEl) {
+    metaEl.textContent = `${activeDate ? `${activeDate} · ` : ''}30D NET ${fdFmtCr(net30d)} ₹ CR`;
+  }
+}
+
+function fdRenderFlowTooltip(hoverIdx = _fdHoveredFlowIdx, canvasW = 0) {
+  const tip = document.getElementById('fdFlowTooltip');
+  if (!tip) return;
+  const fiiArr = Array.isArray(fdFlowSeries.fii) ? fdFlowSeries.fii : [];
+  const diiArr = Array.isArray(fdFlowSeries.dii) ? fdFlowSeries.dii : [];
+  const dates = Array.isArray(fdFlowSeries.dates) ? fdFlowSeries.dates : [];
+  if (!Number.isInteger(hoverIdx) || hoverIdx < 0 || hoverIdx >= fiiArr.length) {
+    tip.hidden = true;
+    tip.innerHTML = '';
+    return;
+  }
+
+  const fiiVal = Number(fiiArr[hoverIdx]) || 0;
+  const diiVal = Number(diiArr[hoverIdx]) || 0;
+  const netVal = fiiVal + diiVal;
+  const dateStr = dates[hoverIdx] || `Day ${hoverIdx + 1}`;
+  const cls = (v) => (v >= 0 ? 'fd-up' : 'fd-down');
+
+  tip.innerHTML =
+    `<div class="fd-flow-tooltip-date">${escapeHtml(dateStr)}</div>` +
+    `<div class="fd-flow-tooltip-row"><span class="fd-flow-tooltip-lbl"><span class="fd-swatch" style="background:var(--fd-violet)"></span>FII</span><strong class="${cls(fiiVal)}">${escapeHtml(fdFmtCr(fiiVal))} Cr</strong></div>` +
+    `<div class="fd-flow-tooltip-row"><span class="fd-flow-tooltip-lbl"><span class="fd-swatch" style="background:var(--fd-dii)"></span>DII</span><strong class="${cls(diiVal)}">${escapeHtml(fdFmtCr(diiVal))} Cr</strong></div>` +
+    `<div class="fd-flow-tooltip-row"><span class="fd-flow-tooltip-lbl">Net</span><strong class="${cls(netVal)}">${escapeHtml(fdFmtCr(netVal))} Cr</strong></div>`;
+
+  tip.hidden = false;
+  const n = fiiArr.length || 1;
+  const w = canvasW || tip.parentElement?.clientWidth || 0;
+  const tipW = tip.offsetWidth || 120;
+  const slotCenter = ((hoverIdx + 0.5) / n) * w;
+  const preferredLeft = w > 0 && slotCenter > w * 0.55
+    ? slotCenter - tipW - 10
+    : slotCenter + 10;
+  const clampedLeft = w > 0
+    ? Math.max(4, Math.min(w - tipW - 4, preferredLeft))
+    : Math.max(4, preferredLeft);
+  if (tip.style) {
+    tip.style.left = Math.round(clampedLeft) + 'px';
+    tip.style.right = 'auto';
+  }
+}
+
+function _fdSetFlowHover(idx) {
+  const n = Array.isArray(fdFlowSeries.fii) ? fdFlowSeries.fii.length : 0;
+  const nextIdx = Number.isInteger(idx) && idx >= 0 && idx < n ? idx : -1;
+  if (nextIdx === _fdHoveredFlowIdx) return;
+  _fdHoveredFlowIdx = nextIdx;
+  const canvas = document.getElementById('fdFlowCanvas');
+  const width = canvas?.parentElement?.clientWidth || 0;
+  fdDrawFlow();
+  fdRenderFlowLegend(nextIdx);
+  fdRenderFlowTooltip(nextIdx, width);
+}
+
+function _fdBindFlowHover() {
+  const canvas = document.getElementById('fdFlowCanvas');
+  if (!canvas || typeof canvas.addEventListener !== 'function' || _fdFlowHoverCanvas === canvas) return;
+  _fdFlowHoverCanvas = canvas;
+  const onMove = (evt) => {
+    const n = Array.isArray(fdFlowSeries.fii) ? fdFlowSeries.fii.length : 0;
+    if (!n || typeof canvas.getBoundingClientRect !== 'function') return;
+    const rect = canvas.getBoundingClientRect();
+    if (!rect.width) return;
+    const relX = evt.clientX - rect.left;
+    const idx = Math.max(0, Math.min(n - 1, Math.floor((relX / rect.width) * n)));
+    _fdSetFlowHover(idx);
+  };
+  canvas.addEventListener('mousemove', onMove);
+  canvas.addEventListener('mouseleave', () => _fdSetFlowHover(-1));
 }
 
 // ============ CHART: FII/DII flow (canvas bars) ============
 function fdDrawFlow() {
   const canvas = document.getElementById('fdFlowCanvas');
   if (!canvas) return;
+  _fdBindFlowHover();
   const parent = canvas.parentElement;
+  if (!parent) return;
   const dpr = window.devicePixelRatio || 1;
   const W = Math.round(parent.clientWidth);
   const H = Math.round(parent.clientHeight);
@@ -183,43 +279,82 @@ function fdDrawFlow() {
   ctx.clearRect(0, 0, W, H);
 
   const n = fdFlowSeries.fii.length;
+  if (!n) return;
   const all = [...fdFlowSeries.fii, ...fdFlowSeries.dii];
   const max = Math.max(...all), min = Math.min(...all);
   const range = Math.max(Math.abs(max), Math.abs(min)) || 1;
   const zeroY = H / 2;
-  const barW = (W / n) * 0.34;
   const gap = W / n;
+  const pairGap = Math.max(1, Math.min(3, gap * 0.1));
+  const dayMargin = Math.max(2, gap * 0.24);
+  const barW = Math.max(2, (gap - dayMargin - pairGap) / 2);
+  const pairOffset = (gap - (barW * 2 + pairGap)) / 2;
+  const hasHover = _fdHoveredFlowIdx >= 0 && _fdHoveredFlowIdx < n;
+
+  if (hasHover) {
+    const hx = _fdHoveredFlowIdx * gap;
+    ctx.fillStyle = 'rgba(255,255,255,0.06)';
+    ctx.fillRect(hx, 0, gap, H);
+    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(hx + gap / 2, 0);
+    ctx.lineTo(hx + gap / 2, H);
+    ctx.stroke();
+  }
 
   ctx.strokeStyle = 'rgba(255,255,255,0.08)';
   ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(0, zeroY); ctx.lineTo(W, zeroY); ctx.stroke();
 
-  const violet = _fdCssVar('--fd-violet');
-  const grey = _fdCssVar('--fd-grey');
+  const fiiColor = _fdCssVar('--fd-violet');
+  const diiColor = _fdCssVar('--fd-dii') || '#F4B740';
 
   for (let i = 0; i < n; i++) {
-    const x = i * gap + gap * 0.16;
+    const x = i * gap + pairOffset;
     const fiiVal = fdFlowSeries.fii[i];
     const diiVal = fdFlowSeries.dii[i];
     const fiiH = (Math.abs(fiiVal) / range) * (H / 2 - 6);
     const diiH = (Math.abs(diiVal) / range) * (H / 2 - 6);
+    const fiiY = fiiVal >= 0 ? zeroY - fiiH : zeroY;
+    const x2 = x + barW + pairGap;
+    const diiY = diiVal >= 0 ? zeroY - diiH : zeroY;
+    const isHovered = hasHover && i === _fdHoveredFlowIdx;
 
-    ctx.fillStyle = violet;
-    if (fiiVal >= 0) ctx.fillRect(x, zeroY - fiiH, barW, fiiH);
-    else ctx.fillRect(x, zeroY, barW, fiiH);
+    ctx.globalAlpha = hasHover && !isHovered ? 0.38 : 1;
+    ctx.fillStyle = fiiColor;
+    ctx.fillRect(x, fiiY, barW, fiiH);
 
-    ctx.fillStyle = grey;
-    const x2 = x + barW + 2;
-    if (diiVal >= 0) ctx.fillRect(x2, zeroY - diiH, barW, diiH);
-    else ctx.fillRect(x2, zeroY, barW, diiH);
+    ctx.fillStyle = diiColor;
+    ctx.fillRect(x2, diiY, barW, diiH);
+
+    if (isHovered) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.8)';
+      ctx.lineWidth = 1;
+      if (fiiH >= 1) ctx.strokeRect(x + 0.5, fiiY + 0.5, Math.max(1, barW - 1), Math.max(1, fiiH - 1));
+      if (diiH >= 1) ctx.strokeRect(x2 + 0.5, diiY + 0.5, Math.max(1, barW - 1), Math.max(1, diiH - 1));
+    }
   }
+  ctx.globalAlpha = 1;
 }
 
-function fdMarkLive() {
-  if (_fdLiveDataReceived) return;
-  _fdLiveDataReceived = true;
+function fdMarkLive(payload = {}) {
+  if (payload?.bias?.fo?.sourceDate) _fdFoSourceDate = payload.bias.fo.sourceDate;
   const statusEl = document.getElementById('fdReportStatus');
-  if (statusEl) { statusEl.textContent = 'LIVE — ' + new Date().toDateString(); statusEl.classList.add('live'); }
+  const flowDates = Array.isArray(fdFlowSeries?.dates) ? fdFlowSeries.dates : [];
+  const latestCashDate = flowDates.length ? flowDates[flowDates.length - 1] : null;
+  const foSourceDate = _fdFoSourceDate || null;
+  const parts = [];
+  if (latestCashDate) parts.push(`Cash ${latestCashDate}`);
+  if (foSourceDate) parts.push(`EOD OI ${foSourceDate}`);
+  const label = parts.length
+    ? `FEED CONNECTED — ${parts.join(' · ')}`
+    : 'LIVE — ' + new Date().toDateString();
+  if (statusEl && (!_fdLiveDataReceived || parts.length)) {
+    statusEl.textContent = label;
+    statusEl.classList?.add('live');
+  }
+  _fdLiveDataReceived = true;
 }
 
 // Same shape ws_server_live.py's bridge_ws_handler()/bridge_loop()
@@ -233,11 +368,18 @@ function fdUpdateReport(payload = {}) {
   // combined cash+F&O context beneath the cash-flow summary). The modal
   // therefore does not repeat the bias card. Still counts toward
   // "is this feed live" below.
-  if (payload.bias) { fdMarkLive(); }
-  if (payload.flow) { fdFlowSeries = payload.flow; fdDrawFlow(); fdRenderFlowLegend(); fdMarkLive(); }
+  if (payload.bias) { fdMarkLive(payload); }
+  if (payload.flow) {
+    fdFlowSeries = payload.flow;
+    if (_fdHoveredFlowIdx >= (fdFlowSeries.fii?.length || 0)) _fdHoveredFlowIdx = -1;
+    fdDrawFlow();
+    fdRenderFlowLegend();
+    fdRenderFlowTooltip();
+    fdMarkLive(payload);
+  }
   if (typeof payload.ratio === 'number' || (payload.ratio && typeof payload.ratio === 'object')) {
     fdRenderRatioBar(payload.ratio);
-    fdMarkLive();
+    fdMarkLive(payload);
   }
   if (payload.oi) {
     // Backend sends {name,pct,color,trend,dir} — color is dropped in favor
@@ -245,9 +387,9 @@ function fdUpdateReport(payload = {}) {
     // old hex-string shape doesn't map onto theme.css vars.
     fdOiData = fdOiData.map((o, i) => payload.oi[i] ? { ...o, pct: payload.oi[i].pct, trend: payload.oi[i].trend, dir: payload.oi[i].dir } : o);
     fdRenderOI(fdOiData);
-    fdMarkLive();
+    fdMarkLive(payload);
   }
-  if (payload.sectors) { fdSectors = payload.sectors; fdRenderSectors(fdSectors); fdMarkLive(); }
+  if (payload.sectors) { fdSectors = payload.sectors; fdRenderSectors(fdSectors); fdMarkLive(payload); }
 }
 
 window.addEventListener('resize', () => { if (_fdModalIsOpen()) requestAnimationFrame(fdDrawFlow); });
@@ -317,4 +459,5 @@ if (typeof window !== 'undefined') window.FiiDiiReportFeed = FiiDiiReportFeed;
 document.addEventListener('DOMContentLoaded', () => {
   fdRenderOI(fdOiData);
   fdRenderSectors(fdSectors);
+  _fdBindFlowHover();
 });

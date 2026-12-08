@@ -55,11 +55,11 @@ function _probSmartMoneyRankingHtml(d) {
 
   return rows.length
     ? rows.map((row, i) => `
-      <div style="display:flex;align-items:center;gap:10px;padding:7px 2px;${i < rows.length - 1 ? 'border-bottom:1px solid var(--border);' : ''}">
+      <div style="display:flex;align-items:center;gap:10px;padding:7px 2px;font-size:var(--fs-xs);${i < rows.length - 1 ? 'border-bottom:1px solid var(--border);' : ''}">
         <span>${row.badge.dot}</span>
         <span style="font-family:var(--mono);font-weight:600;flex:0 0 64px;">${fmtI(row.strike)}</span>
-        <span style="flex:0 0 26px;color:var(--txt3);font-size:11px;">${row.dominant}</span>
-        <span style="flex:1;font-weight:600;font-size:11px;color:${row.badge.color};">${row.badge.label}</span>
+        <span style="flex:0 0 26px;color:var(--txt3);">${row.dominant}</span>
+        <span style="flex:1;font-weight:600;color:${row.badge.color};">${row.badge.label}</span>
         <span style="font-family:var(--mono);color:${row.oiDomChg >= 0 ? 'var(--green)' : 'var(--amber)'};">${row.oiDomChg >= 0 ? '+' : '\u2212'}${fmtK(Math.abs(row.oiDomChg))}</span>
       </div>`).join('')
     : `<div class="dd-empty">No institutional-grade activity flagged right now.</div>`;

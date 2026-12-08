@@ -20,6 +20,8 @@ const commodityCss = read('styles/commodity-prices.css');
 const paperTrading = read('Dashboard/paper-trading-shared.js');
 const strikeReport = read('Dashboard/strike-detail-report-view.js');
 const marketRenderer = read('Dashboard/chain/chain-dashboard-renderer.js');
+const advancedAnalytics = read('Dashboard/advanced-analytics-view.js');
+const panelsCss = read('styles/panels.css');
 const formatterContext = {};
 vm.runInNewContext(formatters, formatterContext);
 const chartSources = [
@@ -47,6 +49,8 @@ const checks = [
   ['focus treatment uses a semantic token', components.includes('.depth-reset:focus-visible') && components.includes('var(--info)')],
   ['HTML escaping has one shared implementation', formatterContext.escapeHtml(`<b title="x">'&`) === '&lt;b title=&quot;x&quot;&gt;&#39;&amp;' && !chainTemplate.includes('const escapeHtml =') && paperTrading.includes('return escapeHtml(s)') && strikeReport.includes('return escapeHtml(v)')],
   ['Indian compact totals use one shared formatter', formatterContext.fmtCrLK(12_500_000) === '1.25Cr' && formatterContext.fmtCrLK(-250_000) === '-2.50L' && !chainTemplate.includes('const fmtCrLK =')],
+  ['Advanced Analytics groups regime, capital vote, and futures-options divergence in an equal 3-column grid', advancedAnalytics.includes('advanced-analytics-grid--3col') && advancedAnalytics.includes('advanced-analytics-grid--full') && /advanced-analytics-grid--3col[\s\S]*buildMarketRegimeCard[\s\S]*_aaCapitalConfirmationHtml[\s\S]*_aaFuturesOptionsDivergenceHtml/.test(advancedAnalytics) && !advancedAnalytics.includes('_aaOscillatingRangeHtml') && panelsCss.includes('grid-template-columns:repeat(3,minmax(0,1fr))')],
+  ['Commodity mode mounts shared Analytics workspaces and projects uniform option-chain analytics fields', commodityView.includes('_ensureAnalyticsWorkspaces') && commodityView.includes('buildAnalyticsWorkspacesHtml') && commodityView.includes('footprintRanked') && commodityView.includes('capitalConcentration') && commodityView.includes('marketRegime') && commodityView.includes('futuresOptionsDivergence') && commodityView.includes('suggestedStrategy: resolvedSuggestedStrategy') && commodityCss.includes(':not(.analytics-overview)') && commodityCss.includes('body.commodity-mode[data-dashboard-destination="analytics"] #dashboard .dashboard-workspace:not([hidden])')],
 ];
 
 let failed = 0;

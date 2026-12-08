@@ -68,6 +68,76 @@ check('FII/DII sector heatmap escapes sector, tag and stock fields', () => {
   assert.ok(!html.includes('" onmouseover'), 'class attribute was broken out of');
 });
 
+check('FII/DII net flow tooltip escapes hovered date labels', () => {
+  const { context, hosts } = loadFiiDii();
+  context.fdUpdateReport({
+    flow: { dates: [PAYLOAD], fii: [1250], dii: [-400] },
+  });
+  context.fdRenderFlowTooltip(0, 300);
+  const html = hosts.fdFlowTooltip.innerHTML;
+  assert.ok(!html.includes('<img'), 'raw <img> reached the flow tooltip');
+  assert.ok(html.includes('&lt;img'), 'escaped date should render in flow tooltip');
+  assert.ok(html.includes('+1,250 Cr') && html.includes('-400 Cr') && html.includes('+850 Cr'));
+});
+
+check('FII/DII _fdCssVar resolves scoped .fd-report custom properties', () => {
+  const reportScope = { __vars: { '--fd-violet': '#9585f8', '--fd-dii': '#F4B740' } };
+  const context = vm.createContext({
+    document: {
+      readyState: 'complete',
+      getElementById: () => ({ innerHTML: '' }),
+      querySelector: (sel) => (sel === '.fd-report' ? reportScope : null),
+      addEventListener() {},
+      documentElement: { __vars: {} },
+    },
+    getComputedStyle: (el) => ({ getPropertyValue: (k) => (el?.__vars?.[k] || '') }),
+    window: { addEventListener() {} },
+    addEventListener() {},
+    console,
+  });
+  vm.runInContext(read('shared/utils/formatters.js'), context);
+  vm.runInContext(read('Dashboard/fiidii-report.js'), context);
+  assert.equal(context._fdCssVar('--fd-violet'), '#9585f8');
+  assert.equal(context._fdCssVar('--fd-dii'), '#F4B740');
+});
+
+check('FII/DII ratio gauge and participant OI share uniform FII/DII palette', () => {
+  const vars = {
+    '--fd-violet': '#9585f8',
+    '--fd-dii': '#F4B740',
+    '--info-strong': '#4DABF7',
+    '--fd-grey': '#6C757D',
+  };
+  const hosts = {};
+  const context = vm.createContext({
+    document: {
+      readyState: 'complete',
+      getElementById(id) { return (hosts[id] ||= { innerHTML: '' }); },
+      querySelector: () => null,
+      addEventListener() {},
+      documentElement: {},
+    },
+    getComputedStyle: () => ({ getPropertyValue: (k) => vars[k] || '' }),
+    window: { addEventListener() {} },
+    addEventListener() {},
+    console,
+  });
+  vm.runInContext(read('shared/utils/formatters.js'), context);
+  vm.runInContext(read('Dashboard/fiidii-report.js'), context);
+  context.fdRenderRatioBar(24.2);
+  context.fdUpdateReport({
+    oi: [
+      { name: 'FII', pct: 20.9, trend: 'NET SHORT', dir: 'down' },
+      { name: 'PRO', pct: 19.8, trend: 'NET SHORT', dir: 'down' },
+      { name: 'RETAIL', pct: 48.3, trend: 'NET LONG', dir: 'up' },
+      { name: 'DII', pct: 11.0, trend: 'NET LONG', dir: 'up' },
+    ],
+  });
+  assert.ok(hosts.fdRatioBar.innerHTML.includes('color:#9585f8'));
+  const oiHtml = hosts.fdOiRows.innerHTML;
+  assert.ok(oiHtml.includes('background:#9585f8') && oiHtml.includes('background:#F4B740'));
+});
+
 check('FII/DII renderers still show ordinary values unchanged', () => {
   const { context, hosts } = loadFiiDii();
   context.fdRenderOI([{ name: 'FII', pct: 50, colorVar: '--green', trend: '+1.2%', dir: 'up' }]);

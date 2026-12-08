@@ -93,6 +93,12 @@ function btRenderForm(){
     <div class="bt-field bt-field-checkbox">
       <label><input id="bt-use-guard" type="checkbox" /> Simulate account guard</label>
     </div>
+    <div class="bt-field bt-field-checkbox" title="Replay captured setups even when executeRecommended was false due to an unfilled live risk plan">
+      <label><input id="bt-override-exec" type="checkbox" /> Ignore risk-plan gate</label>
+    </div>
+    <div class="bt-field bt-field-checkbox" title="Simulate multi-leg spread setups (SPREAD_BULL / SPREAD_BEAR) alongside single-leg AutoExecutor trades">
+      <label><input id="bt-include-spreads" type="checkbox" /> Include spreads</label>
+    </div>
     <div class="bt-field bt-field-run">
       <button id="bt-run-btn" onclick="btRunBacktest()">Run backtest</button>
     </div>
@@ -110,6 +116,8 @@ function _btParamsFromForm(){
   params.set('maxTradesPerSymbolPerDay', val('bt-max-trades') || '10');
   params.set('qtyLots', val('bt-qty-lots') || '1');
   params.set('useAccountGuard', $i('bt-use-guard') && $i('bt-use-guard').checked ? 'true' : 'false');
+  params.set('overrideExecuteRecommended', $i('bt-override-exec') && $i('bt-override-exec').checked ? 'true' : 'false');
+  params.set('includeSpreads', $i('bt-include-spreads') && $i('bt-include-spreads').checked ? 'true' : 'false');
   return params;
 }
 
@@ -163,10 +171,24 @@ function btRenderResults(data){
     </div>`;
 
   if(!s.num_trades){
+    const diag = m.diagnostics || {};
+    const parts = [];
+    if(diag.waitSignals) parts.push(`${diag.waitSignals} WAIT`);
+    if(diag.multiLegSkippedSignals) parts.push(`${diag.multiLegSkippedSignals} multi-leg spread(s) skipped by single-leg AutoExecutor`);
+    if(diag.blockedByRiskPlanSignals) parts.push(`${diag.blockedByRiskPlanSignals} blocked by incomplete live risk plan (executeRecommended=false)`);
+    if(diag.conflictSignals) parts.push(`${diag.conflictSignals} conflicted`);
+    if(diag.lowConfidenceSignals) parts.push(`${diag.lowConfidenceSignals} below min confidence`);
+    const canReplayWithRelaxed = (diag.blockedByRiskPlanSignals > 0 || diag.multiLegSkippedSignals > 0)
+      && (!($i('bt-override-exec')?.checked) || !($i('bt-include-spreads')?.checked));
+    const relaxedBtn = canReplayWithRelaxed
+      ? `<div style="margin-top:8px;"><button type="button" onclick="btReplayWithSpreadsAndOverride()" style="padding:5px 10px;border-radius:5px;border:1px solid var(--border);background:var(--accent,#3b82f6);color:#fff;font-size:12px;font-weight:600;cursor:pointer;">Replay ignoring risk-plan gate &amp; including spreads</button></div>`
+      : '';
     resultsEl.innerHTML = assumptionsHtml + `
       <div class="bt-empty">
         No trades in this range/threshold combination.
-        ${s.unpriced_signals ? `${s.unpriced_signals} signal(s) cleared AutoExecutor's gates but had no LTP data to fill against — try a wider date range or check backtest/snapshot_logger.py's captured history for this symbol.` : ''}
+        ${parts.length ? `<div style="margin-top:6px;opacity:.85;">In-session breakdown: ${ptEscAttr(parts.join(' · '))}.</div>` : ''}
+        ${s.unpriced_signals ? `<div style="margin-top:6px;">${s.unpriced_signals} signal(s) cleared AutoExecutor's gates but had no LTP data to fill against — try a wider date range or check backtest/snapshot_logger.py's captured history for this symbol.</div>` : ''}
+        ${relaxedBtn}
       </div>
     `;
     return;
@@ -189,6 +211,15 @@ function btRenderResults(data){
     + `<div class="bt-section-title">Trades (${(data.trades || []).length})</div>`
     + `<div id="bt-trades-table">${_btBuildTradesTable(data.trades || [])}</div>`;
 }
+
+function btReplayWithSpreadsAndOverride(){
+  const ov = $i('bt-override-exec');
+  const sp = $i('bt-include-spreads');
+  if(ov) ov.checked = true;
+  if(sp) sp.checked = true;
+  btRunBacktest();
+}
+window.btReplayWithSpreadsAndOverride = btReplayWithSpreadsAndOverride;
 
 // Deliberately hand-rolled SVG (no chart library dependency, matching
 // this codebase's other inline-SVG views) — just a polyline over

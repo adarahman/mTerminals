@@ -19,6 +19,7 @@
 
 .fd-report{
   --fd-violet:#9585f8;
+  --fd-dii:var(--spine, #F4B740);
   --fd-grey:var(--text-tertiary);
   margin-top:14px;
   padding-top:14px;
@@ -60,7 +61,20 @@
 
 /* --- flow chart --- */
 .fd-flow-body{display:flex; gap:14px; align-items:flex-end;}
-.fd-flow-chart{flex:1; height:140px;}
+.fd-flow-chart{flex:1; height:140px; position:relative; cursor:crosshair;}
+.fd-flow-tooltip{
+  position:absolute; top:6px; z-index:2; pointer-events:none;
+  background:var(--bg-2); border:1px solid var(--border);
+  border-radius:var(--radius-sm); padding:5px 8px;
+  font-size:var(--fs-2xs); line-height:1.35;
+  font-variant-numeric:tabular-nums; white-space:nowrap;
+  box-shadow:0 4px 12px rgba(0,0,0,.35);
+}
+.fd-flow-tooltip[hidden]{display:none;}
+.fd-flow-tooltip-date{font-weight:700; color:var(--text-primary); margin-bottom:2px;}
+.fd-flow-tooltip-row{display:flex; justify-content:space-between; align-items:center; gap:10px; color:var(--text-tertiary);}
+.fd-flow-tooltip-lbl{display:inline-flex; align-items:center; gap:5px;}
+.fd-flow-tooltip-row strong{font-weight:700;}
 .fd-flow-legend{display:flex; flex-direction:column; gap:10px; min-width:104px; padding-top:4px;}
 .fd-legend-item{display:flex; flex-direction:column; gap:2px;}
 .fd-legend-key{display:flex; align-items:center; gap:6px; font-size:var(--fs-2xs); color:var(--text-tertiary); letter-spacing:.05em;}
@@ -72,7 +86,7 @@
 .fd-gauge-scale{display:flex; justify-content:space-between; font-size:var(--fs-2xs); color:var(--text-tertiary); margin-top:2px;}
 .fd-gauge-readout{display:flex; align-items:baseline; gap:10px;}
 /* 24px -> --fs-2xl (22.4px): closer than --fs-3xl (28px) by 1.6px vs 4px. */
-.fd-gauge-pct{font-size:var(--fs-2xl); font-weight:800; color:var(--amber);}
+.fd-gauge-pct{font-size:var(--fs-2xl); font-weight:800; color:var(--fd-violet);}
 .fd-gauge-bias{font-size:var(--fs-sm); font-weight:700; color:var(--red); letter-spacing:.03em;}
 .fd-gauge-sub{font-size:var(--fs-2xs); color:var(--text-tertiary);}
 
@@ -90,8 +104,8 @@
 
 /* --- OI breakdown --- */
 .fd-oi-rows{display:flex; flex-direction:column; gap:8px; padding-top:8px; border-top:1px solid var(--border-2);}
-.fd-oi-row{display:grid; grid-template-columns:60px 1fr 90px; align-items:center; gap:10px;}
-.fd-oi-name{font-size:var(--fs-xs); color:var(--text-tertiary); letter-spacing:.05em; font-weight:600;}
+.fd-oi-row{display:grid; grid-template-columns:68px 1fr 90px; align-items:center; gap:10px;}
+.fd-oi-name{display:inline-flex; align-items:center; gap:6px; font-size:var(--fs-xs); color:var(--text-tertiary); letter-spacing:.05em; font-weight:600;}
 .fd-oi-trend{font-size:var(--fs-2xs); font-weight:700; letter-spacing:.05em; text-align:right; white-space:nowrap;}
 
 /* --- sector heatmap --- */

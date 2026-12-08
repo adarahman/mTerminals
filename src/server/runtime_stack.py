@@ -204,7 +204,8 @@ def build_runtime_stack(
 
 def _control_broker_feed(enabled: bool, *, runtime_state: Any, feed_manager: Any) -> dict:
     """Pause/resume the complete market cycle while keeping the server alive."""
-    provider = runtime_state.LIVE_FEED_PROVIDER
+    selection = getattr(runtime_state, "MARKET_SELECTION", None)
+    provider = getattr(selection, "data_source", None) or runtime_state.LIVE_FEED_PROVIDER
     if enabled:
         runtime_state.BROKER_FEED_PAUSED = False
         runtime_state.MARKET_CYCLE_PAUSED = False

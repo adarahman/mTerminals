@@ -148,6 +148,14 @@ assert.match(modal, /openOptionChartModal\([\s\S]*instrument:\s*'OPT'[\s\S]*hydr
   'modal manager must open Price Chart for individual option contracts');
 assert.match(dataService, /activeChartCtx\.instrument === 'OPT'/,
   'data service must feed live option LTP ticks to an open option chart');
+assert.match(chart, /addTick\([\s\S]*\['OPT', 'MCX_FUT', 'CDS_FUT', 'BENCHMARK'\]/,
+  'price chart addTick must accept OPT ticks instead of coercing them to EQ');
+const commoditySrc = fs.readFileSync(
+  new URL('../Dashboard/commodity-prices.js', import.meta.url),
+  'utf8',
+);
+assert.match(commoditySrc, /const viewingOption = activeChartCtx\?\.instrument === 'OPT'/,
+  'commodity quote sync must not overwrite an open Option chart with MCX_FUT');
 {
   const dataCtx = vm.createContext({});
   vm.runInContext(`${chartDataSrc}\nthis.ChartData = ChartData;`, dataCtx);
@@ -156,6 +164,25 @@ assert.match(dataService, /activeChartCtx\.instrument === 'OPT'/,
   cd.setHistoryBars('5m', [{ t: 1, o: 20, h: 22, l: 19, c: 21 }], 'NIFTY', 'OPT', '10-DEC-2026', 25800, 'PE');
   assert.equal(cd.getHistoryBars('5m', 'NIFTY', 'OPT', '10-DEC-2026', 25800, 'CE')[0].c, 11);
   assert.equal(cd.getHistoryBars('5m', 'NIFTY', 'OPT', '10-DEC-2026', 25800, 'PE')[0].c, 21);
+
+  const step15m = 15 * 60 * 1000;
+  const bar1230 = 1796626800000;
+  const bar1245 = 1796627700000;
+  const unaligned1249 = bar1245 + 281000;
+  const merged = cd.mergeLiveBars(
+    [
+      { t: bar1230, o: 100, h: 103, l: 99, c: 102, v: 10 },
+      { t: bar1245, o: 102, h: 104, l: 101, c: 103, v: 20 },
+      { t: unaligned1249, o: 103, h: 106, l: 103, c: 105, v: 5 },
+    ],
+    [{ t: unaligned1249 + 5000, p: 107 }],
+    step15m,
+    bar1230,
+    bar1245 + step15m,
+  );
+  assert.deepEqual(Array.from(merged.map((b) => b.t)), [bar1230, bar1245]);
+  assert.equal(merged[1].h, 107);
+  assert.equal(merged[1].c, 107);
 }
 
 console.log('Price chart contracts: 52/52 passed');

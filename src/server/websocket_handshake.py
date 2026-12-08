@@ -28,6 +28,7 @@ class WebSocketHandshakeSender:
         algo_status: Callable[[], dict],
         reconciliation_alert: Callable[[], Any],
         paper_snapshot: Callable[[], tuple[dict, list]],
+        register_client: Callable[[Any], Any] | None = None,
     ):
         self._encode = encode
         self._market_lock = market_lock
@@ -40,6 +41,7 @@ class WebSocketHandshakeSender:
         self._algo_status = algo_status
         self._reconciliation_alert = reconciliation_alert
         self._paper_snapshot = paper_snapshot
+        self._register_client = register_client
 
     async def _send(
         self,
@@ -80,6 +82,12 @@ class WebSocketHandshakeSender:
                     )
                     if not ok:
                         return
+                if self._register_client is not None and not getattr(websocket, "closed", False):
+                    self._register_client(websocket)
+        elif self._register_client is not None and not getattr(websocket, "closed", False):
+            async with self._market_lock:
+                if not getattr(websocket, "closed", False):
+                    self._register_client(websocket)
 
         quotes = self._index_quotes()
         if quotes:

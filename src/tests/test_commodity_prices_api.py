@@ -894,3 +894,55 @@ def test_commodity_option_chain_exposes_oscillating_range_over_one_hour(monkeypa
     assert osc["status"] == "Oscillating range"
     assert osc["durationMinutes"] == 70
     assert osc["reversalCount"] >= 3
+
+
+def test_commodity_option_chain_populates_uniform_analytics_fields():
+    chain = {
+        "spot": 6000.0,
+        "lot_size": 100,
+        "strike_step": 50,
+        "atm_strike": 6000,
+        "future_change_pct": 1.1,
+        "rows": [
+            {"strike": 5950, "type": "CE", "oi": 200, "oi_change": -20, "ltp": 95.0, "net_change": 8.5, "volume": 40, "iv": 22.0},
+            {"strike": 5950, "type": "PE", "oi": 900, "oi_change": 150, "ltp": 32.0, "net_change": -6.0, "volume": 120, "iv": 25.0},
+            {"strike": 6000, "type": "CE", "oi": 800, "oi_change": 50, "ltp": 62.0, "net_change": -4.0, "volume": 200, "iv": 21.0},
+            {"strike": 6000, "type": "PE", "oi": 1100, "oi_change": 220, "ltp": 60.0, "net_change": -7.5, "volume": 250, "iv": 23.5},
+        ],
+    }
+    provider = _Provider(expiries=["31DEC2099"], chain=chain)
+    api = CommodityPricesApi(
+        market_data=lambda: provider,
+        active_provider=lambda: "SMARTAPI",
+    )
+    api._quote_metrics_history["CRUDEOIL"] = deque(
+        [(1000, {"price": 5940.0, "oi": 10000.0, "volume": 1000.0}),
+         (1001, {"price": 6000.0, "oi": 10500.0, "volume": 1500.0})],
+        maxlen=480,
+    )
+
+    response = asyncio.run(api.option_chain(_request()))
+    assert response.status == 200
+    payload = json.loads(response.text)
+    c = payload["chain"]
+    assert c["market_regime"]["regime"] == "Long Build-up"
+    assert c["vol_oi_ratios"]["6000"]["ce"] > 0
+    assert len(c["footprint_ranked"]) == 2
+    assert c["capital_concentration"]["concentrationPct"] == 100.0
+    assert c["capital_ce_wall_strike"] > 0
+    assert c["capital_pe_wall_strike"] > 0
+    assert c["capital_confirmation"]["regimeVote"] == 1
+    assert c["capital_confirmation"]["priceVote"] == 1
+    assert c["futures_options_divergence"]["futuresSide"] == "Bullish"
+    assert c["futures_options_divergence"]["optionsSide"] == "Bullish"
+    assert c["atm_skew"] == 2.5
+    assert len(c["strategies"]) >= 4
+    assert c["suggested_strategy"]
+    assert c["auto_strategy"]["legs"]
+    assert c["row_signals"]["5950"]["peSignal"] or c["row_signals"]["6000"]["peSignal"]
+    assert len(c["active_signals"]) >= 2
+    assert len(payload["analysis"]["active_signals"]) >= 2
+    assert all(
+        sig.get("id") and sig.get("text") and sig.get("severity")
+        for sig in payload["analysis"]["active_signals"]
+    )

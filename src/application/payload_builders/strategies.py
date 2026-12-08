@@ -246,7 +246,7 @@ def build_strategies(ctx_dict, engine_result=None, chain_rows=None):
         atm      = _to_int(ctx_dict.get("atm", 0))
         ce_prem  = _r(ctx_dict.get("ce_premium", 0.0))
         pe_prem  = _r(ctx_dict.get("pe_premium", 0.0))
-        step     = 100
+        step     = _to_int(ctx_dict.get("strike_step", 0)) or 100
         lot_size_ctx = _to_int(ctx_dict.get("lot_size", 75))
 
         if iv_rank > 60:
@@ -268,6 +268,8 @@ def build_strategies(ctx_dict, engine_result=None, chain_rows=None):
             ))
 
         elif "bull" in bias:
+            put_short = atm - step if _ltp("PE", atm - 2 * step) > 0 else atm
+            put_long = atm - 2 * step if put_short == atm - step else atm - step
             strategies.append(_debit_vertical(
                 "Bull Call Spread", "CE", atm, "CE", atm + step, +1,
                 iv_rank, bias, lot_size_ctx,
@@ -278,22 +280,24 @@ def build_strategies(ctx_dict, engine_result=None, chain_rows=None):
                 ),
             ))
             strategies.append(_credit_vertical(
-                "Bull Put Spread", "PE", atm, "PE", atm - step, -1,
+                "Bull Put Spread", "PE", put_short, "PE", put_long, -1,
                 iv_rank, bias, lot_size_ctx,
                 rationale=lambda credit, max_loss, be: (
-                    f"Bullish bias — sell {atm} PE ₹{_ltp('PE',atm):.1f}, "
-                    f"buy {atm-step} PE ₹{_ltp('PE',atm-step):.1f}. "
+                    f"Bullish bias — sell {put_short} PE ₹{_ltp('PE',put_short):.1f}, "
+                    f"buy {put_long} PE ₹{_ltp('PE',put_long):.1f}. "
                     f"Net credit ₹{credit:.0f}, keep if spot stays above {be:.0f}."
                 ),
             ))
 
         elif "bear" in bias:
+            call_short = atm + step if _ltp("CE", atm + 2 * step) > 0 else atm
+            call_long = atm + 2 * step if call_short == atm + step else atm + step
             strategies.append(_credit_vertical(
-                "Bear Call Spread", "CE", atm, "CE", atm + step, +1,
+                "Bear Call Spread", "CE", call_short, "CE", call_long, +1,
                 iv_rank, bias, lot_size_ctx,
                 rationale=lambda credit, max_loss, be: (
-                    f"Bearish bias — sell {atm} CE ₹{_ltp('CE',atm):.1f}, "
-                    f"buy {atm+step} CE ₹{_ltp('CE',atm+step):.1f}. "
+                    f"Bearish bias — sell {call_short} CE ₹{_ltp('CE',call_short):.1f}, "
+                    f"buy {call_long} CE ₹{_ltp('CE',call_long):.1f}. "
                     f"Net credit ₹{credit:.0f}, keep if spot stays below {be:.0f}."
                 ),
             ))

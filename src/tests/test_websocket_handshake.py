@@ -88,3 +88,46 @@ def test_closed_websocket_receives_no_handshake_messages():
     asyncio.run(_sender().send(websocket, send_full=True))
 
     assert websocket.messages == []
+
+
+def test_registers_client_under_market_lock_only_after_full_snapshot():
+    events = []
+
+    class _TrackedLock:
+        async def __aenter__(self):
+            events.append("lock_enter")
+            return self
+
+        async def __aexit__(self, *_args):
+            events.append("lock_exit")
+
+    class _TrackedSocket(_WebSocket):
+        async def send_str(self, value):
+            msg = json.loads(value)
+            events.append(f"send:{msg['type']}")
+            self.messages.append(msg)
+
+    websocket = _TrackedSocket()
+    sender = WebSocketHandshakeSender(
+        encode=json.dumps,
+        market_lock=_TrackedLock(),
+        market_payload=lambda: {"symbol": "NIFTY"},
+        baseline_version=lambda: 7,
+        index_quotes=lambda: {},
+        pipeline_status=lambda: {"status": "LIVE"},
+        feed_control=lambda: {"enabled": True, "provider": "SMARTAPI"},
+        funds=lambda: None,
+        algo_status=lambda: {},
+        reconciliation_alert=lambda: None,
+        paper_snapshot=lambda: ({}, []),
+        register_client=lambda ws: events.append(("register", ws is websocket)),
+    )
+
+    asyncio.run(sender.send(websocket, send_full=True))
+
+    assert events[:4] == [
+        "lock_enter",
+        "send:full",
+        ("register", True),
+        "lock_exit",
+    ]

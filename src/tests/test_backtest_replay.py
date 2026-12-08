@@ -361,3 +361,74 @@ def test_result_reports_actual_snapshot_coverage_and_model_assumptions(tmp_path)
     assert metadata["dataEnd"] == "2026-08-01T09:25:00"
     assert metadata["requestedStart"] == "2026-08-01"
     assert metadata["decisionScoringRecomputed"] is False
+
+
+def test_same_day_start_and_end_date_includes_that_day(tmp_path):
+    db_path = str(tmp_path / "snapshots.db")
+    ltp_path = str(tmp_path / "ltp.parquet")
+
+    rows = [
+        ("2026-12-08T10:15:00+05:30", "08-Dec-2026", _decision(action_type="BUY_CE", strike=26000)),
+        ("2026-12-08T10:25:00+05:30", "08-Dec-2026", _decision(action_type="SELL_CE", strike=26000)),
+    ]
+    _seed_snapshots(db_path, "NIFTY", rows)
+    _seed_ltp(ltp_path, "NIFTY", "08-Dec-2026", 26000, [
+        ("2026-12-08T10:15:00+05:30", 100.0, 40.0),
+        ("2026-12-08T10:25:00+05:30", 120.0, 30.0),
+    ])
+
+    result = run_backtest_sync(
+        "NIFTY", start="2026-12-08", end="2026-12-08",
+        db_path=db_path, ltp_log_path=ltp_path,
+    )
+    assert result.snapshot_count == 2
+    assert len(result.closed_trades) == 1
+    assert result.closed_trades[0].pnl == 1500.0
+
+
+def test_include_spreads_simulates_spread_bull_with_real_legs(tmp_path):
+    db_path = str(tmp_path / "snapshots.db")
+    ltp_path = str(tmp_path / "ltp.parquet")
+
+    spread_dec = _decision(action_type="SPREAD_BULL", strike=26000, confidence=49, execute=False)
+    spread_dec["autoStrategy"] = {
+        "name": "Bull Put Spread",
+        "legs": [
+            {"strike": 26000, "type": "PE", "action": "SELL"},
+            {"strike": 25950, "type": "PE", "action": "BUY"},
+        ],
+    }
+    rows = [
+        ("2026-12-08T10:16:00+05:30", "08-Dec-2026", spread_dec),
+        ("2026-12-08T15:25:00+05:30", "08-Dec-2026", _decision(action_type="WAIT", confidence=30, execute=False)),
+    ]
+    _seed_snapshots(db_path, "NIFTY", rows)
+    pd.DataFrame([
+        {"snapshot_time": "2026-12-08T10:16:00+05:30", "Symbol": "NIFTY", "Expiry": "08-Dec-2026",
+         "StrikePrice": 26000, "CE_LTP": 90.0, "PE_LTP": 33.6},
+        {"snapshot_time": "2026-12-08T10:16:00+05:30", "Symbol": "NIFTY", "Expiry": "08-Dec-2026",
+         "StrikePrice": 25950, "CE_LTP": 126.0, "PE_LTP": 20.45},
+        {"snapshot_time": "2026-12-08T15:25:00+05:30", "Symbol": "NIFTY", "Expiry": "08-Dec-2026",
+         "StrikePrice": 26000, "CE_LTP": 0.05, "PE_LTP": 20.0},
+        {"snapshot_time": "2026-12-08T15:25:00+05:30", "Symbol": "NIFTY", "Expiry": "08-Dec-2026",
+         "StrikePrice": 25950, "CE_LTP": 0.35, "PE_LTP": 10.0},
+    ]).to_parquet(ltp_path, index=False)
+
+    # Default AutoExecutor skips multi-leg and records diagnostics.
+    default_res = run_backtest_sync(
+        "NIFTY", start="2026-12-08", end="2026-12-08",
+        db_path=db_path, ltp_log_path=ltp_path,
+    )
+    assert default_res.trades == []
+    assert default_res.metadata()["diagnostics"]["multiLegSkippedSignals"] == 1
+
+    # With override_execute_recommended + include_spreads, the spread fills and settles honestly.
+    spread_res = run_backtest_sync(
+        "NIFTY", start="2026-12-08", end="2026-12-08",
+        db_path=db_path, ltp_log_path=ltp_path,
+        override_execute_recommended=True, include_spreads=True,
+    )
+    assert len(spread_res.closed_trades) == 1
+    t = spread_res.closed_trades[0]
+    # Sold 26000 PE @ 33.6 -> closed @ 20.0 (+13.6); Bought 25950 PE @ 20.45 -> closed @ 10.0 (-10.45); net +3.15 * 75 = +236.25
+    assert t.pnl == 236.25

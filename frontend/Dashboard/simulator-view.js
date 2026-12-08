@@ -46,6 +46,11 @@ class SimulatorView {
   var ivEl = document.getElementById('sim-iv-slider');
   var velEl = document.getElementById('sim-vel-slider');
   if (spotEl && this.simSpotOverride == null) {
+    if (this.simState.spot > 0) {
+      spotEl.min = Math.round(this.simState.spot * 0.97);
+      spotEl.max = Math.round(this.simState.spot * 1.03);
+      spotEl.step = this.simState.step || 50;
+    }
     var spot = Math.min(parseFloat(spotEl.max), Math.max(parseFloat(spotEl.min), this.simState.spot));
     spotEl.value = spot;
   }
@@ -100,7 +105,9 @@ class SimulatorView {
   // scenario-control element is missing from the current template — a
   // dropped control (e.g. the Vol/OI Velocity slider) should degrade that
   // one control, not blank the entire chart/vol-grid/table render.
-  var simSpot = parseFloat(spotEl.value);
+  var simSpot = (this.simSpotOverride == null && !this.gexScenarioDirty && this.simState.spot > 0)
+    ? this.simState.spot
+    : parseFloat(spotEl.value);
   var simIV   = ivEl  ? parseFloat(ivEl.value)  : (this.simState.iv  || 15);
   var simVel  = velEl ? parseFloat(velEl.value) : (this.simState.vel || 1.2);
   var simBias = selEl ? parseFloat(selEl.value) : (this.simState.dealerBias || 0);
@@ -195,7 +202,9 @@ class SimulatorView {
   var _drawGexOnCanvas = (canvasId, annotId) => {
   var canvas = document.getElementById(canvasId);
   if (!canvas) return;
-  var W = canvas.parentElement.clientWidth - 28;
+  var parentW = canvas.parentElement ? canvas.parentElement.clientWidth : 0;
+  if (!Number.isFinite(parentW) || parentW <= 28) return;
+  var W = parentW - 28;
   var H = parseInt(canvas.getAttribute('data-h'),10) || 220;
   // Same fix as the Strategy Payoff chart: only reset the canvas surface
   // (which clears the 2D context) when the on-screen size actually
@@ -741,8 +750,9 @@ return '<div class="sdt-row' +
     });
     var nearTotalOI = nearTotalCe + nearTotalPe;
     var nearPCR = nearTotalCe > 0 ? nearTotalPe / nearTotalCe : 0;
+    var liveSpot = (_data && _data.spot != null) ? Number(_data.spot) : (this.simState.spot || simSpot);
     if (atmEl) atmEl.textContent = fmtI(atm);
-    if (spotEl) spotEl.textContent = (simSpot != null) ? Number(simSpot).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '\u2014';
+    if (spotEl) spotEl.textContent = (liveSpot != null && Number.isFinite(Number(liveSpot))) ? Number(liveSpot).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '\u2014';
     if (totalOiEl) totalOiEl.textContent = fmtK(nearTotalOI);
     if (pcrEl) {
       pcrEl.textContent = fmtN(nearPCR, 2);

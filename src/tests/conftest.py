@@ -45,6 +45,42 @@ import pytest
 BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PROJECT_ROOT = os.path.dirname(BACKEND_DIR)
 
+
+@pytest.fixture(scope="session", autouse=True)
+def _isolate_snapshot_databases(tmp_path_factory):
+    """Redirect snapshot/replay SQLite DBs away from real runtime/cache/."""
+    for p in (PROJECT_ROOT, BACKEND_DIR):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+
+    from backtest import short_horizon_recorder, snapshot_logger
+    from server import commodity_prices_api
+
+    db_dir = tmp_path_factory.mktemp("pytest_snapshot_dbs")
+    decision_db = str(db_dir / "decision_snapshot_log.db")
+    market_db = str(db_dir / "decision_market_history.db")
+
+    old_db = snapshot_logger.DB_PATH
+    old_market_db = snapshot_logger.MARKET_HISTORY_DB_PATH
+    old_sh_db = short_horizon_recorder.DB_PATH
+    old_comm_oi_path = commodity_prices_api._COMMODITY_OI_HISTORY_PATH
+    old_comm_quote_path = commodity_prices_api._COMMODITY_QUOTE_METRICS_PATH
+
+    snapshot_logger.DB_PATH = decision_db
+    snapshot_logger.MARKET_HISTORY_DB_PATH = market_db
+    short_horizon_recorder.DB_PATH = decision_db
+    commodity_prices_api._COMMODITY_OI_HISTORY_PATH = db_dir / "commodity_oi_history.parquet"
+    commodity_prices_api._COMMODITY_QUOTE_METRICS_PATH = db_dir / "commodity_quote_metrics.parquet"
+    try:
+        yield
+    finally:
+        commodity_prices_api._COMMODITY_API_INSTANCES.clear()
+        commodity_prices_api._COMMODITY_OI_HISTORY_PATH = old_comm_oi_path
+        commodity_prices_api._COMMODITY_QUOTE_METRICS_PATH = old_comm_quote_path
+        snapshot_logger.DB_PATH = old_db
+        snapshot_logger.MARKET_HISTORY_DB_PATH = old_market_db
+        short_horizon_recorder.DB_PATH = old_sh_db
+
 _FAKE_SCRIP_MASTER = [
     {
         "token": "26000", "symbol": "NIFTY", "name": "NIFTY", "expiry": "",

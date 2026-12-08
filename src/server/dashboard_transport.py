@@ -99,6 +99,7 @@ def build_dashboard_transport(
         ),
         reconciliation_alert=lambda: runtime_state.LAST_RECONCILIATION_ALERT,
         paper_snapshot=paper_snapshot,
+        register_client=runtime_state.DASHBOARD_CLIENTS.add,
     )
     router = WebSocketMessageRouter(
         place_order=place_order,

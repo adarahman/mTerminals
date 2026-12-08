@@ -232,6 +232,58 @@ class HttpRouteHandlers:
             )
         return rows or []
 
+    @staticmethod
+    def _parse_broker_contract(row: dict, num_fn):
+        import re
+        from brokers.expiry_format import to_dash_expiry
+
+        full_sym = str(row.get("tradingsymbol") or row.get("symbol") or "")
+        itype = str(row.get("instrumenttype") or "").upper()
+        otype = str(row.get("optiontype") or "").upper()
+        raw_exp = str(row.get("expirydate") or "").strip()
+        if raw_exp:
+            try:
+                expiry = to_dash_expiry(raw_exp)
+            except ValueError:
+                expiry = raw_exp
+        else:
+            expiry = ""
+        if itype.startswith("OPT") or otype in ("CE", "PE"):
+            inst = otype if otype in ("CE", "PE") else "CE"
+            m = re.match(r"^([A-Za-z]+)", full_sym)
+            symbol = (m.group(1) if m else full_sym).upper()
+            strike = num_fn(row.get("strikeprice"))
+        elif itype.startswith("FUT"):
+            inst, strike = "FUT", None
+            m = re.match(r"^([A-Za-z]+)", full_sym)
+            symbol = (m.group(1) if m else full_sym).upper()
+        else:
+            inst, expiry, strike, symbol = "EQ", "", None, full_sym
+        return symbol, inst, expiry, strike
+
+    @classmethod
+    def _seed_paper_price_book(cls, rows, num_fn) -> None:
+        from execution.paper_trading import _instrument_key
+        from server import runtime_state
+
+        last_known = getattr(runtime_state, "LAST_KNOWN_LEG_PRICES", None)
+        if not isinstance(last_known, dict):
+            return
+        for row in rows or []:
+            if not isinstance(row, dict):
+                continue
+            ltp = num_fn(row.get("ltp") or row.get("lastprice") or row.get("last_price"))
+            if ltp is None or ltp <= 0:
+                continue
+            symbol, inst, expiry, strike = cls._parse_broker_contract(row, num_fn)
+            if inst in ("CE", "PE") and (not expiry or strike is None):
+                continue
+            if inst == "FUT" and not expiry:
+                continue
+            key = _instrument_key(symbol, expiry, strike, inst)
+            last_known.pop(key, None)
+            last_known[key] = ltp
+
     async def broker_positions(self, request):
         """Live open positions from the execution broker (Angel One
         position book) — net qty, average price, LTP and P&L."""
@@ -242,6 +294,7 @@ class HttpRouteHandlers:
         rows = await self._broker_book(broker_services.get_positions, "Positions")
         if isinstance(rows, web.Response):
             return rows
+        self._seed_paper_price_book(rows, self._broker_num)
         # Realised P&L lives on the squared-off rows we filter out below —
         # sum it across the whole book first so the UI can show it.
         realised_total = 0.0
@@ -421,7 +474,6 @@ class HttpRouteHandlers:
         engine as FILLED orders. Optional {"reset": true} wipes the paper
         book first. Idempotent per fill — safe to re-run."""
         import asyncio
-        import re
         import time as _time
         from datetime import datetime
 
@@ -490,22 +542,9 @@ class HttpRouteHandlers:
                     skipped.append("missing side/price/qty")
                     continue
 
-                full_sym = str(row.get("tradingsymbol") or "")
-                itype = str(row.get("instrumenttype") or "").upper()
-                otype = str(row.get("optiontype") or "").upper()
-                if itype.startswith("OPT") or otype in ("CE", "PE"):
-                    inst = otype if otype in ("CE", "PE") else "CE"
-                    m = re.match(r"^([A-Za-z]+)", full_sym)
-                    symbol = m.group(1) if m else full_sym
-                    expiry = str(row.get("expirydate") or "")
-                    strike = _num(row.get("strikeprice"))
-                elif itype.startswith("FUT"):
-                    inst, expiry, strike = "FUT", str(row.get("expirydate") or ""), None
-                    m = re.match(r"^([A-Za-z]+)", full_sym)
-                    symbol = m.group(1) if m else full_sym
-                else:
-                    inst, expiry, strike, symbol = "EQ", "", None, full_sym
+                symbol, inst, expiry, strike = self._parse_broker_contract(row, _num)
 
+                full_sym = str(row.get("tradingsymbol") or "")
                 okey = str(row.get("orderid") or "") or (
                     f"{full_sym}|{side}|{size}|{price}|{row.get('filltime')}"
                 )
@@ -529,7 +568,10 @@ class HttpRouteHandlers:
 
         imported = 0
         fills_total = 0
-        for okey in order_seq:
+        for okey in sorted(
+            order_seq,
+            key=lambda k: (groups[k]["ts"] if groups[k]["ts"] is not None else float("inf"), k),
+        ):
             g = groups[okey]
             qty_lots = int(round(g["size"] / g["lot"])) if g["lot"] else 0
             if qty_lots <= 0:
@@ -549,6 +591,12 @@ class HttpRouteHandlers:
                 fills_total += g["fills"]
             except Exception as exc:
                 skipped.append(str(exc)[:100])
+
+        try:
+            pos_rows = await asyncio.to_thread(broker_services.get_positions)
+            self._seed_paper_price_book(pos_rows, _num)
+        except Exception:
+            pass
 
         return web.json_response({
             "imported": imported,

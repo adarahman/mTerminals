@@ -116,7 +116,7 @@ def log_option_price_snapshot(
     frame, *, symbol: str, expiry: str, spot: float,
     snapshot_time: str | None = None, decision_dict: dict | None = None,
     atm: float | None = None, strike_step: float | None = None,
-    db_path: str = MARKET_HISTORY_DB_PATH,
+    db_path: str | None = None,
 ) -> None:
     """Persist one normalized chain sample for later factor-aware replay.
 
@@ -125,6 +125,7 @@ def log_option_price_snapshot(
     """
     if frame is None or getattr(frame, "empty", True) or not symbol or not expiry:
         return
+    db_path = db_path or MARKET_HISTORY_DB_PATH
     try:
         _ensure_market_schema(db_path)
         timestamp = snapshot_time or datetime.now().astimezone().isoformat(timespec="seconds")
@@ -192,11 +193,26 @@ def log_option_price_snapshot(
         logger.warning("[snapshot_logger] could not persist option price history: %s", exc)
 
 
+def _exclusive_end_bound(end: str | None) -> str | None:
+    """Treat bare YYYY-MM-DD end dates as inclusive through end-of-day."""
+    if not end:
+        return None
+    text = str(end).strip()
+    if len(text) == 10 and text[4] == "-" and text[7] == "-":
+        try:
+            next_day = datetime.strptime(text, "%Y-%m-%d").date() + timedelta(days=1)
+            return next_day.isoformat()
+        except ValueError:
+            return text
+    return text
+
+
 def load_option_price_snapshots(
     symbol: str, *, start: str | None = None, end: str | None = None,
-    db_path: str = MARKET_HISTORY_DB_PATH,
+    db_path: str | None = None,
 ) -> pd.DataFrame:
     """Load chronological option-price rows for historical replay."""
+    db_path = db_path or MARKET_HISTORY_DB_PATH
     _ensure_market_schema(db_path)
     query = (
         "SELECT p.snapshot_time,p.symbol,p.expiry,p.strike,p.spot,"
@@ -210,19 +226,21 @@ def load_option_price_snapshots(
     if start:
         query += " AND p.snapshot_time >= ?"
         params.append(start)
-    if end:
+    end_bound = _exclusive_end_bound(end)
+    if end_bound:
         query += " AND p.snapshot_time < ?"
-        params.append(end)
+        params.append(end_bound)
     query += " ORDER BY p.snapshot_time, p.expiry, p.strike"
     with sqlite3.connect(db_path) as conn:
-        return pd.read_sql_query(query, conn, params=params, parse_dates=["snapshot_time"])
+        return pd.read_sql_query(query, conn, params=params)
 
 
 def load_decision_market_snapshots(
     symbol: str, *, start: str | None = None, end: str | None = None,
-    db_path: str = MARKET_HISTORY_DB_PATH,
+    db_path: str | None = None,
 ) -> list[dict]:
     """Return one complete chain sample per decision time with its decision."""
+    db_path = db_path or MARKET_HISTORY_DB_PATH
     _ensure_market_schema(db_path)
     query = (
         "SELECT d.snapshot_time,d.symbol,d.expiry,d.spot,d.decision_json,"
@@ -234,9 +252,10 @@ def load_decision_market_snapshots(
     if start:
         query += " AND d.snapshot_time >= ?"
         params.append(start)
-    if end:
+    end_bound = _exclusive_end_bound(end)
+    if end_bound:
         query += " AND d.snapshot_time < ?"
-        params.append(end)
+        params.append(end_bound)
     query += " GROUP BY d.snapshot_time,d.symbol,d.expiry,d.spot,d.decision_json ORDER BY d.snapshot_time"
     with sqlite3.connect(db_path) as conn:
         rows = conn.execute(query, params).fetchall()
@@ -286,7 +305,7 @@ def _ensure_schema(db_path: str):
     _schema_ready_for.add(db_path)
 
 
-def log_decision_snapshot(engine_result, decision_dict: dict, db_path: str = DB_PATH) -> None:
+def log_decision_snapshot(engine_result, decision_dict: dict, db_path: str | None = None) -> None:
     """Call once per tick, right after payload["decision"] is computed in
     mTerminals_json.py's export_dashboard_json() — engine_result is the
     same EngineResult already passed into DecisionEngine().evaluate(),
@@ -297,6 +316,7 @@ def log_decision_snapshot(engine_result, decision_dict: dict, db_path: str = DB_
     """
     if engine_result is None or decision_dict is None:
         return
+    db_path = db_path or DB_PATH
     try:
         _ensure_schema(db_path)
         row = (
@@ -343,18 +363,20 @@ def log_decision_snapshot(engine_result, decision_dict: dict, db_path: str = DB_
 
 
 def load_decision_snapshots(symbol: str, start: str | None = None, end: str | None = None,
-                             db_path: str = DB_PATH) -> list[dict]:
+                             db_path: str | None = None) -> list[dict]:
     """Chronological list of dict rows for `symbol`, optionally bounded by
     ISO timestamp strings [start, end). Used by backtest/replay.py."""
+    db_path = db_path or DB_PATH
     _ensure_schema(db_path)
     query = "SELECT * FROM decision_snapshots WHERE symbol = ?"
     params: list = [symbol]
     if start:
         query += " AND snapshot_time >= ?"
         params.append(start)
-    if end:
+    end_bound = _exclusive_end_bound(end)
+    if end_bound:
         query += " AND snapshot_time < ?"
-        params.append(end)
+        params.append(end_bound)
     query += " ORDER BY snapshot_time ASC"
 
     with sqlite3.connect(db_path) as conn:

@@ -57,20 +57,26 @@
 // scope this card against others that answer a similarly-titled question
 // differently (see dashboard-redesign-proposal.md §1's fragmentation
 // table).
-function _aaCardWrap(icon, title, bodyHtml, footnote, linkFn, linkLabel, subtitle) {
+function _aaCardWrap(icon, title, bodyHtml, footnote, linkFn, linkLabel, subtitle, headerInfo) {
   const titleHtml = `<span class="section-icon">${icon}</span>${title}${subtitle ? ` <span class="section-sub">${subtitle}</span>` : ''}`;
+  const escapedInfo = headerInfo ? escapeHtml(headerInfo) : '';
+  const infoBadge = escapedInfo
+    ? `<span class="advanced-analytics-info" tabindex="0" role="img" aria-label="${escapedInfo}" title="${escapedInfo}">i</span>`
+    : '';
   const header = linkFn
     ? `<button class="section-header nav-card-header" onclick="${linkFn}"
-         aria-label="Open ${title} — view full table" title="Open full ${title.toLowerCase()}">
+         aria-label="Open ${title} — view full table" title="${escapedInfo || `Open full ${title.toLowerCase()}`}">
         <span class="section-title nav-card-header-label">${titleHtml}</span>
+        ${infoBadge}
         <span class="nav-card-header-arrow" aria-hidden="true">↗</span>
       </button>`
-    : `<div class="section-header">
+    : `<div class="section-header"${escapedInfo ? ` title="${escapedInfo}"` : ''}>
         <span class="section-title">${titleHtml}</span>
+        ${infoBadge}
       </div>`;
   return `<div class="section-card sc-neutral" style="min-width:0;">
     ${header}
-    <div style="padding:2px 0;">${bodyHtml}</div>
+    <div>${bodyHtml}</div>
     ${footnote ? `<div class="legend-foot" style="margin-top:6px;">${footnote}</div>` : ''}
   </div>`;
 }
@@ -108,6 +114,7 @@ function _aaCapitalConfirmationHtml(d) {
     ${c.volumeRatio != null ? `<div style="margin-top:8px;font-size:10.5px;color:var(--txt3);">Vol/OI ${fmtN(c.volumeRatio * 100, 1)}% — ${c.volumeElevated ? 'elevated turnover' : 'normal turnover'}</div>` : ''}`;
 
   return _aaCardWrap('\u2696\ufe0f', 'Capital / Regime / Price Vote', body,
+    '', null, null, null,
     'Three inputs are checked together; elevated volume can upgrade a 2/3 agreement to Confirmed.');
 }
 
@@ -143,34 +150,6 @@ function _aaFuturesOptionsDivergenceHtml(d) {
   return _aaCardWrap('\ud83d\udd00', 'Futures\u2013Options Divergence', body);
 }
 
-// A multi-hour read of repeated, bounded reversals. The detailed calculation
-// lives with the canonical minute spot history and remains descriptive only.
-function _aaOscillatingRangeHtml(d) {
-  const shortHorizon = d.decision?.shortHorizon || {};
-  const hasAnalysis = Object.prototype.hasOwnProperty.call(shortHorizon, 'oscillatingRange');
-  const range = shortHorizon.oscillatingRange || {};
-  const status = hasAnalysis ? (range.status || 'Insufficient history') : 'Analysis unavailable';
-  const color = status === 'Oscillating range' ? 'var(--amber)' : 'var(--txt3)';
-  const hasRange = range.rangePoints != null && Number.isFinite(Number(range.rangePoints));
-  const duration = Number(range.durationMinutes) || 0;
-  const durationLabel = duration >= 60
-    ? `${Math.floor(duration / 60)}h ${duration % 60}m`
-    : `${duration}m`;
-  const body = `
-    <div style="font-size:13px;font-weight:700;color:${color};margin-bottom:8px;">${status}</div>
-    ${hasRange ? `<div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;">
-      <div><div style="font-size:9.5px;color:var(--txt3);">Observed band</div><div style="font-size:11px;font-weight:700;">${fmtN(range.lower, 2)} – ${fmtN(range.upper, 2)}</div></div>
-      <div><div style="font-size:9.5px;color:var(--txt3);">Width / midpoint</div><div style="font-size:11px;font-weight:700;">${fmtN(range.rangePoints, 1)} pts / ${fmtN(range.center, 2)}</div></div>
-    </div>` : ''}
-    <div class="story" style="margin-top:6px;color:var(--txt3);">${hasAnalysis ? (range.description || 'Collecting intraday price history.') : 'Waiting for the backend to provide range analysis.'}</div>`;
-  return _aaCardWrap('\u2194\ufe0f', 'Intraday Oscillation', body,
-    hasRange
-      ? `${range.reversalCount || 0} confirmed reversals over ${durationLabel}; observational context, not a breakout prediction.`
-      : hasAnalysis
-        ? `Collected ${durationLabel} of minute history (${range.sampleCount || 0} samples); at least one hour is required.`
-        : 'The active market feed has not sent this analysis yet.');
-}
-
 // ── top-level wrapper ──
 // Collapsed by default (no `open` attribute, matching every other Tier-3
 // <details class="card">), placed right after the Tier-3 row so it reads
@@ -184,12 +163,13 @@ ChainView.prototype.buildAdvancedAnalyticsHtml = function(d) {
       <span class="chev">\u25b6</span>
     </summary>
     <div class="detail-body">
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+      <div class="advanced-analytics-grid--3col">
         ${app.exec.buildMarketRegimeCard(d, { includeSmartMoney: false })}
-        ${_aaOscillatingRangeHtml(d)}
         ${_aaCapitalConfirmationHtml(d)}
+        ${_aaFuturesOptionsDivergenceHtml(d)}
+      </div>
+      <div class="advanced-analytics-grid--full">
         ${buildConvictionGaugeHtml(d)}
-        <div style="grid-column:1/-1;">${_aaFuturesOptionsDivergenceHtml(d)}</div>
       </div>
     </div>
   </details>`;

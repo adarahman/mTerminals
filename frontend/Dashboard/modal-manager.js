@@ -603,10 +603,17 @@ class ModalManager {
 }
 
   openOptionChartModal(symbol,expiry,strike,optType,ltp,change,changePct){
-  const sym=String(symbol||(AppState.wsState&&AppState.wsState.symbol)||'NIFTY').trim().toUpperCase();
   const ws=window.AppState&&AppState.wsState;
   const currentData=typeof _data!=='undefined'?_data:null;
-  const exp=String(expiry||(ws&&(ws._activeExpiry||ws.expiry))||(currentData&&currentData.expiry)||'').trim().toUpperCase();
+  const isCommodity=window.dashboardInstrumentMode==='commodity';
+  const isCurrency=window.dashboardInstrumentMode==='currency';
+  const modeData=isCommodity&&window.commodityPrices
+    ? window.commodityPrices._toSharedDashboardData()
+    : isCurrency&&window.currencyRates
+      ? window.currencyRates.projectPayload(ws||{})
+      : (ws||currentData);
+  const sym=String(symbol||(modeData&&modeData.symbol)||(currentData&&currentData.symbol)||'NIFTY').trim().toUpperCase();
+  const exp=String(expiry||(modeData&&(modeData._activeExpiry||modeData.expiry))||(currentData&&currentData.expiry)||'').trim().toUpperCase();
   const strikeNum=Number(strike);
   const side=String(optType||'').trim().toUpperCase();
   if(!sym||!exp||!Number.isFinite(strikeNum)||strikeNum<=0||!['CE','PE'].includes(side))return;
@@ -629,7 +636,7 @@ class ModalManager {
   if(Number.isFinite(liveVal)&&liveVal>0){
     priceChart.addTick(liveVal,Date.now(),null,context);
   }
-  this.updateOptionChartContext(ws||currentData,context,{ltp:liveVal,change,changePct});
+  this.updateOptionChartContext(modeData||currentData,context,{ltp:liveVal,change,changePct});
   priceChart.hydrateRange(priceChart.settings.range);
   if(priceChart._windowHistoryRange&&priceChart._windowHistoryRange!==priceChart.settings.range){
     priceChart.hydrateRange(priceChart._windowHistoryRange);
@@ -831,12 +838,24 @@ class ModalManager {
 }
 
   renderPriceChartContext(d){
+  const activeCtx=window.priceChart&&window.priceChart._getContext?window.priceChart._getContext():null;
+  if(activeCtx&&activeCtx.instrument==='OPT'){
+    this.updateOptionChartContext(d,activeCtx);
+    return;
+  }
+  if(activeCtx&&activeCtx.instrument==='BENCHMARK')return;
   const host=document.getElementById('price-chart-context-grid');
   if(!host||!d)return;
   host.innerHTML=this._focusContextCardsHtml(d);
 }
 
     updatePriceChartLiveContext(d){
+    const activeCtx=window.priceChart&&window.priceChart._getContext?window.priceChart._getContext():null;
+    if(activeCtx&&activeCtx.instrument==='OPT'){
+      this.updateOptionChartContext(d,activeCtx);
+      return;
+    }
+    if(activeCtx&&activeCtx.instrument==='BENCHMARK')return;
     const host=document.getElementById('price-chart-context-grid');
     if(!host||!d)return;
     const num=(v,digits=2)=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))

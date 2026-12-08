@@ -411,6 +411,13 @@ class DataService {
     this.store.on('change', (state, change) => this.updateDashboard(state, change));
     this.store.on('baselineMismatch', () => {
       if (window.dashboardInstrumentMode === 'commodity') return;
+      if (!this.store.state) {
+        // An initial live delta can race ahead of the handshake full snapshot;
+        // wait for the full snapshot or recovery timer instead of dropping the socket.
+        this.awaitingMarketSnapshot = true;
+        if (!this.snapshotRecoveryTimer) this._armSnapshotRecovery();
+        return;
+      }
       this._setFeedStatus('RECOVERING', 'Refreshing incompatible market snapshot');
       this.wsManager.connect(undefined, true);
     });

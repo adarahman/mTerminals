@@ -105,3 +105,40 @@ def test_rejects_disallowed_origin_before_socket_creation():
     response = asyncio.run(handler(SimpleNamespace(query={}, headers={"Origin": "bad"})))
 
     assert response.status == 403
+
+
+def test_client_not_registered_before_query_apply_and_handshake():
+    clients = set()
+    observed_during_apply = []
+    observed_during_handshake = []
+
+    class _CheckingQueryController:
+        async def apply(self, _query):
+            observed_during_apply.append(len(clients))
+            return SimpleNamespace(futures_reference_switched=False)
+
+    async def handshake(_websocket, *, send_full):
+        observed_during_handshake.append((send_full, len(clients)))
+
+    websocket = _WebSocket([])
+    handler = DashboardWebSocketHandler(
+        origin_allowed=lambda _request: True,
+        clients=clients,
+        connected_count=lambda: len(clients),
+        metrics=_Metrics(),
+        query_controller=_CheckingQueryController(),
+        send_handshake=handshake,
+        has_market_payload=lambda: True,
+        decode=json.loads,
+        dispatch_message=lambda _data: asyncio.sleep(0),
+        symbol=lambda: "NIFTY",
+        expiry=lambda: None,
+        logger=logging.getLogger("test.websocket"),
+        websocket_factory=lambda **_kwargs: websocket,
+    )
+
+    asyncio.run(handler(SimpleNamespace(query={}, headers={})))
+
+    assert observed_during_apply == [0]
+    assert observed_during_handshake == [(True, 0)]
+    assert clients == set()

@@ -48,9 +48,56 @@ def test_engine_bias_direction():
 
 def test_futures_signal_direction():
     assert score_futures("Long Buildup", basis=0) > 0
+    assert score_futures("Long Build-up", basis=0) == score_futures("Long Buildup", basis=0)
     assert score_futures("Short Covering", basis=0) > 0
     assert score_futures("Short Buildup", basis=0) < 0
+    assert score_futures("Short Build-up", basis=0) == score_futures("Short Buildup", basis=0)
     assert score_futures("Long Unwinding", basis=0) < 0
+
+
+def test_futures_regime_contributes_to_decision_engine():
+    from types import SimpleNamespace
+    from decision.decision_engine import DecisionEngine
+
+    result = DecisionEngine().evaluate(
+        SimpleNamespace(
+            symbol="NIFTY",
+            spot=26100,
+            atm=26100,
+            strike_step=50,
+            lot_size=65,
+            dte=2,
+            expiry="2026-12-08",
+            total_pcr=1.1,
+            oi_chg_pcr=1.1,
+            ce_wall=26200,
+            pe_wall=26000,
+            max_pain=26100,
+            max_pain_dist=0,
+            india_vix=14.0,
+            base_iv=0.14,
+            iv_rank=35.0,
+            basis=120.0,
+            bias="Bullish",
+            fut_signal="Long Build-up",
+            fut_oi=1_000_000,
+            ce_premium=100.0,
+            pe_premium=100.0,
+            atm_theta=-10.0,
+            vel_df=None,
+            vol_oi_ratios={},
+            smart_money_top=None,
+            trade_grade="A",
+            trap_warn="None",
+            wing_premiums=None,
+            capital_metrics=None,
+        ),
+        {},
+    ).to_dict()
+    futures = next(c for c in result["contributors"] if c["key"] == "futures")
+    assert futures["available"] is True
+    assert futures["score"] == 0.9
+    assert futures["weightedContribution"] > 0
 
 
 def test_futures_basis_nudge_is_bounded():

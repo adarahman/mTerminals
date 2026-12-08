@@ -80,9 +80,14 @@ def score_capital_flow(
     return strength if flow_ratio > 0 else -strength
 
 
+def _normalize_fut_signal(fut_signal: str | None) -> str:
+    """Normalize regime labels such as 'Long Build-up' and 'Long Buildup'."""
+    return " ".join(str(fut_signal or "").lower().replace("-", "").split())
+
+
 def score_futures(fut_signal: str, basis: float) -> float:
     """Long buildup / Short covering → bullish; Short buildup / Long unwinding → bearish"""
-    sig = fut_signal.lower()
+    sig = _normalize_fut_signal(fut_signal)
     if   "long buildup"     in sig: score =  0.80
     elif "short covering"   in sig: score =  0.60
     elif "short buildup"    in sig: score = -0.80
@@ -177,7 +182,7 @@ def score_iv_crush(vix: float, fut_signal: str, out: DecisionResult) -> None:
     # still holding/adding, which is exactly when a Vega crush bites
     # hardest. Unwinding/covering means the position's already closing,
     # so the crush is less of a live risk.
-    sig = (fut_signal or "").lower()
+    sig = _normalize_fut_signal(fut_signal)
     still_open = "buildup" in sig
 
     severity = "warn" if still_open else "info"

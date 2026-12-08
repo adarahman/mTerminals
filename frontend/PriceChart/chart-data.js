@@ -146,10 +146,23 @@ class ChartData {
   // Merge historical bars with live ticks for real-time updates
   mergeLiveBars(bars, visibleTicks, bucketMs, windowStart, windowEnd) {
     if (!bars || !bars.length) return null;
-    const out = bars.slice();
+    const step = Number.isFinite(bucketMs) && bucketMs > 0 ? bucketMs : 60000;
+    const out = [];
+    for (const rawBar of bars) {
+      const bar = { ...rawBar };
+      const prev = out[out.length - 1];
+      if (prev && bar.t >= prev.t && bar.t < prev.t + step) {
+        prev.h = Math.max(prev.h, bar.h);
+        prev.l = Math.min(prev.l, bar.l);
+        prev.c = bar.c;
+        if (bar.v != null) prev.v = (prev.v || 0) + bar.v;
+        if (bar.vw != null) prev.vw = bar.vw;
+      } else {
+        out.push(bar);
+      }
+    }
     const lastIdx = out.length - 1;
     const lastBar = { ...out[lastIdx] };
-    const step = Number.isFinite(bucketMs) && bucketMs > 0 ? bucketMs : 60000;
     const lastBarEnd = lastBar.t + step;
     const liveTail = (visibleTicks || []).filter(tk => tk.t >= lastBar.t);
     let forming = null;

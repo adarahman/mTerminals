@@ -45,7 +45,7 @@ function _scenPnlHtml(d) {
   }).join('');
 
   return `
-    <div class="legend-foot" style="margin-bottom:7px;">
+    <div class="scenario-assumptions">
       Assumptions: ATM ${fmtI(atm)} · entry premium ₹${fmtN(straddle,2)} per option unit · held to expiry · intrinsic payoff only · excludes lot multiplier, brokerage, taxes, fees and slippage.
     </div>
     <table class="t"><thead><tr><th>Spot Move</th><th>Scenario Spot</th><th>P&amp;L / unit (gross)</th></tr></thead><tbody>${rows}</tbody></table>`;
@@ -58,19 +58,20 @@ function _scenPnlHtml(d) {
 // card, opened after the Tier-1 verdict rather than competing with it
 // for always-visible space (§3 of the IA redesign proposal).
 ChainView.prototype.buildScenarioAnalysisHtml = function(d) {
+  const scenarioEstimateNote = 'Scenario estimate only — long ATM straddle payoff if held to expiry; not a live mark-to-market price or expected return.';
   return `
   <details class="card" id="scenario-analysis-card">
     <summary onclick="if(!this.parentElement.open)requestAnimationFrame(()=>app.ui.scrollExpandedCardIntoView(this.parentElement))">
-      <div class="card-head"><span class="ic">\ud83c\udfaf</span>Scenario Analysis<span class="fill"></span></div>
+      <div class="card-head" title="${scenarioEstimateNote}"><span class="ic">\ud83c\udfaf</span>Scenario Analysis<span class="advanced-analytics-info" tabindex="0" role="img" aria-label="${scenarioEstimateNote}" title="${scenarioEstimateNote}">i</span><span class="fill"></span></div>
       <span class="chev">\u25b6</span>
     </summary>
     <div class="detail-body">
-      <div class="section-card sc-neutral" style="min-width:0;">
-        <div class="section-header">
+      <div class="section-card sc-neutral scenario-pnl-card" style="min-width:0;">
+        <div class="section-header" title="${scenarioEstimateNote}">
           <span class="section-title"><span class="section-icon">\ud83c\udfaf</span>Scenario P&amp;L</span>
+          <span class="advanced-analytics-info" tabindex="0" role="img" aria-label="${scenarioEstimateNote}" title="${scenarioEstimateNote}">i</span>
         </div>
-        <div style="padding:2px 0;">${_scenPnlHtml(d)}</div>
-        <div class="legend-foot" style="margin-top:6px;">Scenario estimate only — long ATM straddle payoff if held to expiry; not a live mark-to-market price or expected return.</div>
+        <div>${_scenPnlHtml(d)}</div>
       </div>
     </div>
   </details>`;

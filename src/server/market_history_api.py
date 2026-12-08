@@ -14,9 +14,9 @@ from typing import Any
 from aiohttp import web
 
 RANGES = {
-    "1m": {"interval": "ONE_MINUTE", "days": 5},
-    "5m": {"interval": "FIVE_MINUTE", "days": 7},
-    "15m": {"interval": "FIFTEEN_MINUTE", "days": 30},
+    "1m": {"interval": "ONE_MINUTE", "days": 5, "bucket_ms": 60 * 1000},
+    "5m": {"interval": "FIVE_MINUTE", "days": 7, "bucket_ms": 5 * 60 * 1000},
+    "15m": {"interval": "FIFTEEN_MINUTE", "days": 30, "bucket_ms": 15 * 60 * 1000},
     "1h": {"interval": "ONE_HOUR", "days": 90, "bucket_ms": 3600 * 1000, "offset_ms": 45 * 60 * 1000},
     "4h": {"interval": "ONE_HOUR", "days": 120, "bucket_ms": 4 * 3600 * 1000},
     "1d": {"interval": "ONE_DAY", "days": 730},
@@ -188,11 +188,14 @@ class MarketHistoryApi:
                     fromdate, todate,
                 )
             elif instrument == "OPT":
+                from brokers.smartapi.instruments import _COMMODITY_UNDERLYINGS
                 from market.expiry.instrument_expiries import to_instrument_expiry
 
                 expiry_code = to_instrument_expiry(expiry)
                 exchange = (
-                    "BFO" if symbol in {"SENSEX", "BANKEX", "SENSEX50"} else "NFO"
+                    "MCX" if symbol in _COMMODITY_UNDERLYINGS
+                    else "BFO" if symbol in {"SENSEX", "BANKEX", "SENSEX50"}
+                    else "NFO"
                 )
                 candles = await asyncio.to_thread(
                     self._get_option_candles,
@@ -223,11 +226,12 @@ class MarketHistoryApi:
             if config.get("bucket_ms") and not (
                 instrument == "MCX_FUT" and range_key == "1h"
             ):
+                is_mcx_opt = instrument == "OPT" and symbol in _COMMODITY_UNDERLYINGS
                 rows = resample_ohlcv_bars(
                     rows,
                     int(config["bucket_ms"]),
                     int(config.get("offset_ms") or 0)
-                    if instrument in {"EQ", "INDEX", "OPT"}
+                    if (instrument in {"EQ", "INDEX", "OPT"} and not is_mcx_opt)
                     else 0,
                 )
             self._cache[key] = (now, rows)

@@ -11,16 +11,16 @@
 }
 
 .commodity-dashboard-slot{display:none;width:100%;}
-body.commodity-mode .commodity-dashboard-slot{display:block;}
+body.commodity-mode[data-dashboard-destination="market"] .commodity-dashboard-slot{display:block;}
 body.commodity-mode #dashboard{display:block!important;}
 .symbol-switch-banner{display:flex;align-items:center;gap:9px;margin:0 0 10px;padding:9px 12px;border:1px solid color-mix(in srgb,var(--warn) 32%,var(--border));border-radius:var(--radius-sm,6px);background:color-mix(in srgb,var(--warn) 8%,var(--bg-1));color:var(--text-secondary);font-size:var(--fs-xs);line-height:1.4;}
 .symbol-switch-indicator{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 3px color-mix(in srgb,var(--warn) 14%,transparent);animation:symbol-switch-pulse 1.5s ease-in-out infinite;}
 @keyframes symbol-switch-pulse{50%{opacity:.4;}}
 body.commodity-mode #sec-topbar{margin-bottom:2px;}
-body.commodity-mode #dashboard>*:not(#symbol-switch-banner):not(#sec-topbar):not(#sec-decision):not(#commodity-dashboard-slot):not(.commodity-price-card):not(.dashboard-workspace){display:none!important;}
+body.commodity-mode #dashboard>*:not(#symbol-switch-banner):not(#sec-topbar):not(#sec-decision):not(#decision-detail-dock):not(#commodity-dashboard-slot):not(.commodity-price-card):not(.dashboard-workspace):not(.analytics-overview){display:none!important;}
 body.commodity-mode #dashboard>#sec-decision{display:block!important;}
 body.commodity-mode #dashboard .dashboard-workspace[hidden]{display:none!important;}
-body.commodity-mode #dashboard .dashboard-workspace:not([hidden]){display:block!important;}
+body.commodity-mode[data-dashboard-destination="analytics"] #dashboard .dashboard-workspace:not([hidden]){display:block!important;}
 .commodity-topbar-status{flex:0 0 auto;min-height:0;margin:0 0 0 auto;text-align:right;white-space:nowrap;font-size:var(--fs-xs);}
 .instrument-mode-switch{display:flex;gap:2px;padding:3px;background:var(--bg-0);border:1px solid var(--border);border-radius:999px;}
 .instrument-mode-option{display:flex;min-width:0;flex-direction:column;align-items:flex-start;gap:3px;}

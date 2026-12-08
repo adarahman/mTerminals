@@ -98,6 +98,25 @@ def _as_market_utc(value) -> pd.Timestamp:
     return timestamp.tz_convert("UTC")
 
 
+def _convert_snapshot_times_utc(series: pd.Series) -> pd.Series:
+    """Vectorized UTC normalization matching _as_market_utc for large history slices."""
+    if series.empty:
+        return series
+    if isinstance(series.dtype, pd.DatetimeTZDtype):
+        return series.dt.tz_convert("UTC")
+    if pd.api.types.is_datetime64_any_dtype(series):
+        return series.dt.tz_localize("Asia/Kolkata").dt.tz_convert("UTC")
+    try:
+        parsed = pd.to_datetime(series, format="ISO8601", utc=False)
+        if isinstance(parsed.dtype, pd.DatetimeTZDtype):
+            return parsed.dt.tz_convert("UTC")
+        if pd.api.types.is_datetime64_any_dtype(parsed):
+            return parsed.dt.tz_localize("Asia/Kolkata").dt.tz_convert("UTC")
+    except Exception:
+        pass
+    return series.map(_as_market_utc)
+
+
 class _NoOpGuard:
     """Used when use_account_guard=False — never trips, so the backtest
     isolates AutoExecutor's own gates from account_guard's."""
@@ -127,13 +146,28 @@ class SimTrade:
     exit_price: Optional[float] = None
     exit_reason: Optional[str] = None
     pnl: Optional[float] = None
+    legs: Optional[list] = None
+    spread_bias: Optional[str] = None
 
-    def close(self, exit_time: str, exit_price: float, reason: str):
+    def close(self, exit_time: str, exit_price: float, reason: str,
+              leg_exits: Optional[list[float]] = None):
         self.exit_time = exit_time
         self.exit_price = exit_price
         self.exit_reason = reason
-        signed = (exit_price - self.entry_price) if self.side == "BUY" else (self.entry_price - exit_price)
-        self.pnl = round(signed * self.lot_size * self.qty_lots, 2)
+        if self.legs and leg_exits and len(leg_exits) == len(self.legs):
+            total_points = 0.0
+            for leg, l_exit in zip(self.legs, leg_exits):
+                leg["exit_price"] = l_exit
+                l_signed = (
+                    (l_exit - leg["entry_price"])
+                    if leg["side"] == "BUY"
+                    else (leg["entry_price"] - l_exit)
+                )
+                total_points += l_signed
+            self.pnl = round(total_points * self.lot_size * self.qty_lots, 2)
+        else:
+            signed = (exit_price - self.entry_price) if self.side == "BUY" else (self.entry_price - exit_price)
+            self.pnl = round(signed * self.lot_size * self.qty_lots, 2)
 
 
 @dataclass
@@ -146,6 +180,7 @@ class BacktestResult:
     data_end: Optional[str] = None
     requested_start: Optional[str] = None
     requested_end: Optional[str] = None
+    diagnostics: dict = field(default_factory=dict)
 
     @property
     def closed_trades(self):
@@ -231,6 +266,7 @@ class BacktestResult:
             "pnlBasis": "gross before brokerage, taxes, fees and slippage",
             "decisionScoringRecomputed": False,
             "historyLimit": "decision snapshots and option prices are archived for the configured retention window",
+            "diagnostics": dict(self.diagnostics),
         }
 
 
@@ -238,7 +274,14 @@ class LtpHistory:
     """Point-in-time CE/PE LTP lookups for a symbol from durable SQLite
     archive, or a legacy parquet path when one is explicitly supplied."""
 
-    def __init__(self, symbol: str, log_path: str = JSON_HISTORY_LOG_PATH):
+    def __init__(
+        self,
+        symbol: str,
+        log_path: str = JSON_HISTORY_LOG_PATH,
+        *,
+        start: Optional[str] = None,
+        end: Optional[str] = None,
+    ):
         self.symbol = symbol
         self._by_key: dict[tuple, pd.DataFrame] = {}
         if not os.path.exists(log_path):
@@ -246,7 +289,9 @@ class LtpHistory:
         if str(log_path).endswith(".db"):
             from backtest.snapshot_logger import load_option_price_snapshots
 
-            df = load_option_price_snapshots(symbol, db_path=log_path)
+            df = load_option_price_snapshots(
+                symbol, start=start, end=end, db_path=log_path
+            )
             if not df.empty:
                 df = df.rename(columns={
                     "symbol": "Symbol",
@@ -262,7 +307,7 @@ class LtpHistory:
         df = df[df["Symbol"] == symbol].copy()
         if df.empty:
             return
-        df["snapshot_time"] = df["snapshot_time"].map(_as_market_utc)
+        df["snapshot_time"] = _convert_snapshot_times_utc(df["snapshot_time"])
         for (expiry, strike), g in df.groupby(["Expiry", "StrikePrice"]):
             self._by_key[(str(expiry), int(round(float(strike))))] = (
                 g.sort_values("snapshot_time")[["snapshot_time", "CE_LTP", "PE_LTP"]]
@@ -338,6 +383,7 @@ async def run_backtest(
     db_path: Optional[str] = None,
     ltp_log_path: Optional[str] = None,
     override_execute_recommended: bool = False,
+    include_spreads: bool = False,
 ) -> BacktestResult:
     """Core async entry point. See run_backtest_sync() for a plain
     synchronous call site (e.g. a notebook or a CLI script).
@@ -346,6 +392,15 @@ async def run_backtest(
     from backtest import snapshot_logger
     snapshots = load_decision_snapshots(symbol, start, end,
                                          db_path=db_path or snapshot_logger.DB_PATH)
+    diagnostics = {
+        "inSessionSnapshots": 0,
+        "waitSignals": 0,
+        "conflictSignals": 0,
+        "lowConfidenceSignals": 0,
+        "blockedByRiskPlanSignals": 0,
+        "multiLegSkippedSignals": 0,
+        "singleLegEligibleSignals": 0,
+    }
     result = BacktestResult(
         symbol=symbol,
         snapshot_count=len(snapshots),
@@ -353,12 +408,31 @@ async def run_backtest(
         data_end=str(snapshots[-1]["snapshot_time"]) if snapshots else None,
         requested_start=start,
         requested_end=end,
+        diagnostics=diagnostics,
     )
     if not snapshots:
         return result
-    if override_execute_recommended:
-        for row in snapshots:
-            decision = json.loads(row["decision_json"])
+
+    for row in snapshots:
+        decision = json.loads(row["decision_json"])
+        ts_diag = _as_market_utc(row["snapshot_time"]).tz_convert("Asia/Kolkata")
+        if _in_market_hours(ts_diag):
+            diagnostics["inSessionSnapshots"] += 1
+            act = str(decision.get("actionType") or "WAIT")
+            if act == "WAIT":
+                diagnostics["waitSignals"] += 1
+            else:
+                if decision.get("conflictFlag"):
+                    diagnostics["conflictSignals"] += 1
+                if int(decision.get("confidence", 0) or 0) < min_confidence:
+                    diagnostics["lowConfidenceSignals"] += 1
+                if not decision.get("executeRecommended") and int(decision.get("confidence", 0) or 0) >= min_confidence and not decision.get("conflictFlag"):
+                    diagnostics["blockedByRiskPlanSignals"] += 1
+                if act in _ACTION_INSTRUMENT_SIDE:
+                    diagnostics["singleLegEligibleSignals"] += 1
+                else:
+                    diagnostics["multiLegSkippedSignals"] += 1
+        if override_execute_recommended:
             decision["executeRecommended"] = decision.get("confidence", 0) >= min_confidence
             row["decision_json"] = json.dumps(decision)
 
@@ -366,7 +440,7 @@ async def run_backtest(
         from backtest.snapshot_logger import MARKET_HISTORY_DB_PATH
 
         ltp_log_path = MARKET_HISTORY_DB_PATH
-    ltp = LtpHistory(symbol, log_path=ltp_log_path)
+    ltp = LtpHistory(symbol, log_path=ltp_log_path, start=start, end=end)
 
     guard = _NoOpGuard()
     guard_tmpdir = None
@@ -439,6 +513,33 @@ async def run_backtest(
 
     def _settle(position: SimTrade, ts, reason: str):
         nonlocal running_daily_pnl, open_position
+        if position.legs:
+            leg_exits = []
+            exit_time = None
+            net_exit = 0.0
+            entry_day = pd.Timestamp(position.entry_time).normalize()
+            session_start = entry_day + MARKET_OPEN_OFFSET
+            session_end = entry_day + MARKET_CLOSE_OFFSET
+            for leg in position.legs:
+                if reason == "day_boundary_square_off":
+                    priced = ltp.last_price_before(
+                        position.expiry, leg["strike"], leg["instrument_type"], ts,
+                        session_start=session_start, session_end=session_end,
+                    )
+                else:
+                    priced = ltp.price_at(position.expiry, leg["strike"], leg["instrument_type"], ts)
+                    if priced is None:
+                        priced = ltp.last_price_before(position.expiry, leg["strike"], leg["instrument_type"], ts)
+                if priced is None:
+                    return
+                exit_time, exit_px = priced
+                leg_exits.append(exit_px)
+                net_exit += exit_px if leg["side"] == "BUY" else -exit_px
+            position.close(str(exit_time), round(net_exit, 2), reason, leg_exits=leg_exits)
+            running_daily_pnl += position.pnl
+            guard.update_pnl(running_daily_pnl)
+            open_position = None
+            return
         if reason == "day_boundary_square_off":
             # `ts` here is the NEW day's first observed tick — the
             # position must be settled at the LAST price seen BEFORE
@@ -488,14 +589,25 @@ async def run_backtest(
         exited_this_tick = False
         if open_position is not None:
             action = decision.get("actionType")
-            mapping = _ACTION_INSTRUMENT_SIDE.get(action)
-            is_opposite = (
-                mapping is not None
-                and mapping[0] == open_position.instrument_type
-                and mapping[1] == _OPPOSITE_SIDE[open_position.side]
-                and decision.get("executeRecommended")
-                and not decision.get("conflictFlag")
-            )
+            if open_position.legs:
+                opposite_bias = (
+                    (open_position.spread_bias == "BULLISH" and decision.get("bias") == "BEARISH")
+                    or (open_position.spread_bias == "BEARISH" and decision.get("bias") == "BULLISH")
+                )
+                is_opposite = (
+                    opposite_bias
+                    and decision.get("executeRecommended")
+                    and not decision.get("conflictFlag")
+                )
+            else:
+                mapping = _ACTION_INSTRUMENT_SIDE.get(action)
+                is_opposite = (
+                    mapping is not None
+                    and mapping[0] == open_position.instrument_type
+                    and mapping[1] == _OPPOSITE_SIDE[open_position.side]
+                    and decision.get("executeRecommended")
+                    and not decision.get("conflictFlag")
+                )
             if is_opposite:
                 _settle(open_position, ts, reason="opposite_signal")
                 exited_this_tick = True
@@ -521,7 +633,68 @@ async def run_backtest(
             # AT ENTRY even if later ticks' confidence drifted.
             _submit.current_confidence = decision.get("confidence")
             _submit.current_bias_strength = decision.get("biasStrength")
-            await executor.maybe_execute(decision, symbol, expiry)
+            action = str(decision.get("actionType") or "WAIT")
+            if action in _ACTION_INSTRUMENT_SIDE:
+                await executor.maybe_execute(decision, symbol, expiry)
+            elif (
+                include_spreads
+                and action in ("SPREAD_BULL", "SPREAD_BEAR")
+                and decision.get("executeRecommended")
+                and not decision.get("conflictFlag")
+                and int(decision.get("confidence", 0) or 0) >= min_confidence
+                and len((decision.get("autoStrategy") or {}).get("legs") or []) >= 2
+            ):
+                tripped, _ = guard.is_tripped()
+                last_ts = executor._last_execution_ts.get(symbol, 0.0)
+                if executor._count_day != day:
+                    executor._count_day = day
+                    executor._trade_count_today.clear()
+                daily_count = executor._trade_count_today.get(symbol, 0)
+                if (
+                    not tripped
+                    and (ts.timestamp() - last_ts) >= cooldown_seconds
+                    and daily_count < max_trades_per_symbol_per_day
+                ):
+                    raw_legs = (decision.get("autoStrategy") or {}).get("legs") or []
+                    priced_legs = []
+                    fill_time = None
+                    net_entry = 0.0
+                    for raw_leg in raw_legs:
+                        l_type = str(raw_leg.get("type") or "").upper()
+                        l_side = str(raw_leg.get("action") or "").upper()
+                        l_strike = int(raw_leg.get("strike"))
+                        found = ltp.price_at(expiry, l_strike, l_type, ts)
+                        if found is None:
+                            priced_legs = []
+                            result.unpriced_signals += 1
+                            break
+                        fill_time, l_px = found
+                        priced_legs.append({
+                            "strike": l_strike,
+                            "instrument_type": l_type,
+                            "side": l_side,
+                            "entry_price": l_px,
+                        })
+                        net_entry += l_px if l_side == "BUY" else -l_px
+                    if priced_legs:
+                        executor._last_execution_ts[symbol] = ts.timestamp()
+                        executor._trade_count_today[symbol] = daily_count + 1
+                        open_position = SimTrade(
+                            symbol=symbol,
+                            expiry=expiry,
+                            instrument_type=action,
+                            side="SPREAD",
+                            strike=int(decision.get("suggestedStrike") or priced_legs[0]["strike"]),
+                            qty_lots=qty_lots,
+                            lot_size=int(row.get("lot_size") or 1),
+                            entry_time=str(fill_time),
+                            entry_price=round(net_entry, 2),
+                            confidence=decision.get("confidence"),
+                            bias_strength=decision.get("biasStrength"),
+                            legs=priced_legs,
+                            spread_bias="BULLISH" if action == "SPREAD_BULL" else "BEARISH",
+                        )
+                        result.trades.append(open_position)
 
     if open_position is not None:
         last_ts = pd.Timestamp(snapshots[-1]["snapshot_time"])

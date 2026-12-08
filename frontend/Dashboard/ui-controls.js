@@ -401,6 +401,15 @@ class UiControls {
       : 'analytics';
 
   this.switchDashboardDestination(destination, invoker);
+  if(next === 'validation' && typeof requestAnimationFrame === 'function'){
+    requestAnimationFrame(()=>{
+      const simCard = document.getElementById('strategy-simulator-card');
+      if(simCard && simCard.open){
+        if(window.renderStratPayoff) window.renderStratPayoff();
+        if(window.simUpdate) window.simUpdate();
+      }
+    });
+  }
   }
 
   markMarketAction(action){
@@ -421,6 +430,15 @@ class UiControls {
   const marketSegmentByTarget = {
     'zone-structure':'pulse',
     'zone-market-snapshot':'snapshot'
+  };
+  const workspaceByTarget = {
+    'zone-capital-flow':'flow',
+    'zone-institutional':'institutional',
+    'zone-advanced-analytics':'advanced',
+    'zone-confirmation':'validation',
+    'volatility-card':'validation',
+    'scenario-analysis-card':'validation',
+    'strategy-simulator-card':'validation'
   };
   if(marketSegmentByTarget[id]){
     this.marketSegment = marketSegmentByTarget[id];
@@ -455,8 +473,16 @@ class UiControls {
   // no visible content defeats the point of "jump to section". Force it
   // open first (covers both the target itself being a <details> and it
   // being nested inside one).
-  const detailsEl = el.tagName==='DETAILS' ? el : el.closest('details');
+  const detailsEl = el.tagName==='DETAILS'
+    ? el
+    : (el.closest('details') || (id === 'zone-advanced-analytics' ? document.getElementById('advanced-analytics-card') : null));
   if(detailsEl) detailsEl.open = true;
+  if(detailsEl && detailsEl.id === 'strategy-simulator-card' && typeof requestAnimationFrame === 'function'){
+    requestAnimationFrame(()=>{
+      if(window.renderStratPayoff) window.renderStratPayoff();
+      if(window.simUpdate) window.simUpdate();
+    });
+  }
 
   // Scroll manually instead of scrollIntoView({block:'start'}) — that
   // aligns the target's top edge with the viewport's top edge, which is

@@ -300,4 +300,200 @@ assert.equal(expirySelect.disabled, false);
 assert.equal(expirySelect.options[0].value, '28-Dec-2026');
 assert.equal(expirySelect.options[0].textContent, 'NATURALGAS28DEC26FUT');
 
+// Strategy & signal persistence: _refreshOptionChain must not throw when
+// #commodity-chain-status is absent, must preserve valid strategies/signals
+// across consecutive polls (including transiently empty rows), and must map
+// activeSignals + ceSignal/peSignal cleanly.
+const pollView = new context.CommodityPricesView();
+pollView.symbol = 'CRUDEOIL';
+pollView.expiry = '';
+pollView.latestQuote = {
+  Underlying: 'CRUDEOIL', Contract: 'CRUDEOIL30JUN26FUT',
+  LTP: 6000, Expiry: '30-Jun-2026', LotSize: 100, PctChange: 1.1,
+};
+context.window.dashboardInstrumentMode = 'commodity';
+const sampleChainPayload = {
+  provider: 'SMARTAPI',
+  symbol: 'CRUDEOIL',
+  expiry: '30JUN2026',
+  expiries: ['30JUN2026'],
+  chain: {
+    spot: 6000,
+    atm_strike: 6000,
+    strike_step: 50,
+    lot_size: 100,
+    rows: [
+      { strike: 5950, type: 'CE', oi: 200, oi_change: -20, ltp: 95, net_change: 8, volume: 40 },
+      { strike: 5950, type: 'PE', oi: 900, oi_change: 150, ltp: 32, net_change: -4, volume: 120 },
+      { strike: 6000, type: 'CE', oi: 800, oi_change: 50, ltp: 62, net_change: -5, volume: 200 },
+      { strike: 6000, type: 'PE', oi: 1100, oi_change: 220, ltp: 60, net_change: -6, volume: 250 },
+    ],
+    row_signals: {
+      '5950': { ceSignal: 'Short Covering', peSignal: 'Writing BuildUp' },
+      '6000': { ceSignal: 'Writing BuildUp', peSignal: 'Writing BuildUp' },
+    },
+    active_signals: [
+      { id: 'regime:long build-up', text: 'MCX futures regime: Long Build-up', severity: 'ok' },
+      { id: 'strike:6000:pe:writing buildup', text: 'Strike 6000 PE writing (Writing BuildUp)', severity: 'ok' },
+    ],
+    strategies: [
+      { name: 'Iron Condor', grade: 'B', rationale: 'Range setup', legs: [], netCredit: 20 },
+    ],
+    suggested_strategy: 'Iron Condor',
+    auto_strategy: { name: 'Iron Condor', legs: [{ action: 'SELL', strike: 6000, type: 'CE', ltp: 62 }] },
+  },
+  analysis: {
+    verdict: 'BULLISH',
+    bias_strength: 'MODERATE',
+    confidence: 72,
+    put_call_oi_ratio: 1.4,
+    active_signals: [
+      { id: 'regime:long build-up', text: 'MCX futures regime: Long Build-up', severity: 'ok' },
+      { id: 'strike:6000:pe:writing buildup', text: 'Strike 6000 PE writing (Writing BuildUp)', severity: 'ok' },
+    ],
+  },
+};
+context.fetch = async () => ({
+  status: 200,
+  ok: true,
+  json: async () => sampleChainPayload,
+});
+await pollView._refreshOptionChain('CRUDEOIL');
+let sharedAfterPoll1 = pollView._toSharedDashboardData();
+assert.equal(sharedAfterPoll1.strategies.length, 1);
+assert.equal(sharedAfterPoll1.decision.suggestedStrategy, 'Iron Condor');
+assert.equal(sharedAfterPoll1.decision.activeSignals.length, 2);
+assert.equal(sharedAfterPoll1.chain[1].peSignal, 'Writing BuildUp');
+
+// Subsequent poll with transiently empty rows must not overwrite valid strategies/signals.
+context.fetch = async () => ({
+  status: 200,
+  ok: true,
+  json: async () => ({
+    provider: 'SMARTAPI',
+    symbol: 'CRUDEOIL',
+    expiry: '30JUN2026',
+    expiries: ['30JUN2026'],
+    chain: { rows: [] },
+    analysis: {},
+  }),
+});
+await pollView._refreshOptionChain('CRUDEOIL');
+const sharedAfterEmptyPoll = pollView._toSharedDashboardData();
+assert.equal(sharedAfterEmptyPoll.strategies.length, 1, 'Transient empty poll must preserve cached strategies');
+assert.equal(sharedAfterEmptyPoll.decision.activeSignals.length, 2, 'Transient empty poll must preserve active signals');
+
+// Second healthy poll with requestedExpiry === expiry must not throw ReferenceError on status.
+context.fetch = async () => ({
+  status: 200,
+  ok: true,
+  json: async () => sampleChainPayload,
+});
+await pollView._refreshOptionChain('CRUDEOIL');
+const sharedAfterPoll2 = pollView._toSharedDashboardData();
+assert.equal(sharedAfterPoll2.strategies[0].name, 'Iron Condor');
+assert.equal(sharedAfterPoll2.decision.activeSignals.length, 2);
+if (pollView.chainRetryTimer !== null) {
+  clearTimeout(pollView.chainRetryTimer);
+  pollView.chainRetryTimer = null;
+}
+
+// Decision guard regression: if #decision-detail-card begins inside #sec-decision
+// before docking, refreshDecisionBoxGuarded must still place #decision-detail-card
+// inside #decision-detail-dock instead of detaching/losing it when swapping #sec-decision.
+const rendererSrc = fs.readFileSync(
+  new URL('../Dashboard/chain/chain-dashboard-renderer.js', import.meta.url),
+  'utf8',
+);
+function mkNode(id, initialChildren = []) {
+  const node = {
+    id,
+    isConnected: true,
+    parentNode: null,
+    children: [],
+    appendChild(child) {
+      if (child.parentNode && child.parentNode.children) {
+        child.parentNode.children = child.parentNode.children.filter((c) => c !== child);
+      }
+      child.parentNode = this;
+      this.children.push(child);
+      return child;
+    },
+    remove() {
+      if (this.parentNode && this.parentNode.children) {
+        this.parentNode.children = this.parentNode.children.filter((c) => c !== this);
+      }
+      this.parentNode = null;
+      this.isConnected = false;
+    },
+    replaceWith(next) {
+      if (!this.parentNode) return;
+      const idx = this.parentNode.children.indexOf(this);
+      if (idx >= 0) {
+        next.parentNode = this.parentNode;
+        this.parentNode.children.splice(idx, 1, next);
+      }
+      this.parentNode = null;
+      this.isConnected = false;
+    },
+    querySelector(sel) {
+      if (sel === `#${this.id}`) return this;
+      for (const ch of this.children) {
+        const hit = ch.querySelector?.(sel);
+        if (hit) return hit;
+      }
+      return null;
+    },
+    querySelectorAll() { return []; },
+    contains(target) {
+      return target === this || this.children.some((c) => c.contains?.(target));
+    },
+  };
+  initialChildren.forEach((c) => node.appendChild(c));
+  return node;
+}
+const rootEl = mkNode('root');
+const nestedDetail = mkNode('decision-detail-card');
+const secDecEl = mkNode('sec-decision', [nestedDetail]);
+const dockEl = mkNode('decision-detail-dock');
+rootEl.appendChild(secDecEl);
+rootEl.appendChild(dockEl);
+Object.defineProperty(secDecEl, 'outerHTML', {
+  get() { return '<div id="sec-decision"></div>'; },
+  set() {
+    nestedDetail.isConnected = false;
+    const replacement = mkNode('sec-decision');
+    secDecEl.replaceWith(replacement);
+  },
+});
+const guardStart = rendererSrc.indexOf('ChainView.prototype.refreshDecisionBoxGuarded');
+const guardEnd = rendererSrc.indexOf('\n};\n', guardStart) + 4;
+const guardCtx = {
+  document: {
+    activeElement: null,
+    getElementById(id) { return rootEl.querySelector(`#${id}`); },
+    createElement() {
+      const tplDetail = mkNode('decision-detail-card');
+      const tplDecision = mkNode('sec-decision', [tplDetail]);
+      return {
+        set innerHTML(_) {},
+        content: {
+          querySelector(sel) {
+            return sel === '#sec-decision' ? tplDecision
+              : sel === '#decision-detail-card' ? tplDetail : null;
+          },
+        },
+      };
+    },
+  },
+};
+vm.runInNewContext(
+  `function ChainView() {};\n${rendererSrc.slice(guardStart, guardEnd)}\nglobalThis.ChainView = ChainView;`,
+  guardCtx,
+);
+const guardView = new guardCtx.ChainView();
+guardView.renderDecisionBoxHtml = () => '<div id="sec-decision"><section id="decision-detail-card"></section></div>';
+guardView.refreshDecisionBoxGuarded({});
+assert.ok(dockEl.querySelector('#decision-detail-card'), '#decision-detail-card must survive in #decision-detail-dock');
+
 console.log('Commodity futures expiry selection: passed');

@@ -281,3 +281,25 @@ def test_concurrent_fills_on_same_instrument_do_not_race(engine):
 
     positions = engine.get_positions()
     assert positions[0]["net_qty_lots"] == 20
+
+
+def test_imported_compact_expiry_matches_dash_expiry_live_prices(engine):
+    engine.import_fill(
+        fill_key="imp-1",
+        symbol="NIFTY",
+        side="BUY",
+        qty_lots=70,
+        fill_price=108.95,
+        instrument_type="CE",
+        expiry="15DEC2026",
+        strike=26300,
+        lot_size=65,
+    )
+    dash_key = _instrument_key("NIFTY", "15-Dec-2026", 26300, "CE")
+    summary = engine.get_portfolio_summary({dash_key: 78.65})
+    assert len(summary["positions"]) == 1
+    pos = summary["positions"][0]
+    assert pos["last_price"] == 78.65
+    expected_upnl = round((78.65 - 108.95) * 70 * 65, 2)
+    assert round(pos["unrealized_pnl"], 2) == expected_upnl
+    assert summary["unrealized_pnl"] == expected_upnl

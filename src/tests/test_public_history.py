@@ -50,3 +50,33 @@ def test_public_history_never_substitutes_cash_for_futures(tmp_path, monkeypatch
 
     assert rows == []
     assert called is False
+
+
+def test_public_history_folds_unaligned_trailing_quote_into_bucket(tmp_path, monkeypatch):
+    t_1245 = 1796627700  # aligned 15m boundary
+    t_1249 = t_1245 + 281  # unaligned mid-bucket quote from Yahoo
+    monkeypatch.setattr(public_history.time, "time", lambda: t_1249 + 5)
+    monkeypatch.setattr(
+        public_history.requests,
+        "get",
+        lambda *a, **k: _Response({
+            "chart": {"result": [{
+                "timestamp": [t_1245 - 900, t_1245, t_1249],
+                "indicators": {"quote": [{
+                    "open": [100.0, 102.0, 104.0],
+                    "high": [103.0, 105.0, 106.0],
+                    "low": [99.0, 101.0, 103.5],
+                    "close": [102.0, 104.0, 105.5],
+                    "volume": [10, 20, 0],
+                }]},
+            }]}
+        }),
+    )
+
+    rows = public_history.fetch_public_history("NIFTY", "15m", 5, cache_dir=tmp_path)
+
+    assert [r["t"] for r in rows] == [(t_1245 - 900) * 1000, t_1245 * 1000]
+    assert rows[-1]["o"] == 102.0
+    assert rows[-1]["h"] == 106.0
+    assert rows[-1]["c"] == 105.5
+    assert rows[-1]["v"] == 20.0

@@ -143,3 +143,92 @@ def test_broker_order_action_requires_live_trading_and_inactive_kill_switch():
 
     enabled = make_handlers(live_trading_enabled=True, kill_switch_active=lambda: False)
     assert asyncio.run(enabled.broker_order_action(_BadJsonRequest())).status == 400
+
+
+def test_paper_import_broker_normalizes_expiry_and_sorts_chronologically(monkeypatch):
+    import asyncio
+    import json
+    from execution.paper_trading import PaperTradingEngine
+    from server import broker_services, runtime_state
+    from server.routes import HttpRouteHandlers
+
+    engine = PaperTradingEngine(db_path=":memory:")
+    monkeypatch.setattr(runtime_state, "PAPER_ENGINE", engine, raising=False)
+    # Intentionally supply fills out of chronological order with compact expiry:
+    # 14:29:14 BUY 1 lot @ 106.10 -> 14:30:19 SELL 1 lot @ 109.60 (flat, realized +227.50)
+    # -> 14:32:06 BUY 1 lot @ 109.05 (open avg 109.05, not blended with prior buys)
+    monkeypatch.setattr(
+        broker_services,
+        "get_trade_book",
+        lambda: [
+            {
+                "orderid": "ord-3",
+                "filltime": "14:32:06",
+                "transactiontype": "BUY",
+                "fillprice": "109.05",
+                "fillsize": "65",
+                "marketlot": "65",
+                "tradingsymbol": "NIFTY15DEC2626300CE",
+                "instrumenttype": "OPTIDX",
+                "optiontype": "CE",
+                "expirydate": "15DEC2026",
+                "strikeprice": "26300",
+            },
+            {
+                "orderid": "ord-2",
+                "filltime": "14:30:19",
+                "transactiontype": "SELL",
+                "fillprice": "109.60",
+                "fillsize": "65",
+                "marketlot": "65",
+                "tradingsymbol": "NIFTY15DEC2626300CE",
+                "instrumenttype": "OPTIDX",
+                "optiontype": "CE",
+                "expirydate": "15DEC2026",
+                "strikeprice": "26300",
+            },
+            {
+                "orderid": "ord-1",
+                "filltime": "14:29:14",
+                "transactiontype": "BUY",
+                "fillprice": "106.10",
+                "fillsize": "65",
+                "marketlot": "65",
+                "tradingsymbol": "NIFTY15DEC2626300CE",
+                "instrumenttype": "OPTIDX",
+                "optiontype": "CE",
+                "expirydate": "15DEC2026",
+                "strikeprice": "26300",
+            },
+        ],
+    )
+
+    class _ImportReq:
+        can_read_body = True
+
+        async def json(self):
+            return {"reset": True}
+
+    handlers = HttpRouteHandlers(
+        history_api=object(),
+        backtest_response=lambda *_args: None,
+        default_symbol=lambda: "NIFTY",
+        run_backtest=lambda *_args: None,
+        health_response=lambda *_args: None,
+        health_snapshot=lambda: {},
+        record_health_transition=lambda *_args: None,
+        metrics_response=lambda *_args: None,
+        metrics=object(),
+        symbols=lambda: {},
+    )
+    resp = asyncio.run(handlers.paper_import_broker(_ImportReq()))
+    body = json.loads(resp.text)
+    assert body["imported"] == 3
+
+    summary = engine.get_portfolio_summary({"NIFTY|15-Dec-2026|26300|CE": 78.65})
+    pos = summary["positions"][0]
+    assert pos["expiry"] == "15-Dec-2026"
+    assert pos["net_qty_lots"] == 1
+    assert round(pos["avg_price"], 2) == 109.05
+    assert round(summary["realized_pnl"], 2) == round((109.60 - 106.10) * 65, 2)
+    assert round(summary["unrealized_pnl"], 2) == round((78.65 - 109.05) * 65, 2)
