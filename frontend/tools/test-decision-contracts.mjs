@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import * as formattersMod from '../shared/modules/formatters.mjs';
 
 const source = fs.readFileSync(new URL('../Dashboard/chain/chain-template.js', import.meta.url), 'utf8');
 const dashboardRenderer = fs.readFileSync(new URL('../Dashboard/chain/chain-dashboard-renderer.js', import.meta.url), 'utf8');
@@ -54,8 +55,10 @@ assert.match(strategyView, /onclick="ptExecuteDecisionStrategy\(\)"/,
   'strategy-panel execution must submit the Decision Engine strategy');
 assert.match(strategyView, /decision\.autoStrategy/,
   'strategy panel must identify the exact Engine Pick being executed');
-assert.match(strategyView, /payoff preview below is for simulation/,
+assert.match(strategyView, /Payoff preview is for simulation/,
   'simulated payoff legs must be distinguished from the executable Engine Pick');
+assert.doesNotMatch(strategyView, /Decision Engine pick ·/,
+  'strategy panel must not repeat the Suggested Strategy leg/meta summary');
 assert.doesNotMatch(strategyView, /ptExecuteLeg\(/,
   'simulated payoff legs must not bypass the Decision Engine execution path');
 
@@ -81,8 +84,15 @@ assert.match(simulatorView, /parentW <= 28/,
   'simulator GEX canvas must skip sizing when its disclosure card is collapsed');
 assert.match(analyticsRenderer, /card\.id === 'strategy-simulator-card'[\s\S]*renderStratPayoff\(\)[\s\S]*simUpdate\(\)/,
   'expanding strategy-simulator-card must redraw payoff and simulator charts');
-assert.match(uiControls, /'strategy-simulator-card'\s*:\s*'validation'/,
-  'secJump must route strategy-simulator-card to the validation workspace');
+assert.match(uiControls, /homeTargets\s*=\s*new Set\(\['strategy-simulator-card'\]\)/,
+  'secJump must keep strategy-simulator-card within the Home tab');
+assert.doesNotMatch(uiControls, /'strategy-simulator-card'\s*:\s*'validation'/,
+  'secJump must not route strategy-simulator-card to Analytics validation');
+assert.match(dashboardRenderer, /id="decision-detail-dock"[^>]*>\$\{this\.buildStrategySimulatorCardHtml\(d\)\}/,
+  'Strategy Payoff & Simulator card must render in Home decision-detail-dock');
+const validationSectionMatch = dashboardRenderer.match(/<section id="workspace-validation"[\s\S]*?<\/section>/);
+assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strategy-simulator-card'),
+  'Analytics validation workspace must not render strategy-simulator-card');
 
 // Behavioral test: StrategyView renders rationale/grade/metadata and skips negative canvas sizing while collapsed
 {
@@ -91,13 +101,13 @@ assert.match(uiControls, /'strategy-simulator-card'\s*:\s*'validation'/,
   const mkEl = (id, parentWidth = 0) => ({
     id,
     innerHTML: '',
-    value: '0',
+    value: id === 'strat-strike-select' ? '' : '0',
     dataset: {},
     style: {},
     parentElement: { clientWidth: parentWidth },
     getAttribute: (k) => (k === 'data-h' ? '280' : null),
     getContext: () => ({
-      clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {},
+      clearRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, closePath() {}, arc() {},
       fill() {}, stroke() {}, save() {}, restore() {}, setLineDash() {}, fillText() {},
       measureText: () => ({ width: 20 }), fillRect() {}, strokeRect() {}, roundRect() {},
     }),
@@ -108,8 +118,8 @@ assert.match(uiControls, /'strategy-simulator-card'\s*:\s*'validation'/,
   dom['strat-metrics'] = mkEl('strat-metrics');
   dom['strat-legs-row'] = mkEl('strat-legs-row');
   dom['strat-payoff-canvas'] = mkEl('strat-payoff-canvas', 0);
-  const formatters = fs.readFileSync(new URL('../shared/utils/formatters.js', import.meta.url), 'utf8');
   const ctx = vm.createContext({
+    ...formattersMod,
     document: {
       getElementById: (id) => {
         if (id === 'strat-payoff-canvas') dom[id].parentElement.clientWidth = canvasParentWidth;
@@ -172,22 +182,118 @@ assert.match(uiControls, /'strategy-simulator-card'\s*:\s*'validation'/,
       const intrinsic = String(leg.type).toUpperCase() === 'CE' ? Math.max(0, x - k) : Math.max(0, k - x);
       return (String(leg.action).toUpperCase() === 'BUY' ? intrinsic - ltp : ltp - intrinsic) * lot;
     },
-    fmtI: (v) => String(Math.round(v)),
-    fmtN: (v, d = 2) => Number(v).toFixed(d),
     normCDF: (x) => 0.5 * (1 + Math.sign(x || 0) * 0.5),
   });
-  vm.runInContext(formatters, ctx);
   vm.runInContext(`${strategyView}\nthis.StrategyView = StrategyView;`, ctx);
   const view = new ctx.StrategyView();
   view.renderStratPayoff();
   assert.equal(sizeCalls.length, 0, 'collapsed card must not size payoff canvas to negative width');
   assert.match(dom['strat-legs-row'].innerHTML, /Grade A/);
   assert.match(dom['strat-legs-row'].innerHTML, /High IV rank/);
-  assert.match(dom['strat-legs-row'].innerHTML, /Net credit ₹120\.0/);
+  assert.doesNotMatch(dom['strat-legs-row'].innerHTML, /Decision Engine pick/);
+  assert.doesNotMatch(dom['strat-legs-row'].innerHTML, /Net credit ₹120\.0/);
 
   canvasParentWidth = 628;
   view.renderStratPayoff();
   assert.deepEqual(sizeCalls, [[600, 280]], 'expanded card must size payoff canvas from live parent width');
+  assert.doesNotMatch(dom['strat-legs-row'].innerHTML, /24,600\.00 CE/,
+    'matching Payoff preview strategy must use autoStrategy legs instead of mismatched template legs');
+  assert.match(dom['strat-legs-row'].innerHTML, /24,400\.00 PE/);
+
+  // Grade em-dash placeholder must not render as "Grade —"
+  ctx._data.strategies[0].grade = '—';
+  view.renderStratPayoff();
+  assert.doesNotMatch(dom['strat-legs-row'].innerHTML, /Grade —/);
+}
+
+// Behavioral test: secJump from Home -> strategy-simulator-card returns to Home on returnFromSecJump
+{
+  const simCard = {
+    id: 'strategy-simulator-card',
+    tagName: 'DETAILS',
+    open: false,
+    style: {},
+    closest: () => null,
+    getBoundingClientRect: () => ({ top: 180 }),
+  };
+  const jumpButton = {
+    isConnected: true,
+    focused: false,
+    focus() { this.focused = true; },
+  };
+  const scrollCalls = [];
+  const workspaces = ['positioning', 'flow', 'institutional', 'advanced', 'validation'].map((k) => ({
+    dataset: { dashboardWorkspace: k },
+    hidden: true,
+  }));
+  const uiCtx = vm.createContext({
+    document: {
+      documentElement: {},
+      body: { dataset: {} },
+      activeElement: jumpButton,
+      getElementById: (id) => (id === 'strategy-simulator-card' ? simCard : null),
+      querySelector: (sel) => (sel === '.dd-strategy-jump' ? jumpButton : null),
+      querySelectorAll: (sel) => (sel === '[data-dashboard-workspace]' ? workspaces : []),
+    },
+    window: {
+      scrollY: 420,
+      scrollTo(opts) { scrollCalls.push(opts); },
+    },
+    getComputedStyle: () => ({ getPropertyValue: () => '60' }),
+    requestAnimationFrame: (fn) => fn(),
+    setTimeout: () => {},
+    updateStickyOffsets: () => {},
+  });
+  vm.runInContext(`${uiControls}\nthis.UiControls = UiControls;`, uiCtx);
+  const ui = new uiCtx.UiControls();
+  assert.equal(ui.dashboardDestination, 'home');
+
+  ui.secJump('strategy-simulator-card');
+  assert.equal(ui.dashboardDestination, 'home');
+  assert.equal(simCard.open, true);
+
+  // Live refresh re-applying current destination with _restoringUiState must preserve return state
+  ui._restoringUiState = true;
+  ui.switchDashboardDestination('home');
+  ui._restoringUiState = false;
+
+  assert.equal(ui.returnFromSecJump(), true);
+  assert.equal(ui.dashboardDestination, 'home');
+  assert.equal(simCard.open, false);
+  assert.equal(jumpButton.focused, true);
+  assert.equal(scrollCalls[scrollCalls.length - 1].top, 420);
+  assert.equal(ui.returnFromSecJump(), false, 'second return must be a no-op once consumed');
+
+  // Explicit manual tab switch clears pending return state
+  ui.secJump('strategy-simulator-card');
+  ui.switchDashboardDestination('market');
+  assert.equal(ui.returnFromSecJump(), false);
+
+  // Cross-tab jump from Home -> Advanced Analytics returns to Home on returnFromSecJump
+  const advCard = {
+    id: 'advanced-analytics-card',
+    tagName: 'DETAILS',
+    open: false,
+    style: {},
+    closest: () => null,
+    getBoundingClientRect: () => ({ top: 180 }),
+  };
+  const advZone = {
+    id: 'zone-advanced-analytics',
+    tagName: 'DIV',
+    style: {},
+    closest: () => null,
+    getBoundingClientRect: () => ({ top: 180 }),
+  };
+  uiCtx.document.getElementById = (id) => (
+    id === 'zone-advanced-analytics' ? advZone : (id === 'advanced-analytics-card' ? advCard : null)
+  );
+  ui.switchDashboardDestination('home');
+  ui.secJump('zone-advanced-analytics');
+  assert.equal(ui.dashboardDestination, 'analytics');
+  assert.equal(ui.returnFromSecJump(), true);
+  assert.equal(ui.dashboardDestination, 'home');
+  assert.equal(advCard.open, false);
 }
 
 console.log('Decision contracts passed');

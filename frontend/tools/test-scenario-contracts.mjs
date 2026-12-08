@@ -29,8 +29,16 @@ assert.match(scenario, /P&amp;L \/ unit \(gross\)/,
   'scenario payoff must identify its unit and gross basis');
 assert.match(scenario, /excludes lot multiplier, brokerage, taxes, fees and slippage/,
   'scenario payoff assumptions must disclose excluded costs');
-assert.match(scenario, /title="\$\{scenarioEstimateNote\}"[\s\S]*Scenario P&amp;L/,
-  'scenario estimate note must move to header hover info instead of a separate footer line');
+assert.match(scenario, /Scenario P&amp;L[\s\S]*data-tip="\$\{scenarioEstimateNote\}"/,
+  'scenario estimate note must move to Scenario P&L header hover info instead of a separate footer line');
+assert.doesNotMatch(scenario, /<div class="card-head"[\s\S]*Scenario Analysis/,
+  'scenario card must title Scenario P&L only without a duplicate outer header');
+assert.doesNotMatch(scenario, /class="section-header"/,
+  'scenario card must not render a second inner header below Scenario P&L');
+assert.match(scenario, /scenarioEstimateNote[\s\S]*\$\{assumptionsNote\}/,
+  'scenario payoff assumptions must be part of the header hover info');
+assert.doesNotMatch(scenario, /class="scenario-assumptions"/,
+  'scenario card must not render the inline scenario-assumptions block above the table');
 assert.doesNotMatch(scenario, /<div class="legend-foot"[^>]*>Scenario estimate only/,
   'scenario card must not render the duplicate legend-foot disclaimer block');
 assert.match(backtest, /snapshotCount/,

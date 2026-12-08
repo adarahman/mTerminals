@@ -115,28 +115,125 @@ ChainDenseView.prototype.renderExpiryOptions = function(payload) {
 ChainDenseView.prototype.buildRowsHtml = function(rows) {
     const tbody = document.getElementById("tbody");
     if (!tbody) return; // dense chain markup not on this page — no-op
-    // Avoid allocating an intermediate array for every live refresh.
     let maxOI = 1;
     for (const row of rows) {
       maxOI = Math.max(maxOI, row.ce.oi || 0, row.pe.oi || 0);
     }
-    // Per-strike Greeks lookup, kept in sync by refreshView()/selectDepthStrike()
-    // via AppState.lastGreeks — same payload shape the mini chain panel uses.
     const greeksByStrike = {};
     (AppState.lastGreeks || []).forEach((g) => { greeksByStrike[g.strike] = g; });
-    const rowHtml = [];
-    rows.forEach((r) => {
+
+    const rendered = rows.map((r) => {
       const g = greeksByStrike[r.strike] || {};
       const rowVm = buildChainRowViewModel(r, g, maxOI, AppState.selectedDepthStrike);
-      rowHtml.push(renderChainRowTemplate(rowVm));
+      return { strike: String(r.strike), html: renderChainRowTemplate(rowVm) };
     });
+
+    const strikeOrderKey = rendered.map((item) => item.strike).join('|');
+    const prevHtmlByStrike = tbody._rowHtmlByStrike instanceof Map ? tbody._rowHtmlByStrike : new Map();
+    const sameStructure = (
+      tbody.dataset.strikeOrder === strikeOrderKey
+      && tbody.children
+      && tbody.children.length === rendered.length * 2
+      && typeof document.createElement === 'function'
+    );
+
+    if (sameStructure) {
+      const nextMap = new Map();
+      let parser = null;
+      for (let i = 0; i < rendered.length; i += 1) {
+        const { strike, html } = rendered[i];
+        nextMap.set(strike, html);
+        if (prevHtmlByStrike.get(strike) === html) continue;
+        const mainRow = tbody.children[i * 2];
+        const detailRow = tbody.children[i * 2 + 1];
+        const wasDetailOpen = detailRow && detailRow.style && detailRow.style.display !== 'none';
+        if (!parser) parser = document.createElement('table');
+        parser.innerHTML = '<tbody>' + html + '</tbody>';
+        const parsedBody = parser.tBodies ? parser.tBodies[0] : parser.querySelector('tbody');
+        const freshMain = parsedBody && parsedBody.children ? parsedBody.children[0] : null;
+        const freshDetail = parsedBody && parsedBody.children ? parsedBody.children[1] : null;
+        if (freshMain && mainRow && typeof mainRow.replaceWith === 'function') {
+          mainRow.replaceWith(freshMain);
+        }
+        if (freshDetail && detailRow && typeof detailRow.replaceWith === 'function') {
+          if (wasDetailOpen) freshDetail.style.display = '';
+          detailRow.replaceWith(freshDetail);
+        }
+      }
+      tbody._rowHtmlByStrike = nextMap;
+      return;
+    }
+
+    const openStrikes = new Set();
+    if (tbody.querySelectorAll) {
+      tbody.querySelectorAll('tr.grk-row').forEach((el) => {
+        if (el.style && el.style.display !== 'none' && el.id && el.id.startsWith('grk-row-')) {
+          openStrikes.add(el.id.slice('grk-row-'.length));
+        }
+      });
+    }
+    const nextMap = new Map();
+    const rowHtml = [];
+    for (const item of rendered) {
+      nextMap.set(item.strike, item.html);
+      rowHtml.push(item.html);
+    }
     tbody.innerHTML = rowHtml.join("");
+    tbody.dataset.strikeOrder = strikeOrderKey;
+    tbody._rowHtmlByStrike = nextMap;
+    if (openStrikes.size && tbody.querySelector) {
+      openStrikes.forEach((strike) => {
+        const detail = tbody.querySelector(`#grk-row-${strike}`);
+        if (detail) detail.style.display = '';
+      });
+    }
 };
 
-ChainDenseView.prototype.refreshView = function(payload) {
+ChainDenseView.prototype._buildPayloadFingerprint = function(payload) {
+    if (!payload || typeof payload !== 'object') return '';
+    const chain = Array.isArray(payload.chain) ? payload.chain : [];
+    const greeks = Array.isArray(payload.greeks) ? payload.greeks : [];
+    let checksum = 0;
+    for (let i = 0; i < chain.length; i += 1) {
+      const r = chain[i];
+      if (!r) continue;
+      checksum += (Number(r.strike) || 0) * 0.001
+        + (Number(r.ceLTP) || 0) + (Number(r.peLTP) || 0)
+        + (Number(r.ceOI) || 0) + (Number(r.peOI) || 0)
+        + (Number(r.ceChgOI) || 0) + (Number(r.peChgOI) || 0)
+        + (Number(r.ceVol) || 0) + (Number(r.peVol) || 0);
+    }
+    const rangeVal = typeof currentRange !== 'undefined' ? currentRange : (this.currentRange || '');
+    const velVal = typeof velocityWindowMin !== 'undefined' ? velocityWindowMin : (this.velocityWindowMin || '');
+    const depthStrike = typeof AppState !== 'undefined' ? (AppState.selectedDepthStrike || '') : '';
+    return [
+      payload.symbol || '',
+      payload.expiry || '',
+      payload.lastUpdated || '',
+      payload.spot ?? '',
+      payload.totalPCR ?? '',
+      payload.maxPain ?? '',
+      chain.length,
+      greeks.length,
+      checksum.toFixed(2),
+      rangeVal,
+      velVal,
+      depthStrike,
+    ].join('|');
+};
+
+ChainDenseView.prototype.refreshView = function(payload, options = {}) {
     if (window.dashboardInstrumentMode === 'currency' && window.currencyRates) {
         payload = window.currencyRates.projectPayload(payload);
     }
+    const tbody = document.getElementById("tbody");
+    const nextFingerprint = this._buildPayloadFingerprint(payload);
+    if (!options.force && nextFingerprint && this._lastRefreshFingerprint === nextFingerprint
+        && (!tbody || (tbody.children && tbody.children.length > 0))) {
+        return;
+    }
+    this._lastRefreshFingerprint = nextFingerprint;
+
     // Keep canonical mapped rows available to dashboard drill-downs even
     // though the old duplicate standalone chain has been removed.
     window._lastPayload = payload;
@@ -146,20 +243,9 @@ ChainDenseView.prototype.refreshView = function(payload) {
     this.lastRows = window._lastRows;
     AppState.lastGreeks = payload.greeks || [];
     this.lastGreeks = AppState.lastGreeks;
-    if (!document.getElementById("tbody")) return; // dense chain markup not on this page
-    // payload is expected to already reflect the connection's expiry — the
-    // server only ever resolves one expiry's chain per connection (see
-    // NO_EXTRA_CHAINS in ws_server_live.py), and onExpiryChange reconnects
-    // with ?expiry=... rather than swapping expiries out of this payload
-    // locally, so there's no separate override step here.
+    if (!tbody) return; // dense chain markup not on this page
     updateHeader(payload);
     const _visRows = filterRowsByRange(window._lastRows);
-    // ── FIXED-HEIGHT CHAIN BOX ──
-    // Capture scroll position before the table body is rebuilt below, so a
-    // routine WS tick doesn't yank the user back to ATM mid-browse. Only
-    // re-center on ATM the first time this table is populated, or when the
-    // expiry actually changes — the same "only ~5 (now 7) strikes visible,
-    // scroll for the rest" behavior #chain-scroll's CSS already documents.
     const _wrap = $i('chain-scroll');
     const _prevScrollTop = _wrap ? _wrap.scrollTop : null;
     const _expiryChanged = this._lastExpiryKey !== undefined && this._lastExpiryKey !== payload.expiry;

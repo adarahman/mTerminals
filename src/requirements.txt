@@ -30,6 +30,13 @@ xlwings>=0.30
 # SmartConnect` in brokers/smartapi_client.py.
 smartapi-python>=1.4
 
+# Zerodha Kite Connect SDK.
+kiteconnect>=5.0
+
+# Kotak Neo Trade API SDK.
+# Install separately from Kotak's official SDK distribution if available:
+# pip install neo_api_client
+
 # Shoonya execution is optional. Its official SDK is installed separately
 # from https://github.com/Shoonya-Dev/ShoonyaApi-py because it is not
 # published as a conventional versioned PyPI package.

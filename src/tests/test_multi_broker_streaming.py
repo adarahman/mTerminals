@@ -5,6 +5,8 @@ from pathlib import Path
 from types import SimpleNamespace
 import threading
 
+import pytest
+
 from brokers.kotak import _md as _kotak_md  # noqa: F401
 from brokers.kotak._md import contracts as kotak_contracts
 from brokers.kotak.websocket import KotakTickStream
@@ -283,6 +285,7 @@ def test_upstox_reconnect_stopped_marks_stream_closed():
 
 
 def test_kotak_feed_resolves_subscribes_and_normalizes_index_ticks(monkeypatch):
+    pytest.importorskip("neo_api_client")
     monkeypatch.setattr(
         "brokers.kotak.market_data.list_expiries",
         lambda _sym, exchange=None: ["10-Dec-2026"],

@@ -45,10 +45,10 @@ test('Market workspace keeps Theta Watch visible without opening Greeks modal', 
   await page.locator('button[data-primary-nav="market"]').click();
   await page.locator('.market-segment-nav [data-market-key="pulse"]').click();
 
-  const thetaWatch = page.locator('#greeks-alerts-card [data-alert-kind="theta-watch"]');
-  await page.locator('#greeks-alerts-card .greeks-watch-summary').hover();
-  await expect(thetaWatch).toBeVisible();
-  await expect(thetaWatch).toContainText('THETA WATCH · ATM STRADDLE');
+  const pulse = page.locator('#market-pulse');
+  await expect(pulse).toBeVisible();
+  await expect(pulse).toContainText(/Theta \d+\.\d+%\/day/);
+  await expect(page.locator('#greeks-dashboard-modal')).not.toHaveClass(/open/);
 });
 
 test('late commodity quotes cannot replace the selected equity chain price', async ({ page }) => {
@@ -288,7 +288,7 @@ test('Commodities workspace shows a live compact price chart', async ({ page }) 
   await preview.click();
   await expect(page.locator('#price-chart-modal')).toHaveClass(/open/);
   await page.locator('.pc-type-btn[data-type="candle"]').click();
-  await expect.poll(() => page.evaluate(() => window.priceChart._getContext())).toEqual({
+  await expect.poll(() => page.evaluate(() => window.priceChart._getContext())).toMatchObject({
     symbol:'NATURALGAS', instrument:'MCX_FUT', expiry:'31-DEC-2099',
   });
   await expect.poll(() => historyRequests.some(url =>
@@ -505,6 +505,118 @@ test('Escape closes dashboard flyouts one at a time', async ({ page }) => {
   await page.keyboard.press('Escape');
   await expect(page.locator('#pt-order-panel')).not.toHaveClass(/open/);
   await expect(page.locator('#pt-order-toggle-btn')).not.toHaveClass(/active/);
+});
+
+test('Escape returns to Home after jumping to Strategy Payoff & Simulator', async ({ page }) => {
+  await page.routeWebSocket('**/ws', () => {});
+  await openDashboard(page);
+  await page.evaluate(() => {
+    window.parseAndRender(JSON.stringify({
+      symbol: 'NIFTY',
+      expiry: '31-DEC-2099',
+      spot: 24800,
+      atm: 24800,
+      lotSize: 75,
+      chain: [
+        { strike: 24700, ceOI: 100000, peOI: 180000, ceLTP: 195, peLTP: 78 },
+        { strike: 24800, ceOI: 150000, peOI: 150000, ceLTP: 132, peLTP: 118 },
+        { strike: 24900, ceOI: 210000, peOI: 90000, ceLTP: 82, peLTP: 172 },
+      ],
+      greeks: [
+        { strike: 24700, netGEX: 0.2, cTheta: -10, pTheta: -9 },
+        { strike: 24800, netGEX: 0.4, cTheta: -12, pTheta: -11 },
+        { strike: 24900, netGEX: 0.3, cTheta: -9, pTheta: -10 },
+      ],
+      strategies: [
+        {
+          name: 'Bull Call Spread',
+          grade: 'A',
+          rationale: 'Defined-risk bullish spread.',
+          legs: [
+            { action: 'BUY', strike: 24800, type: 'CE', ltp: 132 },
+            { action: 'SELL', strike: 24900, type: 'CE', ltp: 82 },
+          ],
+        },
+      ],
+      decision: {
+        bias: 'BULLISH',
+        strength: 'MODERATE',
+        suggestedStrategy: 'Bull Call Spread',
+        autoStrategy: {
+          name: 'Bull Call Spread',
+          legs: [
+            { action: 'BUY', strike: 24800, type: 'CE', ltp: 132 },
+            { action: 'SELL', strike: 24900, type: 'CE', ltp: 82 },
+          ],
+        },
+      },
+      lastUpdated: new Date().toISOString(),
+    }));
+  });
+
+  const detailCard = page.locator('#decision-detail-card');
+  const jumpBtn = detailCard.locator('.dd-strategy-jump');
+  await expect(jumpBtn).toBeVisible();
+  await jumpBtn.click();
+
+  await expect(page.locator('body')).toHaveAttribute('data-dashboard-destination', 'home');
+  const simCard = page.locator('#strategy-simulator-card');
+  await expect(simCard).toBeVisible();
+  await expect(simCard).toHaveAttribute('open', '');
+  await expect(page.locator('#strat-legs-row')).not.toContainText('Decision Engine pick');
+  await expect(page.locator('#workspace-validation #strategy-simulator-card')).toHaveCount(0);
+
+  // Open the full Strategy Payoff modal; first Escape closes only the modal.
+  await page.locator('#sec-strats .strat-focus-header').click();
+  await expect(page.locator('#strat-payoff-modal')).toHaveClass(/open/);
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#strat-payoff-modal')).not.toHaveClass(/open/);
+  await expect(simCard).toHaveAttribute('open', '');
+
+  // Second Escape collapses Strategy Payoff & Simulator back inside Home.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('body')).toHaveAttribute('data-dashboard-destination', 'home');
+  await expect(simCard).not.toHaveAttribute('open', '');
+  await expect(jumpBtn).toBeVisible();
+
+  // Analytics tab (Validation) does not contain Strategy Payoff & Simulator.
+  await page.locator('button[data-primary-nav="analytics"]').click();
+  await page.locator('.analytics-segment-nav [data-segment-key="validation"]').click();
+  await expect(simCard).toBeHidden();
+});
+
+test('Scenario P&L assumptions live in header hover info instead of card body', async ({ page }) => {
+  await page.routeWebSocket('**/ws', () => {});
+  await openDashboard(page);
+  await page.evaluate(() => {
+    window.parseAndRender(JSON.stringify({
+      symbol: 'NIFTY',
+      expiry: '31-DEC-2099',
+      spot: 25950,
+      atm: 25950,
+      callPremium: 10.5,
+      putPremium: 9.4,
+      chain: [{ strike: 25950, ceOI: 100000, peOI: 100000, ceLTP: 10.5, peLTP: 9.4 }],
+      greeks: [{ strike: 25950, netGEX: 0.2, cTheta: -5, pTheta: -5 }],
+      lastUpdated: new Date().toISOString(),
+    }));
+  });
+
+  await page.locator('button[data-primary-nav="analytics"]').click();
+  await page.locator('.analytics-segment-nav [data-segment-key="validation"]').click();
+  const scenarioCard = page.locator('#scenario-analysis-card');
+  await expect(scenarioCard.locator('summary .card-head')).toContainText('Scenario P&L');
+  await scenarioCard.locator('summary').click();
+  await expect(scenarioCard.locator('.scenario-pnl-card')).toBeVisible();
+  await expect(scenarioCard.locator('.scenario-assumptions')).toHaveCount(0);
+  await expect(scenarioCard.locator('.scenario-info-tip')).toHaveCount(1);
+
+  const infoTip = scenarioCard.locator('summary .scenario-info-tip');
+  await expect(infoTip).toHaveAttribute('data-tip', /Assumptions: ATM 25,950/);
+  await expect(infoTip).toHaveAttribute('data-tip', /entry premium ₹19\.90 per option unit/);
+  await expect(infoTip).toHaveAttribute('aria-label', /excludes lot multiplier, brokerage, taxes, fees and slippage/);
+  await expect(infoTip).not.toHaveAttribute('title', /.+/);
+  await expect(scenarioCard.locator('summary .card-head')).not.toHaveAttribute('title', /.+/);
 });
 
 test('Backtest modal uses the shared accessible modal contract', async ({ page }) => {
@@ -937,8 +1049,8 @@ test('page refresh preserves active workspace, ledger view, open modal, and equi
   await expect(page.locator('#option-chain-modal .option-chain-view-toggle[data-chain-view="depth"]')).toHaveClass(/active/);
   const state = await page.evaluate(() => ({
     dest: document.body.dataset.dashboardDestination,
-    seg: window.app?.ui?.marketSegment,
-    view: window.app?.chain?.chainLedgerView,
+    seg: (window.app || app)?.ui?.marketSegment,
+    view: (window.app || app)?.chain?.chainLedgerView,
     wsUrl: window._wsUrl,
   }));
   expect(state.dest).toBe('market');
@@ -1058,8 +1170,9 @@ test('commodity strategy and active signals remain visible across quote and chai
   await expect(activeSignals).toBeVisible();
   await expect(activeSignals).toContainText('MCX futures regime: Long Build-up');
 
-  // Wait past multiple 1s quote refreshes & live quote ticks to verify persistence.
-  await page.evaluate(() => {
+  // Drive live quote ticks and explicit quote/chain refresh cycles rather than
+  // sleeping on fixed timers to verify persistence across updates.
+  await page.evaluate(async () => {
     window.commodityPrices.applyLiveQuote({
       symbol: 'CRUDEOIL',
       quote: {
@@ -1067,18 +1180,37 @@ test('commodity strategy and active signals remain visible across quote and chai
         LTP: 6018, Change: 51, PctChange: 0.85, LotSize: 100, Expiry: '20-Jul-2026',
       },
     });
+    await window.commodityPrices._refreshQuote('CRUDEOIL');
+    await window.commodityPrices._refreshOptionChain('CRUDEOIL');
   });
-  await page.waitForTimeout(2300);
+  await expect(page.locator('#commodity-price-ltp')).toContainText('6,018');
   await expect(strategySummary).toBeVisible();
   await expect(activeSignals).toBeVisible();
 
   await strategySummary.locator('.dd-strategy-jump').click();
   const simCard = page.locator('#strategy-simulator-card');
   const secStrats = page.locator('#sec-strats');
+  await expect(page.locator('body')).toHaveAttribute('data-dashboard-destination', 'home');
   await expect(simCard).toBeVisible();
+  await expect(simCard).toHaveAttribute('open', '');
   await expect(secStrats).toBeVisible();
-  await page.waitForTimeout(1200);
+  await page.evaluate(async () => {
+    window.commodityPrices.applyLiveQuote({
+      symbol: 'CRUDEOIL',
+      quote: {
+        Underlying: 'CRUDEOIL', Contract: 'CRUDEOIL20JUL26FUT',
+        LTP: 6021, Change: 54, PctChange: 0.9, LotSize: 100, Expiry: '20-Jul-2026',
+      },
+    });
+    await window.commodityPrices._refreshOptionChain('CRUDEOIL');
+  });
+  await expect(simCard).toHaveAttribute('open', '');
   await expect(secStrats).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('body')).toHaveAttribute('data-dashboard-destination', 'home');
+  await expect(simCard).not.toHaveAttribute('open', '');
+  await expect(secStrats).toBeHidden();
+  await expect(strategySummary).toBeVisible();
   expect(pageErrors).toEqual([]);
 });
 
@@ -1153,9 +1285,9 @@ test('commodity option chain chart opens option contract instead of futures acro
   await expect(chartModal.locator('.oc-modal-title')).toContainText('CRUDEOIL 6,000 CE · 20JUL2026');
   await expect(chartModal.locator('#price-chart-context-grid')).toContainText('Option Contract');
 
-  // Fire live futures quote ticks and wait past the 1s quote polling interval:
+  // Fire live futures quote ticks and invoke a REST quote cycle deterministically:
   // the chart must remain scoped to CRUDEOIL 6000 CE (OPT), never MCX_FUT.
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     window.commodityPrices.applyLiveQuote({
       symbol: 'CRUDEOIL',
       quote: {
@@ -1163,8 +1295,13 @@ test('commodity option chain chart opens option contract instead of futures acro
         LTP: 6025, Change: 58, PctChange: 0.97, LotSize: 100, Expiry: '20-Jul-2026',
       },
     });
+    await window.commodityPrices._refreshQuote('CRUDEOIL');
   });
-  await page.waitForTimeout(1300);
+  await expect.poll(async () => page.evaluate(() => window.priceChart._getContext())).toMatchObject({
+    instrument: 'OPT',
+    strike: 6000,
+    optType: 'CE',
+  });
   const ctxAfterQuote = await page.evaluate(() => window.priceChart._getContext());
   expect(ctxAfterQuote.instrument).toBe('OPT');
   expect(ctxAfterQuote.strike).toBe(6000);

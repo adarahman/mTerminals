@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
+import * as formattersMod from '../shared/modules/formatters.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
@@ -39,7 +40,7 @@ function loadFiiDii() {
     addEventListener() {},
     console,
   });
-  vm.runInContext(read('shared/utils/formatters.js'), context);
+  Object.assign(context, formattersMod);
   vm.runInContext(read('Dashboard/fiidii-report.js'), context);
   return { context, hosts };
 }
@@ -95,7 +96,7 @@ check('FII/DII _fdCssVar resolves scoped .fd-report custom properties', () => {
     addEventListener() {},
     console,
   });
-  vm.runInContext(read('shared/utils/formatters.js'), context);
+  Object.assign(context, formattersMod);
   vm.runInContext(read('Dashboard/fiidii-report.js'), context);
   assert.equal(context._fdCssVar('--fd-violet'), '#9585f8');
   assert.equal(context._fdCssVar('--fd-dii'), '#F4B740');
@@ -122,7 +123,7 @@ check('FII/DII ratio gauge and participant OI share uniform FII/DII palette', ()
     addEventListener() {},
     console,
   });
-  vm.runInContext(read('shared/utils/formatters.js'), context);
+  Object.assign(context, formattersMod);
   vm.runInContext(read('Dashboard/fiidii-report.js'), context);
   context.fdRenderRatioBar(24.2);
   context.fdUpdateReport({
@@ -152,7 +153,7 @@ check('backend strings in algo-status and strategy picker are escaped', () => {
   assert.ok(algo.includes('escapeHtml(guard.trip_reason)'));
   assert.ok(algo.includes("escapeHtml(status.symbol || '—')"));
   const renderer = read('Dashboard/chain/chain-dashboard-renderer.js');
-  assert.ok(renderer.includes("escapeHtml(s.name||('Strategy '+(i+1)))"));
+  assert.ok(renderer.includes("escapeHtml(s.name || ('Strategy ' + (i + 1)))"));
 });
 
 // --- market-context timers: idempotent, stoppable, hidden-tab aware -------
@@ -224,7 +225,7 @@ check('renderIndexTicker escapes symbol markup and avoids inline JS string inter
   const window = {};
   const intervals = { live: new Map(), nextId: 1 };
   const { context } = loadMarketContext(window, intervals);
-  vm.runInContext(read('shared/utils/formatters.js'), context);
+  Object.assign(context, formattersMod);
   context.requestAnimationFrame = () => {};
   context.isFuturesReferenceVisible = () => false;
   const html = context.renderIndexTicker({
@@ -335,7 +336,7 @@ check('Option Snapshot hot headlines patch their text nodes on each tick', () =>
     assert.ok(oiFlow.includes(marker), `${marker} must be present in the Capital Flow markup`);
   }
   assert.ok(renderer.includes('function patchChainSummaryHeadlines'));
-  assert.ok(renderer.includes('patchChainSummaryHeadlines(chainSummaryCard, chain)'));
+  assert.ok(renderer.includes('patchChainSummaryHeadlines(chainSummaryCard, getFilteredChainForRange(_data, _summaryRange))'));
   assert.ok(renderer.includes('getCapitalFlowSnapshotSummary(chain, _data)'));
 });
 

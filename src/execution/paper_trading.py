@@ -53,8 +53,8 @@ InstrumentType = Literal["CE", "PE", "FUT", "EQ", "INDEX"]
 
 
 def _instrument_lot_size(symbol: str, instrument_type: str) -> int:
-    """Cash equity/index quantity is already units; derivatives use lots."""
-    return 1 if instrument_type in ("EQ", "INDEX") else get_lot_size(symbol)
+    """Cash equity/index quantity is already units; derivatives fail closed without a verified lot size."""
+    return 1 if instrument_type in ("EQ", "INDEX") else get_lot_size(symbol, default=None)
 
 # Last-resort fallback ONLY — used if the live instrument master can't be
 # reached (network/API down) and this symbol has never been resolved
@@ -314,7 +314,15 @@ class PaperTradingEngine:
                                      "LIMIT order requires limit_price", client_order_id)
 
             ref_price = current_ltp if order_type == "MARKET" else limit_price
-            lot_size = _instrument_lot_size(symbol, instrument_type)
+            try:
+                lot_size = _instrument_lot_size(symbol, instrument_type)
+            except KeyError:
+                return self._reject(
+                    symbol, expiry, strike, instrument_type, side, qty_lots,
+                    order_type, limit_price,
+                    f"Unknown lot size for '{symbol}' — refusing to estimate",
+                    client_order_id,
+                )
 
             if enforce_risk_checks:
                 # 1) Price band / LPP stand-in — only meaningful for LIMIT
@@ -398,7 +406,11 @@ class PaperTradingEngine:
             "SELECT * FROM positions WHERE net_qty_lots != 0").fetchall()
         total = 0.0
         for row in rows:
-            lot_size = _instrument_lot_size(row["symbol"], row["instrument_type"])
+            try:
+                lot_size = row["lot_size"] or _instrument_lot_size(row["symbol"], row["instrument_type"])
+            except KeyError:
+                logger.warning("Skipping margin estimate for %s — unresolved lot size", row["symbol"])
+                continue
             qty = abs(row["net_qty_lots"])
             if row["net_qty_lots"] > 0:
                 total += row["avg_price"] * qty * lot_size
@@ -478,7 +490,10 @@ class PaperTradingEngine:
 
             symbol = row["symbol"]
             instrument_type = row["instrument_type"]
-            lot_size = _instrument_lot_size(symbol, instrument_type)
+            try:
+                lot_size = _instrument_lot_size(symbol, instrument_type)
+            except KeyError:
+                return False
             notional = limit_price * qty_lots * lot_size
             if notional > MAX_NOTIONAL_PER_ORDER:
                 return False
@@ -724,10 +739,13 @@ class PaperTradingEngine:
             # missing the lot_size factor, so unrealized P&L (and therefore
             # portfolio total_pnl) understated the real figure by whatever
             # the instrument's lot size is (e.g. 65x for NIFTY).
+            try:
+                resolved_lot_size = row["lot_size"] or _instrument_lot_size(row["symbol"], row["instrument_type"]) if ltp is not None else None
+            except KeyError:
+                resolved_lot_size = None
             d["unrealized_pnl"] = (
-                (ltp - row["avg_price"]) * row["net_qty_lots"]
-                * (row["lot_size"] or _instrument_lot_size(row["symbol"], row["instrument_type"]))
-                if ltp is not None else None
+                (ltp - row["avg_price"]) * row["net_qty_lots"] * resolved_lot_size
+                if ltp is not None and resolved_lot_size is not None else None
             )
             out.append(d)
         return out

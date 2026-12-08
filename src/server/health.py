@@ -32,6 +32,7 @@ class HealthInputs:
     smartapi_connected: bool = False
     upstox_connected: bool = False
     shoonya_connected: bool = False
+    commodity_persistence: dict[str, Any] | None = None
 
 
 def build_snapshot(inputs: HealthInputs, now: datetime | None = None) -> dict:
@@ -64,8 +65,15 @@ def build_snapshot(inputs: HealthInputs, now: datetime | None = None) -> dict:
     if pipeline_delayed:
         degraded = True
         reasons.append(inputs.pipeline_status.get("reason") or "Analytics pipeline is delayed")
+    commodity_persistence = dict(inputs.commodity_persistence or {})
+    if commodity_persistence.get("status") == "degraded":
+        degraded = True
+        reasons.append(
+            commodity_persistence.get("reason")
+            or "Commodity Parquet persistence failed"
+        )
 
-    return {
+    snapshot = {
         "status": "degraded" if degraded else "ok",
         "service": "mterminals",
         "timestamp": now.isoformat(),
@@ -91,6 +99,9 @@ def build_snapshot(inputs: HealthInputs, now: datetime | None = None) -> dict:
         },
         "analyticsPipeline": dict(inputs.pipeline_status),
     }
+    if commodity_persistence:
+        snapshot["commodityPersistence"] = commodity_persistence
+    return snapshot
 
 
 def log_transition(snapshot: dict, previous_state, metrics, logger):

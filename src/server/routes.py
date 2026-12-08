@@ -200,15 +200,23 @@ class HttpRouteHandlers:
                 "exchange": row.get("exchange") or "",
                 "product": row.get("producttype") or "",
                 "side": row.get("transactiontype") or "",
-                # Angel tradeBook exposes fillsize/fillprice/filltime —
-                # quantity/averageprice belong to the order book instead.
+                # Execution trade books expose fill-level qty/price/time while
+                # the order book exposes order-level totals.
                 "qty": _num(row.get("fillsize") or row.get("quantity")
                             or row.get("qty") or row.get("filledshares")),
                 "price": _num(row.get("fillprice") or row.get("averageprice")
                               or row.get("price") or row.get("fillprice")),
                 "order_id": row.get("orderid") or row.get("exchangeorderid") or "",
             })
-        return web.json_response({"trades": trades, "count": len(trades)})
+        from execution.charges import NSE_OPTIONS_CHARGE_RATES, annotate_trade_book_charges
+
+        estimated_charges_total = annotate_trade_book_charges(trades)
+        return web.json_response({
+            "trades": trades,
+            "count": len(trades),
+            "charge_rates": dict(NSE_OPTIONS_CHARGE_RATES),
+            "estimated_charges_total": estimated_charges_total,
+        })
 
     @staticmethod
     def _broker_num(value):
@@ -365,12 +373,15 @@ class HttpRouteHandlers:
 
         from brokers.provider_registry import PROVIDERS, normalize_provider
 
+        from execution.charges import NSE_OPTIONS_CHARGE_RATES
+
         key = normalize_provider(settings.execution_broker)
         spec = PROVIDERS.get(key)
         payload = {
             "broker": key,
             "broker_label": spec.label if spec else key,
             "enabled": bool(getattr(broker_services, "BROKER_SERVICES_ENABLED", False)),
+            "charge_rates": dict(NSE_OPTIONS_CHARGE_RATES),
         }
         if key == "SMARTAPI":
             try:

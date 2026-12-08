@@ -3,6 +3,14 @@ from pathlib import Path
 
 
 BACKEND = Path(__file__).resolve().parents[1]
+EXCLUDED_DIR_NAMES = {".git", ".venv", "venv", "__pycache__"}
+
+
+def source_paths(*patterns: str):
+    for pattern in patterns:
+        for path in BACKEND.rglob(pattern):
+            if not any(part in EXCLUDED_DIR_NAMES for part in path.parts):
+                yield path
 
 # Modules from the pre-migration flat `backend/` layout. They were folded into
 # the layered `src/` architecture (brokers/*, application/market_pipeline,
@@ -55,7 +63,7 @@ def assert_layer_excludes(layer: str, prohibited: set[str]) -> None:
 def test_legacy_backend_modules_are_removed():
     found = [
         str(path.relative_to(BACKEND))
-        for path in BACKEND.rglob("*")
+        for path in source_paths("*")
         if path.name in LEGACY_MODULE_NAMES
     ]
     assert not found, "legacy modules still present under src/: " + ", ".join(sorted(found))
@@ -63,7 +71,7 @@ def test_legacy_backend_modules_are_removed():
 
 def test_legacy_backend_modules_are_not_imported():
     violations = []
-    for path in sorted(BACKEND.rglob("*.py")):
+    for path in sorted(source_paths("*.py")):
         bad = imported_roots(path) & LEGACY_MODULE_NAMES
         if bad:
             violations.append(f"{path.relative_to(BACKEND)} -> {', '.join(sorted(bad))}")
@@ -73,7 +81,7 @@ def test_legacy_backend_modules_are_not_imported():
 def test_active_source_does_not_document_the_deleted_server_filename():
     legacy_filename = "ws_server" + "_live.py"
     violations = []
-    for path in sorted(BACKEND.rglob("*.py")):
+    for path in sorted(source_paths("*.py")):
         if "tests" in path.parts:
             continue
         if legacy_filename in path.read_text(encoding="utf-8"):

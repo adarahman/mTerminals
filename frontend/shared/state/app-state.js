@@ -31,11 +31,20 @@
 // sync.js side (which opens/owns the channel) moves to AppState.ocChan.
 // ============================================================
 
+let _fallbackWsState = null;
+let _boundMarketStore = null;
+
 const AppState = {
-  wsState: null,             // was window._wsState (dashboard.js accessor shim)
   lastGreeks: [],            // was window._lastGreeks (chain-renderer.js)
-  ocChan: null,               // was window._ocChan, THIS page's side only (chain-sync.js)
+  ocChan: null,              // was window._ocChan, THIS page's side only (chain-sync.js)
   selectedDepthStrike: null, // was an accidental implicit global (chain-depth.js)
+  // Canonical projection hook: when DataService binds its MarketStore,
+  // AppState.wsState reads the current frozen versioned store snapshot
+  // instead of maintaining a separate mutable copy. Standalone unit tests
+  // without a bound store still use _fallbackWsState seamlessly.
+  bindMarketStore(store) {
+    _boundMarketStore = store || null;
+  },
   // Transport/freshness state is deliberately separate from wsState. A last
   // valid market snapshot may remain on screen while the feed is stale or
   // disconnected, so the UI needs to represent both facts at once.
@@ -52,5 +61,20 @@ const AppState = {
     pipelineReason: '',
   },
 };
+
+Object.defineProperty(AppState, 'wsState', {
+  enumerable: true,
+  configurable: true,
+  get() {
+    if (_boundMarketStore && typeof _boundMarketStore.getSnapshot === 'function') {
+      const snap = _boundMarketStore.getSnapshot();
+      if (snap !== null && snap !== undefined) return snap;
+    }
+    return _fallbackWsState;
+  },
+  set(v) {
+    _fallbackWsState = v;
+  },
+});
 
 window.AppState = AppState; // one deliberate, explicit global instead of four ad-hoc ones

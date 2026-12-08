@@ -1,5 +1,7 @@
 from datetime import datetime
 
+import pytest
+
 import application.cas_indicative as cas_module
 from application.cas_indicative import (
     _broker_cas_quote,
@@ -25,6 +27,7 @@ def test_cash_scrip_master_resolves_only_eq_series_and_rejects_ambiguity():
 
 
 def test_raw_market_picture_exposes_indicative_close_and_auction_flag():
+    pytest.importorskip("neo_api_client")
     from neo_api_client.websocket.feed.protocol import (
         _HEADER,
         _MP_BODY,

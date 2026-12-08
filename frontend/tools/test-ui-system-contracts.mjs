@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
-import vm from 'node:vm';
+import * as formatterContext from '../shared/modules/formatters.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
@@ -12,9 +12,7 @@ const components = read('styles/components.css');
 const modal = read('Dashboard/modal-manager.js');
 const algo = read('Dashboard/algo-status.js');
 const depth = read('Dashboard/chain/chain-depth.js');
-const formatters = read('shared/utils/formatters.js');
 const chainTemplate = read('Dashboard/chain/chain-template.js');
-const commodityHtml = read('Dashboard/DashboardPro.html');
 const commodityView = read('Dashboard/commodity-prices.js');
 const commodityCss = read('styles/commodity-prices.css');
 const paperTrading = read('Dashboard/paper-trading-shared.js');
@@ -22,8 +20,6 @@ const strikeReport = read('Dashboard/strike-detail-report-view.js');
 const marketRenderer = read('Dashboard/chain/chain-dashboard-renderer.js');
 const advancedAnalytics = read('Dashboard/advanced-analytics-view.js');
 const panelsCss = read('styles/panels.css');
-const formatterContext = {};
-vm.runInNewContext(formatters, formatterContext);
 const chartSources = [
   read('Dashboard/DashboardPro.html'),
   read('PriceChart/price-chart-engine.js'), read('Dashboard/chain/chain-dashboard-renderer.js'),

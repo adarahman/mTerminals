@@ -29,6 +29,7 @@ dependencies = [
     "logzero>=1.7",
     "xlwings>=0.30",
     "smartapi-python>=1.4",
+    "kiteconnect>=5.0",
     # Upstox adapters import the official SDK when that provider is selected.
     "upstox-python-sdk>=2.29.0",
 ]
@@ -65,3 +66,11 @@ py-modules = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+
+[tool.coverage.run]
+source = ["."]
+omit = ["tests/*", "tools/*", "**/__pycache__/*"]
+
+[tool.coverage.report]
+skip_covered = true
+fail_under = 60

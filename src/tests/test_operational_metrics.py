@@ -38,6 +38,16 @@ def test_registry_tracks_websocket_pipeline_and_feed_lifecycle():
     assert gauges["lastPipelineSuccessAt"].endswith("+00:00")
     assert gauges["lastPipelineFailureAt"].endswith("+00:00")
 
+    metrics.observe_commodity_parquet_coalesced(pending=1)
+    metrics.observe_commodity_parquet_write(False, error="disk full", pending=0, observed_at=started + timedelta(seconds=25))
+    metrics.observe_commodity_parquet_write(True, pending=0, observed_at=started + timedelta(seconds=30))
+    snap2 = metrics.snapshot(started + timedelta(seconds=30))
+    assert snap2["counters"]["commodity_parquet_coalesced_total"] == 1
+    assert snap2["counters"]["commodity_parquet_writes_total"] == 2
+    assert snap2["counters"]["commodity_parquet_write_failures_total"] == 1
+    assert snap2["gauges"]["lastCommodityParquetError"] is None
+    assert snap2["gauges"]["lastCommodityParquetSuccessAt"].endswith("+00:00")
+
 
 def test_snapshot_contract_excludes_market_account_and_order_payloads():
     snapshot = OperationalMetrics().snapshot()

@@ -377,8 +377,14 @@ window.refreshView = (...args) => panelManager.get('optionChain').refreshDense(.
 // the shims had no external consumer left.
 Object.defineProperty(window, '_data', {
   configurable: true,
-  get() { return app.data.data; },
-  set(v) { app.data.data = v; },
+  get() { return app.data.getProjectedData ? app.data.getProjectedData() : app.data.data; },
+  set(v) {
+    if (app.data.setProjectedData) {
+      app.data.setProjectedData(v);
+    } else {
+      app.data.data = v;
+    }
+  },
 });
 // _timerMins: removed (Phase 6 — remaining-globals cleanup). DataService
 // (data-service.js) now reads/writes this.timerMins on itself directly,
@@ -401,11 +407,6 @@ Object.defineProperty(window, '_wsUrl', {
   get() { return app.data.wsManager.url; },
   set(v) { app.data.wsManager.url = v; },
 });
-Object.defineProperty(window, '_wsReconnectTimer', {
-  configurable: true,
-  get() { return app.data.wsManager.reconnectTimer; },
-  set(v) { app.data.wsManager.reconnectTimer = v; },
-});
 Object.defineProperty(window, '_velWin', {
   configurable: true,
   get() { return app.chain.velWin; },
@@ -426,20 +427,10 @@ Object.defineProperty(window, '_summaryRange', {
   get() { return app.chain.summaryRange; },
   set(v) { app.chain.summaryRange = v; },
 });
-Object.defineProperty(window, '_pcrVisible', {
-  configurable: true,
-  get() { return app.chain.pcrVisible; },
-  set(v) { app.chain.pcrVisible = v; },
-});
 Object.defineProperty(window, '_selStrike', {
   configurable: true,
   get() { return app.chain.selStrike; },
   set(v) { app.chain.selStrike = v; },
-});
-Object.defineProperty(window, '_selectedExpiry', {
-  configurable: true,
-  get() { return app.chain.selectedExpiry; },
-  set(v) { app.chain.selectedExpiry = v; },
 });
 Object.defineProperty(window, '_expiryViewCache', {
   configurable: true,
@@ -568,6 +559,29 @@ document.addEventListener('keydown', function(e){
       toggleOptionChainSnapshot(header);
     } else {
       chainTable.hidden = true;
+    }
+    return;
+  }
+
+  // Cross-destination or in-tab inline jumps (e.g. Home -> Strategy Payoff
+  // & Simulator) have no modal overlay of their own; Escape returns the user
+  // to their prior position once any open modal is closed.
+  const hasOpenModal = Boolean(
+    document.querySelector('.oc-modal.open, .u-modal-overlay.open')
+    || (typeof app !== 'undefined' && app.modal && app.modal._activeModal)
+  );
+  if(!hasOpenModal){
+    if(typeof app !== 'undefined' && app.ui && typeof app.ui.returnFromSecJump === 'function'){
+      if(app.ui.returnFromSecJump()){
+        e.preventDefault();
+        return;
+      }
+    }
+    const simCard = document.getElementById('strategy-simulator-card');
+    if(simCard && simCard.open && (document.body.dataset.dashboardDestination || 'home') === 'home'){
+      e.preventDefault();
+      simCard.open = false;
+      return;
     }
   }
 });

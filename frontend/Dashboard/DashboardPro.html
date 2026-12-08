@@ -748,23 +748,14 @@
      `if (window.eventBus) window.eventBus.emit(...)` guard is always true
      regardless of load order after this point. -->
 <script src="../shared/config.js"></script>
-<script src="../shared/logger.js"></script>
 <script src="../shared/state/app-state.js"></script>
-<script src="../shared/utils/event-bus.js"></script>
+<script type="module" src="../shared/modules/core-bridge.mjs"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js"></script>
 <script src="chart-legend.js"></script>
-<script src="../shared/utils/formatters.js"></script>
-<script src="../shared/utils/dom-utils.js"></script>
-<script src="range-tabs.js"></script>
+<script type="module" src="../shared/modules/legacy-bridge.mjs"></script>
 <script src="chain/chain-helpers.js"></script>
 <script src="chain/market-context.js"></script>
 <script src="currency-rates.js"></script>
-<!-- metrics.js (IA redesign step 6) must load after chain-helpers.js
-     (getFilteredChain/findGammaFlipStrike) and before every view file
-     that consumes it — conviction-gauge.js is the earliest such
-     consumer below, so this goes right here rather than nearer the
-     bottom of the load order. -->
-<script src="chain/metrics.js"></script>
 <!-- chain-views.js split (Phase 2 chain-view decomposition) into 7 files.
      chain-view.js must load FIRST — it declares the ChainDenseView/
      RightPanelView/ChainView classes that the other 6 attach methods to
@@ -798,10 +789,7 @@
 <script src="chain/chain-depth.js"></script>
 <script src="chain/chain-greeks.js"></script>
 <script src="chain/chain-controls.js"></script>
-<script src="../engines/smart-money.js"></script>
-<script src="../engines/market-structure.js"></script>
 
-<script src="dashboard-thresholds.js"></script>
 <script src="oi-flow-view.js"></script>
 <script src="exec-view.js"></script>
 <script src="strategy-view.js"></script>

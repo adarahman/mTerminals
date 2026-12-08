@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import process from 'node:process';
 import vm from 'node:vm';
 
 const root = path.resolve(import.meta.dirname, '..');

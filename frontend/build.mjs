@@ -19,7 +19,7 @@
 //
 // External resources (CDN Chart.js, Google Fonts) are left as separate
 // tags — they're already off the origin server and shouldn't be bundled.
-import { transform } from "esbuild";
+import { build as buildESM, transform } from "esbuild";
 import {
   readFile,
   writeFile,
@@ -63,21 +63,17 @@ const pages = [
     js: [
       [
         "shared/config.js",
-        "shared/logger.js",
         "shared/state/app-state.js",
-        "shared/utils/event-bus.js",
+        "shared/modules/core-bridge.mjs",
       ],
 
       [
         "Dashboard/chart-legend.js",
-        "shared/utils/formatters.js",
-        "shared/utils/dom-utils.js",
-        "Dashboard/range-tabs.js",
+        "shared/modules/legacy-bridge.mjs",
 
         "Dashboard/chain/chain-helpers.js",
         "Dashboard/chain/market-context.js",
         "Dashboard/currency-rates.js",
-        "Dashboard/chain/metrics.js",
         "Dashboard/chain/chain-view.js",
         "Dashboard/chain/chain-template.js",
         "Dashboard/chain/chain-view-models.js",
@@ -91,11 +87,6 @@ const pages = [
         "Dashboard/chain/chain-greeks.js",
 
         "Dashboard/chain/chain-controls.js",
-
-        "engines/smart-money.js",
-        "engines/market-structure.js",
-
-        "Dashboard/dashboard-thresholds.js",
 
         "Dashboard/oi-flow-view.js",
         "Dashboard/exec-view.js",
@@ -166,6 +157,20 @@ async function concatJS(files) {
 
   for (const file of files) {
     const filePath = path.join(root, file);
+    if (file.endsWith(".mjs")) {
+      const bundled = await buildESM({
+        entryPoints: [filePath],
+        bundle: true,
+        format: "iife",
+        platform: "browser",
+        write: false,
+        minify: false,
+      });
+      chunks.push(
+        `/* ===== ${file} (esbuild ESM -> IIFE bridge) ===== */\n${bundled.outputFiles[0].text}`,
+      );
+      continue;
+    }
     const content = await readFile(filePath, "utf8");
 
     chunks.push(

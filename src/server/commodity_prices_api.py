@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import tempfile
+import threading
 import time
 import weakref
 from zoneinfo import ZoneInfo
@@ -153,15 +154,184 @@ _COMMODITY_QUOTE_METRICS_RETENTION_SECONDS = 4 * 3600
 _COMMODITY_API_INSTANCES = weakref.WeakSet()
 
 
-def flush_commodity_oi_history():
-    """Persist recent commodity chain snapshots for velocity after restart."""
+def _metrics_registry():
+    try:
+        from server import runtime_state
+
+        return getattr(runtime_state, "METRICS", None)
+    except Exception:
+        return None
+
+
+def _write_parquet_atomic(target_path, records, dedup_subset=None):
+    target_path = Path(target_path)
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    frame = pd.DataFrame(records)
+    if dedup_subset:
+        frame = frame.drop_duplicates(subset=list(dedup_subset), keep="last")
+    temp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            dir=target_path.parent,
+            prefix=f".{target_path.stem}_",
+            suffix=".parquet",
+            delete=False,
+        ) as temp_file:
+            temp_path = temp_file.name
+        frame.to_parquet(temp_path, index=False)
+        os.replace(temp_path, target_path)
+    except Exception:
+        if temp_path:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+        raise
+
+
+class _CommodityParquetWriter:
+    """Single background worker for bounded, coalesced Parquet snapshots.
+
+    Async quote/option-chain handlers enqueue in-memory snapshots here without
+    blocking the event loop. At most one pending snapshot per dataset kind is
+    retained; newer snapshots replace older queued ones (bounded backpressure
+    while preserving the latest state).
+    """
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+        self._pending = {}
+        self._order = deque()
+        self._in_flight = set()
+        self._worker = None
+        self._writes = 0
+        self._failures = 0
+        self._coalesced = 0
+        self._last_error = None
+        self._last_error_at = None
+        self._last_success_at = None
+
+    def _ensure_worker_locked(self):
+        if self._worker is not None and self._worker.is_alive():
+            return
+        self._worker = threading.Thread(
+            target=self._run,
+            name="commodity-parquet-writer",
+            daemon=True,
+        )
+        self._worker.start()
+
+    def enqueue(self, kind, target_path, records, dedup_subset=None, on_flushed=None):
+        if not records:
+            return False
+        coalesced = False
+        with self._cond:
+            if kind in self._pending:
+                self._coalesced += 1
+                coalesced = True
+            else:
+                self._order.append(kind)
+            self._pending[kind] = (
+                Path(target_path),
+                list(records),
+                tuple(dedup_subset) if dedup_subset else None,
+                on_flushed,
+            )
+            pending_count = len(self._pending)
+            self._ensure_worker_locked()
+            self._cond.notify_all()
+        if coalesced:
+            metrics = _metrics_registry()
+            if metrics is not None and hasattr(metrics, "observe_commodity_parquet_coalesced"):
+                metrics.observe_commodity_parquet_coalesced(pending=pending_count)
+        return True
+
+    def _run(self):
+        while True:
+            with self._cond:
+                while not self._order:
+                    self._cond.wait()
+                kind = self._order.popleft()
+                job = self._pending.pop(kind, None)
+                if job is None:
+                    continue
+                self._in_flight.add(kind)
+            target_path, records, dedup_subset, on_flushed = job
+            error_text = None
+            try:
+                _write_parquet_atomic(target_path, records, dedup_subset=dedup_subset)
+                if callable(on_flushed):
+                    on_flushed()
+            except Exception as error:
+                error_text = str(error)
+                logger.warning("Could not persist %s parquet (%s): %s", kind, target_path, error)
+            now_iso = datetime.now().astimezone().isoformat()
+            with self._cond:
+                self._in_flight.discard(kind)
+                self._writes += 1
+                if error_text is None:
+                    self._last_error = None
+                    self._last_success_at = now_iso
+                else:
+                    self._failures += 1
+                    self._last_error = error_text
+                    self._last_error_at = now_iso
+                pending_count = len(self._pending)
+                self._cond.notify_all()
+            metrics = _metrics_registry()
+            if metrics is not None and hasattr(metrics, "observe_commodity_parquet_write"):
+                metrics.observe_commodity_parquet_write(
+                    success=(error_text is None),
+                    error=error_text,
+                    pending=pending_count,
+                )
+
+    def wait_idle(self, timeout=5.0):
+        deadline = time.monotonic() + max(0.0, float(timeout))
+        with self._cond:
+            while self._order or self._in_flight:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                self._cond.wait(timeout=remaining)
+            return True
+
+    def status(self):
+        with self._lock:
+            last_error = self._last_error
+            return {
+                "status": "degraded" if last_error else "ok",
+                "reason": f"Commodity Parquet persistence failed: {last_error}" if last_error else "",
+                "pendingFlushes": len(self._pending) + len(self._in_flight),
+                "writesTotal": self._writes,
+                "failuresTotal": self._failures,
+                "coalescedTotal": self._coalesced,
+                "lastError": last_error,
+                "lastErrorAt": self._last_error_at,
+                "lastSuccessAt": self._last_success_at,
+            }
+
+
+_PARQUET_WRITER = _CommodityParquetWriter()
+
+
+def get_commodity_persistence_status():
+    return _PARQUET_WRITER.status()
+
+
+def wait_commodity_persistence_idle(timeout=5.0):
+    return _PARQUET_WRITER.wait_idle(timeout=timeout)
+
+
+def _snapshot_commodity_oi_history_records():
     now_mono, now_wall = time.monotonic(), time.time()
     snapshots = {}
     for api in list(_COMMODITY_API_INSTANCES):
-        for key, history in api._chain_history.items():
-            for timestamp, rows in history:
+        for key, history in list(api._chain_history.items()):
+            for timestamp, rows in list(history):
                 wall_timestamp = now_wall - (now_mono - timestamp)
-                snapshots[(key[0], key[1], round(wall_timestamp, 3))] = rows
+                snapshots[(key[0], key[1], round(wall_timestamp, 3))] = [dict(r) for r in rows]
     cutoff = now_wall - _COMMODITY_OI_HISTORY_RETENTION_SECONDS
     records = []
     for (symbol, expiry, timestamp), rows in snapshots.items():
@@ -177,27 +347,31 @@ def flush_commodity_oi_history():
                 "oi": row.get("oi"),
                 "ltp": row.get("ltp"),
             })
+    return records, now_mono
+
+
+def _mark_oi_history_flushed(flush_mono):
+    for api in list(_COMMODITY_API_INSTANCES):
+        api._last_chain_history_flush = flush_mono
+
+
+def schedule_commodity_oi_history_flush():
+    """Enqueue an in-memory OI history snapshot for off-loop Parquet persistence."""
+    records, now_mono = _snapshot_commodity_oi_history_records()
     if not records:
-        return
-    temp_path = None
-    try:
-        _COMMODITY_OI_HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            dir=_COMMODITY_OI_HISTORY_PATH.parent,
-            prefix=".commodity_oi_history_", suffix=".parquet", delete=False,
-        ) as temp_file:
-            temp_path = temp_file.name
-        pd.DataFrame(records).to_parquet(temp_path, index=False)
-        os.replace(temp_path, _COMMODITY_OI_HISTORY_PATH)
-        for api in list(_COMMODITY_API_INSTANCES):
-            api._last_chain_history_flush = now_mono
-    except Exception as error:
-        logger.warning("Could not persist commodity OI history: %s", error)
-        if temp_path:
-            try:
-                os.unlink(temp_path)
-            except OSError:
-                pass
+        return False
+    return _PARQUET_WRITER.enqueue(
+        "oi_history",
+        _COMMODITY_OI_HISTORY_PATH,
+        records,
+        on_flushed=lambda ts=now_mono: _mark_oi_history_flushed(ts),
+    )
+
+
+def flush_commodity_oi_history():
+    """Persist recent commodity chain snapshots (waits for background writer completion)."""
+    if schedule_commodity_oi_history_flush():
+        _PARQUET_WRITER.wait_idle()
 
 
 def _load_commodity_oi_history():
@@ -222,14 +396,13 @@ def _load_commodity_oi_history():
     return histories
 
 
-def flush_commodity_quote_metrics():
-    """Persist recent minute-level MCX quote metrics for restart-safe 5m deltas."""
+def _snapshot_commodity_quote_metrics_records():
     now_minute = int(time.time() // 60)
     cutoff = now_minute - _COMMODITY_QUOTE_METRICS_RETENTION_SECONDS // 60
     records = []
     for api in list(_COMMODITY_API_INSTANCES):
-        for symbol, history in api._quote_metrics_history.items():
-            for minute, sample in history:
+        for symbol, history in list(api._quote_metrics_history.items()):
+            for minute, sample in list(history):
                 if minute < cutoff:
                     continue
                 records.append({
@@ -239,30 +412,32 @@ def flush_commodity_quote_metrics():
                     "oi": sample.get("oi"),
                     "volume": sample.get("volume"),
                 })
+    return records, time.monotonic()
+
+
+def _mark_quote_metrics_flushed(flush_mono):
+    for api in list(_COMMODITY_API_INSTANCES):
+        api._last_quote_metrics_flush = flush_mono
+
+
+def schedule_commodity_quote_metrics_flush():
+    """Enqueue an in-memory quote-metrics snapshot for off-loop Parquet persistence."""
+    records, now_mono = _snapshot_commodity_quote_metrics_records()
     if not records:
-        return
-    temp_path = None
-    try:
-        _COMMODITY_QUOTE_METRICS_PATH.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            dir=_COMMODITY_QUOTE_METRICS_PATH.parent,
-            prefix=".commodity_quote_metrics_", suffix=".parquet", delete=False,
-        ) as temp_file:
-            temp_path = temp_file.name
-        pd.DataFrame(records).drop_duplicates(
-            subset=["symbol", "minute"], keep="last"
-        ).to_parquet(temp_path, index=False)
-        os.replace(temp_path, _COMMODITY_QUOTE_METRICS_PATH)
-        now_mono = time.monotonic()
-        for api in list(_COMMODITY_API_INSTANCES):
-            api._last_quote_metrics_flush = now_mono
-    except Exception as error:
-        logger.warning("Could not persist commodity quote metrics: %s", error)
-        if temp_path:
-            try:
-                os.unlink(temp_path)
-            except OSError:
-                pass
+        return False
+    return _PARQUET_WRITER.enqueue(
+        "quote_metrics",
+        _COMMODITY_QUOTE_METRICS_PATH,
+        records,
+        dedup_subset=("symbol", "minute"),
+        on_flushed=lambda ts=now_mono: _mark_quote_metrics_flushed(ts),
+    )
+
+
+def flush_commodity_quote_metrics():
+    """Persist recent minute-level MCX quote metrics (waits for background writer completion)."""
+    if schedule_commodity_quote_metrics_flush():
+        _PARQUET_WRITER.wait_idle()
 
 
 def _load_commodity_quote_metrics():
@@ -497,8 +672,10 @@ class CommodityPricesApi:
             history[-1] = (minute, sample)
         else:
             history.append((minute, sample))
-        if time.monotonic() - self._last_quote_metrics_flush >= _COMMODITY_OI_HISTORY_FLUSH_SECONDS:
-            flush_commodity_quote_metrics()
+        now_mono = time.monotonic()
+        if now_mono - self._last_quote_metrics_flush >= _COMMODITY_OI_HISTORY_FLUSH_SECONDS:
+            self._last_quote_metrics_flush = now_mono
+            schedule_commodity_quote_metrics_flush()
         baseline = next(
             ((at, values) for at, values in reversed(history)
              if at <= minute - 5),
@@ -586,7 +763,8 @@ class CommodityPricesApi:
             while snapshots and snapshots[0][0] < cutoff_history:
                 snapshots.popleft()
         if now - self._last_chain_history_flush >= _COMMODITY_OI_HISTORY_FLUSH_SECONDS:
-            flush_commodity_oi_history()
+            self._last_chain_history_flush = now
+            schedule_commodity_oi_history_flush()
 
         if baseline is None:
             return None, None

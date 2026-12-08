@@ -854,8 +854,7 @@ body[data-dashboard-destination="market"] #voloi-detail-card,
 body[data-dashboard-destination="market"] #advanced-analytics-card,
 body[data-dashboard-destination="market"] #conviction-gauge-card,
 body[data-dashboard-destination="market"] #probability-card,
-body[data-dashboard-destination="market"] #scenario-analysis-card,
-body[data-dashboard-destination="market"] #strategy-simulator-card{
+body[data-dashboard-destination="market"] #scenario-analysis-card{
   display:none !important;
 }
 body:not([data-dashboard-destination="home"]) #decision-detail-dock{display:none !important;}

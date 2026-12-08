@@ -20,6 +20,7 @@ from application.payload_builders.market_rows import (
     build_chain_rows as _build_chain_rows,
 )
 from application.payload_builders.strategies import (
+    align_strategies_with_auto_strategy as _align_strategies_with_auto_strategy,
     build_strategies as _build_strategies,
 )
 from application.payload_builders.risk import build_risk as _build_risk
@@ -535,6 +536,11 @@ def export_dashboard_json(
             last_updated,
             payload.get("symbol", ""),
             payload.get("expiry", ""),
+        )
+        _align_strategies_with_auto_strategy(
+            strategies,
+            (payload.get("decision") or {}).get("autoStrategy"),
+            fallback_expiry=payload.get("expiry", ""),
         )
 
 

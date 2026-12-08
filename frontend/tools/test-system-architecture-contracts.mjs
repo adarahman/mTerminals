@@ -5,7 +5,6 @@ import vm from 'node:vm';
 
 const root = path.resolve(import.meta.dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
-const helpers = read('Dashboard/chain/chain-helpers.js');
 const marketContext = read('Dashboard/chain/market-context.js');
 const renderer = [
   read('Dashboard/chain/chain-dense-renderer.js'),
@@ -208,6 +207,59 @@ const checks = [
   checks.push([
     'analytics segment tabs switch workspaces via secJump without missing target map',
     flowOk && instOk && advOk && valOk,
+  ]);
+}
+
+{
+  const appStateSrc = read('shared/state/app-state.js');
+  const normCtx = vm.createContext({ window: {} });
+  vm.runInContext(`${appStateSrc}\n${store}\nthis.AppState = AppState; this.MarketStore = MarketStore;`, normCtx);
+  const s = new normCtx.MarketStore();
+  normCtx.AppState.bindMarketStore(s);
+
+  let emittedSnap = null;
+  s.on('change', (snap) => { emittedSnap = snap; });
+
+  const snap1 = s.ingest({
+    type: 'full',
+    version: 'V1',
+    payload: {
+      symbol: ' nifty ',
+      spot: '25000.5',
+      chain: [{ strike: 25000, ceLTP: 120, peLTP: 110, ceOI: 1000, peOI: 1200 }],
+      greeks: [{ strike: 25000, netGex: 2.5 }],
+    },
+  });
+  const boundaryNormalized = snap1.symbol === 'NIFTY' && snap1.spot === 25000.5;
+  const frozenVersioned = Object.isFrozen(snap1)
+    && Object.isFrozen(snap1.chain)
+    && Object.isFrozen(snap1.greeks)
+    && snap1._snapshotVersion === 1
+    && emittedSnap === snap1;
+
+  // Foreign spike delta must be clamped at WS store ingest boundary before emit.
+  const snap2 = s.ingest({
+    type: 'delta',
+    baseVersion: 'V1',
+    payload: { spot: 145000 },
+  });
+  const spikeBlockedAtBoundary = snap2.spot === 25000.5
+    && snap2._snapshotVersion === 2
+    && normCtx.AppState.wsState === snap2;
+
+  const noDirectTotalGexMutation = !/\b(?:d|_data)\.totalGEX\s*=[^=]/.test(renderer);
+
+  checks.push([
+    'MarketStore normalizes and freezes versioned snapshots at WS boundary',
+    boundaryNormalized && frozenVersioned,
+  ]);
+  checks.push([
+    'foreign price ticks are sanitized at MarketStore ingest before AppState projection reads them',
+    spikeBlockedAtBoundary,
+  ]);
+  checks.push([
+    'renderers project immutable snapshots without mutating d.totalGEX or _data.totalGEX',
+    noDirectTotalGexMutation && service.includes('setProjectedData('),
   ]);
 }
 

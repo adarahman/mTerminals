@@ -946,3 +946,116 @@ def test_commodity_option_chain_populates_uniform_analytics_fields():
         sig.get("id") and sig.get("text") and sig.get("severity")
         for sig in payload["analysis"]["active_signals"]
     )
+
+
+def test_commodity_parquet_writes_run_off_caller_thread_with_coalescing_and_health_metrics(
+    monkeypatch, tmp_path
+):
+    import threading
+    from pathlib import Path
+    import pandas as pd
+    from operational_metrics import OperationalMetrics
+    from server import commodity_prices_api, health_api, runtime_state
+
+    oi_path = tmp_path / "oi.parquet"
+    quote_path = tmp_path / "quotes.parquet"
+    monkeypatch.setattr(commodity_prices_api, "_COMMODITY_OI_HISTORY_PATH", oi_path)
+    monkeypatch.setattr(commodity_prices_api, "_COMMODITY_QUOTE_METRICS_PATH", quote_path)
+    metrics = OperationalMetrics()
+    monkeypatch.setattr(runtime_state, "METRICS", metrics)
+
+    writer = commodity_prices_api._CommodityParquetWriter()
+    monkeypatch.setattr(commodity_prices_api, "_PARQUET_WRITER", writer)
+
+    caller_thread_id = threading.get_ident()
+    write_threads = []
+    orig_write = commodity_prices_api._write_parquet_atomic
+
+    def _recording_write(target_path, records, dedup_subset=None):
+        write_threads.append(threading.get_ident())
+        return orig_write(target_path, records, dedup_subset=dedup_subset)
+
+    monkeypatch.setattr(commodity_prices_api, "_write_parquet_atomic", _recording_write)
+
+    api = commodity_prices_api.CommodityPricesApi(
+        market_data=lambda: _Provider(expiries=["31DEC2099"]),
+        active_provider=lambda: "SMARTAPI",
+    )
+    api._last_quote_metrics_flush = 0.0
+    api._last_chain_history_flush = 0.0
+
+    api._observe_quote_metrics("CRUDEOIL", {"LTP": 6010.0, "OI": 1000.0, "Volume": 500.0})
+    api._observe_chain(
+        "CRUDEOIL",
+        "31DEC2099",
+        {"rows": [{"strike": 6000, "type": "CE", "oi": 100, "ltp": 50}]},
+    )
+    assert commodity_prices_api.wait_commodity_persistence_idle(timeout=5.0)
+    assert oi_path.is_file()
+    assert quote_path.is_file()
+    assert write_threads and all(tid != caller_thread_id for tid in write_threads)
+
+    # Verify bounded backpressure preserves the latest snapshot via coalescing
+    gate = threading.Event()
+    started = threading.Event()
+    seen_prices = []
+
+    def _gated_write(target_path, records, dedup_subset=None):
+        if Path(target_path) == quote_path and not started.is_set():
+            started.set()
+            gate.wait(timeout=3.0)
+        if Path(target_path) == quote_path:
+            seen_prices.append([r["price"] for r in records])
+        return orig_write(target_path, records, dedup_subset=dedup_subset)
+
+    monkeypatch.setattr(commodity_prices_api, "_write_parquet_atomic", _gated_write)
+    assert writer.enqueue("quote_metrics", quote_path, [{"minute": 1, "symbol": "CRUDEOIL", "price": 6001.0, "oi": 1, "volume": 1}])
+    assert started.wait(timeout=2.0)
+    assert writer.enqueue("quote_metrics", quote_path, [{"minute": 1, "symbol": "CRUDEOIL", "price": 6002.0, "oi": 1, "volume": 1}])
+    assert writer.enqueue("quote_metrics", quote_path, [{"minute": 1, "symbol": "CRUDEOIL", "price": 6003.0, "oi": 1, "volume": 1}])
+    gate.set()
+    assert writer.wait_idle(timeout=5.0)
+    assert writer.status()["coalescedTotal"] == 1
+    assert pd.read_parquet(quote_path).iloc[-1]["price"] == 6003.0
+    assert seen_prices[-1] == [6003.0]
+
+    # Verify persistence failures surface in OperationalMetrics and /health
+    def _failing_write(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(commodity_prices_api, "_write_parquet_atomic", _failing_write)
+    assert writer.enqueue("quote_metrics", quote_path, [{"minute": 2, "symbol": "CRUDEOIL", "price": 6004.0, "oi": 1, "volume": 1}])
+    assert writer.wait_idle(timeout=5.0)
+
+    status = commodity_prices_api.get_commodity_persistence_status()
+    assert status["status"] == "degraded"
+    assert status["failuresTotal"] == 1
+    assert "disk full" in status["lastError"]
+    snap = metrics.snapshot()
+    assert snap["counters"]["commodity_parquet_write_failures_total"] == 1
+    assert "disk full" in snap["gauges"]["lastCommodityParquetError"]
+
+    from datetime import datetime, timezone
+    health_snap = health_api.build_health_snapshot(
+        {
+            "process_started_at": datetime.now(timezone.utc),
+            "poll_seconds": 5.0,
+            "last_payload": None,
+            "last_payload_at": None,
+            "connected_clients": 0,
+            "symbol": "NIFTY",
+            "expiry": None,
+            "broker_services_enabled": False,
+            "data_source": "SMARTAPI",
+            "live_feed_provider": None,
+            "live_feed_active": False,
+            "pipeline_status": {"status": "OK"},
+            "smartapi_connected": False,
+            "upstox_connected": False,
+            "shoonya_connected": False,
+        },
+        lambda _now: "CLOSED",
+    )
+    assert health_snap["status"] == "degraded"
+    assert health_snap["commodityPersistence"]["status"] == "degraded"
+    assert any("disk full" in r for r in health_snap["reasons"])

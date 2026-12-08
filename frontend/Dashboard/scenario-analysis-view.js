@@ -44,11 +44,7 @@ function _scenPnlHtml(d) {
     </tr>`;
   }).join('');
 
-  return `
-    <div class="scenario-assumptions">
-      Assumptions: ATM ${fmtI(atm)} · entry premium ₹${fmtN(straddle,2)} per option unit · held to expiry · intrinsic payoff only · excludes lot multiplier, brokerage, taxes, fees and slippage.
-    </div>
-    <table class="t"><thead><tr><th>Spot Move</th><th>Scenario Spot</th><th>P&amp;L / unit (gross)</th></tr></thead><tbody>${rows}</tbody></table>`;
+  return `<table class="t"><thead><tr><th>Spot Move</th><th>Scenario Spot</th><th>P&amp;L / unit (gross)</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 // ── top-level wrapper ──
@@ -58,19 +54,21 @@ function _scenPnlHtml(d) {
 // card, opened after the Tier-1 verdict rather than competing with it
 // for always-visible space (§3 of the IA redesign proposal).
 ChainView.prototype.buildScenarioAnalysisHtml = function(d) {
-  const scenarioEstimateNote = 'Scenario estimate only — long ATM straddle payoff if held to expiry; not a live mark-to-market price or expected return.';
+  const spot = d && d.spot ? d.spot : 0;
+  const atm = typeof activeAtm === 'function' ? activeAtm(d) : (d && d.atm ? d.atm : 0);
+  const straddle = ((d && d.callPremium) || 0) + ((d && d.putPremium) || 0);
+  const assumptionsNote = (spot && straddle)
+    ? `Assumptions: ATM ${fmtI(atm)} · entry premium ₹${fmtN(straddle, 2)} per option unit · held to expiry · intrinsic payoff only · excludes lot multiplier, brokerage, taxes, fees and slippage.`
+    : 'Assumptions: held to expiry · intrinsic payoff only · excludes lot multiplier, brokerage, taxes, fees and slippage.';
+  const scenarioEstimateNote = `Scenario estimate only — long ATM straddle payoff if held to expiry; not a live mark-to-market price or expected return. ${assumptionsNote}`;
   return `
   <details class="card" id="scenario-analysis-card">
     <summary onclick="if(!this.parentElement.open)requestAnimationFrame(()=>app.ui.scrollExpandedCardIntoView(this.parentElement))">
-      <div class="card-head" title="${scenarioEstimateNote}"><span class="ic">\ud83c\udfaf</span>Scenario Analysis<span class="advanced-analytics-info" tabindex="0" role="img" aria-label="${scenarioEstimateNote}" title="${scenarioEstimateNote}">i</span><span class="fill"></span></div>
+      <div class="card-head"><span class="ic">\ud83c\udfaf</span>Scenario P&amp;L<span class="advanced-analytics-info info-tip scenario-info-tip" tabindex="0" role="img" aria-label="${scenarioEstimateNote}" data-tip="${scenarioEstimateNote}" onclick="event.preventDefault();event.stopPropagation()">i</span><span class="fill"></span></div>
       <span class="chev">\u25b6</span>
     </summary>
     <div class="detail-body">
-      <div class="section-card sc-neutral scenario-pnl-card" style="min-width:0;">
-        <div class="section-header" title="${scenarioEstimateNote}">
-          <span class="section-title"><span class="section-icon">\ud83c\udfaf</span>Scenario P&amp;L</span>
-          <span class="advanced-analytics-info" tabindex="0" role="img" aria-label="${scenarioEstimateNote}" title="${scenarioEstimateNote}">i</span>
-        </div>
+      <div class="scenario-pnl-card" style="min-width:0;">
         <div>${_scenPnlHtml(d)}</div>
       </div>
     </div>

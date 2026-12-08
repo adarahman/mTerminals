@@ -1394,7 +1394,10 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
       .join('|');
     const matchedLegs = matchedStrategy && Array.isArray(matchedStrategy.legs) ? matchedStrategy.legs : [];
     const matchedLegsMatchAuto = !autoStrategyLegs.length || (matchedLegs.length === autoStrategyLegs.length && legSig(matchedLegs) === legSig(autoStrategyLegs));
-    const strategyGrade = matchedStrategy && matchedStrategy.grade ? String(matchedStrategy.grade).trim() : '';
+    const rawStrategyGrade = matchedStrategy && matchedStrategy.grade ? String(matchedStrategy.grade).trim() : '';
+    const strategyGrade = (rawStrategyGrade && rawStrategyGrade !== '—' && rawStrategyGrade !== '--')
+      ? rawStrategyGrade
+      : '';
     const autoLegSummary = autoStrategyLegs.length
       ? `${suggestedStrategyName || 'Suggested setup'} — ${autoStrategyLegs.map(leg => {
           const act = String(leg && leg.action || '').toLowerCase();

@@ -59,8 +59,8 @@ assert.match(orderEntry, /AppState\.wsState\.future/,
   'FUT LTP must use the canonical futures price field');
 assert.match(orderEntry, /const liveLtp = ptResolveLtp\(symbol, instrument_type, expiry, Number\(strike\)\)/,
   'strategy execution must reprice each displayed leg from the live chain');
-assert.match(orderEntry, /if\(decision\.executeRecommended !== true\)/,
-  'Decision Engine strategy execution must fail closed when execution is not recommended');
+assert.match(orderEntry, /if\(decision\.executeRecommended !== true[\s\S]*?decision\.executionEligible === true/,
+  'Decision Engine strategy execution must fail closed unless a canonical recommendation or completed risk plan is eligible');
 assert.match(orderEntry, /Strategy not sent — no displayed leg has a live priceable contract/,
   'strategy execution must report complete failure instead of false success');
 assert.match(tracker, /if\(_ptLiveMode\).*Live square-off blocked/s,
@@ -151,6 +151,18 @@ assert.match(strikeDetail, /Market Depth[\s\S]*_depthLeg\('CALL', row, 'ce'\)/,
   assert.match(html, /data-depth-price="100\.50"/);
   assert.match(html, /data-depth-price="101\.00"/);
   assert.match(ctx.ptRenderMarketDepthHtml(null), /No live bid\/ask depth/);
+
+  // Authoritative lot-size contract: no hardcoded FINNIFTY=65 fallback; fail closed until backend responds
+  assert.doesNotMatch(shared, /PT_LOT_SIZE_HARDCODED_FALLBACK/,
+    'frontend must not carry a hardcoded lot-size fallback table');
+  assert.equal(ctx.ptGetLotSize('FINNIFTY'), null,
+    'FINNIFTY must fail closed (null) before /api/lot-sizes or live payload resolves it');
+  assert.equal(ctx.ptGetLotSize('UNKNOWN_FO_SYM'), null,
+    'unknown symbols must fail closed (null)');
+  ctx.ptSetAuthoritativeLotSize('FINNIFTY', 60);
+  assert.equal(ctx.ptGetLotSize('FINNIFTY'), 60);
+  assert.equal(ctx.ptUnitsPerLot('FINNIFTY', 'CE'), 60);
+  assert.equal(ctx.ptUnitsPerLot('FINNIFTY', 'INDEX'), 1);
 }
 
 console.log('Paper trading contracts passed');

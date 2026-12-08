@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs && node gen_html.mjs",
+    "lint": "node tools/check-frontend-quality.mjs",
+    "test:modules": "node tools/test-modules-contracts.mjs",
     "test:option-chain": "node tools/test-option-chain-contracts.mjs",
     "test:theta-decay": "node tools/test-theta-decay-contracts.mjs",
     "test:strike-detail": "node tools/test-strike-detail-contracts.mjs",

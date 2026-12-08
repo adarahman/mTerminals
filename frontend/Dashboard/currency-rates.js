@@ -169,7 +169,13 @@ class CurrencyRatesView {
       basis: 0,
       // Use the exchange contract unit size. Some running backends/broker
       // masters still send lotsize=1, which is an order-lot count, not units.
-      lotSize: CURRENCY_CONTRACT_UNITS[this.symbol] || finite(quote.LotSize ?? chainData.lot_size),
+      lotSize: (() => {
+        const resolved = CURRENCY_CONTRACT_UNITS[this.symbol] || finite(quote.LotSize ?? chainData.lot_size);
+        if (this.symbol && resolved && typeof window.ptSetAuthoritativeLotSize === 'function') {
+          window.ptSetAuthoritativeLotSize(this.symbol, resolved);
+        }
+        return resolved;
+      })(),
       expiry,
       expiryDates: chainData.expiries || (expiry ? [expiry] : []),
       dte: currencyExpiryDte(expiry),

@@ -1,6 +1,8 @@
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import vm from 'node:vm';
 
 const root = path.resolve(import.meta.dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
@@ -15,8 +17,10 @@ const modalManager = read('Dashboard/modal-manager.js');
 const orderEntry = read('Dashboard/order-entry.js');
 const build = read('build.mjs');
 const spec = read('../docs/01_Product_Architecture/PDS-02_Option_Chain.md');
-const rangeTabs = read('Dashboard/range-tabs.js');
+const rangeTabs = read('shared/modules/range-tabs.mjs');
 const chainView = read('Dashboard/chain/chain-view.js');
+const denseRenderer = read('Dashboard/chain/chain-dense-renderer.js');
+const dataService = read('shared/services/data-service.js');
 const analyticsRenderer = read('Dashboard/chain/chain-analytics-renderer.js');
 const server = read('../src/server/cli_args.py');
 
@@ -68,6 +72,135 @@ const checks = [
   ['structure column uses shared per-strike classifier', template.includes('marketStructureLabels(chain') && template.includes('structureByStrike[Number(r.strike)]')],
   ['ATM ±5 is the fallback and the selected frontend range persists independently of backend analytics width', rangeTabs.includes('CHAIN_RANGE_FALLBACK = 5') && rangeTabs.includes('CHAIN_RANGE_STORAGE_KEY') && chainView.includes('this.chainRange = RANGE_TAB_DEFAULT') && chainView.includes('localStorage.setItem(CHAIN_RANGE_STORAGE_KEY') && server.includes('default=15')],
   ['PDS permits paired bilateral stacks', spec.includes('paired bilateral PE/CE stacks')],
+  ['dense-chain refreshView is coalesced inside scheduleRender rather than updateDashboard',
+    (() => {
+      const updStart = dataService.indexOf('updateDashboard(');
+      const schedStart = dataService.indexOf('scheduleRender(');
+      assert.ok(updStart > 0 && schedStart > updStart);
+      const updSlice = dataService.slice(updStart, schedStart);
+      const schedSlice = dataService.slice(schedStart);
+      return !updSlice.includes('chainDense.refreshView') && schedSlice.includes('chainDense.refreshView');
+    })()],
+  ['dense-chain patches changed strikes in place and skips unchanged payload fingerprints',
+    (() => {
+      function mkRow(id, html) {
+        const row = {
+          id,
+          html,
+          style: { display: html.includes('display:none') ? 'none' : '' },
+          parent: null,
+          replaceWith(next) {
+            if (!this.parent) return;
+            const idx = this.parent.children.indexOf(this);
+            if (idx >= 0) {
+              next.parent = this.parent;
+              this.parent.children[idx] = next;
+            }
+          },
+        };
+        return row;
+      }
+      function parseTrs(html) {
+        const matches = [...html.matchAll(/<tr\b([^>]*)>([\s\S]*?)<\/tr>/g)];
+        return matches.map((m) => {
+          const attrs = m[1] || '';
+          const idMatch = attrs.match(/id="([^"]+)"/);
+          return mkRow(idMatch ? idMatch[1] : '', m[0]);
+        });
+      }
+      const tbody = {
+        dataset: {},
+        children: [],
+        _innerSetCount: 0,
+        set innerHTML(html) {
+          this._innerSetCount += 1;
+          this.children = parseTrs(html).map((r) => {
+            r.parent = tbody;
+            return r;
+          });
+        },
+        querySelector(sel) {
+          if (!sel.startsWith('#')) return null;
+          const id = sel.slice(1);
+          return this.children.find((c) => c.id === id) || null;
+        },
+        querySelectorAll(sel) {
+          if (sel === 'tr.grk-row') return this.children.filter((c) => c.id.startsWith('grk-row-'));
+          return [];
+        },
+      };
+      const chainScrollEl = { scrollTop: 120 };
+      const ctx = {
+        window: { dashboardInstrumentMode: 'equity' },
+        AppState: { lastGreeks: [], selectedDepthStrike: null },
+        _greeksVisible: false,
+        _centerChainOnATM: false,
+        $i: (id) => (id === 'chain-scroll' ? chainScrollEl : null),
+        requestAnimationFrame: () => {},
+        app: { chain: { sizeAndScrollChain: () => {} } },
+        document: {
+          getElementById(id) { return id === 'tbody' ? tbody : null; },
+          querySelectorAll() { return []; },
+          createElement(tag) {
+            if (tag === 'table') {
+              const parsedTbody = { children: [] };
+              return {
+                tBodies: [parsedTbody],
+                set innerHTML(html) { parsedTbody.children = parseTrs(html); },
+              };
+            }
+            return {};
+          },
+        },
+        buildChainRowViewModel: (r) => ({ strike: r.strike, ceLtp: r.ce.ltp }),
+        renderChainRowTemplate: (vm) => `<tr data-s="${vm.strike}"><td>${vm.ceLtp}</td></tr><tr id="grk-row-${vm.strike}" class="grk-row" style="display:none;"></tr>`,
+        renderExpiryOptions: () => {},
+        mapPayloadToRows: (p) => p.chain.map((r) => ({ strike: r.strike, ce: { ltp: r.ceLTP, oi: r.ceOI }, pe: { ltp: r.peLTP, oi: r.peOI } })),
+        filterRowsByRange: (rows) => rows,
+        updateHeader: () => {},
+        renderRightPanel: () => {},
+        setStatus: () => {},
+      };
+      vm.runInNewContext(`function ChainDenseView() {}\n${denseRenderer}\nglobalThis.ChainDenseView = ChainDenseView;`, ctx);
+      const view = new ctx.ChainDenseView();
+      ctx.buildRowsHtml = (rows) => view.buildRowsHtml(rows);
+      view.velocityWindowMin = 5;
+      view.buildRowsHtml([
+        { strike: 100, ce: { ltp: 50, oi: 1000 }, pe: { ltp: 10, oi: 500 } },
+        { strike: 200, ce: { ltp: 20, oi: 1200 }, pe: { ltp: 40, oi: 800 } },
+      ]);
+      const strike100MainBefore = tbody.children[0];
+      const strike200MainBefore = tbody.children[2];
+      tbody.children[1].style.display = '';
+      view.buildRowsHtml([
+        { strike: 100, ce: { ltp: 50, oi: 1000 }, pe: { ltp: 10, oi: 500 } },
+        { strike: 200, ce: { ltp: 25, oi: 1200 }, pe: { ltp: 40, oi: 800 } },
+      ]);
+      const strike100Preserved = tbody.children[0] === strike100MainBefore;
+      const strike200Patched = tbody.children[2] !== strike200MainBefore && tbody.children[2].html.includes('25');
+      const grk100StayedOpen = tbody.children[1].style.display === '';
+      const noFullRebuildOnPatch = tbody._innerSetCount === 1;
+
+      let buildCalls = 0;
+      const origBuild = view.buildRowsHtml.bind(view);
+      view.buildRowsHtml = (rows) => { buildCalls += 1; return origBuild(rows); };
+      const samplePayload = {
+        symbol: 'NIFTY',
+        expiry: '15-Dec',
+        lastUpdated: '10:00:00',
+        spot: 25800,
+        totalPCR: 1.0,
+        maxPain: 25800,
+        chain: [
+          { strike: 100, ceLTP: 50, peLTP: 10, ceOI: 1000, peOI: 500 },
+          { strike: 200, ceLTP: 25, peLTP: 40, ceOI: 1200, peOI: 800 },
+        ],
+        greeks: [],
+      };
+      view.refreshView(samplePayload);
+      view.refreshView(samplePayload);
+      return strike100Preserved && strike200Patched && grk100StayedOpen && noFullRebuildOnPatch && buildCalls === 1;
+    })()],
 ];
 
 let failed = 0;

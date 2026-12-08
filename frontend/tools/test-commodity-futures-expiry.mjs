@@ -359,7 +359,7 @@ context.fetch = async () => ({
   json: async () => sampleChainPayload,
 });
 await pollView._refreshOptionChain('CRUDEOIL');
-let sharedAfterPoll1 = pollView._toSharedDashboardData();
+const sharedAfterPoll1 = pollView._toSharedDashboardData();
 assert.equal(sharedAfterPoll1.strategies.length, 1);
 assert.equal(sharedAfterPoll1.decision.suggestedStrategy, 'Iron Condor');
 assert.equal(sharedAfterPoll1.decision.activeSignals.length, 2);
@@ -417,6 +417,14 @@ function mkNode(id, initialChildren = []) {
       }
       child.parentNode = this;
       this.children.push(child);
+      return child;
+    },
+    prepend(child) {
+      if (child.parentNode && child.parentNode.children) {
+        child.parentNode.children = child.parentNode.children.filter((c) => c !== child);
+      }
+      child.parentNode = this;
+      this.children.unshift(child);
       return child;
     },
     remove() {
@@ -495,5 +503,81 @@ const guardView = new guardCtx.ChainView();
 guardView.renderDecisionBoxHtml = () => '<div id="sec-decision"><section id="decision-detail-card"></section></div>';
 guardView.refreshDecisionBoxGuarded({});
 assert.ok(dockEl.querySelector('#decision-detail-card'), '#decision-detail-card must survive in #decision-detail-dock');
+
+// P1 #2: _pollQuoteIfNeeded skips REST polling while WS quote is fresh,
+// reports STALE and recovers via REST when stale, and respects 30s REST context cadence.
+{
+  const pollStatus = { dataset: {}, textContent: '', title: '' };
+  const pollPill = { dataset: {}, textContent: '', title: '' };
+  let restRefreshCalls = 0;
+  const scheduledIntervals = [];
+  const pollCtx = {
+    document: {
+      hidden: false,
+      getElementById(id) {
+        if (id === 'commodity-price-status') return pollStatus;
+        return null;
+      },
+      querySelector(sel) {
+        if (sel === '.data-source-status-pill') return pollPill;
+        return null;
+      },
+      querySelectorAll() { return []; },
+    },
+    AbortController,
+    URLSearchParams,
+    Option: context.Option,
+    window: {
+      dashboardInstrumentMode: 'commodity',
+      setInterval(fn, ms) { scheduledIntervals.push(ms); return scheduledIntervals.length; },
+      clearInterval() {},
+      setTimeout() { return 1; },
+      clearTimeout() {},
+    },
+  };
+  vm.runInNewContext(`${source}\nglobalThis.CommodityPricesView = CommodityPricesView;`, pollCtx);
+  const pollView = new pollCtx.CommodityPricesView();
+  pollView.symbol = 'CRUDEOIL';
+  pollView.latestQuote = { Symbol: 'CRUDEOIL', LTP: 6050 };
+  pollView._refreshQuote = async () => {
+    restRefreshCalls += 1;
+    pollView.lastRestQuoteAt = Date.now();
+    return true;
+  };
+  pollView.refresh = async () => {};
+  pollView.refreshNews = () => {};
+  pollView.refreshInventory = () => {};
+  pollView.refreshBenchmarks = () => {};
+  pollView._loadCommoditySymbols = () => {};
+  pollView._bindInventoryToggle = () => {};
+  pollView._restoreCachedSymbolView = () => {};
+  pollView.renderDashboard = () => {};
+
+  // 1. Fresh WS + recent REST context -> skips REST call completely
+  pollView.lastLiveQuoteAt = Date.now() - 1500;
+  pollView.lastRestQuoteAt = Date.now() - 2000;
+  await pollView._pollQuoteIfNeeded('CRUDEOIL');
+  assert.equal(restRefreshCalls, 0, 'fresh WS tick must suppress redundant REST polling');
+
+  // 2. Fresh WS + expired REST context (>= 30s) -> performs low-cadence FiveMinute context refresh
+  pollView.lastLiveQuoteAt = Date.now() - 1000;
+  pollView.lastRestQuoteAt = Date.now() - 31000;
+  await pollView._pollQuoteIfNeeded('CRUDEOIL');
+  assert.equal(restRefreshCalls, 1, 'expired REST context (>30s) should trigger low-cadence context refresh');
+
+  // 3. Stale WS and stale REST (>= 12s) -> marks feed STALE and runs REST recovery
+  pollView.lastLiveQuoteAt = Date.now() - 15000;
+  pollView.lastRestQuoteAt = Date.now() - 15000;
+  await pollView._pollQuoteIfNeeded('CRUDEOIL');
+  assert.equal(restRefreshCalls, 2, 'stale WS feed must trigger REST stale-feed recovery');
+  assert.equal(pollStatus.textContent, 'STALE');
+  assert.equal(pollStatus.dataset.tone, 'stale');
+  assert.equal(pollPill.textContent, 'STALE');
+
+  // 4. open() no longer schedules 1000ms quote or benchmark intervals
+  pollView.open('CRUDEOIL');
+  assert.ok(!scheduledIntervals.includes(1000), `open() must not schedule 1000ms polling (got ${scheduledIntervals.join(',')})`);
+  assert.ok(scheduledIntervals.includes(5000), `open() must schedule 5000ms fallback/benchmark polling (got ${scheduledIntervals.join(',')})`);
+}
 
 console.log('Commodity futures expiry selection: passed');

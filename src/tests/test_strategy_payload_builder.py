@@ -1,6 +1,9 @@
 from types import SimpleNamespace
 
-from application.payload_builders.strategies import build_strategies
+from application.payload_builders.strategies import (
+    align_strategies_with_auto_strategy,
+    build_strategies,
+)
 
 
 def test_strategy_builder_resolves_live_leg_prices():
@@ -30,6 +33,40 @@ def test_strategy_builder_resolves_live_leg_prices():
     assert strategies[0]["name"] == "Bull Call Spread"
     assert strategies[0]["legs"][0]["ltp"] == 120.5
     assert strategies[0]["legs"][1]["ltp"] == 55.25
+    assert strategies[0]["grade"] == "A"
+
+
+def test_align_strategies_with_auto_strategy_syncs_matching_legs():
+    strategies = [
+        {
+            "name": "Bull Put Spread",
+            "legs": [
+                {"type": "PE", "strike": 25800, "action": "SELL", "lots": 1, "ltp": 105.6},
+                {"type": "PE", "strike": 25600, "action": "BUY", "lots": 1, "ltp": 57.15},
+            ],
+            "netCredit": 48.45,
+            "grade": "B",
+        }
+    ]
+    auto_strategy = {
+        "name": "Bull Put Spread",
+        "legs": [
+            {"strike": 25900, "type": "PE", "action": "SELL", "ltp": 139.85},
+            {"strike": 25850, "type": "PE", "action": "BUY", "ltp": 123.35},
+        ],
+        "netPremium": 16.5,
+        "maxProfit": 1072.5,
+        "maxLoss": 2177.5,
+        "expiry": "15-Dec-2026",
+    }
+
+    align_strategies_with_auto_strategy(strategies, auto_strategy)
+
+    assert [(l["action"], l["strike"], l["type"]) for l in strategies[0]["legs"]] == [
+        ("SELL", 25900, "PE"),
+        ("BUY", 25850, "PE"),
+    ]
+    assert strategies[0]["netCredit"] == 16.5
 
 
 def test_bear_call_and_bull_put_spreads_align_with_otm_wing_strikes():

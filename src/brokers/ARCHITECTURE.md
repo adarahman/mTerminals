@@ -6,7 +6,7 @@ branches on a provider. There are three broker *roles* (market-data source,
 live-feed source, execution source) and each can be a different provider.
 
 ```text
-                         core/ports.py
+                         brokers/base.py
                   MarketDataProvider / ExecutionBroker (Protocols)
                                |
         +----------------------+----------------------+
@@ -37,7 +37,7 @@ directly (it goes through `brokers/market_data_registry.py`).
 
 | Concern | Use this file | Responsibility |
 | --- | --- | --- |
-| Broker contracts | `core/ports.py` | `MarketDataProvider` / `ExecutionBroker` runtime-checkable Protocols. |
+| Broker contracts | `brokers/base.py` | `MarketDataProvider` / `ExecutionBroker` runtime-checkable Protocols. |
 | Provider metadata | `brokers/provider_registry.py` | `ProviderSpec` (display label, snapshot/websocket/execution caps) and `PROVIDER_SPECS`. |
 | Market-data routing | `brokers/market_data_registry.py` | The switchable, fallback-wrapped provider facade. All option-chain code uses this, not a broker package. |
 | Execution routing | `brokers/connection.py` | Loads one normalized order/account adapter via `EXECUTION_ADAPTERS` and runs readiness checks. |
@@ -61,7 +61,7 @@ Each broker is a package under `brokers/<provider>/`:
 ## Adding a broker
 
 1. Create `brokers/<provider>/{client,adapter,market_data}.py` and satisfy
-   `MarketDataProvider` (see `core/ports.py`). Add it to
+   `MarketDataProvider` (see `brokers/base.py`). Add it to
    `brokers/provider_registry.py` with its capabilities.
 2. Register the runtime factory in `brokers/market_data_registry.py`'s
    `_provider_classes()` and add a credential check to `provider_has_credentials`.

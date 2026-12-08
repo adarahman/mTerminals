@@ -224,8 +224,9 @@ def build_strategies(ctx_dict, engine_result=None, chain_rows=None):
                         be_raw = _parse_breakeven_str(be_raw)
                     elif not isinstance(be_raw, list):
                         be_raw = []
-                    grade = _safe_str(s.get("grade", s.get("trade_grade", "")))
-                    if not grade:
+                    raw_grade = s.get("grade", s.get("trade_grade", ""))
+                    grade = _safe_str(raw_grade, default="")
+                    if not grade or grade in ("—", "--"):
                         grade = _grade(iv_rank_e, bias_e, _safe_str(s.get("name", "")))
                     strategies.append({
                         "name":       _safe_str(s.get("name")),
@@ -330,4 +331,56 @@ def build_strategies(ctx_dict, engine_result=None, chain_rows=None):
                 ),
             ))
 
+    return strategies
+
+
+def align_strategies_with_auto_strategy(strategies, auto_strategy, fallback_expiry=""):
+    """Align a matching strategy card's legs/metrics with Decision Engine autoStrategy."""
+    if not isinstance(strategies, list) or not isinstance(auto_strategy, dict):
+        return strategies
+    auto_name = str(auto_strategy.get("name") or "").strip().lower()
+    auto_legs = auto_strategy.get("legs") or []
+    if not auto_name or not isinstance(auto_legs, list) or not auto_legs:
+        return strategies
+
+    expiry = _safe_str(auto_strategy.get("expiry") or fallback_expiry, default="")
+    normalized_legs = []
+    for leg in auto_legs:
+        if not isinstance(leg, dict):
+            continue
+        strike = _to_int(leg.get("strike", 0))
+        opt_type = _safe_str(leg.get("type", ""), default="").upper()
+        action = _safe_str(leg.get("action", ""), default="").upper()
+        if not strike or opt_type not in ("CE", "PE") or action not in ("BUY", "SELL"):
+            continue
+        normalized_legs.append({
+            "type": opt_type,
+            "strike": strike,
+            "action": action,
+            "lots": max(1, _to_int(leg.get("lots", 1)) or 1),
+            "ltp": round(float(leg.get("ltp") or 0.0), 2),
+            "expiry": _safe_str(leg.get("expiry") or expiry, default=""),
+        })
+    if not normalized_legs:
+        return strategies
+
+    net_premium = auto_strategy.get("netPremium")
+    if net_premium is None:
+        net_premium = round(
+            sum(l["ltp"] if l["action"] == "SELL" else -l["ltp"] for l in normalized_legs),
+            2,
+        )
+
+    for strat in strategies:
+        if not isinstance(strat, dict):
+            continue
+        if str(strat.get("name") or "").strip().lower() != auto_name:
+            continue
+        strat["legs"] = [dict(l) for l in normalized_legs]
+        strat["netCredit"] = round(float(net_premium), 2)
+        if auto_strategy.get("maxProfit") is not None:
+            strat["maxProfit"] = f"₹{round(float(auto_strategy['maxProfit'])):,}"
+        if auto_strategy.get("maxLoss") is not None:
+            strat["maxLoss"] = f"₹{round(float(auto_strategy['maxLoss'])):,}"
+        break
     return strategies

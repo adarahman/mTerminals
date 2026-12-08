@@ -398,8 +398,9 @@ function ptRefreshExpiryStrikeOptions(){
   } else {
     expSel.disabled = false;
     expiries.forEach(exp=> expSel.appendChild(new Option(exp, exp)));
+    const selectedExpiry = (typeof app !== 'undefined' && app.chain && app.chain.selectedExpiry) || null;
     expSel.value = expiries.includes(prevExpiry) ? prevExpiry
-      : (expiries.includes(_selectedExpiry) ? _selectedExpiry : expiries[0]);
+      : (expiries.includes(selectedExpiry) ? selectedExpiry : expiries[0]);
   }
   $i('pt-strike').disabled = !needsStrike;
   ptRefreshStrikeOptions();
@@ -844,7 +845,8 @@ function ptOpenQuickOrder(evt, strike, instrument_type, ltp){
   const wsState = AppState.wsState || {};
   const chainData = typeof _data !== 'undefined' ? _data : {};
   const symbol = wsState.symbol || chainData.symbol || $i('symbolSelect')?.value || '';
-  const expiry = wsState._activeExpiry || _selectedExpiry || chainData.expiry || wsState.expiry || '';
+  const activeSelectedExpiry = (typeof app !== 'undefined' && app.chain && app.chain.selectedExpiry) || null;
+  const expiry = wsState._activeExpiry || activeSelectedExpiry || chainData.expiry || wsState.expiry || '';
   const liveMode = window.ptIsLiveMode && window.ptIsLiveMode();
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const activeRows = (expiry && chainData.chains && Array.isArray(chainData.chains[expiry]))

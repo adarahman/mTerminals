@@ -81,6 +81,6 @@ def test_build_decision_archives_aligned_chain_and_decision(tmp_path, monkeypatc
     assert result is decision
     archived = snapshot_logger.load_option_price_snapshots("NIFTY", db_path=market_db)
     assert len(archived) == 1
-    assert archived.iloc[0]["snapshot_time"].isoformat() == decision["decisionTimestamp"]
+    assert pd.Timestamp(archived.iloc[0]["snapshot_time"]).isoformat() == decision["decisionTimestamp"]
     assert archived.iloc[0]["ce_ltp"] == 100.0
     assert archived.iloc[0]["decision_json"]

@@ -36,7 +36,20 @@ class StrategyView {
   const spot     = _data.spot || _data.spotPrice || 0;
   const atm      = (_data.atm) || spot;
   const lotSize  = _data.lotSize || 50;
-  const legs     = s.legs || [];
+  const decision = _data.decision || {};
+  const autoStrategy = decision.autoStrategy && typeof decision.autoStrategy === 'object' ? decision.autoStrategy : null;
+  const autoName = String((autoStrategy && autoStrategy.name) || '').trim().toLowerCase();
+  const stratName = String((s && s.name) || '').trim().toLowerCase();
+  const autoLegs = autoStrategy && Array.isArray(autoStrategy.legs) ? autoStrategy.legs : [];
+  const useAutoLegs = Boolean(autoName && stratName && autoName === stratName && autoLegs.length);
+  const baseExpiry = (useAutoLegs && autoStrategy.expiry) || s.expiry || _data.expiry || '';
+  const legs = useAutoLegs
+    ? autoLegs.map(l => ({
+        ...l,
+        lots: l.lots || 1,
+        expiry: l.expiry || baseExpiry,
+      }))
+    : (s.legs || []);
 
   // Determine base strike from dropdown (apply ATM offset to legs)
   const selectedStrike = strikeSel.value ? parseFloat(strikeSel.value) : atm;
@@ -47,9 +60,11 @@ class StrategyView {
   const shiftedLegs = legs.map(l=>({...l, strike:(l.strike||atmDefault)+offset}));
 
   // Net credit/debit
-  let netVal = (s.netCredit !== undefined && s.netCredit !== null)
-    ? parseFloat(s.netCredit)
-    : legs.reduce((acc,l)=>acc+(l.action==='SELL'?parseFloat(l.ltp)||0:-(parseFloat(l.ltp)||0)),0);
+  let netVal = (useAutoLegs && autoStrategy.netPremium !== undefined && autoStrategy.netPremium !== null)
+    ? parseFloat(autoStrategy.netPremium)
+    : (s.netCredit !== undefined && s.netCredit !== null)
+      ? parseFloat(s.netCredit)
+      : legs.reduce((acc,l)=>acc+(l.action==='SELL'?parseFloat(l.ltp)||0:-(parseFloat(l.ltp)||0)),0);
   netVal = isNaN(netVal) ? 0 : netVal;
   const isCredit = netVal >= 0;
 
@@ -282,51 +297,21 @@ class StrategyView {
     const decision = _data.decision || {};
     const engineStrategy = decision.autoStrategy || {};
     const engineLegs = Array.isArray(engineStrategy.legs) ? engineStrategy.legs : [];
-    const executionReady = decision.executeRecommended === true;
-    const engineLegPills = engineLegs.map(l => {
-      const action = String(l.action || '').toUpperCase();
-      const actionColor = action === 'BUY' ? 'var(--green)' : 'var(--red)';
-      const type = String(l.type || '').toUpperCase();
-      const legExpiry = ptResolveStrategyExpiry(l.expiry || engineStrategy.expiry || _data.expiry || '');
-      return `<span style="display:inline-flex;gap:4px;padding:3px 7px;border:1px solid var(--border);border-radius:5px;font-family:var(--mono);font-size:10px;">
-        <strong style="color:${actionColor};">${escapeHtml(action)}</strong>
-        <span>${fmtI(Number(l.strike))} ${escapeHtml(type)}</span>
-        ${legExpiry ? `<span style="color:var(--muted);">${escapeHtml(ptFmtExpiry(legExpiry))}</span>` : ''}
-      </span>`;
-    }).join('');
+    const userRiskPlanReady = typeof window !== 'undefined' && typeof window.ptDecisionRiskPlanReady === 'function'
+      ? window.ptDecisionRiskPlanReady(decision)
+      : false;
+    const executionReady = decision.executeRecommended === true
+      || (decision.executionEligible === true && userRiskPlanReady);
     const executionReason = decision.strategyCaution || decision.tradeabilityReason || 'Decision Engine does not recommend execution.';
-    const engineMetaParts = [];
-    if (engineStrategy.netPremium != null && Number.isFinite(Number(engineStrategy.netPremium))) {
-      const prem = Number(engineStrategy.netPremium);
-      engineMetaParts.push(`${prem >= 0 ? 'Net credit' : 'Net debit'} ₹${fmtN(Math.abs(prem), 1)}`);
-    }
-    if (engineStrategy.maxProfit != null && Number.isFinite(Number(engineStrategy.maxProfit))) {
-      engineMetaParts.push(`Max profit ₹${fmtI(Math.round(Number(engineStrategy.maxProfit)))}`);
-    }
-    if (engineStrategy.maxLoss != null && Number.isFinite(Number(engineStrategy.maxLoss))) {
-      engineMetaParts.push(`Max loss ₹${fmtI(Math.round(Number(engineStrategy.maxLoss)))}`);
-    }
-    if (engineStrategy.ivRegime) {
-      const rankPart = engineStrategy.ivRank != null && Number.isFinite(Number(engineStrategy.ivRank))
-        ? ` (${fmtN(Number(engineStrategy.ivRank), 0)})`
-        : '';
-      engineMetaParts.push(`IV ${escapeHtml(engineStrategy.ivRegime)}${rankPart}`);
-    }
-    const engineMetaHtml = engineMetaParts.length
-      ? `<span class="strategy-engine-meta">${engineMetaParts.join(' · ')}</span>`
-      : '';
-    const enginePickHtml = `<div style="flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:7px 0;border-top:1px solid var(--border);">
-      <strong style="font-size:11px;">Decision Engine pick · ${escapeHtml(engineStrategy.name || 'Unavailable')}</strong>
-      ${engineLegPills || '<span style="font-size:10px;color:var(--muted);">No strategy legs available.</span>'}
-      ${engineMetaHtml}
-      <button type="button" onclick="ptExecuteDecisionStrategy()" title="Submits the Decision Engine strategy shown here; the payoff preview selection does not change these legs"
+    const enginePickHtml = `<div class="strategy-engine-action" style="flex-basis:100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:7px 0;border-top:1px solid var(--border);">
+      <button type="button" onclick="ptExecuteDecisionStrategy()" title="Submits the Suggested Strategy from the Decision Engine; the payoff preview selection does not change those legs"
         ${executionReady && engineLegs.length ? '' : 'disabled'}
         style="cursor:${executionReady && engineLegs.length ? 'pointer' : 'not-allowed'};font-size:10px;font-weight:800;padding:3px 9px;border-radius:5px;
-        background:var(--accent,#3b82f6);color:#fff;margin-left:4px;border:0;opacity:${executionReady && engineLegs.length ? '1' : '.5'};">▶ Execute Engine Pick</button>
+        background:var(--accent,#3b82f6);color:#fff;border:0;opacity:${executionReady && engineLegs.length ? '1' : '.5'};">▶ Execute Engine Pick</button>
       ${executionReady ? '' : `<span style="font-size:10px;color:var(--muted);" title="${escapeHtml(executionReason)}">${escapeHtml(executionReason)}</span>`}
-      <span style="flex-basis:100%;font-size:9px;color:var(--muted);">The payoff preview below is for simulation; execution uses the Decision Engine legs above.</span>
+      <span style="flex-basis:100%;font-size:9px;color:var(--muted);">Payoff preview is for simulation; execution uses the Suggested Strategy above.</span>
     </div>`;
-    const expiryForLegs = s.expiry || _data.expiry || '';
+    const expiryForLegs = baseExpiry;
     // Resolve a preview expiry for display; only the Engine Pick above can
     // submit orders from this panel.
     const expiryForLegsReal = ptResolveStrategyExpiry(expiryForLegs);
@@ -380,8 +365,9 @@ class StrategyView {
         <span style="color:${ac};">₹${fmtN(ltp,2)}</span>
       </span>`;
     }).join('');
-    const gradeBadge = s.grade
-      ? `<span class="strategy-grade-badge">Grade ${escapeHtml(s.grade)}</span>`
+    const rawGrade = s.grade != null ? String(s.grade).trim() : '';
+    const gradeBadge = (rawGrade && rawGrade !== '—' && rawGrade !== '--')
+      ? `<span class="strategy-grade-badge">Grade ${escapeHtml(rawGrade)}</span>`
       : '';
     const rationaleHtml = s.rationale
       ? `<div class="strategy-rationale">${escapeHtml(s.rationale)}</div>`

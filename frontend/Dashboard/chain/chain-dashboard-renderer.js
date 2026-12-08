@@ -7,7 +7,7 @@ ChainView.prototype.buildAnalyticsOverviewHtml = function(activeAnalyticsSegment
       <button type="button" data-segment-key="flow" class="workspace-segment-link${activeAnalyticsSegment === 'flow' ? ' active' : ''}"${activeAnalyticsSegment === 'flow' ? ' aria-current="page"' : ''} onclick="secJump('zone-capital-flow')"><span class="workspace-segment-index">01</span><span><strong>Participation</strong><small>Capital flow &amp; turnover</small></span><span class="workspace-segment-arrow">↘</span></button>
       <button type="button" data-segment-key="institutional" class="workspace-segment-link${activeAnalyticsSegment === 'institutional' ? ' active' : ''}"${activeAnalyticsSegment === 'institutional' ? ' aria-current="page"' : ''} onclick="secJump('zone-institutional')"><span class="workspace-segment-index">02</span><span><strong>Institutional</strong><small>Positioning &amp; footprint</small></span><span class="workspace-segment-arrow">↘</span></button>
       <button type="button" data-segment-key="advanced" class="workspace-segment-link${activeAnalyticsSegment === 'advanced' ? ' active' : ''}"${activeAnalyticsSegment === 'advanced' ? ' aria-current="page"' : ''} onclick="secJump('zone-advanced-analytics')"><span class="workspace-segment-index">03</span><span><strong>Advanced Analytics</strong><small>Market regime &amp; confirmation</small></span><span class="workspace-segment-arrow">↘</span></button>
-      <button type="button" data-segment-key="validation" class="workspace-segment-link${activeAnalyticsSegment === 'validation' ? ' active' : ''}"${activeAnalyticsSegment === 'validation' ? ' aria-current="page"' : ''} onclick="secJump('zone-confirmation')"><span class="workspace-segment-index">04</span><span><strong>Validation</strong><small>Strategy, risk &amp; scenarios</small></span><span class="workspace-segment-arrow">↘</span></button>
+      <button type="button" data-segment-key="validation" class="workspace-segment-link${activeAnalyticsSegment === 'validation' ? ' active' : ''}"${activeAnalyticsSegment === 'validation' ? ' aria-current="page"' : ''} onclick="secJump('zone-confirmation')"><span class="workspace-segment-index">04</span><span><strong>Validation</strong><small>Volatility &amp; scenario P&amp;L</small></span><span class="workspace-segment-arrow">↘</span></button>
     </nav>
   </div>`;
 };
@@ -265,6 +265,7 @@ ChainView.prototype.refreshDecisionBoxGuarded = function(d) {
       ? detailNode
       : detailDock.querySelector('#decision-detail-card');
     if (liveDetail && liveDetail.isConnected) liveDetail.replaceWith(freshDetail);
+    else if (typeof detailDock.prepend === 'function') detailDock.prepend(freshDetail);
     else detailDock.appendChild(freshDetail);
   }
 };
@@ -511,6 +512,21 @@ ChainView.prototype.buildStratSimulatorHtml = function(d) {
   return stratSimulatorHtml;
 };
 
+ChainView.prototype.buildStrategySimulatorCardHtml = function(d) {
+  const strats = d?.strategies || [];
+  const stratSimulatorHtml = this.buildStratSimulatorHtml(d);
+  if (!stratSimulatorHtml) return '';
+  return `<details class="card" id="strategy-simulator-card">
+    <summary onclick="if(!this.parentElement.open)requestAnimationFrame(()=>app.ui.scrollExpandedCardIntoView(this.parentElement))">
+      <div class="card-head"><span class="ic">🧪</span>${strats.length ? 'Strategy Payoff &amp; ' : ''}Institutional F&amp;O Simulator<span class="fill"></span></div>
+      <span class="chev">▶</span>
+    </summary>
+    <div class="detail-body">
+      ${stratSimulatorHtml}
+    </div>
+  </details>`;
+};
+
 ChainView.prototype.buildAnalyticsWorkspacesHtml = function(d, options = {}) {
   const includeOverview = options.includeOverview !== false;
   const activeAnalyticsSegment = options.activeAnalyticsSegment
@@ -524,8 +540,6 @@ ChainView.prototype.buildAnalyticsWorkspacesHtml = function(d, options = {}) {
         : []
     );
   const workspaceVisible = id => visibleWorkspaces.has(id);
-  const strats = d.strategies || [];
-  const stratSimulatorHtml = this.buildStratSimulatorHtml(d);
   let h = includeOverview ? this.buildAnalyticsOverviewHtml(activeAnalyticsSegment) : '';
 
   h += `<section id="workspace-flow" class="dashboard-workspace" data-dashboard-workspace="flow"${workspaceVisible('flow') ? '' : ' hidden'}><div id="oi-flow-section">
@@ -562,20 +576,9 @@ ChainView.prototype.buildAnalyticsWorkspacesHtml = function(d, options = {}) {
   h += '</section>';
 
   h += `<section id="workspace-validation" class="dashboard-workspace" data-dashboard-workspace="validation"${workspaceVisible('validation') ? '' : ' hidden'}>`;
-  h += '<div id="zone-confirmation" class="zone-divider zone-divider--tertiary"><span class="zone-divider-title">Strategy, Risk &amp; Validation</span><span class="zone-divider-subtitle">Regime, volatility and scenario tools</span></div>';
+  h += '<div id="zone-confirmation" class="zone-divider zone-divider--tertiary"><span class="zone-divider-title">Risk &amp; Validation</span><span class="zone-divider-subtitle">Volatility and scenario P&amp;L</span></div>';
   h += this.buildVolatilityHtml(d);
   h += this.buildScenarioAnalysisHtml(d);
-  if (stratSimulatorHtml) {
-    h += `<details class="card" id="strategy-simulator-card">
-    <summary onclick="if(!this.parentElement.open)requestAnimationFrame(()=>app.ui.scrollExpandedCardIntoView(this.parentElement))">
-      <div class="card-head"><span class="ic">🧪</span>${strats.length ? 'Strategy Payoff &amp; ' : ''}Institutional F&amp;O Simulator<span class="fill"></span></div>
-      <span class="chev">▶</span>
-    </summary>
-    <div class="detail-body">
-      ${stratSimulatorHtml}
-    </div>
-  </details>`;
-  }
   h += '</section>';
   return h;
 };
@@ -592,11 +595,12 @@ ChainView.prototype.renderDashboard = function(d) {
     // and top-bar renderers; equity websocket snapshots are not a fallback.
     return;
   }
-  _data=d;
+  if (d.symbol && d.lotSize && typeof window.ptSetAuthoritativeLotSize === 'function') {
+    window.ptSetAuthoritativeLotSize(d.symbol, d.lotSize);
+  }
   const atm=activeAtm(d);
   const greeksAll=d.greeks||[];
   const straddle=(d.callPremium||0)+(d.putPremium||0);
-  
   const chain=getFilteredChain(d);
   // getVisibleRangeGreeks/computeNetGEX (metrics.js, IA redesign step 6)
   // — this "greeks" var is the same visible-range filter
@@ -609,10 +613,22 @@ ChainView.prototype.renderDashboard = function(d) {
   
   const maxOI=Math.max(...chain.map(r=>Math.max(r.ceOI||0,r.peOI||0)),1);
   const totalGEX=computeNetGEX(greeks);
-  // Market Story card (renderExecutiveDashboard) reads d.totalGEX directly —
-  // it was only ever computed as a local variable here and in renderGEX(),
-  // so d.totalGEX was always undefined and the card permanently showed "—".
-  d.totalGEX = totalGEX;
+  // Derive an immutable snapshot carrying visible-range totalGEX instead of
+  // mutating the incoming store snapshot in place.
+  if (d.totalGEX !== totalGEX) {
+    d = typeof freezeMarketSnapshot === 'function'
+      ? freezeMarketSnapshot({ ...d, totalGEX }, {
+          snapshotVersion: d._snapshotVersion,
+          baselineVersion: d._baselineVersion,
+          mode: d._projectedMode || (typeof window !== 'undefined' && window.dashboardInstrumentMode) || 'equity',
+        })
+      : Object.freeze({ ...d, totalGEX });
+  }
+  if (typeof app !== 'undefined' && app.data && typeof app.data.setProjectedData === 'function') {
+    d = app.data.setProjectedData(d, d._projectedMode);
+  } else {
+    _data = d;
+  }
   const isBull=isBullBias(d);
   const isBear=isBearBias(d);
   const sigs=d.signals||[];
@@ -740,7 +756,7 @@ ChainView.prototype.renderDashboard = function(d) {
   // below) — they're Tier-3 exploration/scenario tooling (§3 of the IA
   h += '</section>';
   h += this.buildAnalyticsWorkspacesHtml(d, { includeOverview: false, visibleWorkspaces });
-  h += '<div id="decision-detail-dock" class="market-bottom-detail"></div>';
+  h += `<div id="decision-detail-dock" class="market-bottom-detail">${this.buildStrategySimulatorCardHtml(d)}</div>`;
 
 
   // Risk Dashboard (Trade grade / IV regime / Trap warning / key levels)
@@ -777,6 +793,7 @@ ChainView.prototype.renderDashboard = function(d) {
   const _oldGreeksMoneySect  = _keepInteractiveSubtrees ? document.getElementById('sec-greeks-moneyness') : null;
   const _oldSimSection       = _keepInteractiveSubtrees ? document.getElementById('sec-simulator') : null;
   const _oldSimDetailSection = _keepInteractiveSubtrees ? document.getElementById('sdt-panel') : null;
+  const _wasSimCardOpen = Boolean(document.getElementById('strategy-simulator-card')?.open);
 
   // The dense Option Chain block is never part of the `h` string above (it
   // only contains a `#chain-anchor` placeholder for it) — it's always the
@@ -811,7 +828,9 @@ ChainView.prototype.renderDashboard = function(d) {
   if (institutionalWorkspace && flowWorkspace) institutionalWorkspace.before(flowWorkspace);
   const decisionDetail = document.getElementById('decision-detail-card');
   const decisionDetailDock = document.getElementById('decision-detail-dock');
-  if (decisionDetail && decisionDetailDock) decisionDetailDock.appendChild(decisionDetail);
+  if (decisionDetail && decisionDetailDock) decisionDetailDock.prepend(decisionDetail);
+  const freshSimCard = document.getElementById('strategy-simulator-card');
+  if (freshSimCard && _wasSimCardOpen) freshSimCard.open = true;
   if(dashEl) dashEl.dataset.stratsSig = _stratsSig;
   const initialExecWrap = document.getElementById('exec-section-wrap');
   if(initialExecWrap) initialExecWrap.dataset.lastHtml = executiveDashboardHtml;

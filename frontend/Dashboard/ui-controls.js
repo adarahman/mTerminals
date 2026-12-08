@@ -42,6 +42,12 @@ class UiControls {
   this.analyticsSegment = saved.analyticsSegment || 'overview';
   this.dashboardWorkspace = saved.dashboardWorkspace || 'positioning';
   this.marketAction = saved.marketAction || '';
+  this._jumpReturnState = null;
+  this._preservingJumpReturn = false;
+  }
+
+  clearJumpReturnState(){
+  this._jumpReturnState = null;
   }
 
   _persistUiPatch(patch) {
@@ -274,6 +280,9 @@ class UiControls {
   switchDashboardDestination(name, invoker){
   const allowed = new Set(['home','market','chain','analytics','trade']);
   const next = allowed.has(name) ? name : 'home';
+  if(!this._restoringUiState && !this._preservingJumpReturn){
+    this._jumpReturnState = null;
+  }
 
   // Open Analytics directly on Advanced Analytics so the primary tab has
   // useful content visible immediately.
@@ -364,6 +373,14 @@ class UiControls {
       updateScenarioPnlChart(_data, true);
     }
 
+    if(next === 'home'){
+      const simCard = document.getElementById('strategy-simulator-card');
+      if(simCard && simCard.open){
+        if(window.renderStratPayoff) window.renderStratPayoff();
+        if(window.simUpdate) window.simUpdate();
+      }
+    }
+
     if(next === 'analytics' && invoker?.dataset?.primaryNav === 'analytics'){
       const advancedAnalytics = document.getElementById('advanced-analytics-card');
       if(advancedAnalytics){
@@ -401,15 +418,6 @@ class UiControls {
       : 'analytics';
 
   this.switchDashboardDestination(destination, invoker);
-  if(next === 'validation' && typeof requestAnimationFrame === 'function'){
-    requestAnimationFrame(()=>{
-      const simCard = document.getElementById('strategy-simulator-card');
-      if(simCard && simCard.open){
-        if(window.renderStratPayoff) window.renderStratPayoff();
-        if(window.simUpdate) window.simUpdate();
-      }
-    });
-  }
   }
 
   markMarketAction(action){
@@ -427,6 +435,16 @@ class UiControls {
   }
 
   secJump(id){
+  const prevDestination = this.dashboardDestination || 'home';
+  const prevWorkspace = this.dashboardWorkspace || 'positioning';
+  const prevAnalyticsSegment = this.analyticsSegment || 'overview';
+  const prevMarketSegment = this.marketSegment || 'snapshot';
+  const prevMarketAction = this.marketAction || '';
+  const prevScrollY = typeof window !== 'undefined' ? Math.max(0, Math.round(window.scrollY || 0)) : 0;
+  const prevInvoker = typeof document !== 'undefined' && document.activeElement && document.activeElement !== document.body
+    ? document.activeElement
+    : null;
+  const homeTargets = new Set(['strategy-simulator-card']);
   const marketSegmentByTarget = {
     'zone-structure':'pulse',
     'zone-market-snapshot':'snapshot'
@@ -437,15 +455,23 @@ class UiControls {
     'zone-advanced-analytics':'advanced',
     'zone-confirmation':'validation',
     'volatility-card':'validation',
-    'scenario-analysis-card':'validation',
-    'strategy-simulator-card':'validation'
+    'scenario-analysis-card':'validation'
   };
-  if(marketSegmentByTarget[id]){
-    this.marketSegment = marketSegmentByTarget[id];
-    this.marketAction = '';
-    this.switchDashboardWorkspace('positioning');
-  } else if(workspaceByTarget[id]){
-    this.switchDashboardWorkspace(workspaceByTarget[id]);
+  this._preservingJumpReturn = true;
+  try {
+    if(homeTargets.has(id)){
+      if(this.dashboardDestination !== 'home'){
+        this.switchDashboardDestination('home');
+      }
+    } else if(marketSegmentByTarget[id]){
+      this.marketSegment = marketSegmentByTarget[id];
+      this.marketAction = '';
+      this.switchDashboardWorkspace('positioning');
+    } else if(workspaceByTarget[id]){
+      this.switchDashboardWorkspace(workspaceByTarget[id]);
+    }
+  } finally {
+    this._preservingJumpReturn = false;
   }
   this._persistNavState();
   const segmentNavSelector = marketSegmentByTarget[id]
@@ -476,7 +502,25 @@ class UiControls {
   const detailsEl = el.tagName==='DETAILS'
     ? el
     : (el.closest('details') || (id === 'zone-advanced-analytics' ? document.getElementById('advanced-analytics-card') : null));
+  const prevDetailsOpen = detailsEl ? Boolean(detailsEl.open) : null;
   if(detailsEl) detailsEl.open = true;
+  if(this.dashboardDestination !== prevDestination || (detailsEl && detailsEl.id === 'strategy-simulator-card')){
+    const invokerSelector = id === 'strategy-simulator-card'
+      ? '.dd-strategy-jump'
+      : (id === 'zone-advanced-analytics' ? '.decision-confirmation-chip' : null);
+    this._jumpReturnState = {
+      destination: prevDestination,
+      dashboardWorkspace: prevWorkspace,
+      analyticsSegment: prevAnalyticsSegment,
+      marketSegment: prevMarketSegment,
+      marketAction: prevMarketAction,
+      scrollY: prevScrollY,
+      detailsId: detailsEl && detailsEl.id ? detailsEl.id : null,
+      prevDetailsOpen,
+      invoker: prevInvoker,
+      invokerSelector,
+    };
+  }
   if(detailsEl && detailsEl.id === 'strategy-simulator-card' && typeof requestAnimationFrame === 'function'){
     requestAnimationFrame(()=>{
       if(window.renderStratPayoff) window.renderStratPayoff();
@@ -510,5 +554,62 @@ class UiControls {
   el.style.outlineOffset='2px';
   setTimeout(()=>{el.style.outline='';el.style.outlineOffset='';},900);
 }
+
+  /**
+   * Returns from a cross-destination secJump (e.g. Home -> Analytics
+   * Strategy Payoff & Simulator) back to the originating destination,
+   * restoring scroll position, focus, and any disclosure card opened by
+   * the jump.
+   */
+  returnFromSecJump(){
+  const ret = this._jumpReturnState;
+  if(!ret) return false;
+  this._jumpReturnState = null;
+
+  if(ret.detailsId && (ret.prevDetailsOpen === false || ret.detailsId === 'strategy-simulator-card')){
+    const detailsEl = document.getElementById(ret.detailsId);
+    if(detailsEl && detailsEl.tagName === 'DETAILS'){
+      detailsEl.open = false;
+    }
+  }
+
+  this.dashboardWorkspace = ret.dashboardWorkspace || 'positioning';
+  this.analyticsSegment = ret.analyticsSegment || 'overview';
+  this.marketSegment = ret.marketSegment || 'snapshot';
+  this.marketAction = ret.marketAction || '';
+  if(this.dashboardDestination !== (ret.destination || 'home')){
+    this.switchDashboardDestination(ret.destination || 'home');
+  }
+
+  if(ret.destination === 'analytics' && ret.analyticsSegment){
+    document.querySelectorAll('.analytics-segment-nav [data-segment-key]').forEach(button=>{
+      const active = button.dataset.segmentKey === ret.analyticsSegment;
+      button.classList.toggle('active', active);
+      if(active) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    });
+  }
+
+  const restorePositionAndFocus = () => {
+    if(Number.isFinite(ret.scrollY) && typeof window !== 'undefined' && typeof window.scrollTo === 'function'){
+      window.scrollTo({ top: Math.max(0, ret.scrollY), behavior: 'auto' });
+    }
+    const invokerTarget = (ret.invoker && ret.invoker.isConnected)
+      ? ret.invoker
+      : (ret.invokerSelector && typeof document.querySelector === 'function'
+        ? document.querySelector(ret.invokerSelector)
+        : null);
+    if(invokerTarget && typeof invokerTarget.focus === 'function'){
+      try { invokerTarget.focus({ preventScroll: true }); } catch (_) {}
+    }
+  };
+
+  if(typeof requestAnimationFrame === 'function'){
+    requestAnimationFrame(restorePositionAndFocus);
+  } else {
+    restorePositionAndFocus();
+  }
+  return true;
+  }
 
 }

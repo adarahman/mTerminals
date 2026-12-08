@@ -99,11 +99,276 @@ function applyDelta(target, diff, keyField='strike'){
   return target;
 }
 
+const _MS_SPOT_MAX_JUMP_PCT = 5.0;
+const _MS_SPOT_CONFIRM_MS = 2500;
+const _MS_GUARDED_PRICE_FIELDS = {
+  spot:    { aux: ['spotChange', 'spotChgPct'] },
+  future:  { aux: ['futureChange', 'basis'] },
+  dayOpen: { aux: [] },
+  dayHigh: { aux: [] },
+  dayLow:  { aux: [] },
+};
+const _msLastGoodPrice = {};
+const _msPriceCandidates = {};
+const _msLastGoodChainLtp = {};
+let _msChainGuardKey = null;
+const _msLastGoodPill = {};
+const _msPillCandidates = {};
+const _msLastGoodIndexQuote = {};
+const _msIndexQuoteCandidates = {};
+const _msLastGoodProviderQuote = {};
+const _msProviderQuoteCandidates = {};
+const _MS_NUMERIC_SCALARS = [
+  'spot', 'spotChange', 'spotChgPct', 'future', 'futureChange', 'basis',
+  'atm', 'dte', 'totalPCR', 'maxPain', 'ceWall', 'peWall', 'atmIV', 'lotSize',
+  'dayOpen', 'dayHigh', 'dayLow', 'callPremium', 'putPremium',
+];
+
+function _msGuardPriceTick(state, field, auxKeys) {
+  const symbol = state.symbol ? String(state.symbol).toUpperCase() : '';
+  const value = Number(state[field]);
+  if (!symbol || !Number.isFinite(value) || value <= 0) return;
+  const last = (_msLastGoodPrice[field]
+    && _msLastGoodPrice[field].symbol === symbol)
+    ? _msLastGoodPrice[field] : null;
+  const deviates = !!last
+    && Math.abs(value - last.value) / last.value * 100 > _MS_SPOT_MAX_JUMP_PCT;
+  const aux = {};
+  auxKeys.forEach(k => { aux[k] = state[k]; });
+  if (!deviates) {
+    _msPriceCandidates[field] = null;
+    _msLastGoodPrice[field] = { symbol, value, aux };
+    return;
+  }
+  const now = Date.now();
+  const candidate = _msPriceCandidates[field];
+  const sameLevel = !!candidate
+    && candidate.symbol === symbol
+    && Math.abs(value - candidate.value) / candidate.value * 100 <= 1.0;
+  if (sameLevel && now - candidate.firstSeen >= _MS_SPOT_CONFIRM_MS) {
+    _msPriceCandidates[field] = null;
+    _msLastGoodPrice[field] = { symbol, value, aux };
+    return;
+  }
+  _msPriceCandidates[field] = sameLevel
+    ? candidate
+    : { symbol, value, firstSeen: now };
+  state[field] = last.value;
+  auxKeys.forEach(k => { state[k] = last.aux[k]; });
+}
+
+function _msGuardChainLtpTicks(state) {
+  const symbol = String(state.symbol || '').toUpperCase();
+  const expiry = String(state.expiry || '').toUpperCase();
+  const scope = `${symbol}|${expiry}`;
+  if (scope !== _msChainGuardKey) {
+    for (const k in _msLastGoodChainLtp) delete _msLastGoodChainLtp[k];
+    _msChainGuardKey = scope;
+  }
+  state.chain.forEach(row => {
+    if (!row || typeof row !== 'object') return;
+    const strike = Number(row.strike);
+    if (!Number.isFinite(strike)) return;
+    ['ceLTP', 'peLTP'].forEach(field => {
+      const side = field === 'ceLTP' ? 'CE' : 'PE';
+      const ltp = Number(row[field]);
+      if (!Number.isFinite(ltp)) return;
+      const key = `${scope}|${strike}|${side}`;
+      const last = _msLastGoodChainLtp[key];
+      const spotRef = Number(state.spot);
+      if (ltp > 0 && Number.isFinite(spotRef) && spotRef > 0) {
+        const bound = side === 'CE' ? spotRef * 1.2 : strike * 1.2;
+        if (ltp > bound) {
+          row[field] = last > 0 ? last : null;
+          return;
+        }
+      }
+      if (ltp > 0 && last > 0 && (ltp > last * 10 || ltp < last / 10)) {
+        row[field] = last;
+        return;
+      }
+      _msLastGoodChainLtp[key] = ltp;
+    });
+  });
+}
+
+function _msGuardIndexPillTick(entry) {
+  if (!entry || typeof entry !== 'object') return;
+  const symbol = String(entry.BackendSymbol || entry.Symbol || '').trim().toUpperCase();
+  const value = Number(entry['Last Price']);
+  if (!symbol || !Number.isFinite(value) || value <= 0) return;
+  const last = _msLastGoodPill[symbol] || null;
+  const deviates = !!last
+    && Math.abs(value - last.value) / last.value * 100 > _MS_SPOT_MAX_JUMP_PCT;
+  if (!deviates) {
+    _msPillCandidates[symbol] = null;
+    _msLastGoodPill[symbol] = {
+      value,
+      change: entry['Change'],
+      pct: entry['% Change'],
+    };
+    return;
+  }
+  const now = Date.now();
+  const candidate = _msPillCandidates[symbol];
+  const sameLevel = !!candidate
+    && Math.abs(value - candidate.value) / candidate.value * 100 <= 1.0;
+  if (sameLevel && now - candidate.firstSeen >= _MS_SPOT_CONFIRM_MS) {
+    _msPillCandidates[symbol] = null;
+    _msLastGoodPill[symbol] = {
+      value,
+      change: entry['Change'],
+      pct: entry['% Change'],
+    };
+    return;
+  }
+  _msPillCandidates[symbol] = sameLevel
+    ? candidate
+    : { value, firstSeen: now };
+  entry['Last Price'] = last.value;
+  entry['Change'] = last.change;
+  entry['% Change'] = last.pct;
+}
+
+function _msGuardIndexQuotesMap(map) {
+  Object.keys(map).forEach(symbol => {
+    const entry = map[symbol];
+    if (!entry || typeof entry !== 'object') return;
+    const key = String(symbol).toUpperCase();
+    const value = Number(entry.spot);
+    if (!Number.isFinite(value) || value <= 0) return;
+    const last = _msLastGoodIndexQuote[key] || null;
+    const deviates = !!last
+      && Math.abs(value - last.spot) / last.spot * 100 > _MS_SPOT_MAX_JUMP_PCT;
+    if (!deviates) {
+      _msIndexQuoteCandidates[key] = null;
+      _msLastGoodIndexQuote[key] = { spot: value, chgPct: entry.spotChgPct };
+      return;
+    }
+    const now = Date.now();
+    const candidate = _msIndexQuoteCandidates[key];
+    const sameLevel = !!candidate
+      && Math.abs(value - candidate.spot) / candidate.spot * 100 <= 1.0;
+    if (sameLevel && now - candidate.firstSeen >= _MS_SPOT_CONFIRM_MS) {
+      _msIndexQuoteCandidates[key] = null;
+      _msLastGoodIndexQuote[key] = { spot: value, chgPct: entry.spotChgPct };
+      return;
+    }
+    _msIndexQuoteCandidates[key] = sameLevel
+      ? candidate
+      : { spot: value, firstSeen: now };
+    entry.spot = last.spot;
+    entry.spotChgPct = last.chgPct;
+  });
+}
+
+function _msGuardProviderQuotes(payload) {
+  const quotes = payload.quotes;
+  if (!quotes || typeof quotes !== 'object') return;
+  const symbol = String(payload.symbol || '').toUpperCase();
+  if (!symbol) return;
+  Object.keys(quotes).forEach(provider => {
+    const entry = quotes[provider];
+    if (!entry || typeof entry !== 'object') return;
+    const value = Number(entry.price);
+    if (!Number.isFinite(value) || value <= 0) return;
+    const key = `${symbol}|${String(provider).toUpperCase()}`;
+    const last = _msLastGoodProviderQuote[key] || null;
+    const deviates = !!last
+      && Math.abs(value - last.price) / last.price * 100 > _MS_SPOT_MAX_JUMP_PCT;
+    if (!deviates) {
+      _msProviderQuoteCandidates[key] = null;
+      _msLastGoodProviderQuote[key] = { price: value };
+      return;
+    }
+    const now = Date.now();
+    const candidate = _msProviderQuoteCandidates[key];
+    const sameLevel = !!candidate
+      && Math.abs(value - candidate.price) / candidate.price * 100 <= 1.0;
+    if (sameLevel && now - candidate.firstSeen >= _MS_SPOT_CONFIRM_MS) {
+      _msProviderQuoteCandidates[key] = null;
+      _msLastGoodProviderQuote[key] = { price: value };
+      return;
+    }
+    _msProviderQuoteCandidates[key] = sameLevel
+      ? candidate
+      : { price: value, firstSeen: now };
+    entry.price = last.price;
+  });
+}
+
+/**
+ * Normalize and sanitize merged market state at the WebSocket store boundary.
+ */
+function normalizeAndSanitizeMarketState(state) {
+  if (!state || typeof state !== 'object') return state;
+  if (typeof state.symbol === 'string') {
+    state.symbol = state.symbol.trim().toUpperCase();
+  }
+  for (let i = 0; i < _MS_NUMERIC_SCALARS.length; i += 1) {
+    const field = _MS_NUMERIC_SCALARS[i];
+    if (typeof state[field] === 'string' && state[field].trim() !== '') {
+      const parsed = Number(state[field]);
+      if (Number.isFinite(parsed)) state[field] = parsed;
+    }
+  }
+  Object.keys(_MS_GUARDED_PRICE_FIELDS).forEach(field => {
+    _msGuardPriceTick(state, field, _MS_GUARDED_PRICE_FIELDS[field].aux);
+  });
+  if (Array.isArray(state.allIndices)) {
+    state.allIndices.forEach(entry => _msGuardIndexPillTick(entry));
+  }
+  if (state.indexQuotes && typeof state.indexQuotes === 'object') {
+    _msGuardIndexQuotesMap(state.indexQuotes);
+  }
+  if (state.providerIndicativeQuotes && typeof state.providerIndicativeQuotes === 'object') {
+    _msGuardProviderQuotes(state.providerIndicativeQuotes);
+  }
+  const cas = state.casIndicative;
+  if (cas && typeof cas === 'object' && cas.status === 'live') {
+    const casValue = Number(cas.value);
+    if (Number.isFinite(casValue) && casValue > 0) {
+      const spotRef = Number(state.spot);
+      if (Number.isFinite(spotRef) && spotRef > 0
+          && Math.abs(casValue - spotRef) / spotRef * 100 > 5) {
+        cas.value = null;
+        cas.status = 'unavailable';
+        cas.reason = 'guarded_foreign_print';
+      }
+    }
+  }
+  if (Array.isArray(state.chain) && state.chain.length) {
+    _msGuardChainLtpTicks(state);
+  }
+  return state;
+}
+
+/**
+ * Produce a versioned, shallow-immutable snapshot object for downstream renderers.
+ */
+function freezeMarketSnapshot(source, meta = {}) {
+  if (!source || typeof source !== 'object') return source;
+  const snap = { ...source };
+  if (Array.isArray(source.chain)) snap.chain = Object.freeze(source.chain.slice());
+  if (Array.isArray(source.greeks)) snap.greeks = Object.freeze(source.greeks.slice());
+  if (Array.isArray(source.signals)) snap.signals = Object.freeze(source.signals.slice());
+  if (meta.snapshotVersion != null) snap._snapshotVersion = meta.snapshotVersion;
+  if (meta.baselineVersion !== undefined) snap._baselineVersion = meta.baselineVersion;
+  if (meta.mode) snap._projectedMode = meta.mode;
+  return Object.freeze(snap);
+}
+
 class MarketStore {
   constructor() {
     this.state = null;
+    this.snapshot = null;
+    this.snapshotVersion = 0;
     this.baselineVersion = null;
     this.listeners = { change: [], baselineMismatch: [] };
+  }
+
+  getSnapshot() {
+    return this.snapshot || this.state;
   }
 
   on(event, fn) {
@@ -115,38 +380,26 @@ class MarketStore {
     (this.listeners[event] || []).forEach(fn => fn(...args));
   }
 
-  // Feed one raw parsed WS message in. Moved verbatim out of the old
-  // WSManager.mergeDelta() — same three message shapes, same
-  // portfolio/orders carry-over on 'full' resync — just renamed to make
-  // clear it's the store's ingestion point, not a socket concern.
+  // Feed one raw parsed WS message in. Normalized & sanitized at the boundary
+  // and published downstream as a versioned, immutable snapshot.
   ingest(msg) {
+    const messageType = msg && msg.type ? msg.type : 'full';
     if (!msg || !msg.type) { // backend sent a plain full snapshot, no envelope
       this.state = msg;
     } else if (msg.type === 'full') {
-      // 'full' replaces the entire market-data payload wholesale — but
-      // portfolio/orders are a separate feed (PT_ENGINE), not part of
-      // LAST_PAYLOAD, and only get re-sent on connect or on the next
-      // place_order. A 'full' resync fires any time _LAST_SENT resets
-      // server-side (startup, or switch_symbol() on a ticker-pill click),
-      // and used to silently wipe state.portfolio/state.orders back to
-      // undefined, freezing the paper trading panel on '—' until the next
-      // order was placed. Carry them across the replace.
       const prevPortfolio = this.state && this.state.portfolio;
       const prevOrders = this.state && this.state.orders;
-      this.state = msg.payload;
+      this.state = msg.payload ? { ...msg.payload } : msg.payload;
       this.baselineVersion = msg.version || null;
-      if(prevPortfolio !== undefined) this.state.portfolio = prevPortfolio;
-      if(prevOrders !== undefined) this.state.orders = prevOrders;
+      if (prevPortfolio !== undefined && this.state) this.state.portfolio = prevPortfolio;
+      if (prevOrders !== undefined && this.state) this.state.orders = prevOrders;
     } else if (msg.type === 'delta') {
-      // ws_server_live.py's compute_diff() output — must be patched with
-      // applyDelta, not merged under a literal "delta" key like the generic
-      // branch below would do.
-      if(!this.state || !msg.baseVersion || msg.baseVersion !== this.baselineVersion) {
+      if (!this.state || !msg.baseVersion || msg.baseVersion !== this.baselineVersion) {
         this.emit('baselineMismatch', {
           expected: this.baselineVersion,
           received: msg.baseVersion || null,
         });
-        return this.state;
+        return this.getSnapshot();
       }
       applyDelta(this.state, msg.payload);
       if (
@@ -165,30 +418,44 @@ class MarketStore {
         }
       }
     } else {
-      if(!this.state) this.state = {};
-      deepMerge(this.state, {[msg.type]: msg.payload});
+      if (!this.state) this.state = {};
+      deepMerge(this.state, { [msg.type]: msg.payload });
     }
-    this.emit('change', this.state, {
+    if (this.state && (messageType === 'full' || messageType === 'delta')) {
+      normalizeAndSanitizeMarketState(this.state);
+    } else if (this.state && messageType === 'indexQuotes' && this.state.indexQuotes) {
+      _msGuardIndexQuotesMap(this.state.indexQuotes);
+    } else if (this.state && messageType === 'providerIndicativeQuotes' && this.state.providerIndicativeQuotes) {
+      _msGuardProviderQuotes(this.state.providerIndicativeQuotes);
+    }
+    this.snapshotVersion += 1;
+    this.snapshot = this.state
+      ? freezeMarketSnapshot(this.state, {
+          snapshotVersion: this.snapshotVersion,
+          baselineVersion: this.baselineVersion,
+        })
+      : this.state;
+    const emittedSnapshot = this.getSnapshot();
+    this.emit('change', emittedSnapshot, {
       messageType: msg && msg.type ? msg.type : 'full',
+      snapshotVersion: this.snapshotVersion,
     });
-    // Phase 5 (event-bus.js): same merged state, published on the shared
-    // bus as 'market:update' alongside the existing 'change' emit above —
-    // DataService's store.on('change', ...) subscription (data-service.js)
-    // is untouched, so this is additive only.
-    if (window.eventBus) {
+    if (typeof window !== 'undefined' && window.eventBus) {
       window.eventBus.emit('market:update', {
         messageType: msg && msg.type ? msg.type : 'full',
         version: this.baselineVersion,
+        snapshotVersion: this.snapshotVersion,
       });
-      if (this.state && this.state.decision) {
+      if (emittedSnapshot && emittedSnapshot.decision) {
         window.eventBus.emit('decision:update', {
-          stateVersion: this.state.decision.stateVersion || null,
+          stateVersion: emittedSnapshot.decision.stateVersion || null,
+          snapshotVersion: this.snapshotVersion,
         });
       }
       if (msg && (msg.type === 'portfolio' || msg.type === 'orders')) {
         window.eventBus.emit('paper:portfolio-update', { source: msg.type });
       }
     }
-    return this.state;
+    return emittedSnapshot;
   }
 }

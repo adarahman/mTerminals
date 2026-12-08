@@ -59,6 +59,8 @@ def log_health_transition(snapshot):
 
 def build_health_snapshot(state, market_session_status, now=None):
     """Construct the health contract from one coordinator state snapshot."""
+    from server.commodity_prices_api import get_commodity_persistence_status
+
     return build_snapshot(
         HealthInputs(
             process_started_at=state["process_started_at"],
@@ -76,6 +78,7 @@ def build_health_snapshot(state, market_session_status, now=None):
             smartapi_connected=state["smartapi_connected"],
             upstox_connected=state["upstox_connected"],
             shoonya_connected=state["shoonya_connected"],
+            commodity_persistence=get_commodity_persistence_status(),
         ), now=now,
     )
 

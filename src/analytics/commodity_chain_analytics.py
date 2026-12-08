@@ -21,7 +21,10 @@ from analytics.capital_futures_confirmation import (
 from analytics.market_regime import classify_market_regime
 from analytics.smart_money_summary import compute_smart_money_summary
 from application.payload_builders.export_sections import build_vol_oi_ratios
-from application.payload_builders.strategies import build_strategies
+from application.payload_builders.strategies import (
+    align_strategies_with_auto_strategy,
+    build_strategies,
+)
 from decision.strategy_selection import suggest_strategy
 from oi.capital_metrics import compute_capital_metrics, compute_chain_metrics
 from oi.footprint_score import (
@@ -410,6 +413,11 @@ def build_commodity_chain_analytics(
             "NORMAL",
             35.0,
             wing_ltp=wing_ltp,
+        )
+        align_strategies_with_auto_strategy(
+            strategies,
+            auto_strategy,
+            fallback_expiry=expiry_label,
         )
 
     active_signals = _build_commodity_active_signals(

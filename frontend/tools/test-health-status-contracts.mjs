@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
 import vm from 'node:vm';
+import * as formattersMod from '../shared/modules/formatters.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(root, rel), 'utf8');
@@ -61,7 +62,7 @@ for (const [name, ok] of checks) {
     isFuturesReferenceVisible: () => true,
   });
   context.window.window = context.window;
-  vm.runInContext(read('shared/utils/formatters.js'), context);
+  Object.assign(context, formattersMod);
   vm.runInContext(read('Dashboard/chain/market-context.js'), context);
   vm.runInContext(`function ChainView() {}`, context);
   vm.runInContext(read('Dashboard/chain/chain-template.js'), context);

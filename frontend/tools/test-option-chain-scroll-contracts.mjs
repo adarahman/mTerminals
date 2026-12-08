@@ -5,8 +5,6 @@ import process from 'node:process';
 const root = path.resolve(import.meta.dirname, '..');
 const renderer = fs.readFileSync(
   path.join(root, 'Dashboard/chain/chain-analytics-renderer.js'), 'utf8');
-const controls = fs.readFileSync(
-  path.join(root, 'Dashboard/chain/chain-controls.js'), 'utf8');
 const modalManager = fs.readFileSync(
   path.join(root, 'Dashboard/modal-manager.js'), 'utf8');
 const styles = fs.readFileSync(path.join(root, 'styles/panels.css'), 'utf8');

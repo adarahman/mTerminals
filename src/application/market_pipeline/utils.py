@@ -1,6 +1,7 @@
 """
 Shared market pipeline utilities.
 """
+from market.instruments.lot_sizes import get_lot_size as _canonical_lot_size
 from market.option_chain.oi_change import PreviousCloseOiTracker
 
 def safe_float(value, default=0.0):
@@ -16,16 +17,8 @@ def safe_float(value, default=0.0):
         return default
     
 def lot_size(underlying: str) -> int:
-    """
-    Return lot size for underlying.
-    """
-    lots = {
-        "NIFTY": 75,
-        "BANKNIFTY": 35,
-        "FINNIFTY": 65,
-        "MIDCPNIFTY": 140,
-    }
-    return lots.get(str(underlying).upper(), 1)
+    """Resolve lot size through the canonical lot-sizes registry (fail closed)."""
+    return _canonical_lot_size(underlying, default=None)
 
 
 from brokers.symbol_names import (

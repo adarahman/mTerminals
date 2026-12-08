@@ -281,7 +281,12 @@ ChainView.prototype._rerenderChainPanels = function() {
   if (window.dashboardInstrumentMode === 'commodity'
       && window.commodityPrices
       && typeof window.commodityPrices._toSharedDashboardData === 'function') {
-    _data = window.commodityPrices._toSharedDashboardData();
+    const sharedCommodity = window.commodityPrices._toSharedDashboardData();
+    if (typeof app !== 'undefined' && app.data && typeof app.data.setProjectedData === 'function') {
+      app.data.setProjectedData(sharedCommodity, 'commodity');
+    } else {
+      _data = sharedCommodity;
+    }
   }
   if(!_data) return;
   if(app.modal && typeof app.modal._updateOptionChainContext === 'function') app.modal._updateOptionChainContext();
@@ -620,8 +625,11 @@ ChainView.prototype._rerenderChainPanels = function() {
     // computeNetGEX (metrics.js, IA redesign step 6) — `greeks` here is
     // the same visible-range array as renderDashboard's, so this stays
     // consistent with what the Greeks/Net GEX Alerts card itself shows.
-    _data.totalGEX = computeNetGEX(greeks);
-    return renderExecutiveDashboard(_data);
+    const totalGEX = computeNetGEX(greeks);
+    const execSnapshot = _data.totalGEX === totalGEX
+      ? _data
+      : Object.freeze({ ..._data, totalGEX });
+    return renderExecutiveDashboard(execSnapshot);
   }, { guardKey: 'chainSummary' });
 
   if (window.updateGreeksMoneynessChart) window.updateGreeksMoneynessChart(_data);

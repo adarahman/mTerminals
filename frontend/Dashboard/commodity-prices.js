@@ -27,6 +27,11 @@ class CommodityPricesView {
     this.newsRefreshPending = false;
     this.latestQuote = null;
     this.lastLiveQuoteAt = 0;
+    this.lastRestQuoteAt = 0;
+    this.wsStaleThresholdMs = 12000;
+    this.fallbackPollIntervalMs = 5000;
+    this.restContextIntervalMs = 30000;
+    this.benchmarkPollIntervalMs = 5000;
     this.latestQuoteError = '';
     this.latestProvider = '';
     this.latestBenchmarks = {};
@@ -63,7 +68,10 @@ class CommodityPricesView {
     if (this.inventoryTimer !== null) window.clearInterval(this.inventoryTimer);
     if (this.benchmarkTimer !== null) window.clearInterval(this.benchmarkTimer);
     this.refresh();
-    this.timer = window.setInterval(() => this._refreshQuote(this.symbol), 1000);
+    this.timer = window.setInterval(
+      () => this._pollQuoteIfNeeded(this.symbol),
+      this.fallbackPollIntervalMs,
+    );
     this.chainTimer = window.setInterval(() => {
       if (!document.hidden) this._refreshOptionChain(this.symbol);
     }, 10000);
@@ -75,10 +83,10 @@ class CommodityPricesView {
     this.inventoryTimer = window.setInterval(() => {
       if (!document.hidden) this.refreshInventory(true);
     }, 1800000);
-    this.startBenchmarkPolling(1000);
+    this.startBenchmarkPolling(this.benchmarkPollIntervalMs);
   }
 
-  startBenchmarkPolling(intervalMs = 3000) {
+  startBenchmarkPolling(intervalMs = 5000) {
     if (window.dashboardInstrumentMode === 'currency') return;
     if (this.benchmarkTimer !== null) window.clearInterval(this.benchmarkTimer);
     this.refreshBenchmarks();
@@ -236,9 +244,52 @@ class CommodityPricesView {
     }
   }
 
+  _reportQuoteStale(symbol, ageMs) {
+    if (typeof window !== 'undefined' && window.dashboardInstrumentMode !== 'commodity') return;
+    if (symbol && symbol !== this.symbol) return;
+    const staleSec = Number.isFinite(ageMs) ? Math.max(1, Math.round(ageMs / 1000)) : null;
+    const msg = staleSec !== null
+      ? `Commodity feed stale (${staleSec}s without live tick) — recovering via REST.`
+      : 'Commodity feed stale — recovering via REST.';
+    const status = document.getElementById('commodity-price-status');
+    if (status) {
+      status.dataset.tone = 'stale';
+      status.dataset.status = 'stale';
+      status.textContent = 'STALE';
+      status.title = msg;
+    }
+    const sourceStatus = document.querySelector('.data-source-status-pill');
+    if (sourceStatus) {
+      sourceStatus.textContent = 'STALE';
+      sourceStatus.dataset.status = 'stale';
+      sourceStatus.title = msg;
+    }
+  }
+
+  _pollQuoteIfNeeded(symbol = this.symbol) {
+    if (typeof document !== 'undefined' && document.hidden) return Promise.resolve(false);
+    const targetSymbol = String(symbol || this.symbol || '').toUpperCase();
+    if (!targetSymbol || targetSymbol !== this.symbol) return Promise.resolve(false);
+    const now = Date.now();
+    const liveAgeMs = this.lastLiveQuoteAt ? Math.max(0, now - this.lastLiveQuoteAt) : Infinity;
+    const restAgeMs = this.lastRestQuoteAt ? Math.max(0, now - this.lastRestQuoteAt) : Infinity;
+    const wsFresh = liveAgeMs < this.wsStaleThresholdMs;
+    if (wsFresh) {
+      if (restAgeMs < this.restContextIntervalMs) return Promise.resolve(false);
+      return this._refreshQuote(targetSymbol);
+    }
+    const feedAgeMs = Math.min(liveAgeMs, restAgeMs);
+    if ((this.latestQuote || this.lastLiveQuoteAt > 0 || this.lastRestQuoteAt > 0)
+        && feedAgeMs >= this.wsStaleThresholdMs) {
+      this._reportQuoteStale(targetSymbol, feedAgeMs);
+    }
+    return this._refreshQuote(targetSymbol);
+  }
+
   _resetForSymbol(symbol) {
     this.latestQuote = null;
     this.lastLiveQuoteAt = 0;
+    this.lastRestQuoteAt = 0;
     this.latestQuoteError = '';
     this.latestProvider = '';
     this.latestChainPayload = null;
@@ -435,19 +486,16 @@ class CommodityPricesView {
     if (symbol !== this.symbol) {
       this.quoteCache.set(symbol, {
         quote: { ...quote },
-        provider: payload.provider || 'SMARTAPI',
+        provider: payload.provider || this.latestProvider || '',
         receivedAt: Date.now(),
       });
       return;
     }
     if (this.futureExpiry
         && this._normalizeExpiry(quote.Expiry) !== this._normalizeExpiry(this.futureExpiry)) return;
-    // SMARTAPI_WS ticks bypass the REST getMarketData identity check —
-    // Angel's WS feed can attach a foreign instrument's LTP to our token.
-    // The quote's Underlying/Contract are OUR metadata here, so identity
-    // can't catch it; cross-validate against the last REST-accepted LTP
-    // instead (REST polls every 1s and is identity-checked end to end).
-    if (quote.FutSource === 'SMARTAPI_WS') {
+    // Streaming WS ticks bypass the REST market-data identity check —
+    // cross-validate against the last REST-accepted LTP regardless of provider.
+    if (String(quote.FutSource || '').endsWith('_WS')) {
       const wsLtp = Number(quote.LTP);
       const restLtp = Number(((this._restLtpByKey) || {})[this._quoteGuardKey()]);
       if (Number.isFinite(wsLtp) && wsLtp > 0 && Number.isFinite(restLtp) && restLtp > 0
@@ -456,7 +504,7 @@ class CommodityPricesView {
     if (!this._acceptQuoteTick(quote)) return;
     this.quoteCache.set(symbol, {
       quote: { ...quote },
-      provider: payload.provider || 'SMARTAPI',
+      provider: payload.provider || this.latestProvider || '',
       receivedAt: Date.now(),
     });
     this._markSelectedCommodityFeedFresh(this.symbol);
@@ -465,7 +513,7 @@ class CommodityPricesView {
     // keeping a reference lets a later COPPER/GOLD tick overwrite this quote.
     this.latestQuote = { ...quote };
     this.latestQuoteError = '';
-    this.latestProvider = payload.provider || 'SMARTAPI';
+    this.latestProvider = payload.provider || this.latestProvider || '';
     this._ensureFutureExpiriesFromQuote(symbol, quote);
     this._syncContractLabel(quote);
     this._setText('commodity-price-ltp', this._format(quote.LTP));
@@ -490,7 +538,7 @@ class CommodityPricesView {
       status.dataset.tone = 'live';
       status.dataset.status = 'live';
       status.textContent = 'LIVE';
-      status.title = `Live MCX quote via ${this.latestProvider}`;
+      status.title = `Live MCX quote via ${this.latestProvider || 'active provider'}`;
     }
     this._setText('commodity-updated-time', new Date().toLocaleTimeString('en-IN', {
       timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit',
@@ -498,10 +546,17 @@ class CommodityPricesView {
     this._syncSharedQuoteContext();
   }
 
+  _projectSharedData(data) {
+    if (typeof app !== 'undefined' && app.data && typeof app.data.setProjectedData === 'function') {
+      return app.data.setProjectedData(data, 'commodity');
+    }
+    if (typeof _data !== 'undefined') _data = data;
+    return data;
+  }
+
   _syncSharedQuoteContext() {
     if (window.dashboardInstrumentMode !== 'commodity') return;
-    const sharedData = this._toSharedDashboardData();
-    if (typeof _data !== 'undefined') _data = sharedData;
+    const sharedData = this._projectSharedData(this._toSharedDashboardData());
     const chainView = typeof app !== 'undefined' && app.chain;
     if (chainView && typeof chainView.patchCommodityMiniChart === 'function') {
       chainView.patchCommodityMiniChart(sharedData);
@@ -1102,6 +1157,7 @@ class CommodityPricesView {
         provider: payload.provider || '',
         receivedAt: Date.now(),
       });
+      this.lastRestQuoteAt = Date.now();
       this._markSelectedCommodityFeedFresh(symbol);
       // The REST quote carries minute-bucketed price/OI/volume history even
       // when a fresher WebSocket tick owns the displayed live price. Render
@@ -1410,8 +1466,7 @@ class CommodityPricesView {
     const host = document.getElementById('commodity-chain-shared');
     const chainView = typeof app !== 'undefined' && app.chain;
     if (!host || !chainView || typeof chainView.buildChainSummaryHtml !== 'function') return;
-    const data = this._toSharedDashboardData();
-    if (typeof _data !== 'undefined') _data = data;
+    const data = this._projectSharedData(this._toSharedDashboardData());
     this._renderSharedMarketPulse(data);
     // Keep one physical #option-chain-table mounted inside the modal while open;
     // patch its rows in place through the shared _rerenderChainPanels path.
@@ -1440,8 +1495,7 @@ class CommodityPricesView {
 
   _renderAnalysis(analysis) {
     this.latestAnalysis = analysis || {};
-    const sharedData = this._toSharedDashboardData();
-    if (typeof _data !== 'undefined') _data = sharedData;
+    const sharedData = this._projectSharedData(this._toSharedDashboardData());
     this._renderSharedMarketPulse(sharedData);
     const chainView = typeof app !== 'undefined' && app.chain;
     const dashboard = document.getElementById('dashboard');
@@ -1905,7 +1959,13 @@ class CommodityPricesView {
       dataSource: window.AppState?.wsState?.dataSource || this.latestProvider || '',
       expiry,
       dte,
-      lotSize: Number(rawChain.lot_size) || Number(quote.LotSize) || undefined,
+      lotSize: (() => {
+        const resolved = Number(rawChain.lot_size) || Number(quote.LotSize) || undefined;
+        if (this.symbol && resolved && typeof window.ptSetAuthoritativeLotSize === 'function') {
+          window.ptSetAuthoritativeLotSize(this.symbol, resolved);
+        }
+        return resolved;
+      })(),
       atm: atmNum,
       strikeStep: stepNum,
       step: stepNum,
@@ -2020,18 +2080,29 @@ class CommodityPricesView {
       const visibleWorkspaces = new Set(
         activeDest === 'analytics' && activeSeg !== 'overview' ? [activeSeg] : []
       );
+      const simCardHtml = typeof chainView.buildStrategySimulatorCardHtml === 'function'
+        ? chainView.buildStrategySimulatorCardHtml(data)
+        : '';
       dashboard.insertAdjacentHTML(
         'beforeend',
         chainView.buildAnalyticsWorkspacesHtml(data, {
           includeOverview: true,
           activeAnalyticsSegment: activeSeg,
           visibleWorkspaces,
-        }) + '<div id="decision-detail-dock" class="market-bottom-detail"></div>'
+        }) + `<div id="decision-detail-dock" class="market-bottom-detail">${simCardHtml}</div>`
       );
       if (typeof renderVelocity === 'function') renderVelocity(typeof _velWin !== 'undefined' ? _velWin : 5);
       if (typeof simInit === 'function' && document.getElementById('sim-gex-canvas')) simInit();
     } else {
-      const simCard = document.getElementById('strategy-simulator-card');
+      let simCard = document.getElementById('strategy-simulator-card');
+      const dockEl = document.getElementById('decision-detail-dock');
+      if (!simCard && dockEl && typeof chainView.buildStrategySimulatorCardHtml === 'function') {
+        const simCardHtml = chainView.buildStrategySimulatorCardHtml(data);
+        if (simCardHtml) {
+          dockEl.insertAdjacentHTML('beforeend', simCardHtml);
+          simCard = document.getElementById('strategy-simulator-card');
+        }
+      }
       const hasStratsUi = Boolean(document.getElementById('sec-strats'));
       const wantsStratsUi = Array.isArray(data.strategies) && data.strategies.length > 0;
       const stratsSig = wantsStratsUi
@@ -2069,8 +2140,7 @@ class CommodityPricesView {
     if (!dashboard || !slot || !chainView) return;
     const legacyLoader = document.getElementById('loader');
     if (legacyLoader) legacyLoader.style.display = 'none';
-    const data = this._toSharedDashboardData();
-    if (typeof _data !== 'undefined') _data = data;
+    const data = this._projectSharedData(this._toSharedDashboardData());
     const existingTopBar = dashboard.querySelector('#sec-topbar');
     const hasCommodityTopBar = existingTopBar?.classList.contains('commodity-topbar');
     const existingDecision = dashboard.querySelector('#sec-decision');
@@ -2125,7 +2195,7 @@ class CommodityPricesView {
     if (decisionDetail && decisionDetailDock) {
       const oldDocked = decisionDetailDock.querySelector('#decision-detail-card');
       if (oldDocked) oldDocked.replaceWith(decisionDetail);
-      else decisionDetailDock.appendChild(decisionDetail);
+      else decisionDetailDock.prepend(decisionDetail);
     }
     // Pin the quote/stats card directly under the top bar (above the
     // decision panel) — it ships inside the lower dashboard slot but is

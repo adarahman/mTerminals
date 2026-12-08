@@ -48,8 +48,9 @@ window.sendWsMessage = sendWsMessage;
 // or for any symbol (stock F&O, BANKEX, SENSEX50, ...) that was never
 // added to the hand-maintained list.
 //
-// PT_LOT_SIZES is a client-side CACHE, not a source of truth: it starts
-// empty and fills in as ptGetLotSize() below resolves each symbol.
+// PT_LOT_SIZES is a client-side CACHE populated exclusively from backend
+// authoritative sources (/api/lot-sizes and live snapshot lotSize fields).
+// It starts empty and never falls back to a hardcoded lot-size table.
 const PT_LOT_SIZES = {};
 
 // First-paint fallback before the backend's full fnoSymbols universe arrives.
@@ -57,21 +58,21 @@ const PT_LOT_SIZES = {};
 // as a normal dashboard payload is received.
 const PT_KNOWN_SYMBOLS = ['NIFTY', 'BANKNIFTY', 'MIDCPNIFTY', 'SENSEX', 'FINNIFTY'];
 
-// Only used if the backend lookup has never succeeded for this symbol AND
-// there's nothing cached yet (e.g. page just loaded, request in flight or
-// failed). Deliberately small — anything not in here fails loud (returns
-// null) instead of quietly pricing/margining against a guessed lot size.
-// Emergency-only until /api/lot-sizes responds (FUT-derived server map).
-// Keep roughly aligned with a recent master snapshot — never treat as source of truth.
-const PT_LOT_SIZE_HARDCODED_FALLBACK = { NIFTY:65, BANKNIFTY:30, MIDCPNIFTY:120, SENSEX:20, FINNIFTY:65 };
+function ptSetAuthoritativeLotSize(symbol, lotSize){
+  const sym = String(symbol || '').trim().toUpperCase();
+  const parsed = Number(lotSize);
+  if(!sym || !Number.isInteger(parsed) || parsed <= 0) return;
+  PT_LOT_SIZES[sym] = parsed;
+}
+window.ptSetAuthoritativeLotSize = ptSetAuthoritativeLotSize;
 
 // Synchronous lookup for hot paths (charge calcs, PnL, table renders).
-// Returns the cached value if we have one, else the narrow static
-// fallback, else null (caller must handle "unknown" rather than silently
-// treating it as 1 lot, which was the previous bug).
+// Returns the authoritative backend-cached value if resolved, else null
+// (caller must fail closed / skip rather than estimating a lot size).
 function ptGetLotSize(symbol){
-  if (PT_LOT_SIZES[symbol] != null) return PT_LOT_SIZES[symbol];
-  if (PT_LOT_SIZE_HARDCODED_FALLBACK[symbol] != null) return PT_LOT_SIZE_HARDCODED_FALLBACK[symbol];
+  const sym = String(symbol || '').trim().toUpperCase();
+  if (!sym) return null;
+  if (PT_LOT_SIZES[sym] != null) return PT_LOT_SIZES[sym];
   return null;
 }
 
@@ -220,11 +221,9 @@ window.ptRenderMarketDepthHtml = ptRenderMarketDepthHtml;
 
 // Every call site below used to do `ptGetLotSize(x) || 1`, which silently
 // re-introduced the exact bug the null-return above was meant to prevent:
-// any symbol that isn't one of the 5 indices in PT_LOT_SIZE_HARDCODED_FALLBACK
-// (i.e. every stock F&O name, BANKEX, SENSEX50, ...) priced/PnL'd/margined
-// against a lot size of 1 until /api/lot-sizes happened to resolve it —
-// wrong by whatever that symbol's real lot size is (e.g. off by 250x for a
-// stock with lot size 250), with nothing on screen indicating the number
+// any symbol not yet resolved from /api/lot-sizes or the live snapshot
+// would price/PnL/margin against a lot size of 1 — wrong by whatever that
+// symbol's real lot size is, with nothing on screen indicating the number
 // was unreliable. Route unresolved lookups through here instead: log once
 // per symbol (not once per render) and let each caller decide how to
 // represent "unknown" (skip the contribution, show "—", skip a live
@@ -247,10 +246,15 @@ async function ptRefreshLotSizes(){
     const res = await fetch(Config.api.lotSizes);
     if(!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
-    Object.assign(PT_LOT_SIZES, data);
+    if(data && typeof data === 'object'){
+      Object.entries(data).forEach(([sym, val]) => ptSetAuthoritativeLotSize(sym, val));
+    }
     ptUpdateLotSizeHint();
+    if(typeof renderPaperTradingPanel === 'function' && typeof AppState !== 'undefined' && AppState.wsState){
+      renderPaperTradingPanel(AppState.wsState);
+    }
   }catch(e){
-    Logger.warn('paper-trading', 'lot size refresh failed, using cached/fallback values', e);
+    Logger.warn('paper-trading', 'lot size refresh failed, keeping authoritative cached values only', e);
   }
 }
 
@@ -299,6 +303,27 @@ const PT_CHARGE_RATES = {
   gstRate:          0.18,       // GST: 18% on (exchange txn charge + SEBI fee + brokerage)
   brokeragePerOrder:20,         // flat ₹20/order brokerage (matches broker's actual charge)
 };
+
+let _ptActiveBrokerLabel = 'Broker';
+
+function ptSetActiveBrokerLabel(label) {
+  const cleaned = String(label || '').trim();
+  if (cleaned) _ptActiveBrokerLabel = cleaned;
+  return _ptActiveBrokerLabel;
+}
+
+function ptActiveBrokerLabel() {
+  return _ptActiveBrokerLabel || 'Broker';
+}
+
+function ptSyncChargeRates(rates) {
+  if (!rates || typeof rates !== 'object') return PT_CHARGE_RATES;
+  Object.keys(PT_CHARGE_RATES).forEach((key) => {
+    const val = Number(rates[key]);
+    if (Number.isFinite(val) && val >= 0) PT_CHARGE_RATES[key] = val;
+  });
+  return PT_CHARGE_RATES;
+}
 
 // Per-leg statutory charges on one FILLED order's premium turnover
 // (price × qty_lots × lot_size). Returns the breakdown plus a `total`,
@@ -937,7 +962,7 @@ function ptDispatchOrder(payload, errEl, btn){
       'Lot size: <b>' + (lotSize == null ? 'unresolved' : lotSize) + '</b><br>' +
       'Type: <b>' + payload.order_type + '</b> &nbsp; Price: <b>' + priceBit + '</b><br>' +
       'Estimated value: <b>' + (estimatedValue == null ? 'unavailable' : '₹' + ptFmtN(estimatedValue,2)) + '</b><br>' +
-      '<span style="opacity:.7;font-size:11px;">This will place a REAL order on your AngelOne account.</span>';
+      '<span style="opacity:.7;font-size:11px;">This will place a REAL order on your ' + ptEscAttr(typeof ptActiveBrokerLabel === 'function' ? ptActiveBrokerLabel() : 'broker') + ' account.</span>';
   }
 
   const overlay = $i('pt-live-confirm-overlay');

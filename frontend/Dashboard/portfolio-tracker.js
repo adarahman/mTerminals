@@ -49,7 +49,7 @@ function ptMountPortfolioPanel(){
         <div class="pt-portfolio-main">
     <div id="pt-view-live">
       <div class="pt-section pt-simulation-note">
-        <strong>LIVE ACCOUNT</strong> — positions, orders and trades come straight from your Angel One account. Charges are estimated statutory rates (Angel One only reports them on the contract note).
+        <strong>LIVE ACCOUNT</strong> — positions, orders and trades come straight from your connected broker account. Charges are estimated statutory rates (brokers report exact charges on the contract note).
       </div>
       <details id="pt-live-sec-positions" class="pt-section pt-collapsible" open>
         <summary class="pt-details-summary">
@@ -114,7 +114,7 @@ function ptMountPortfolioPanel(){
       </details>
       <details id="pt-live-sec-trades" class="pt-section pt-collapsible">
         <summary class="pt-details-summary">
-          <span style="font-size:12px;font-weight:700;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.05em;" title="Executed trades from your Angel One account (tradeBook). Charges are estimated statutory rates — Angel One only reports them on the contract note;">Trades (live)</span>
+          <span style="font-size:12px;font-weight:700;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.05em;" title="Executed trades from your connected broker account (trade book). Charges are estimated statutory rates — brokers report exact deductions on the contract note;">Trades (live)</span>
           <span>
           <span class="pt-section-count">Trades <b id="pt-live-trade-count-header">—</b></span>
           <span class="pt-section-count">Avg buy <b id="pt-live-avg-buy">—</b></span>
@@ -138,8 +138,8 @@ function ptMountPortfolioPanel(){
       <strong>SIMULATION ONLY</strong> — fills are not exchange confirmations. MARKET fills use the backend's latest live tick; LIMIT fills use the live tick that crosses the limit. Enter quantities in units; derivative quantities must be multiples of the resolved lot size.
     </div>
     <div class="pt-section" style="display:flex;gap:8px;align-items:center;">
-      <button type="button" onclick="ptImportBrokerTrades()" title="Wipe this paper book and import every executed AngelOne trade as FILLED paper orders at actual fill prices"
-        style="font-size:12px;font-weight:700;padding:5px 12px;border:none;border-radius:4px;background:#5bc0ae;color:#06231f;cursor:pointer;">⇩ Import AngelOne trades</button>
+      <button type="button" onclick="ptImportBrokerTrades()" title="Wipe this paper book and import every executed broker trade as FILLED paper orders at actual fill prices"
+        style="font-size:12px;font-weight:700;padding:5px 12px;border:none;border-radius:4px;background:#5bc0ae;color:#06231f;cursor:pointer;">⇩ Import broker trades</button>
       <span id="pt-import-status" style="font-size:12px;color:var(--text-muted,#888);"></span>
     </div>
     <div class="pt-section">
@@ -425,7 +425,7 @@ function ptChargeDetailRowHtml(chargeKey){
     + item('Brokerage', c.brokerage)
     + item('GST', c.gst)
     + '<span class="pt-charge-total"><b>Total</b> '+ptFmtN(c.total,2)+'</span>'
-    + '<small>Estimated statutory breakup — actual Angel One contract-note charges may differ.</small>'
+    + '<small>Estimated statutory breakup — actual broker contract-note charges may differ.</small>'
     + '</span>';
 }
 
@@ -513,8 +513,8 @@ function ptRenderPortfolioSummary(view){
       setHtmlIfChanged($i('pt-margin-used'), '<span title="Live account margin isn\'t wired up yet — see paper-trading-shared.js">not available (live)</span>');
       setHtmlIfChanged($i('pt-fund'), '<span title="Live account funds aren\'t wired up yet — see paper-trading-shared.js">not available (live)</span>');
     } else if (fundSummary.fundSource === 'live-real') {
-      setHtmlIfChanged($i('pt-margin-used'), '<span title="From AngelOne rmsLimit()">'+ptFmtN(fundSummary.marginBlocked)+'</span>');
-      setHtmlIfChanged($i('pt-fund'), '<span title="From AngelOne rmsLimit() — real account funds">'+ptFmtN(fundSummary.fund)+'</span>');
+      setHtmlIfChanged($i('pt-margin-used'), '<span title="From active broker funds API">'+ptFmtN(fundSummary.marginBlocked)+'</span>');
+      setHtmlIfChanged($i('pt-fund'), '<span title="From active broker funds API — real account funds">'+ptFmtN(fundSummary.fund)+'</span>');
     } else {
       setHtmlIfChanged($i('pt-margin-used'), ptFmtN(fundSummary.marginBlocked));
       // Fund netted with estimated charges — gross fund minus the same
@@ -560,7 +560,7 @@ function ptRenderPositionsTable(view){
     const canSquareOff = !_ptLiveMode && (pf.positions || []).length > 0;
     squareOffBtn.disabled = !canSquareOff;
     squareOffBtn.title = _ptLiveMode
-      ? 'Disabled: positions shown are from the paper simulator, not AngelOne'
+      ? 'Disabled: positions shown are from the paper simulator, not the live broker book'
       : 'Send an opposite-side MARKET order to flatten every paper position';
     squareOffBtn.style.opacity = canSquareOff ? '1' : '.4';
     squareOffBtn.style.cursor = canSquareOff ? 'pointer' : 'default';
@@ -685,7 +685,8 @@ let _ptPortfolioView = 'live';
 // Wipes the paper book and re-imports every executed AngelOne fill at its
 // actual price/time, so the paper GUI mirrors the real trading day.
 async function ptImportBrokerTrades(){
-  if(!confirm('This CLEARS all paper trading history, then imports your real AngelOne trades as FILLED orders at actual prices. Continue?')) return;
+  const brokerName = typeof ptActiveBrokerLabel === 'function' ? ptActiveBrokerLabel() : 'broker';
+  if(!confirm('This CLEARS all paper trading history, then imports your real ' + brokerName + ' trades as FILLED orders at actual prices. Continue?')) return;
   const st = $i('pt-import-status');
   if(st) st.textContent = 'Importing…';
   try{
@@ -789,8 +790,11 @@ function _ptFundChip(label, value, cls, title){
 }
 
 function ptRenderBrokerAccount(data){
+  const resolvedLabel = String(data.broker_label || data.broker || 'Broker');
+  if(typeof ptSetActiveBrokerLabel === 'function') ptSetActiveBrokerLabel(resolvedLabel);
+  if(data.charge_rates && typeof ptSyncChargeRates === 'function') ptSyncChargeRates(data.charge_rates);
   const nameEl = $i('pt-live-broker-name');
-  if(nameEl) nameEl.textContent = String(data.broker_label || data.broker || 'Broker');
+  if(nameEl) nameEl.textContent = resolvedLabel;
   const codeEl = $i('pt-live-client-code');
   if(codeEl) codeEl.textContent = data.client_code ? ('A/C ' + data.client_code) : '';
   const fundsEl = $i('pt-live-funds');
@@ -1253,6 +1257,7 @@ async function ptRefreshBrokerTrades(){
     const res = await fetch('/api/broker/trades', {cache:'no-store'});
     const data = await res.json();
     if(!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    if(data.charge_rates && typeof ptSyncChargeRates === 'function') ptSyncChargeRates(data.charge_rates);
     ptRenderBrokerTrades(data.trades || []);
   }catch(e){
     setHtmlIfChanged(tbody, '<tr><td colspan="7" style="text-align:center;opacity:.6">'
@@ -1276,6 +1281,9 @@ function _ptBrokerTradeCharge(t, includeBrokerage = true){
 function _ptBrokerTradeCharges(trades){
   const seenOrders = new Set();
   return (trades || []).map((trade, index) => {
+    if (trade && Object.prototype.hasOwnProperty.call(trade, 'charges')) {
+      return trade.charges || null;
+    }
     const orderId = String(trade.order_id || '').trim();
     const orderKey = orderId ? `order:${orderId}` : `trade:${index}`;
     const includeBrokerage = !seenOrders.has(orderKey);
@@ -1382,6 +1390,7 @@ function ptMountPanel(){
   ptMountSharedHosts();
   ptMountOrderPanel();
   ptMountPortfolioPanel();
+  if(typeof ptRefreshLotSizes === 'function') ptRefreshLotSizes();
   if(_ptBrokerTradesTimer === null){
     ptRefreshLiveView();
     _ptBrokerTradesTimer = window.setInterval(ptRefreshLiveView, 30000);
@@ -1407,7 +1416,7 @@ function renderPaperTradingPanel(wsState){
   const sourceNote = $i('pt-portfolio-source-note');
   if(sourceNote){
     sourceNote.innerHTML = _ptLiveMode
-      ? '<strong>LIVE FUNDS · PAPER POSITIONS</strong> — AngelOne funds are shown when available, but P&amp;L, positions and trade history below remain from the simulator. Live square-off is disabled until broker positions are wired into this table.'
+      ? '<strong>LIVE FUNDS · PAPER POSITIONS</strong> — ' + ptEscAttr(typeof ptActiveBrokerLabel === 'function' ? ptActiveBrokerLabel() : 'Broker') + ' funds are shown when available, but P&amp;L, positions and trade history below remain from the simulator. Live square-off is disabled until broker positions are wired into this table.'
       : '<strong>SIMULATION ONLY</strong> — fills are not exchange confirmations. MARKET fills use the backend\'s latest live tick; LIMIT fills use the live tick that crosses the limit. No added slippage or artificial delay; quantity is lots × resolved lot size.';
   }
 

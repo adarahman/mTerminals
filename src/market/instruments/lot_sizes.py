@@ -33,17 +33,29 @@ logger = logging.getLogger(__name__)
 
 __all__ = [
     "LOT_SIZES",
+    "STATIC_LOT_SIZES",
     "get_lot_size",
+    "get_all_lot_sizes",
     "configure_lot_size_resolver",
+    "configure_all_lot_sizes_resolver",
 ]
 
 _live_resolver: Callable[[str], int] | None = None
+_all_lot_sizes_resolver: Callable[[], dict[str, int]] | None = None
 
 
 def configure_lot_size_resolver(resolver: Callable[[str], int] | None) -> None:
     """Supply the outer broker adapter used for live instrument metadata."""
     global _live_resolver
     _live_resolver = resolver
+
+
+def configure_all_lot_sizes_resolver(
+    resolver: Callable[[], dict[str, int]] | None,
+) -> None:
+    """Supply an optional resolver returning the full live symbol -> lot-size map."""
+    global _all_lot_sizes_resolver
+    _all_lot_sizes_resolver = resolver
 
 
 # Emergency fallback only — live lot sizes come from FUTSTK/FUTIDX rows in
@@ -54,6 +66,7 @@ _STATIC_LOT_SIZES = {
     "NIFTY": 65, "BANKNIFTY": 30, "FINNIFTY": 60, "MIDCPNIFTY": 120,
     "SENSEX": 20, "BANKEX": 30, "SENSEX50": 75, "PNB": 8000,
 }
+STATIC_LOT_SIZES = dict(_STATIC_LOT_SIZES)
 
 # symbol -> last-known-good lot size, populated the first time each symbol
 # resolves successfully via smartapi_instruments. Avoids re-hitting the
@@ -126,3 +139,36 @@ class _LiveLotSizes(dict):
 
 
 LOT_SIZES = _LiveLotSizes()
+
+
+def get_all_lot_sizes(
+    live_resolver: Callable[[], dict[str, int]] | None = None,
+) -> dict[str, int]:
+    """Return the authoritative symbol -> lot-size map for `/api/lot-sizes`.
+
+    Merges canonical fallback entries with cached and live master lot sizes
+    so live FUT-derived values take precedence while index defaults stay
+    authoritative and consistent if the live master is still loading.
+    """
+    merged = dict(_STATIC_LOT_SIZES)
+    for sym, lot in _lot_size_cache.items():
+        if sym and isinstance(lot, int) and lot > 0:
+            merged[str(sym).upper()] = lot
+    resolver = live_resolver if live_resolver is not None else _all_lot_sizes_resolver
+    live_map = None
+    if resolver is not None:
+        try:
+            live_map = resolver()
+        except Exception as exc:
+            logger.warning("Full live lot-size lookup failed (%s); using cached/static map", exc)
+    if isinstance(live_map, dict):
+        for sym, raw_lot in live_map.items():
+            try:
+                lot = int(raw_lot)
+            except (TypeError, ValueError):
+                continue
+            key = str(sym or "").strip().upper()
+            if key and lot > 0:
+                _lot_size_cache[key] = lot
+                merged[key] = lot
+    return merged

@@ -14,6 +14,9 @@ class OperationalMetrics:
         "health_transitions_total",
         "feed_stale_events_total",
         "feed_recoveries_total",
+        "commodity_parquet_writes_total",
+        "commodity_parquet_write_failures_total",
+        "commodity_parquet_coalesced_total",
     )
 
     def __init__(self, started_at=None):
@@ -26,6 +29,10 @@ class OperationalMetrics:
             "pipelineStageTimings": None,
             "lastPipelineSuccessAt": None,
             "lastPipelineFailureAt": None,
+            "commodityParquetPending": 0,
+            "lastCommodityParquetError": None,
+            "lastCommodityParquetErrorAt": None,
+            "lastCommodityParquetSuccessAt": None,
         }
         self._last_feed_status = None
 
@@ -87,6 +94,23 @@ class OperationalMetrics:
             if self._last_feed_status == "STALE" and status == "LIVE":
                 self._counters["feed_recoveries_total"] += 1
             self._last_feed_status = status
+
+    def observe_commodity_parquet_coalesced(self, pending=0):
+        with self._lock:
+            self._counters["commodity_parquet_coalesced_total"] += 1
+            self._gauges["commodityParquetPending"] = max(0, int(pending))
+
+    def observe_commodity_parquet_write(self, success, error=None, pending=0, observed_at=None):
+        with self._lock:
+            self._counters["commodity_parquet_writes_total"] += 1
+            self._gauges["commodityParquetPending"] = max(0, int(pending))
+            if success:
+                self._gauges["lastCommodityParquetError"] = None
+                self._gauges["lastCommodityParquetSuccessAt"] = self._iso(observed_at)
+            else:
+                self._counters["commodity_parquet_write_failures_total"] += 1
+                self._gauges["lastCommodityParquetError"] = str(error or "parquet write failed")
+                self._gauges["lastCommodityParquetErrorAt"] = self._iso(observed_at)
 
     def snapshot(self, observed_at=None):
         now = observed_at or datetime.now(timezone.utc)
