@@ -1774,6 +1774,14 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
     const percent = Number(pctChange);
     return `${percent > 0 ? '+' : percent < 0 ? '−' : ''}${fmtN(Math.abs(percent), 2)}%`;
   };
+  const deriveLtpPercent = (ltp, change) => {
+    const currentLtp = Number(ltp);
+    const priceChange = Number(change);
+    const previousLtp = currentLtp - priceChange;
+    if (!Number.isFinite(currentLtp) || !Number.isFinite(priceChange)
+        || !Number.isFinite(previousLtp) || previousLtp <= 0) return null;
+    return (priceChange / previousLtp) * 100;
+  };
   const changeClass = value => Number(value) > 0 ? 'up' : Number(value) < 0 ? 'down' : '';
   const fmtCapital = (v) => {
     if (v == null || isNaN(v)) return '—';
@@ -1849,21 +1857,10 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
   // their rolling baselines are still warming up.
   const hasOiChangeDetails = chain.length > 0;
   const fmtNetOiVelocity = (v) => v==null || !Number.isFinite(v) ? '—' : `${v>0?'+':''}${fmtK(v)}`;
-  const fmtDepthLine = (row, side) => {
-    const p = side === 'pe' ? 'pe' : 'ce';
-    const bid = row[p + 'Bid'], ask = row[p + 'Ask'];
-    if (bid == null && ask == null) return 'B — · A —';
-    const bStr = bid != null && Number.isFinite(Number(bid)) ? Number(bid).toFixed(2) : '—';
-    const aStr = ask != null && Number.isFinite(Number(ask)) ? Number(ask).toFixed(2) : '—';
-    return 'B ' + bStr + ' · A ' + aStr;
-  };
   const fmtDepthCell = (row, side) => {
     const p = side === 'pe' ? 'pe' : 'ce';
-    const bid = row[p + 'Bid'], bidQ = row[p + 'BidQty'], ask = row[p + 'Ask'], askQ = row[p + 'AskQty'];
     const totB = row[p + 'TotalBidQty'], totA = row[p + 'TotalAskQty'];
-    const px = (v, q) => (v != null && Number.isFinite(Number(v)) ? Number(v).toFixed(2) : '—') + (q != null && Number(q) > 0 ? '×' + fmtCrLK(q) : '');
-    const tot = (totB != null || totA != null) ? ' (' + (totB != null ? fmtCrLK(totB) : '—') + '/' + (totA != null ? fmtCrLK(totA) : '—') + ')' : '';
-    return px(bid, bidQ) + ' / ' + px(ask, askQ) + tot;
+    return `${totB != null ? fmtCrLK(totB) : '—'} / ${totA != null ? fmtCrLK(totA) : '—'}`;
   };
   const ceWallStrike = Number(d.ceWall) || 0;
   const peWallStrike = Number(d.peWall) || 0;
@@ -1888,12 +1885,17 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
     const chgArg = chg == null ? 'null' : Number(chg);
     const pctArg = chgPct == null ? 'null' : Number(chgPct);
     const chartCall = `openOptionChartModal('${symEsc}','${expEsc}',${strike},'${sideLabel}',${ltpArg},${chgArg},${pctArg})`;
+    const percentValue = chgPct != null && Number.isFinite(Number(chgPct))
+      ? Number(chgPct)
+      : deriveLtpPercent(ltp, chg);
+    const percentChange = formatLtpPercent(percentValue);
+    const percentSuffix = percentChange === 'Percent change unavailable' ? '' : ` (${percentChange})`;
     const changeHtml = chg == null
       ? '<small>—</small>'
-      : `<small class="${changeClass(chg)}" title="${formatLtpPercent(chgPct)}">${isCommodity ? formatLtpAmount(chg) : signedFmt(chg)}</small>`;
+      : `<small class="${changeClass(chg)}" title="${percentChange}">${isCommodity ? formatLtpAmount(chg) : signedFmt(chg)}${percentSuffix}</small>`;
     const primaryClick = isCommodity ? chartCall : `ptOpenQuickOrder(event,${strike},'${sideLabel}',${ltpArg})`;
     const primaryLabel = isCommodity ? `Open ${fmtI(strike)} ${sideLabel} chart` : `Buy or sell ${fmtI(strike)} ${sideLabel}`;
-    return `<td class="ltp ${side}"><div class="oc-ltp-cell"><button type="button" class="pt-ltp-click" onclick="event.stopPropagation();${primaryClick}" aria-label="${primaryLabel}"><strong>${fmtN(ltp, 2)}</strong>${changeHtml}<span class="oc-ltp-depth">${fmtDepthLine(r, side)}</span></button>${isCommodity ? '' : `<span role="button" tabindex="0" class="oc-ltp-chart-btn" onclick="event.stopPropagation();${chartCall}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();${chartCall}}" aria-label="Open ${fmtI(strike)} ${sideLabel} live chart" title="Open ${fmtI(strike)} ${sideLabel} chart">📈</span>`}</div></td>`;
+    return `<td class="ltp ${side}"><div class="oc-ltp-cell${isCommodity ? ' commodity' : ''}"><button type="button" class="pt-ltp-click" onclick="event.stopPropagation();${primaryClick}" aria-label="${primaryLabel}"><strong>${fmtN(ltp, 2)}</strong>${changeHtml}</button>${isCommodity ? '' : `<span role="button" tabindex="0" class="oc-ltp-chart-btn" onclick="event.stopPropagation();${chartCall}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();${chartCall}}" aria-label="Open ${fmtI(strike)} ${sideLabel} live chart" title="Open ${fmtI(strike)} ${sideLabel} chart">📈</span>`}</div></td>`;
   };
 
   return `
@@ -1988,17 +1990,19 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
       <div class="oc-native-scroll">
         <table class="oc-ledger-table" data-view="${ledgerView}" aria-label="Option Chain ledger by strike">
           <colgroup>
-            <col class="c-sig"><col class="c-vol"><col class="c-iv"><col class="c-prem"><col class="c-ltp"><col class="c-ltp"><col class="c-strike"><col class="c-oi"><col class="c-chg"><col class="c-capital">
-            <col class="c-delta"><col class="c-gamma"><col class="c-theta"><col class="c-vega"><col class="c-foot"><col class="c-struct"><col class="c-depth">
+            <col class="c-depth"><col class="c-sig"><col class="c-vol"><col class="c-iv"><col class="c-prem"><col class="c-ltp"><col class="c-strike"><col class="c-ltp"><col class="c-oi"><col class="c-chg"><col class="c-capital">
+            <col class="c-delta"><col class="c-gamma"><col class="c-theta"><col class="c-vega"><col class="c-foot"><col class="c-struct">
           </colgroup>
           <thead>
             <tr>
+              <th class="oc-metric depth">Depth <small>Bid total / Ask total</small></th>
               <th class="oc-metric positioning">Signal <small>composite</small></th>
               <th class="oc-metric activity positioning">Volume <small>PE / CE</small></th>
               <th class="oc-metric activity positioning greeks">IV <small>PE / CE</small></th>
               <th class="oc-metric activity positioning">Premium ₹ <small>PE / CE</small></th>
-              <th class="ce">CE LTP <small>change</small></th><th class="pe">PE LTP <small>change</small></th>
+              <th class="ce">CE LTP <small>change</small></th>
               <th class="strike">Strike <small>PCR</small></th>
+              <th class="pe">PE LTP <small>change</small></th>
               <th class="oc-metric positioning">Open Int <small>PE / CE</small></th>
               <th class="oc-metric positioning">Chg OI <small>${window.dashboardInstrumentMode === 'currency' ? 'PE / CE · since update' : 'PE / CE'}</small></th>
               <th class="oc-metric positioning">Capital Flow <small>${d.instrument==='MCX_FUT'?'Day ΔOI × LTP':window.dashboardInstrumentMode==='currency'?'PE / CE · since update':'PE / CE'}</small></th>
@@ -2008,18 +2012,18 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
               <th class="oc-metric greeks">Vega <small>PE / CE</small></th>
               <th class="oc-metric advanced">Footprint <small>0–100</small></th>
               <th class="oc-metric advanced">Structure <small>strike</small></th>
-              <th class="oc-metric depth">Depth <small>Bid/Ask · Tot</small></th>
             </tr>
           </thead>
           <tbody>
             ${ledgerChain.map((r, rowIdx) => { const strikeNum=Number(r.strike); const sig=chainCombinedSignal(r.ceSignal,r.peSignal); const isAtm=strikeNum===atmStrikeVal; const g=greeksByStrike.get(strikeNum)||{}; const structure=structureByStrike[Number(r.strike)]; const structureText=structure?structure.text:(isAtm?'ATM':'—'); const structureStyle=structure&&structure.color?` style="color:${structure.color}"`:''; const oiWinner=(Number(r.peOI)||0)===(Number(r.ceOI)||0)?'':((Number(r.peOI)||0)>(Number(r.ceOI)||0)?'pe':'ce'); const chgWinner=Math.abs(Number(r.peChgOI)||0)===Math.abs(Number(r.ceChgOI)||0)?'':(Math.abs(Number(r.peChgOI)||0)>Math.abs(Number(r.ceChgOI)||0)?'pe':'ce'); const itmClass=spotPrice>0?(strikeNum<spotPrice?' itm-ce':strikeNum>spotPrice?' itm-pe':''):''; const nextStrike=rowIdx<ledgerChain.length-1?Number(ledgerChain[rowIdx+1].strike):null; const isSpotBelow=spotPrice>0&&nextStrike!=null&&((strikeNum<=spotPrice&&nextStrike>spotPrice)||(strikeNum>=spotPrice&&nextStrike<spotPrice)); const badges=[]; if(ceWallStrike>0&&strikeNum===ceWallStrike)badges.push('<span class="oc-strike-badge ce" title="Call OI Resistance Wall">CE WALL</span>'); if(peWallStrike>0&&strikeNum===peWallStrike)badges.push('<span class="oc-strike-badge pe" title="Put OI Support Wall">PE WALL</span>'); if(maxPainStrike>0&&strikeNum===maxPainStrike)badges.push('<span class="oc-strike-badge mp" title="Max Pain Level">MP</span>'); const strikeBadges=badges.length?`<span class="oc-strike-badges">${badges.join('')}</span>`:''; return `<tr class="oc-ledger-row ${isAtm?'atm':''}${itmClass}${isSpotBelow?' spot-below':''}" data-strike="${strikeNum}">
+              <td class="oc-metric depth"><div class="oc-ledger-stack"><span class="side-value pe">${fmtDepthCell(r,'pe')}</span><span class="side-value ce">${fmtDepthCell(r,'ce')}</span></div></td>
               <td class="oc-metric positioning signal"><span class="oc-ledger-signal ${sig.cls||''}">${escapeHtml(sig.label||'Mixed')}</span></td>
               <td class="oc-metric activity positioning"><div class="oc-ledger-stack"><span class="pe">${fmtCrLK(r.peVol)}</span><span class="ce">${fmtCrLK(r.ceVol)}</span></div></td>
               <td class="oc-metric activity positioning greeks"><div class="oc-ledger-stack"><span class="pe">${fmtN(r.peIV,2)}%</span><span class="ce">${fmtN(r.ceIV,2)}%</span></div></td>
               <td class="oc-metric activity positioning"><div class="oc-ledger-stack"><span class="pe">₹${fmtCrLK(r.pePremiumLocked)}</span><span class="ce">₹${fmtCrLK(r.cePremiumLocked)}</span></div></td>
               ${renderLtpCell('ce', r)}
-              ${renderLtpCell('pe', r)}
               <td class="strike"><button type="button" onclick="event.stopPropagation();openOptionChainAtStrike(${Number(r.strike)})" aria-label="Open Strike Detail for ${fmtI(r.strike)}"><strong>${fmtI(r.strike)}</strong><small>PCR ${r.ceOI?fmtN((r.peOI||0)/r.ceOI,2):'—'}</small>${strikeBadges}</button></td>
+              ${renderLtpCell('pe', r)}
               <td class="oc-metric positioning"><div class="oc-ledger-stack"><span class="side-value pe oc-oi-bar ${oiWinner==='pe'?'dominant':''}" style="--oc-bar:${barPct(r.peOI,maxLedgerOi)}%">${fmtCrLK(r.peOI)}</span><span class="side-value ce oc-oi-bar ${oiWinner==='ce'?'dominant':''}" style="--oc-bar:${barPct(r.ceOI,maxLedgerOi)}%">${fmtCrLK(r.ceOI)}</span></div></td>
               <td class="oc-metric positioning"><div class="oc-ledger-stack"><span class="side-value pe oc-oi-bar ${chgWinner==='pe'?'dominant':''}" style="--oc-bar:${hasOiChangeData?barPct(r.peChgOI,maxLedgerChgOi):0}%">${hasOiChangeData?signedFmt(r.peChgOI):'—'}</span><span class="side-value ce oc-oi-bar ${chgWinner==='ce'?'dominant':''}" style="--oc-bar:${hasOiChangeData?barPct(r.ceChgOI,maxLedgerChgOi):0}%">${hasOiChangeData?signedFmt(r.ceChgOI):'—'}</span></div></td>
              <td class="oc-metric positioning"><div class="oc-ledger-stack"><span class="side-value pe">${fmtCapital(rowCapitalFlow(r.peChgOI, r.peLTP, r.peCapitalFlow))}</span><span class="side-value ce">${fmtCapital(rowCapitalFlow(r.ceChgOI, r.ceLTP, r.ceCapitalFlow))}</span></div></td>
@@ -2029,7 +2033,6 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
               <td class="oc-metric greeks"><div class="oc-ledger-stack"><span class="pe">${fmtN(g.pVega,2)}</span><span class="ce">${fmtN(g.cVega,2)}</span></div></td>
               <td class="oc-metric advanced footprint"><strong>${r.footprintScore==null?'—':fmtN(r.footprintScore,0)}</strong></td>
               <td class="oc-metric advanced structure"${structureStyle} title="${escapeHtml(structureText)}">${escapeHtml(structureText)}</td>
-              <td class="oc-metric depth"><div class="oc-ledger-stack"><span class="side-value pe">${fmtDepthCell(r,'pe')}</span><span class="side-value ce">${fmtDepthCell(r,'ce')}</span></div></td>
             </tr>`; }).join('')}
           </tbody>
         </table>

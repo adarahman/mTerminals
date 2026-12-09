@@ -101,6 +101,14 @@ assert.match(tracker, /data-live-quantity type="number" min="'\+ptEscAttr\(Strin
   'live broker order quantity modify input must step by lot size when known');
 assert.match(paperTradingCss, /#pt-quick-popover\{[^}]*width:min\(340px/,
   'quick buy/sell popover must use standard readable width');
+assert.match(paperTradingCss, /#pt-quick-popover\{[^}]*max-height:calc\(100vh - 24px\)[^}]*overflow-y:auto/,
+  'quick buy/sell popover must stay within the viewport and scroll when needed');
+assert.match(orderEntry, /const anchorRect = evt\.currentTarget\.getBoundingClientRect\(\)/,
+  'quick order popover must position relative to the clicked LTP cell');
+assert.match(orderEntry, /if\(rect\.height <= below\) top = anchorRect\.bottom \+ gap;[\s\S]*else if\(rect\.height <= above\)/,
+  'quick order popover must choose the visible side of its LTP anchor');
+assert.match(orderEntry, /<details class="pt-qp-depth">/,
+  'quick order popover must keep optional market depth collapsed by default');
 assert.match(priceChartCss, /\.pc-order-qty\{\s*width:72px/,
   'Price Chart quick-order quantity input must have standard readable width');
 assert.match(orderEntry, /ptRenderMarketDepthHtml[\s\S]*class="pt-qp-depth"/,

@@ -309,8 +309,8 @@ RightPanelView.prototype.buildDepthBoxHtml =function(rows) {
     const titleLabel = isPinned ? `Strike ${depthRow.strike}` : `ATM ${depthRow.strike}`;
     const resetLink = isPinned ? ` <button type="button" class="depth-reset" onclick="selectDepthStrike(${depthRow.strike})" aria-label="Reset Bid Ask depth to ATM">reset to ATM</button>` : "";
 
-    const hasDepth = depthRow.ce.bid != null || depthRow.ce.ask != null || depthRow.pe.bid != null || depthRow.pe.ask != null
-      || depthRow.ce.totalBidQty != null || depthRow.ce.totalAskQty != null || depthRow.pe.totalBidQty != null || depthRow.pe.totalAskQty != null;
+    const hasDepth = depthRow.ce.totalBidQty != null || depthRow.ce.totalAskQty != null
+      || depthRow.pe.totalBidQty != null || depthRow.pe.totalAskQty != null;
 
     if (!hasDepth) {
       return `
@@ -322,43 +322,19 @@ RightPanelView.prototype.buildDepthBoxHtml =function(rows) {
       </div>`;
     }
 
-    const ceBidQty = depthRow.ce.bidQty || 0, ceAskQty = depthRow.ce.askQty || 0;
-    const peBidQty = depthRow.pe.bidQty || 0, peAskQty = depthRow.pe.askQty || 0;
-    const ceTotBid = depthRow.ce.totalBidQty || 0, ceTotAsk = depthRow.ce.totalAskQty || 0;
-    const peTotBid = depthRow.pe.totalBidQty || 0, peTotAsk = depthRow.pe.totalAskQty || 0;
-
-    const quoteLine = (label, bidPx, bidQty, askPx, askQty) => `
-        <div style="display:flex;justify-content:space-between;font-size:8px;font-family:var(--mono);padding:0 3px;">
-          <span style="color:var(--text-faint);font-size:7px;text-transform:uppercase;letter-spacing:.05em;">${label}</span>
-          <span><span style="color:var(--ce);">${bidPx != null ? bidPx : "—"}</span><span style="color:var(--text-faint);"> (${fmt(bidQty)})</span> / <span style="color:var(--pe);">${askPx != null ? askPx : "—"}</span><span style="color:var(--text-faint);"> (${fmt(askQty)})</span></span>
-        </div>`;
-
-    const depthBar = (totBid, totAsk) => {
-      const total = Math.max(totBid + totAsk, 1);
-      const bidShare = Math.round((totBid / total) * 100);
-      const askShare = 100 - bidShare;
-      return `
-        <div style="display:flex;justify-content:space-between;font-size:9px;font-family:var(--mono);font-weight:700;margin:2px 0 2px;padding:0 3px;">
-          <span style="color:var(--ce);">${fmt(totBid)}</span>
-          <span style="color:var(--pe);">${fmt(totAsk)}</span>
-        </div>
-        <div class="oi-flow-bar">
-          <div class="oi-flow-ce" style="flex:${bidShare};"></div>
-          <div class="oi-flow-pe" style="flex:${askShare};"></div>
-        </div>`;
-    };
-
-    const side = (label, bidPx, bidQty, askPx, askQty, totBid, totAsk) => `
-      <div style="margin-bottom:8px;">
-        ${quoteLine(label, bidPx, bidQty, askPx, askQty)}
-        ${depthBar(totBid, totAsk)}
+    const formatTotal = value => value != null ? fmt(value) : "—";
+    const side = (label, totBid, totAsk) => `
+      <div style="display:grid;grid-template-columns:36px 1fr 1fr;gap:4px;font-size:10px;font-family:var(--mono);margin-bottom:6px;padding:2px 3px;">
+        <strong style="color:var(--${label.toLowerCase()});">${label}</strong>
+        <span>Bid ${formatTotal(totBid)}</span>
+        <span>Ask ${formatTotal(totAsk)}</span>
       </div>`;
 
     return `
     <div class="rp-box">
       <div class="crp-title">Bid/Ask Depth <span style="color:var(--text-faint);font-weight:400;">(${titleLabel})</span>${resetLink}</div>
-      ${side("CE", depthRow.ce.bid, ceBidQty, depthRow.ce.ask, ceAskQty, ceTotBid, ceTotAsk)}
-      ${side("PE", depthRow.pe.bid, peBidQty, depthRow.pe.ask, peAskQty, peTotBid, peTotAsk)}
+      ${side("CE", depthRow.ce.totalBidQty, depthRow.ce.totalAskQty)}
+      ${side("PE", depthRow.pe.totalBidQty, depthRow.pe.totalAskQty)}
     </div>`;
 };
 

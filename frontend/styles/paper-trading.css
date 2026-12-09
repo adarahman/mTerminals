@@ -288,7 +288,7 @@
 .pt-ltp-click{cursor:pointer; padding:1px 4px; border-radius:3px; transition:background .1s;}
 .pt-ltp-click:hover{background:rgba(59,130,246,.28); outline:1px dashed rgba(59,130,246,.6);}
 .pt-ltp-click:focus-visible{background:rgba(59,130,246,.28);outline:2px solid var(--info);outline-offset:-2px;}
-#pt-quick-popover{position:fixed; z-index:calc(var(--z-modal) + 2); width:min(340px, calc(100vw - 24px)); box-sizing:border-box; background:var(--bg-1); color:var(--text-primary); border:1px solid var(--border); border-radius:9px; padding:12px 14px; font:var(--fs-base, 12px)/1.45 inherit; box-shadow:var(--shadow-lg);}
+#pt-quick-popover{position:fixed; z-index:calc(var(--z-modal) + 2); width:min(340px, calc(100vw - 24px)); max-height:calc(100vh - 24px); max-height:calc(100dvh - 24px); overflow-y:auto; overscroll-behavior:contain; box-sizing:border-box; background:var(--bg-1); color:var(--text-primary); border:1px solid var(--border); border-radius:9px; padding:12px 14px; font:var(--fs-base, 12px)/1.45 inherit; box-shadow:var(--shadow-lg);}
 #pt-quick-popover .pt-qp-hdr{display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:var(--space-2); padding-bottom:8px; border-bottom:1px solid var(--border); font-size:var(--fs-base, 12px); font-weight:700;}
 #pt-quick-popover .pt-qp-hdr-actions{display:inline-flex; align-items:center; gap:6px; flex:0 0 auto;}
 #pt-quick-popover button.pt-qp-chart{flex:0 0 auto; background:var(--bg-0); border:1px solid var(--border); border-radius:4px; color:var(--info); cursor:pointer; font-size:11px; font-weight:700; padding:4px 8px; line-height:1.2;}

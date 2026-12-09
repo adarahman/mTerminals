@@ -840,6 +840,7 @@ window.ptRepeatOrder = ptRepeatOrder;
 // are mounted once by paper-trading-shared.js's ptMountSharedHosts().
 function ptOpenQuickOrder(evt, strike, instrument_type, ltp){
   evt.stopPropagation();
+  const anchorRect = evt.currentTarget.getBoundingClientRect();
   const pop = $i('pt-quick-popover');
   if(!pop) return;
   const wsState = AppState.wsState || {};
@@ -868,7 +869,7 @@ function ptOpenQuickOrder(evt, strike, instrument_type, ltp){
     <div class="pt-qp-row" id="pt-qp-pricerow" style="display:none;">
       <input id="pt-qp-price" type="number" placeholder="Limit price" value="${ltp!=null?ltp:''}">
     </div>
-    <details class="pt-qp-depth" open>
+    <details class="pt-qp-depth">
       <summary>Market Depth <span class="pt-qp-depth-sum">${esc(depthSummaryText)}</span></summary>
       ${depthHtml}
     </details>
@@ -925,24 +926,26 @@ function ptOpenQuickOrder(evt, strike, instrument_type, ltp){
     ptQpUpdateLotSizeHint();
   });
   ptQpUpdateLotSizeHint();
-  // Position near the click, clamped so it never spills off-screen.
   const pad = 12;
-  let x = evt.clientX + 10, y = evt.clientY + 10;
-  const w = pop.offsetWidth || 340;
-  if(x + w + pad > window.innerWidth) x = evt.clientX - w - 10;
-  pop.style.left = Math.max(pad, Math.min(x, window.innerWidth - w - pad)) + 'px';
-  pop.style.top = Math.max(pad, y) + 'px';
   pop.style.display = 'block';
   pop.classList.toggle('live-mode', !!liveMode);
   pop._ptQpKeepInViewport = function(){
     const rect = pop.getBoundingClientRect();
-    let left = rect.left;
-    let top = rect.top;
-    if(rect.right > window.innerWidth - pad) left = window.innerWidth - rect.width - pad;
-    if(rect.bottom > window.innerHeight - pad) top = window.innerHeight - rect.height - pad;
-    pop.style.left = Math.max(pad, left) + 'px';
-    pop.style.top = Math.max(pad, top) + 'px';
+    const gap = 8;
+    const below = window.innerHeight - anchorRect.bottom - pad - gap;
+    const above = anchorRect.top - pad - gap;
+    const maxLeft = window.innerWidth - rect.width - pad;
+    const maxTop = window.innerHeight - rect.height - pad;
+    const left = Math.max(pad, Math.min(anchorRect.left, maxLeft));
+    let top = pad;
+    if(rect.height <= below) top = anchorRect.bottom + gap;
+    else if(rect.height <= above) top = anchorRect.top - rect.height - gap;
+    else top = Math.max(pad, Math.min(anchorRect.top, maxTop));
+    pop.style.left = left + 'px';
+    pop.style.top = Math.max(pad, Math.min(top, maxTop)) + 'px';
   };
+  pop._ptQpKeepInViewport();
+  pop.querySelector('.pt-qp-depth')?.addEventListener('toggle', () => pop._ptQpKeepInViewport());
 }
 window.ptOpenQuickOrder = ptOpenQuickOrder;
 
