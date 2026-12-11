@@ -4,6 +4,7 @@ import pandas as pd
 
 from analytics.oversold_oi_support import (
     evaluate_oversold_oi_support,
+    has_sustained_close_above,
     reset_spot_rsi_history,
     update_spot_rsi,
 )
@@ -24,6 +25,19 @@ def test_minute_rsi_waits_for_enough_history_then_detects_oversold():
         (start + timedelta(minutes=14)).isoformat(),
     )
     assert result == 0.0
+
+
+def test_sustained_close_requires_two_consecutive_minutes_above_level():
+    reset_spot_rsi_history()
+    start = datetime(2026, 9, 3, 9, 15, tzinfo=timezone.utc)
+    update_spot_rsi("NIFTY", 24_001, start.isoformat())
+    assert not has_sustained_close_above("NIFTY", 24_000)
+
+    update_spot_rsi("NIFTY", 24_002, (start + timedelta(minutes=1)).isoformat())
+    assert has_sustained_close_above("NIFTY", 24_000)
+
+    update_spot_rsi("NIFTY", 23_999, (start + timedelta(minutes=2)).isoformat())
+    assert not has_sustained_close_above("NIFTY", 24_000)
 
 
 def test_oversold_requires_support_confirmation_and_is_capped():

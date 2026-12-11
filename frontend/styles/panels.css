@@ -206,7 +206,8 @@
 }
 /* Short Horizon is the final row of the decision panel, directly above the
    Option Chain Snapshot. Remove the verdict card's default trailing gap. */
-.verdict:has(.short-horizon){margin-bottom:0;}
+.verdict:has(.short-horizon){margin-bottom:0;padding-bottom:0;}
+#decision-detail-dock .decision-detail-card .detail-body{padding-top:0;}
 .verdict.bullish{ --verdict-accent: var(--pos); }
 .verdict.bearish{ --verdict-accent: var(--neg); }
 .verdict::before{
@@ -635,6 +636,29 @@
   white-space:nowrap;
   overflow:hidden;
   text-overflow:ellipsis;
+}
+.short-horizon-evidence{
+  display:flex;
+  flex-wrap:wrap;
+  gap:4px 6px;
+  margin-top:9px;
+}
+.short-horizon-evidence-chip{
+  padding:2px 8px;
+  border:1px solid var(--border-2);
+  border-radius:999px;
+  background:var(--bg-2, rgba(255,255,255,.03));
+  color:var(--text-secondary);
+  font-size:var(--fs-xs);
+  font-weight:600;
+  line-height:1.5;
+  white-space:nowrap;
+}
+.short-horizon-cal{
+  margin-top:6px;
+  font-size:var(--fs-xs);
+  color:var(--text-tertiary);
+  letter-spacing:.02em;
 }
 .short-horizon-osc{
   display:flex;
@@ -1188,8 +1212,19 @@ details.card summary .card-head{margin:0;}
 .signal-cluster-summary span{font-size:var(--fs-2xs);font-weight:700;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:.05em;}
 .signal-cluster-summary strong{font-size:var(--fs-sm);color:var(--text-primary);line-height:1.35;}
 .signal-direction-counts{display:flex;flex-direction:column;align-items:flex-end;gap:3px;flex:0 0 auto;}.signal-direction-counts .bullish{color:var(--pos);}.signal-direction-counts .bearish{color:var(--neg);}
-.signal-family-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin-top:8px;}
-.signal-family{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border:1px solid var(--border-2);border-radius:var(--radius-sm);background:var(--bg-1);font-size:var(--fs-xs);color:var(--text-secondary);}.signal-family strong{font-family:var(--font-mono);}.signal-family.bullish strong{color:var(--pos);}.signal-family.bearish strong{color:var(--neg);}.signal-family.neutral strong{color:var(--text-tertiary);}
+.active-signals-header{display:flex;align-items:center;gap:8px;min-width:0;margin-bottom:8px;}
+.active-signals-title{flex:0 0 auto;white-space:nowrap;}
+.active-signals-observed{flex:0 0 auto;font-size:9px;font-weight:500;color:var(--text-tertiary);text-transform:none;letter-spacing:0;white-space:nowrap;}
+.signal-family-summary{display:flex;align-items:center;gap:4px;flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;}
+.signal-family-summary::-webkit-scrollbar{display:none;}
+.signal-family-chip{display:inline-flex;align-items:center;gap:3px;flex:0 0 auto;padding:2px 5px;border:1px solid var(--border-2);border-radius:999px;background:var(--bg-1);color:var(--text-secondary);font-size:9px;font-weight:500;letter-spacing:0;text-transform:none;white-space:nowrap;}
+.signal-family-chip strong{font-family:var(--font-mono);font-size:9px;}
+.signal-family-chip.bullish strong{color:var(--pos);}.signal-family-chip.bearish strong{color:var(--neg);}.signal-family-chip.neutral strong{color:var(--text-tertiary);}
+@media(max-width:640px){
+  .active-signals-header{flex-wrap:wrap;row-gap:5px;}
+  .signal-family-summary{order:3;flex:1 0 100%;}
+  .active-signals-observed{margin-left:auto;}
+}
 .signal-observation-details{margin-top:8px;border-top:1px solid var(--border-2);padding-top:7px;}.signal-observation-details>summary{cursor:pointer;color:var(--info);font-size:var(--fs-xs);font-weight:700;}.signal-observation-details .dd-sig-list{max-height:260px;overflow-y:auto;margin-top:6px;justify-content:flex-start;padding-right:4px;}
 
 /* ── METRIC STRIP ── — single-row "fill the full width, equal cells"
@@ -2589,6 +2624,9 @@ button.oic-ledger-link:hover,button.oic-ledger-link:focus-visible{background:col
 /* Shared hover note: secondary context stays off the main display. */
 .info-tip[data-tip]{position:relative;cursor:help;}
 .info-tip[data-tip] .info-tip-label{text-decoration:underline dotted;text-underline-offset:3px;}
+.regime-state-tip{text-decoration:underline dotted;text-underline-offset:3px;}
+.regime-state-tip:focus-visible{outline:2px solid var(--info);outline-offset:2px;border-radius:2px;}
+.regime-state-tip:focus-visible::after{opacity:1;}
 .info-tip[data-tip]::after{
   content:attr(data-tip);
   position:absolute;

@@ -140,6 +140,23 @@ class FallbackMarketData:
             exchange=exchange,
         )
 
+    def get_atm_chain_tokens(
+        self, underlying, expiry_ddmmmyyyy, strikes_around_atm=10, exchange="NFO"
+    ):
+        # Feed subscriptions require tokens from the active provider; fallback
+        # tokens would be invalid on the primary provider's socket.
+        resolver = getattr(self._primary, "get_atm_chain_tokens", None)
+        if resolver is None:
+            raise RuntimeError(
+                "Primary provider does not support token-only option-chain resolution"
+            )
+        return resolver(
+            underlying,
+            expiry_ddmmmyyyy,
+            strikes_around_atm,
+            exchange=exchange,
+        )
+
     def find_option_token(
         self, underlying, expiry_ddmmmyyyy, strike, opt_type, exchange="NFO"
     ):

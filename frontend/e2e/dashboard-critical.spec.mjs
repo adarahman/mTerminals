@@ -1276,7 +1276,17 @@ test('commodity option chain chart opens option contract instead of futures acro
   await page.locator('#chain-summary-card button', { hasText: 'Option Chain' }).click();
   const chainModal = page.locator('#option-chain-modal');
   await expect(chainModal).toHaveClass(/open/);
-  const ceChartBtn = chainModal.locator('td.ltp.ce button.pt-ltp-click').first();
+  const ceQuickBtn = chainModal.locator('td.ltp.ce button.pt-ltp-click').first();
+  await expect(ceQuickBtn).toBeVisible();
+  await ceQuickBtn.click();
+  const quickPopover = page.locator('#pt-quick-popover');
+  await expect(quickPopover).toBeVisible();
+  await expect(quickPopover).toContainText('CRUDEOIL 6,000.00 CE');
+  await expect(quickPopover).toContainText('Lot size: 100 units');
+  await quickPopover.locator('.pt-qp-close').click();
+  await expect(quickPopover).toBeHidden();
+
+  const ceChartBtn = chainModal.locator('td.ltp.ce .oc-ltp-chart-btn').first();
   await expect(ceChartBtn).toBeVisible();
   await ceChartBtn.click();
 
@@ -1308,5 +1318,501 @@ test('commodity option chain chart opens option contract instead of futures acro
   expect(ctxAfterQuote.optType).toBe('CE');
   await expect(chartModal.locator('#price-chart-context-grid')).toContainText('Option Contract');
   expect(historyRequests.some((u) => u.includes('instrument=OPT') && u.includes('strike=6000') && u.includes('optType=CE'))).toBe(true);
+  expect(pageErrors).toEqual([]);
+});
+
+test('commodity supports Price Chart quick order, Order Entry, and Decision Strategy execution like equity', async ({ page }) => {
+  const sentOrders = [];
+  await page.routeWebSocket('**/ws*', (ws) => {
+    ws.onMessage((raw) => {
+      try {
+        const msg = JSON.parse(String(raw));
+        if (msg?.type === 'place_order') sentOrders.push(msg.payload);
+      } catch (_) {}
+    });
+  });
+  await page.route('**/api/history**', (route) => route.fulfill({ json: [] }));
+  await page.route('**/api/commodities/**', async (route) => {
+    const url = route.request().url();
+    if (url.includes('/api/commodities/symbols')) {
+      return route.fulfill({ json: { symbols: ['CRUDEOIL'] } });
+    }
+    if (url.includes('/api/commodities/futures-expiries')) {
+      return route.fulfill({ json: { contracts: [{ which: 'NEAR', expiry: '20-Jul-2026' }] } });
+    }
+    if (url.includes('/api/commodities/quote')) {
+      return route.fulfill({
+        json: {
+          provider: 'SMARTAPI',
+          quote: {
+            Underlying: 'CRUDEOIL', Contract: 'CRUDEOIL20JUL26FUT',
+            LTP: 6012, Change: 45, PctChange: 0.75, LotSize: 100,
+            Expiry: '20-Jul-2026', Open: 5980, High: 6030, Low: 5960,
+            Volume: 12000, OI: 8400, FiveMinute: { available: false },
+          },
+        },
+      });
+    }
+    if (url.includes('/api/commodities/option-chain')) {
+      return route.fulfill({
+        json: {
+          provider: 'SMARTAPI',
+          symbol: 'CRUDEOIL',
+          expiry: '20JUL2026',
+          expiries: ['20JUL2026'],
+          chain: {
+            symbol: 'CRUDEOIL',
+            expiry: '20JUL2026',
+            spot: 6012,
+            atm_strike: 6000,
+            strike_step: 50,
+            lot_size: 100,
+            rows: [
+              { strike: 5950, type: 'CE', oi: 500, ltp: 95, net_change: 6, pct_change: 6.7, volume: 120 },
+              { strike: 5950, type: 'PE', oi: 900, ltp: 34, net_change: -4, pct_change: -10.5, volume: 180 },
+              { strike: 6000, type: 'CE', oi: 800, ltp: 62, net_change: 4, pct_change: 6.9, volume: 200 },
+              { strike: 6000, type: 'PE', oi: 1100, ltp: 58, net_change: -3, pct_change: -4.9, volume: 250 },
+              { strike: 6050, type: 'CE', oi: 1200, ltp: 36, net_change: -2, pct_change: -5.3, volume: 190 },
+              { strike: 6050, type: 'PE', oi: 450, ltp: 90, net_change: -5, pct_change: -5.2, volume: 90 },
+            ],
+            strategies: [
+              {
+                name: 'Bull Call Spread',
+                grade: 'A',
+                rationale: 'Buy 6000 CE / Sell 6050 CE.',
+                legs: [
+                  { action: 'BUY', strike: 6000, type: 'CE', lots: 1, ltp: 62, expiry: '20JUL2026' },
+                  { action: 'SELL', strike: 6050, type: 'CE', lots: 1, ltp: 36, expiry: '20JUL2026' },
+                ],
+                netCredit: -26,
+              },
+            ],
+            suggested_strategy: 'Bull Call Spread',
+            auto_strategy: {
+              name: 'Bull Call Spread',
+              expiry: '20JUL2026',
+              legs: [
+                { action: 'BUY', strike: 6000, type: 'CE', lots: 1, ltp: 62, expiry: '20JUL2026' },
+                { action: 'SELL', strike: 6050, type: 'CE', lots: 1, ltp: 36, expiry: '20JUL2026' },
+              ],
+            },
+          },
+          analysis: {
+            verdict: 'BULLISH',
+            bias_strength: 'MODERATE',
+            confidence: 74,
+            put_call_oi_ratio: 1.38,
+            call_oi_wall: 6050,
+            put_oi_wall: 6000,
+          },
+        },
+      });
+    }
+    return route.fulfill({ json: {} });
+  });
+
+  const pageErrors = await openDashboard(page);
+  await page.evaluate(() => {
+    window.setDashboardInstrumentMode('commodity');
+  });
+  await expect.poll(() => page.evaluate(() => window.commodityPrices?.latestChainPayload?.symbol)).toBe('CRUDEOIL');
+
+  // 1. Price Chart modal shows #pc-order-panel for commodities and places a CRUDEOIL CE order
+  await page.locator('#verdict-mini-chart').click();
+  const chartModal = page.locator('#price-chart-modal');
+  await expect(chartModal).toHaveClass(/open/);
+  const pcOrderPanel = page.locator('#pc-order-panel');
+  await expect(pcOrderPanel).toBeVisible();
+  await expect(page.locator('#pc-order-strike option:checked')).toContainText('6,000');
+  await expect(page.locator('#pc-order-qty')).toHaveValue('100');
+  await page.locator('#pc-order-submit').click();
+  await expect.poll(() => sentOrders.length).toBe(1);
+  expect(sentOrders[0]).toMatchObject({
+    symbol: 'CRUDEOIL',
+    instrument_type: 'CE',
+    expiry: '20JUL2026',
+    strike: 6000,
+    side: 'BUY',
+    qty_lots: 1,
+  });
+  await page.locator('#price-chart-modal .oc-modal-back').click();
+  await expect(chartModal).not.toHaveClass(/open/);
+
+  // 2. Order Entry opens in Commodities mode with CRUDEOIL selected and EQ disabled
+  await page.locator('button[data-primary-nav="trade"]').evaluate((button) => button.click());
+  await expect(page.locator('#pt-portfolio-panel')).toHaveClass(/open/);
+  await page.locator('#trade-context-actions #pt-order-toggle-btn').click();
+  const orderPanel = page.locator('#pt-order-panel');
+  await expect(orderPanel).toHaveClass(/open/);
+  await expect(page.locator('#pt-symbol')).toHaveValue('CRUDEOIL');
+  await expect(page.locator('#pt-asset-toggle [data-value="EQ"]')).toBeDisabled();
+  await page.locator('#pt-order-panel .pt-close').click();
+  await page.locator('#pt-portfolio-panel .oc-modal-back').click();
+  await page.locator('button[data-primary-nav="home"]').evaluate((button) => button.click());
+
+  // 3. Decision Engine + Strategy Payoff allows risk-plan completion and Engine Pick execution
+  await page.locator('.decision-risk-plan-example-btn').click();
+  await expect(page.locator('.verdict-tradeability')).toContainText('PAPER READY');
+  await page.locator('#decision-detail-card .dd-strategy-jump').click();
+  const simCard = page.locator('#strategy-simulator-card');
+  await expect(simCard).toBeVisible();
+  await expect(simCard).toHaveAttribute('open', '');
+  const execPickBtn = page.locator('#strat-legs-row button', { hasText: 'Execute Engine Pick' });
+  await expect(execPickBtn).toBeEnabled();
+  await execPickBtn.click();
+  await expect.poll(() => sentOrders.length).toBe(3);
+  expect(sentOrders.slice(1).map((o) => [o.symbol, o.strike, o.side])).toEqual([
+    ['CRUDEOIL', 6000, 'BUY'],
+    ['CRUDEOIL', 6050, 'SELL'],
+  ]);
+  expect(pageErrors).toEqual([]);
+});
+
+test('commodity Order Entry syncs filter tab, MCX expiries, and lot size when switching from NIFTY to NATURALGAS', async ({ page }) => {
+  await page.routeWebSocket('**/ws*', () => {});
+  await page.route('**/api/history**', (route) => route.fulfill({ json: [] }));
+  await page.route('**/api/lot-sizes**', (route) => route.fulfill({
+    json: { NIFTY: 65, CRUDEOIL: 100, NATURALGAS: 1250 },
+  }));
+  await page.route('**/api/commodities/**', async (route) => {
+    const url = new URL(route.request().url());
+    const sym = (url.searchParams.get('symbol') || 'CRUDEOIL').toUpperCase();
+    if (url.pathname.endsWith('/symbols')) {
+      return route.fulfill({ json: { symbols: ['CRUDEOIL', 'NATURALGAS'] } });
+    }
+    if (url.pathname.endsWith('/futures-expiries')) {
+      const expiry = sym === 'NATURALGAS' ? '28-Dec-2026' : '20-Jul-2026';
+      return route.fulfill({ json: { contracts: [{ which: 'NEAR', expiry }] } });
+    }
+    if (url.pathname.endsWith('/quote')) {
+      const isNg = sym === 'NATURALGAS';
+      return route.fulfill({
+        json: {
+          provider: 'SMARTAPI',
+          quote: {
+            Underlying: sym,
+            Contract: isNg ? 'NATURALGAS28DEC26FUT' : 'CRUDEOIL20JUL26FUT',
+            LTP: isNg ? 295.4 : 6012,
+            Change: isNg ? 4.2 : 45,
+            PctChange: isNg ? 1.44 : 0.75,
+            LotSize: isNg ? 1250 : 100,
+            Expiry: isNg ? '28-Dec-2026' : '20-Jul-2026',
+            Open: isNg ? 291 : 5980,
+            High: isNg ? 297 : 6030,
+            Low: isNg ? 290 : 5960,
+            Volume: 12000,
+            OI: 8400,
+            FiveMinute: { available: false },
+          },
+        },
+      });
+    }
+    if (url.pathname.endsWith('/option-chain')) {
+      const isNg = sym === 'NATURALGAS';
+      const expiry = isNg ? '22DEC2026' : '20JUL2026';
+      const atm = isNg ? 295 : 6000;
+      const step = isNg ? 5 : 50;
+      return route.fulfill({
+        json: {
+          provider: 'SMARTAPI',
+          symbol: sym,
+          expiry,
+          expiries: [expiry],
+          chain: {
+            symbol: sym,
+            expiry,
+            spot: isNg ? 295.4 : 6012,
+            atm_strike: atm,
+            strike_step: step,
+            lot_size: isNg ? 1250 : 100,
+            rows: [
+              { strike: atm, type: 'CE', oi: 800, ltp: isNg ? 14.5 : 62, net_change: 2, pct_change: 4.1, volume: 200 },
+              { strike: atm, type: 'PE', oi: 900, ltp: isNg ? 13.8 : 58, net_change: -1.5, pct_change: -3.2, volume: 220 },
+            ],
+          },
+          analysis: { verdict: 'BULLISH', bias_strength: 'MODERATE', confidence: 70 },
+        },
+      });
+    }
+    return route.fulfill({ json: {} });
+  });
+
+  const pageErrors = await openDashboard(page);
+  await page.evaluate(() => {
+    window.setDashboardInstrumentMode('equity');
+    window.parseAndRender(JSON.stringify({
+      symbol: 'NIFTY',
+      expiry: '31-DEC-2099',
+      spot: 24800,
+      atm: 24800,
+      expiries: ['31-DEC-2099'],
+      chain: [{ strike: 24800, ceLTP: 120, peLTP: 110 }],
+      greeks: [],
+      lastUpdated: new Date().toISOString(),
+    }));
+  });
+
+  await page.locator('button[data-primary-nav="trade"]').evaluate((button) => button.click());
+  await expect(page.locator('#pt-portfolio-panel')).toHaveClass(/open/);
+  await page.locator('#trade-context-actions #pt-order-toggle-btn').click();
+  await expect(page.locator('#pt-order-panel')).toHaveClass(/open/);
+
+  // Starts on Equity / NIFTY with NIFTY lot size (65)
+  await expect(page.locator('#pt-symbol-filters [data-symbol-filter="equity"]')).toHaveClass(/active/);
+  await expect(page.locator('#pt-symbol')).toHaveValue('NIFTY');
+  await expect(page.locator('#pt-qty')).toHaveValue('65');
+  await expect(page.locator('#pt-lotsize-hint')).toContainText('Lot size: 65 units · 1 lot');
+
+  // Switch to Commodities and select NATURALGAS -> must sync to 1250 units and MCX expiry
+  await page.locator('#pt-symbol-filters [data-symbol-filter="commodities"]').click();
+  await expect(page.locator('#pt-symbol-filters [data-symbol-filter="commodities"]')).toHaveClass(/active/);
+  await page.locator('#pt-symbol').selectOption('NATURALGAS');
+  await expect(page.locator('#pt-symbol')).toHaveValue('NATURALGAS');
+  await expect(page.locator('#pt-qty')).toHaveValue('1250');
+  await expect(page.locator('#pt-lotsize-hint')).toContainText('Lot size: 1250 units · 1 lot');
+  await expect(page.locator('#pt-expiry')).toHaveValue('22DEC2026');
+  await expect(page.locator('#pt-expiry')).not.toContainText('switch to NIFTY first');
+
+  // Switch back to Equity -> returns to NIFTY and 65 units
+  await page.locator('#pt-symbol-filters [data-symbol-filter="equity"]').click();
+  await expect(page.locator('#pt-symbol-filters [data-symbol-filter="equity"]')).toHaveClass(/active/);
+  await expect(page.locator('#pt-symbol')).toHaveValue('NIFTY');
+  await expect(page.locator('#pt-qty')).toHaveValue('65');
+  await expect(page.locator('#pt-lotsize-hint')).toContainText('Lot size: 65 units · 1 lot');
+  expect(pageErrors).toEqual([]);
+});
+
+test('returning from Trade restores the exact Home view via back button, Escape, and Home nav', async ({ page }) => {
+  await page.routeWebSocket('**/ws*', () => {});
+  await page.route('**/api/history**', (route) => route.fulfill({ json: [] }));
+  await page.route('**/api/lot-sizes**', (route) => route.fulfill({ json: { NIFTY: 65 } }));
+  await page.route('**/api/broker/**', (route) => route.fulfill({ json: {} }));
+  const pageErrors = await openDashboard(page);
+  await page.evaluate(() => {
+    window.setDashboardInstrumentMode('equity');
+    window.parseAndRender(JSON.stringify({
+      symbol: 'NIFTY',
+      expiry: '31-DEC-2099',
+      spot: 24800,
+      atm: 24800,
+      expiries: ['31-DEC-2099'],
+      chain: [{ strike: 24800, ceLTP: 120, peLTP: 110 }],
+      greeks: [],
+      lastUpdated: new Date().toISOString(),
+    }));
+  });
+
+  const assertHomeRestored = async () => {
+    await expect(page.locator('body')).toHaveAttribute('data-dashboard-destination', 'home');
+    await expect(page.locator('body')).not.toHaveClass(/focus-workspace-open/);
+    await expect(page.locator('button[data-primary-nav="home"]')).toHaveClass(/primary-active/);
+    await expect(page.locator('button[data-primary-nav="trade"]')).not.toHaveClass(/primary-active/);
+    await expect(page.locator('#pt-portfolio-panel')).not.toHaveClass(/open/);
+    await expect(page.locator('#pt-order-panel')).not.toHaveClass(/open/);
+    await expect(page.locator('#sec-topbar')).toBeVisible();
+    await expect(page.locator('#sec-decision')).toBeVisible();
+    await expect(page.locator('#decision-detail-dock')).toBeVisible();
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  };
+
+  await assertHomeRestored();
+
+  // 1. Trade + Order open -> click Back button (←) restores Home cleanly
+  await page.locator('button[data-primary-nav="trade"]').click();
+  await expect(page.locator('#pt-portfolio-panel')).toHaveClass(/open/);
+  await page.locator('#trade-context-actions #pt-order-toggle-btn').click();
+  await expect(page.locator('#pt-order-panel')).toHaveClass(/open/);
+  await page.locator('#pt-portfolio-panel .oc-modal-back').click();
+  await assertHomeRestored();
+
+  // 2. Trade -> Escape returns to Home cleanly
+  await page.locator('button[data-primary-nav="trade"]').click();
+  await expect(page.locator('#pt-portfolio-panel')).toHaveClass(/open/);
+  await page.keyboard.press('Escape');
+  await assertHomeRestored();
+
+  // 3. Trade -> direct Home primary nav closes Trade and keeps Home identical
+  await page.locator('button[data-primary-nav="trade"]').click();
+  await expect(page.locator('#pt-portfolio-panel')).toHaveClass(/open/);
+  await page.locator('button[data-primary-nav="home"]').evaluate((button) => button.click());
+  await assertHomeRestored();
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('orders can be placed from both Positions and Orders segments in the Trade tab', async ({ page }) => {
+  const sentOrders = [];
+  await page.routeWebSocket('**/ws*', (ws) => {
+    ws.onMessage((raw) => {
+      try {
+        const msg = JSON.parse(String(raw));
+        if (msg?.type === 'place_order') sentOrders.push(msg.payload);
+      } catch (_) {}
+    });
+  });
+  await page.route('**/api/history**', (route) => route.fulfill({ json: [] }));
+  await page.route('**/api/lot-sizes**', (route) => route.fulfill({
+    json: { NIFTY: 65, CRUDEOIL: 100, NATURALGAS: 1250 },
+  }));
+  await page.route('**/api/commodities/**', async (route) => {
+    const url = new URL(route.request().url());
+    const sym = (url.searchParams.get('symbol') || 'CRUDEOIL').toUpperCase();
+    if (url.pathname.endsWith('/symbols')) {
+      return route.fulfill({ json: { symbols: ['CRUDEOIL', 'NATURALGAS'] } });
+    }
+    if (url.pathname.endsWith('/futures-expiries')) {
+      return route.fulfill({ json: { contracts: [{ which: 'NEAR', expiry: '23-Dec-2026' }] } });
+    }
+    if (url.pathname.endsWith('/quote')) {
+      return route.fulfill({
+        json: {
+          provider: 'SMARTAPI',
+          quote: {
+            Underlying: sym,
+            LTP: sym === 'NATURALGAS' ? 372 : 6012,
+            LotSize: sym === 'NATURALGAS' ? 1250 : 100,
+            Expiry: '23-Dec-2026',
+          },
+        },
+      });
+    }
+    if (url.pathname.endsWith('/option-chain')) {
+      const isNg = sym === 'NATURALGAS';
+      const expiry = isNg ? '23DEC2026' : '20JUL2026';
+      return route.fulfill({
+        json: {
+          provider: 'SMARTAPI',
+          symbol: sym,
+          expiry,
+          expiries: [expiry],
+          chain: {
+            symbol: sym,
+            expiry,
+            spot: isNg ? 372 : 6012,
+            atm_strike: isNg ? 370 : 6000,
+            strike_step: isNg ? 5 : 50,
+            lot_size: isNg ? 1250 : 100,
+            rows: [
+              { strike: isNg ? 370 : 6000, type: 'CE', oi: 800, ltp: isNg ? 24.1 : 62 },
+              { strike: isNg ? 370 : 6000, type: 'PE', oi: 900, ltp: isNg ? 22.4 : 58 },
+            ],
+          },
+        },
+      });
+    }
+    return route.fulfill({ json: {} });
+  });
+  await page.route('**/api/broker/**', async (route) => {
+    const url = route.request().url();
+    if (url.includes('/api/broker/positions')) {
+      return route.fulfill({
+        json: {
+          positions: [
+            {
+              symbol: 'NATURALGAS23DEC26370CE',
+              exchange: 'MCX',
+              product: 'INTRADAY',
+              qty: 1250,
+              avg_buy_price: 22.3,
+              avg_sell_price: 0,
+              ltp: 24.1,
+              pnl: 2250,
+              closed: false,
+              instrument_type: 'OPTFUT',
+              underlying: 'NATURALGAS',
+              strike: 370,
+              option_type: 'CE',
+              expiry: '23DEC2026',
+              lot_size: 1250,
+            },
+          ],
+          realised_total: 0,
+        },
+      });
+    }
+    if (url.includes('/api/broker/orders')) {
+      return route.fulfill({
+        json: {
+          orders: [
+            {
+              order_id: '261210001518975',
+              symbol: 'CRUDEOIL20JUL266000CE',
+              exchange: 'MCX',
+              product: 'INTRADAY',
+              side: 'SELL',
+              qty: 100,
+              limit_price: 62,
+              price: 62,
+              order_type: 'LIMIT',
+              status: 'complete',
+              time: '10-Dec-2026 22:01:48',
+            },
+          ],
+          can_manage: true,
+        },
+      });
+    }
+    return route.fulfill({ json: { trades: [], funds: { availablecash: 100000 } } });
+  });
+
+  const pageErrors = await openDashboard(page);
+  await page.evaluate(() => {
+    window.setDashboardInstrumentMode('equity');
+    window.parseAndRender(JSON.stringify({
+      symbol: 'NIFTY',
+      expiry: '31-DEC-2099',
+      spot: 24800,
+      atm: 24800,
+      expiries: ['31-DEC-2099'],
+      chain: [{ strike: 24800, ceLTP: 120, peLTP: 110 }],
+      greeks: [],
+      lastUpdated: new Date().toISOString(),
+    }));
+  });
+
+  await page.locator('button[data-primary-nav="trade"]').click();
+  await expect(page.locator('#pt-portfolio-panel')).toHaveClass(/open/);
+  await expect(page.locator('#pt-live-positions-order-btn')).toBeVisible();
+  await expect(page.locator('#pt-live-orders-order-btn')).toBeVisible();
+
+  // 1. Place order directly from Live Positions segment row
+  await page.locator('#pt-live-positions-table [data-live-pos-order-index="0"]').click();
+  await expect(page.locator('#pt-order-panel')).toHaveClass(/open/);
+  await expect(page.locator('#pt-symbol')).toHaveValue('NATURALGAS');
+  await expect(page.locator('#pt-instype')).toHaveValue('CE');
+  await expect(page.locator('#pt-strike')).toHaveValue('370');
+  await expect(page.locator('#pt-qty')).toHaveValue('1250');
+  await page.locator('#pt-submit-btn').click();
+  await expect.poll(() => sentOrders.length).toBe(1);
+  expect(sentOrders[0]).toMatchObject({
+    symbol: 'NATURALGAS',
+    instrument_type: 'CE',
+    strike: 370,
+    side: 'BUY',
+    qty_lots: 1,
+  });
+
+  // 2. Place order directly from Live Orders segment row (completed row)
+  await page.locator('#pt-live-orders-table [data-live-order-place-index="0"]').click();
+  await expect(page.locator('#pt-order-panel')).toHaveClass(/open/);
+  await expect(page.locator('#pt-symbol')).toHaveValue('CRUDEOIL');
+  await expect(page.locator('#pt-instype')).toHaveValue('CE');
+  await expect(page.locator('#pt-strike')).toHaveValue('6000');
+  await expect(page.locator('#pt-side')).toHaveValue('SELL');
+  await expect(page.locator('#pt-qty')).toHaveValue('100');
+  await expect(page.locator('#pt-ordtype')).toHaveValue('LIMIT');
+  await expect(page.locator('#pt-limitprice')).toHaveValue('62');
+  await page.locator('#pt-submit-btn').click();
+  await expect.poll(() => sentOrders.length).toBe(2);
+  expect(sentOrders[1]).toMatchObject({
+    symbol: 'CRUDEOIL',
+    instrument_type: 'CE',
+    strike: 6000,
+    side: 'SELL',
+    qty_lots: 1,
+    order_type: 'LIMIT',
+    limit_price: 62,
+  });
+
   expect(pageErrors).toEqual([]);
 });

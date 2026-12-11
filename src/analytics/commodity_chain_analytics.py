@@ -154,10 +154,10 @@ def _build_commodity_active_signals(
             low = sig.lower()
             if "writing" in low:
                 sev = "ok" if is_pe else "warn"
-                desc = f"Strike {strike_key} {label_prefix} writing ({sig})"
+                desc = f"Strike {strike_key} {label_prefix} {sig}"
             elif "buying" in low:
                 sev = "warn" if is_pe else "ok"
-                desc = f"Strike {strike_key} {label_prefix} buying ({sig})"
+                desc = f"Strike {strike_key} {label_prefix} {sig}"
             elif "covering" in low:
                 sev = "warn" if is_pe else "ok"
                 desc = f"Strike {strike_key} {label_prefix} short covering"

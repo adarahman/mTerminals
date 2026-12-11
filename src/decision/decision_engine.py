@@ -33,6 +33,8 @@ from __future__ import annotations
 
 import logging
 import math
+from datetime import datetime, time
+from zoneinfo import ZoneInfo
 
 from core.domain import ActiveSignal, DecisionResult
 from decision.types import T
@@ -57,11 +59,128 @@ from oi.oi_analysis import get_oi_velocity
 from decision.strategy_selection import derive_action, suggest_strategy
 from analytics.oversold_oi_support import (
     evaluate_oversold_oi_support,
+    has_sustained_close_above,
     recent_momentum_pct,
     update_spot_rsi,
 )
 
 logger = logging.getLogger(__name__)
+_IST = ZoneInfo("Asia/Kolkata")
+
+
+def _expiry_short_covering_alert(
+    *,
+    dte,
+    timestamp,
+    symbol,
+    spot,
+    strike_step,
+    short_oi_df,
+    market_regime,
+    volume_price,
+):
+    """Build a non-trading alert from independent expiry-session evidence."""
+    if dte != 0:
+        return None
+    try:
+        observed_at = datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
+        observed_at = (
+            observed_at.replace(tzinfo=_IST)
+            if observed_at.tzinfo is None else observed_at.astimezone(_IST)
+        )
+    except (TypeError, ValueError):
+        return None
+    if not time(15, 5) <= observed_at.time().replace(tzinfo=None) < time(15, 30):
+        return None
+
+    try:
+        spot_value = float(spot)
+        step = float(strike_step)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(spot_value) or not math.isfinite(step) or spot_value <= 0 or step <= 0:
+        return None
+    if short_oi_df is None or getattr(short_oi_df, "empty", True):
+        return None
+
+    rows = []
+    for row in short_oi_df.to_dict("records"):
+        try:
+            strike = float(row.get("strike", 0) or 0)
+            actual_age = float(row.get("actual_age_min", 0) or 0)
+        except (TypeError, ValueError):
+            continue
+        if (
+            row.get("window") == 3
+            and abs(strike - spot_value) <= step * 3
+            and 1.5 <= actual_age <= 5
+        ):
+            rows.append(row)
+    if len(rows) < 3:
+        return None
+
+    call_walls = []
+    for row in rows:
+        try:
+            oi = float(row.get("ceNow", 0) or 0)
+            strike = float(row.get("strike", 0) or 0)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(oi) and math.isfinite(strike) and oi > 0 and strike > 0:
+            call_walls.append((oi, strike))
+    price_breakout = False
+    if call_walls:
+        _, wall_strike = max(call_walls)
+        breakout_level = wall_strike + step * 0.3
+        price_breakout = has_sustained_close_above(
+            symbol, breakout_level, consecutive_minutes=2
+        )
+
+    def side_flow(prefix):
+        valid = []
+        for row in rows:
+            try:
+                oi = float(row.get(prefix + "Now"))
+                doi = float(row.get(prefix + "DOI"))
+                premium_change = float(row.get(prefix + "LTPChangePct"))
+            except (TypeError, ValueError):
+                continue
+            if all(math.isfinite(value) for value in (oi, doi, premium_change)) and oi > 0:
+                valid.append((oi, doi, premium_change))
+        total_oi = sum(oi for oi, _, _ in valid)
+        if total_oi <= 0:
+            return 0.0, 0.0
+        oi_change_pct = sum(doi for _, doi, _ in valid) / total_oi * 100.0
+        premium_change_pct = (
+            sum(oi * change for oi, _, change in valid) / total_oi
+        )
+        return oi_change_pct, premium_change_pct
+
+    ce_oi_change, ce_premium_change = side_flow("ce")
+    pe_oi_change, pe_premium_change = side_flow("pe")
+    factors = []
+    if price_breakout:
+        factors.append("held above nearby CE OI wall")
+    if ce_oi_change <= -0.1 and ce_premium_change >= 0.25:
+        factors.append("CE OI fell as premiums rose")
+    if pe_oi_change >= 0.1 and pe_premium_change <= -0.25:
+        factors.append("PE OI rose as premiums fell")
+    if (
+        str((market_regime or {}).get("regime", "")).lower() == "short covering"
+        and (volume_price or {}).get("state") == "confirms"
+        and (volume_price or {}).get("direction") == "BULLISH"
+    ):
+        factors.append("futures short covering and option-volume confirmation")
+
+    if len(factors) < 3:
+        return None
+    return ActiveSignal(
+        f"Possible expiry short-covering move · {len(factors)}/4 confirmations · "
+        + " · ".join(factors),
+        "warn",
+        0,
+        "expiry:short-covering-breakout",
+    )
 
 
 def _price_action_confirmation(
@@ -556,6 +675,19 @@ class DecisionEngine:
                 13,
                 f"confirmation:volume-price:{volume_price['state']}",
             ))
+
+        expiry_alert = _expiry_short_covering_alert(
+            dte=dte,
+            timestamp=out.decision_timestamp,
+            symbol=symbol,
+            spot=spot,
+            strike_step=strike_step,
+            short_oi_df=short_oi_df,
+            market_regime=getattr(er, "market_regime", {}),
+            volume_price=volume_price,
+        )
+        if expiry_alert is not None:
+            out.active_signals.append(expiry_alert)
 
         out._debug = {
             "pcr_score":  round(pcr_score,  3),

@@ -126,6 +126,10 @@ def create_app(routes: ServerRoutes, config: ServerConfig) -> web.Application:
     if routes.currency_option_chain is not None:
         app.router.add_get("/api/currency/option-chain", routes.currency_option_chain)
     app.router.add_get("/api/broker-health", routes.broker_health)
+    if routes.short_horizon_calibration is not None:
+        app.router.add_get(
+            "/api/short-horizon/calibration", routes.short_horizon_calibration
+        )
     app.router.add_static("/", path=config.frontend_dir, name="static")
     return app
 

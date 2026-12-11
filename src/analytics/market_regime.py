@@ -86,10 +86,7 @@ def classify_market_regime(price_chg_pct: float, fut_oi_chg_pct: float,
     price_flat = abs(price_chg_pct) < _PRICE_FLAT_PCT
     oi_flat = abs(fut_oi_chg_pct) < _OI_FLAT_PCT
     if price_flat or oi_flat:
-        result["description"] = (
-            "Price and/or futures OI move too small to call a regime "
-            f"(price {price_chg_pct:+.2f}%, futures OI {fut_oi_chg_pct:+.2f}%)."
-        )
+        result["description"] = "Price or futures OI movement is below its regime threshold."
         return result
 
     price_up = price_chg_pct > 0

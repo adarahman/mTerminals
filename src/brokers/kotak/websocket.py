@@ -134,9 +134,10 @@ class KotakTickStream:
                 self._desired_scrips[(tok.exchange_segment, tok.instrument_token)] = tok
             for tok in indices:
                 self._desired_indices[(tok.exchange_segment, tok.instrument_token)] = tok
-        loop = self._loop
-        ws = self._ws
-        if loop is not None and ws is not None and self._connected.is_set():
+            loop = self._loop
+            ws = self._ws
+            connected = self._connected.is_set()
+        if loop is not None and ws is not None and connected:
             self._dispatch_ws(loop, ws, scrips, indices, subscribe=True)
 
     def unsubscribe(self, instruments: list[dict]) -> None:
@@ -146,9 +147,10 @@ class KotakTickStream:
                 self._desired_scrips.pop((tok.exchange_segment, tok.instrument_token), None)
             for tok in indices:
                 self._desired_indices.pop((tok.exchange_segment, tok.instrument_token), None)
-        loop = self._loop
-        ws = self._ws
-        if loop is not None and ws is not None and self._connected.is_set():
+            loop = self._loop
+            ws = self._ws
+            connected = self._connected.is_set()
+        if loop is not None and ws is not None and connected:
             self._dispatch_ws(loop, ws, scrips, indices, subscribe=False)
 
     def run_forever_with_reconnect(
@@ -196,21 +198,51 @@ class KotakTickStream:
         if self._on_raw is not None:
             ws.on_raw = self._on_raw
         async with ws:
-            self._ws = ws
-            self._connected.set()
-            with self._lock:
-                scrips = list(self._desired_scrips.values())
-                indices = list(self._desired_indices.values())
-            if scrips:
-                try:
-                    await ws.subscribe_scrips(scrips)
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning("[kotak_ws] subscribe_scrips on open failed: %s", exc)
-            if indices:
-                try:
-                    await ws.subscribe_index(indices)
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning("[kotak_ws] subscribe_index on open failed: %s", exc)
+            sent_scrips = {}
+            sent_indices = {}
+            while True:
+                with self._lock:
+                    desired_scrips = self._desired_scrips.copy()
+                    desired_indices = self._desired_indices.copy()
+                    if (
+                        desired_scrips == sent_scrips
+                        and desired_indices == sent_indices
+                    ):
+                        self._ws = ws
+                        self._connected.set()
+                        break
+
+                removed_scrips = [
+                    token for key, token in sent_scrips.items()
+                    if key not in desired_scrips
+                ]
+                added_scrips = [
+                    token for key, token in desired_scrips.items()
+                    if key not in sent_scrips
+                ]
+                removed_indices = [
+                    token for key, token in sent_indices.items()
+                    if key not in desired_indices
+                ]
+                added_indices = [
+                    token for key, token in desired_indices.items()
+                    if key not in sent_indices
+                ]
+                for tokens, method, label in (
+                    (removed_scrips, ws.unsubscribe_scrips, "unsubscribe_scrips"),
+                    (added_scrips, ws.subscribe_scrips, "subscribe_scrips"),
+                    (removed_indices, ws.unsubscribe_index, "unsubscribe_index"),
+                    (added_indices, ws.subscribe_index, "subscribe_index"),
+                ):
+                    if tokens:
+                        try:
+                            await method(tokens)
+                        except Exception as exc:  # noqa: BLE001
+                            logger.warning(
+                                "[kotak_ws] %s on open failed: %s", label, exc
+                            )
+                sent_scrips = desired_scrips
+                sent_indices = desired_indices
             try:
                 async for message in ws:
                     normalized = self._normalize(message)
@@ -222,8 +254,9 @@ class KotakTickStream:
                             except Exception as exc:  # noqa: BLE001
                                 logger.warning("[kotak_ws] tick listener error: %s", exc)
             finally:
-                self._ws = None
-                self._connected.clear()
+                with self._lock:
+                    self._ws = None
+                    self._connected.clear()
 
     @staticmethod
     def _normalize(message: Any) -> dict | None:

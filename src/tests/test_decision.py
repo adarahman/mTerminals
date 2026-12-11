@@ -253,6 +253,16 @@ def test_falling_price_with_falling_futures_oi_is_long_unwinding():
     assert result["regime"] == "Long Unwinding"
 
 
+def test_indeterminate_regime_description_does_not_repeat_change_values():
+    from analytics.market_regime import classify_market_regime
+
+    result = classify_market_regime(0.11, -0.049, has_oi_data=True)
+    assert result["regime"] == "Indeterminate"
+    assert result["description"] == "Price or futures OI movement is below its regime threshold."
+    assert "+0.11%" not in result["description"]
+    assert "-0.05%" not in result["description"]
+
+
 def test_basis_cannot_create_futures_direction_without_regime():
     assert score_futures("", basis=200) == 0.0
     assert score_futures("Unknown", basis=-200) == 0.0

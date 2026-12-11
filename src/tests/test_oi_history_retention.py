@@ -69,6 +69,54 @@ def test_velocity_never_compares_different_brokers(tmp_path, monkeypatch):
     assert result.empty
 
 
+def test_velocity_includes_matched_option_premium_changes(tmp_path, monkeypatch):
+    log_path = tmp_path / "velocity.parquet"
+    monkeypatch.setattr(oi_analysis, "_HISTORY_MEM", DirtyFrameStore())
+    baseline_time = pd.Timestamp.now() - timedelta(minutes=5)
+    oi_analysis.append_json_history(
+        _snapshot(baseline_time),
+        log_path=str(log_path),
+        flush_interval_seconds=3600,
+    )
+    current = pd.DataFrame([{
+        "StrikePrice": 24500, "Expiry": "2026-08-13",
+        "CE_OI": 90, "PE_OI": 130, "CE_LTP": 12.0, "PE_LTP": 9.0,
+    }])
+
+    result = oi_analysis.get_oi_velocity(
+        current, "NIFTY", "2026-08-13", windows=(5,), lot_size=1,
+        log_path=str(log_path),
+    )
+
+    assert len(result) == 1
+    assert result.iloc[0]["ceLTPChangePct"] == 20.0
+    assert result.iloc[0]["peLTPChangePct"] == -25.0
+
+
+def test_velocity_omits_premium_change_when_current_ltp_is_zero(tmp_path, monkeypatch):
+    log_path = tmp_path / "velocity.parquet"
+    monkeypatch.setattr(oi_analysis, "_HISTORY_MEM", DirtyFrameStore())
+    baseline_time = pd.Timestamp.now() - timedelta(minutes=5)
+    oi_analysis.append_json_history(
+        _snapshot(baseline_time),
+        log_path=str(log_path),
+        flush_interval_seconds=3600,
+    )
+    current = pd.DataFrame([{
+        "StrikePrice": 24500, "Expiry": "2026-08-13",
+        "CE_OI": 100, "PE_OI": 120, "CE_LTP": 0.0, "PE_LTP": 12.0,
+    }])
+
+    result = oi_analysis.get_oi_velocity(
+        current, "NIFTY", "2026-08-13", windows=(5,), lot_size=1,
+        log_path=str(log_path),
+    )
+
+    assert len(result) == 1
+    assert pd.isna(result.iloc[0]["ceLTPChangePct"])
+    assert result.iloc[0]["peLTPChangePct"] == 0.0
+
+
 def test_read_last_json_snapshot_returns_latest_symbol_tick(tmp_path, monkeypatch):
     log_path = tmp_path / "velocity.parquet"
     monkeypatch.setattr(oi_analysis, "_HISTORY_MEM", DirtyFrameStore())

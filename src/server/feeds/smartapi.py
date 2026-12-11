@@ -69,7 +69,7 @@ def resolve_chain_tokens(
         else:
             resolved_expiry = match
 
-    chain = market_data.get_atm_chain(
+    chain = market_data.get_atm_chain_tokens(
         symbol, resolved_expiry, strikes, exchange=exchange
     )
     if not chain:
@@ -215,23 +215,63 @@ def switch_existing_feed(
     ]
     fo_tokens = option_tokens + ([str(futures_token)] if futures_token else [])
 
-    if state.tokens and state.exchange:
-        try:
-            state.stream.unsubscribe(exchange_types[state.exchange], state.tokens)
-        except Exception as exc:  # noqa: BLE001 - SDK failure must not block switch
-            report(f"[smartapi] Unsubscribe failed (continuing anyway): {exc}")
-    if state.index_token and state.index_exchange:
+    old_exchange = state.exchange
+    old_tokens = state.tokens or []
+    old_index_token = state.index_token
+    old_index_exchange = state.index_exchange
+    old_token_meta = state.aggregator.token_meta
+
+    new_option_tokens = [
+        token for token in fo_tokens
+        if old_exchange != exchange or token not in old_tokens
+    ]
+    new_index_token = (
+        str(index_token)
+        if index_token
+        and (old_index_token != str(index_token) or old_index_exchange != index_exchange)
+        else None
+    )
+    subscriptions_to_add = []
+    if new_option_tokens:
+        subscriptions_to_add.append((exchange_types[exchange], new_option_tokens))
+    if new_index_token:
+        subscriptions_to_add.append((exchange_types[index_exchange], [new_index_token]))
+
+    state.aggregator.update_token_meta(token_meta)
+    subscriptions_attempted = []
+    try:
+        for exchange_type, tokens in subscriptions_to_add:
+            subscriptions_attempted.append((exchange_type, tokens))
+            state.stream.subscribe(exchange_type, tokens)
+    except Exception:
+        for exchange_type, tokens in reversed(subscriptions_attempted):
+            try:
+                state.stream.unsubscribe(exchange_type, tokens)
+            except Exception as cleanup_error:
+                report(f"[smartapi] New subscription cleanup failed: {cleanup_error}")
+        state.aggregator.update_token_meta(old_token_meta)
+        raise
+
+    old_option_tokens = [
+        token for token in old_tokens
+        if old_exchange != exchange or token not in fo_tokens
+    ]
+    if old_option_tokens and old_exchange:
         try:
             state.stream.unsubscribe(
-                exchange_types[state.index_exchange], [state.index_token]
+                exchange_types[old_exchange], old_option_tokens
+            )
+        except Exception as exc:  # noqa: BLE001 - SDK failure must not block switch
+            report(f"[smartapi] Unsubscribe failed (continuing anyway): {exc}")
+    if old_index_token and old_index_exchange and (
+        old_index_token != str(index_token) or old_index_exchange != index_exchange
+    ):
+        try:
+            state.stream.unsubscribe(
+                exchange_types[old_index_exchange], [old_index_token]
             )
         except Exception as exc:  # noqa: BLE001 - SDK failure must not block switch
             report(f"[smartapi] Index unsubscribe failed (continuing anyway): {exc}")
-
-    state.aggregator.update_token_meta(token_meta)
-    state.stream.subscribe(exchange_types[exchange], fo_tokens)
-    if index_token:
-        state.stream.subscribe(exchange_types[index_exchange], [str(index_token)])
 
     state.exchange = exchange
     state.tokens = fo_tokens

@@ -291,7 +291,7 @@ def test_kotak_feed_resolves_subscribes_and_normalizes_index_ticks(monkeypatch):
         lambda _sym, exchange=None: ["10-Dec-2026"],
     )
     monkeypatch.setattr(
-        "brokers.kotak.market_data.get_atm_chain",
+        "brokers.kotak.market_data.get_atm_chain_tokens",
         lambda _sym, _exp, _strikes, exchange=None: {
             "rows": [
                 {"token": "111", "strike": 24000, "type": "CE"},

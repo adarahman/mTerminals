@@ -71,6 +71,15 @@ class SmartApiMarketData:
             underlying, expiry_ddmmmyyyy, strikes_around_atm, exchange=exchange
         )
 
+    def get_atm_chain_tokens(
+        self, underlying, expiry_ddmmmyyyy, strikes_around_atm=10, exchange="NFO"
+    ):
+        from brokers.smartapi.client import get_atm_chain_tokens
+
+        return get_atm_chain_tokens(
+            underlying, expiry_ddmmmyyyy, strikes_around_atm, exchange=exchange
+        )
+
     def find_option_token(
         self, underlying, expiry_ddmmmyyyy, strike, opt_type, exchange="NFO"
     ):

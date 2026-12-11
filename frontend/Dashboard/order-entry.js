@@ -22,6 +22,27 @@ let PT_COMMODITY_SYMBOLS = [];
 const PT_MCX_DATA = new Map();
 let PT_MCX_REFRESH_TIMER = null;
 
+function ptIsCommoditySymbol(symbol){
+  const sym = String(symbol || '').trim().toUpperCase();
+  if (!sym) return false;
+  if (PT_COMMODITY_SYMBOLS.includes(sym)) return true;
+  if (typeof COMMODITY_SYMBOLS !== 'undefined' && Array.isArray(COMMODITY_SYMBOLS) && COMMODITY_SYMBOLS.includes(sym)) return true;
+  return Boolean(typeof window !== 'undefined' && window.commodityPrices && String(window.commodityPrices.symbol || '').toUpperCase() === sym);
+}
+
+function ptActiveChainContext(){
+  const isCommodity = typeof window !== 'undefined' && window.dashboardInstrumentMode === 'commodity';
+  if (isCommodity) {
+    if (typeof _data !== 'undefined' && _data && (_data.instrumentMode === 'commodity' || _data.instrument === 'MCX_FUT')) {
+      return _data;
+    }
+    if (typeof window !== 'undefined' && window.commodityPrices && typeof window.commodityPrices._toSharedDashboardData === 'function') {
+      return window.commodityPrices._toSharedDashboardData();
+    }
+  }
+  return (typeof _data !== 'undefined' && _data && _data.symbol) ? _data : (AppState.wsState || {});
+}
+
 // Mirrors the main dashboard symbol picker: consume the backend-supplied
 // complete F&O universe, group indices and stocks, and preserve whichever
 // value the order form currently owns. The small static list is only a
@@ -32,9 +53,16 @@ function ptPopulateOrderSymbols(fnoSymbols, preferredSymbol){
   const indices = Array.isArray(fnoSymbols && fnoSymbols.indices) ? fnoSymbols.indices : PT_KNOWN_SYMBOLS;
   const stocks = Array.isArray(fnoSymbols && fnoSymbols.stocks) ? fnoSymbols.stocks : [];
   const preferred = preferredSymbol || select.value || indices[0] || '';
-  const normalizedIndices = indices.includes(preferred) || stocks.includes(preferred)
+  const isCommodityPreferred = ptIsCommoditySymbol(preferred);
+  const normalizedIndices = (isCommodityPreferred || indices.includes(preferred) || stocks.includes(preferred))
     ? indices : [preferred, ...indices].filter(Boolean);
-  const signature = normalizedIndices.join('|') + '::' + stocks.join('|');
+  const commodities = isCommodityPreferred && preferred && !PT_COMMODITY_SYMBOLS.includes(preferred)
+    ? [preferred, ...PT_COMMODITY_SYMBOLS]
+    : PT_COMMODITY_SYMBOLS;
+  if (!_ptSymbolTouched && preferred) {
+    _ptSymbolFilter = isCommodityPreferred ? 'commodities' : 'equity';
+  }
+  const signature = normalizedIndices.join('|') + '::' + stocks.join('|') + '::' + commodities.join('|');
   if(signature === _ptSymbolUniverseSig){
     if(preferred && Array.from(select.options).some(o=>o.value===preferred)) select.value=preferred;
     ptSetOrderSymbolFilter(_ptSymbolFilter, false);
@@ -51,7 +79,7 @@ function ptPopulateOrderSymbols(fnoSymbols, preferredSymbol){
   };
   appendGroup('Indices', normalizedIndices);
   appendGroup('Stocks', stocks);
-  appendGroup('MCX Commodities', PT_COMMODITY_SYMBOLS);
+  appendGroup('MCX Commodities', commodities);
   if(preferred && Array.from(select.options).some(o=>o.value===preferred)) select.value=preferred;
   ptSetOrderSymbolFilter(_ptSymbolFilter, false);
 }
@@ -72,7 +100,8 @@ function ptSetOrderSymbolFilter(filter, selectVisibleScript = true){
       ? group.label !== 'MCX Commodities'
       : group.label === 'MCX Commodities';
   });
-  if (selectVisibleScript && select.selectedOptions[0]?.parentElement?.hidden) {
+  if (selectVisibleScript && (select.selectedOptions[0]?.parentElement?.hidden
+      || (filter === 'commodities') !== ptIsCommoditySymbol(select.value))) {
     const firstVisible = Array.from(select.options).find(option => !option.parentElement?.hidden);
     if (firstVisible) {
       select.value = firstVisible.value;
@@ -175,14 +204,31 @@ function ptMountOrderPanel(){
   `;
   document.body.appendChild(orderPanel);
 
-  ptPopulateOrderSymbols(AppState.wsState && AppState.wsState.fnoSymbols,
-    AppState.wsState && AppState.wsState.symbol);
+  const initialCommodity = typeof window !== 'undefined' && window.dashboardInstrumentMode === 'commodity';
+  const initialSymbol = initialCommodity
+    ? (window.commodityActiveSymbol || window.commodityPrices?.symbol || 'CRUDEOIL')
+    : (AppState.wsState && AppState.wsState.symbol);
+  if (initialCommodity && initialSymbol && !PT_COMMODITY_SYMBOLS.includes(String(initialSymbol).toUpperCase())) {
+    PT_COMMODITY_SYMBOLS.push(String(initialSymbol).toUpperCase());
+  }
+  ptPopulateOrderSymbols(AppState.wsState && AppState.wsState.fnoSymbols, initialSymbol);
   fetch('/api/commodities/symbols', { cache: 'no-store' }).then(response => response.ok ? response.json() : null)
     .then(payload => {
       if (!Array.isArray(payload?.symbols)) return;
       PT_COMMODITY_SYMBOLS = payload.symbols.map(value => String(value).toUpperCase()).sort();
       _ptSymbolUniverseSig = '';
-      ptPopulateOrderSymbols(AppState.wsState && AppState.wsState.fnoSymbols, $i('pt-symbol')?.value);
+      const prevSym = $i('pt-symbol')?.value;
+      const targetSym = (!_ptSymbolTouched && window.dashboardInstrumentMode === 'commodity')
+        ? (window.commodityActiveSymbol || window.commodityPrices?.symbol || PT_COMMODITY_SYMBOLS[0])
+        : prevSym;
+      ptPopulateOrderSymbols(AppState.wsState && AppState.wsState.fnoSymbols, targetSym);
+      const nextSym = $i('pt-symbol')?.value;
+      if (nextSym && (nextSym !== prevSym || (ptIsCommoditySymbol(nextSym) && $i('pt-expiry')?.disabled))) {
+        _ptQuantityTouched = false;
+        $i('pt-asset-class')?.dispatchEvent(new Event('change'));
+        ptRefreshExpiryStrikeOptions();
+        ptUpdateLotSizeHint();
+      }
     }).catch(() => {});
 
   // Each order type needs a different subset of the four extra fields
@@ -229,6 +275,18 @@ function ptMountOrderPanel(){
     });
   }
   function ptUpdateAssetClassUi(){
+    const symbol = $i('pt-symbol')?.value;
+    const isCommodity = ptIsCommoditySymbol(symbol);
+    const eqBtn = $i('pt-asset-toggle')?.querySelector('[data-value="EQ"]');
+    const futBtn = $i('pt-asset-toggle')?.querySelector('[data-value="FUT"]');
+    if(eqBtn){
+      eqBtn.disabled = isCommodity;
+      eqBtn.title = isCommodity ? 'MCX commodities trade FUT and OPT contracts' : '';
+    }
+    if(isCommodity && $i('pt-asset-class').value === 'EQ'){
+      $i('pt-asset-class').value = 'FUT';
+      $i('pt-asset-toggle')?.querySelectorAll('.pt-toggle-btn').forEach(b => b.classList.toggle('active', b === futBtn));
+    }
     const assetClass = $i('pt-asset-class').value;
     const optionRow = $i('pt-option-type-row');
     const instype = $i('pt-instype');
@@ -257,10 +315,12 @@ function ptMountOrderPanel(){
   $i('pt-strike').onchange  = ptUpdateLtpHint;
   $i('pt-symbol').onchange  = ()=>{
     _ptSymbolTouched = true;
+    _ptQuantityTouched = false;
     const symbol = $i('pt-symbol').value;
+    ptUpdateAssetClassUi();
     ptRefreshExpiryStrikeOptions();
     ptUpdateLotSizeHint();
-    if(PT_COMMODITY_SYMBOLS.includes(symbol)){
+    if(ptIsCommoditySymbol(symbol)){
       ptLoadMcxOrderData(symbol);
     } else if(AppState.wsState && AppState.wsState.symbol !== symbol && typeof onSymbolPicked === 'function'){
       const ltpHint = $i('pt-ltp-hint');
@@ -280,7 +340,9 @@ function ptMountOrderPanel(){
   // active scrip/expiry) needs zero typing — and populate the expiry/
   // strike <select>s from real chain data instead of leaving them as
   // free-typed text boxes.
-  if(AppState.wsState && AppState.wsState.symbol) $i('pt-symbol').value = AppState.wsState.symbol;
+  if(initialSymbol && Array.from($i('pt-symbol').options).some(o=>o.value===initialSymbol)) {
+    $i('pt-symbol').value = initialSymbol;
+  }
   ptRefreshExpiryStrikeOptions();
   ptRefreshLotSizes();
   ptUpdateLotSizeHint();
@@ -288,10 +350,16 @@ function ptMountOrderPanel(){
   ptUpdateAssetClassUi();
 }
 
-function toggleOrderPanel(){
+function toggleOrderPanel(options){
+  const preserveForm = Boolean(options && options.preserveForm);
   const orderPanel = document.getElementById('pt-order-panel');
   const portfolioPanel = document.getElementById('pt-portfolio-panel');
-  if (orderPanel && !orderPanel.classList.contains('open')) {
+  const portfolioOpen = Boolean(portfolioPanel && portfolioPanel.classList.contains('open'));
+  const hiddenBehindPortfolio = Boolean(
+    portfolioOpen && orderPanel && orderPanel.classList.contains('open')
+    && !orderPanel.classList.contains('trade-panel-foreground')
+  );
+  if (!preserveForm && orderPanel && (!orderPanel.classList.contains('open') || hiddenBehindPortfolio)) {
     const dashboardPicker = document.getElementById('symbolSelect');
     const commodityDashboard = window.dashboardInstrumentMode === 'commodity';
     const selectedSymbol = String(
@@ -304,12 +372,17 @@ function toggleOrderPanel(){
     if (selectedSymbol && orderPicker) {
       if (commodityDashboard && !PT_COMMODITY_SYMBOLS.includes(selectedSymbol)) {
         PT_COMMODITY_SYMBOLS.push(selectedSymbol);
+        _ptSymbolUniverseSig = '';
       }
       if (!Array.from(orderPicker.options).some(option => option.value === selectedSymbol)) {
-        orderPicker.add(new Option(selectedSymbol, selectedSymbol));
+        ptPopulateOrderSymbols(AppState.wsState && AppState.wsState.fnoSymbols, selectedSymbol);
+        ptSetOrderSymbolFilter(commodityDashboard ? 'commodities' : 'equity', false);
       }
+      const changedSymbol = orderPicker.value !== selectedSymbol;
       orderPicker.value = selectedSymbol;
       _ptSymbolTouched = true;
+      if (changedSymbol || commodityDashboard) _ptQuantityTouched = false;
+      $i('pt-asset-class')?.dispatchEvent(new Event('change'));
       ptRefreshExpiryStrikeOptions();
       ptRefreshLotSizes();
       ptUpdateLotSizeHint();
@@ -317,7 +390,12 @@ function toggleOrderPanel(){
     }
   }
 
-  ptTogglePanelNear('pt-order-panel', 'pt-order-toggle-btn');
+  if (hiddenBehindPortfolio && orderPanel) {
+    ptSyncToggleBtnActive('pt-order-panel', 'pt-order-toggle-btn');
+    ptPositionPanelNear('pt-order-panel', 'pt-order-toggle-btn');
+  } else {
+    ptTogglePanelNear('pt-order-panel', 'pt-order-toggle-btn');
+  }
 
   /*
    * Order is launched from inside the Trade/Portfolio panel.
@@ -374,7 +452,7 @@ function ptRefreshExpiryStrikeOptions(){
   const needsExpiry = instype === 'CE' || instype === 'PE' || instype === 'FUT';
   const needsStrike = instype === 'CE' || instype === 'PE';
 
-  if (PT_COMMODITY_SYMBOLS.includes(symbol)) {
+  if (ptIsCommoditySymbol(symbol)) {
     ptLoadMcxOrderData(symbol, instype);
     return;
   }
@@ -407,12 +485,26 @@ function ptRefreshExpiryStrikeOptions(){
 }
 
 async function ptLoadMcxOrderData(symbol, requestedType = $i('pt-instype')?.value){
-  if (!symbol || !PT_COMMODITY_SYMBOLS.includes(symbol)) return;
+  if (!symbol || !ptIsCommoditySymbol(symbol)) return;
   const data = PT_MCX_DATA.get(symbol) || { quotes: {}, chains: {} };
   PT_MCX_DATA.set(symbol, data);
   const expirySelect = $i('pt-expiry');
   const strikeSelect = $i('pt-strike');
+  const prevExpiry = expirySelect ? expirySelect.value : '';
+  const prevStrike = strikeSelect ? strikeSelect.value : '';
   const hint = $i('pt-ltp-hint');
+  const activeMcxView = typeof window !== 'undefined' ? window.commodityPrices : null;
+  if (activeMcxView && String(activeMcxView.symbol || '').toUpperCase() === symbol) {
+    if (activeMcxView.latestQuote?.Expiry && activeMcxView.latestQuote?.LTP != null) {
+      data.quotes[activeMcxView.latestQuote.Expiry] = activeMcxView.latestQuote;
+      if (activeMcxView.latestQuote.LotSize && typeof ptSetAuthoritativeLotSize === 'function') {
+        ptSetAuthoritativeLotSize(symbol, activeMcxView.latestQuote.LotSize);
+      }
+    }
+    if (activeMcxView.latestChainPayload?.expiry) {
+      data.chains[activeMcxView.latestChainPayload.expiry] = activeMcxView.latestChainPayload;
+    }
+  }
   if (hint) hint.textContent = `LTP: Loading ${symbol} MCX…`;
   try {
     const contracts = await Promise.all(['NEAR','NEXT','FAR'].map(async which => {
@@ -420,6 +512,9 @@ async function ptLoadMcxOrderData(symbol, requestedType = $i('pt-instype')?.valu
       if (!response.ok) return null;
       const payload = await response.json();
       const quote = payload.quote;
+      if (quote?.LotSize && typeof ptSetAuthoritativeLotSize === 'function') {
+        ptSetAuthoritativeLotSize(symbol, quote.LotSize);
+      }
       return quote?.Expiry ? { expiry: quote.Expiry, which, quote } : null;
     }));
     data.contracts = contracts.filter(Boolean);
@@ -431,14 +526,26 @@ async function ptLoadMcxOrderData(symbol, requestedType = $i('pt-instype')?.valu
         const firstChain = await response.json();
         expiries = firstChain.expiries || [];
         if (firstChain.expiry) data.chains[firstChain.expiry] = firstChain;
+        if (firstChain.chain?.lot_size && typeof ptSetAuthoritativeLotSize === 'function') {
+          ptSetAuthoritativeLotSize(symbol, firstChain.chain.lot_size);
+        }
       }
     }
     expirySelect.replaceChildren(...(requestedType === 'INDEX' ? [new Option('N/A','')] : expiries.map(expiry => new Option(expiry, expiry))));
     expirySelect.disabled = requestedType === 'INDEX' || !expiries.length;
-    if (expiries.length && !expiries.includes(expirySelect.value)) expirySelect.value = expiries[0];
+    if (expiries.length) {
+      const preferredExpiry = (activeMcxView && String(activeMcxView.symbol || '').toUpperCase() === symbol)
+        ? (requestedType === 'FUT' ? activeMcxView.futureExpiry : activeMcxView.expiry)
+        : '';
+      const normPrev = ptNormalizeExpiry(prevExpiry);
+      const normPref = ptNormalizeExpiry(preferredExpiry);
+      const matchPrev = expiries.find(e => e === prevExpiry || (normPrev && ptNormalizeExpiry(e) === normPrev));
+      const matchPref = expiries.find(e => e === preferredExpiry || (normPref && ptNormalizeExpiry(e) === normPref));
+      expirySelect.value = matchPrev || matchPref || expiries[0];
+    }
     if (requestedType === 'CE' || requestedType === 'PE') {
       const expiry = expirySelect.value;
-      if (!data.chains[expiry]) {
+      if (expiry && !data.chains[expiry]) {
         const response = await fetch(`/api/commodities/option-chain?symbol=${encodeURIComponent(symbol)}&expiry=${encodeURIComponent(expiry)}`, { cache: 'no-store' });
         if (response.ok) data.chains[expiry] = await response.json();
       }
@@ -446,9 +553,13 @@ async function ptLoadMcxOrderData(symbol, requestedType = $i('pt-instype')?.valu
       const strikes = Array.from(new Set(rows.map(row => Number(row.strike)).filter(Number.isFinite))).sort((a,b)=>a-b);
       strikeSelect.replaceChildren(...strikes.map(strike => new Option(String(strike), String(strike))));
       strikeSelect.disabled = !strikes.length;
-      if (strikes.length && !strikes.includes(Number(strikeSelect.value))) {
-        const near = data.quotes[expiry]?.LTP;
-        strikeSelect.value = String(near ? strikes.reduce((a,b)=>Math.abs(b-near)<Math.abs(a-near)?b:a) : strikes[0]);
+      if (strikes.length) {
+        if (prevStrike && strikes.includes(Number(prevStrike))) {
+          strikeSelect.value = String(Number(prevStrike));
+        } else {
+          const near = data.quotes[expiry]?.LTP || data.chains[expiry]?.chain?.spot;
+          strikeSelect.value = String(near ? strikes.reduce((a,b)=>Math.abs(b-near)<Math.abs(a-near)?b:a) : strikes[0]);
+        }
       }
     } else {
       strikeSelect.replaceChildren(new Option('N/A',''));
@@ -464,7 +575,7 @@ async function ptLoadMcxOrderData(symbol, requestedType = $i('pt-instype')?.valu
       const panel = $i('pt-order-panel');
       if (document.hidden || !panel?.classList.contains('open')) return;
       const symbolNow = $i('pt-symbol')?.value;
-      if (!PT_COMMODITY_SYMBOLS.includes(symbolNow)) return;
+      if (!ptIsCommoditySymbol(symbolNow)) return;
       const current = PT_MCX_DATA.get(symbolNow);
       const expiryNow = $i('pt-expiry')?.value;
       const quote = current?.quotes?.[expiryNow];
@@ -505,7 +616,7 @@ async function ptLoadMcxOrderData(symbol, requestedType = $i('pt-instype')?.valu
 function ptRefreshStrikeOptions(){
   const instype = $i('pt-instype').value;
   const symbol = $i('pt-symbol').value;
-  if (PT_COMMODITY_SYMBOLS.includes(symbol)) {
+  if (ptIsCommoditySymbol(symbol)) {
     ptLoadMcxOrderData(symbol, instype);
     return;
   }
@@ -552,16 +663,45 @@ let _ptLastAutoLimit = null;
 // hand). Centralizing this means every order path checks price
 // availability the same way instead of each guessing independently.
 function ptResolveLtp(symbol, instrument_type, expiry, strike){
-  if (PT_COMMODITY_SYMBOLS.includes(symbol)) {
+  if (ptIsCommoditySymbol(symbol)) {
+    const normExp = ptNormalizeExpiry(expiry);
     const data = PT_MCX_DATA.get(symbol);
-    if (!data) return null;
-    if (instrument_type === 'FUT') return Number(data.quotes[expiry]?.LTP) || null;
-    const optionType = String(instrument_type || '').toUpperCase();
-    const contract = (data.chains[expiry]?.chain?.rows || []).find(item =>
-      Number(item.strike) === Number(strike)
-      && String(item.type || '').toUpperCase() === optionType
-    );
-    return Number(contract?.ltp) > 0 ? Number(contract.ltp) : null;
+    if (data) {
+      if (instrument_type === 'FUT') {
+        const directQuote = data.quotes[expiry]
+          || Object.entries(data.quotes || {}).find(([k]) => normExp && ptNormalizeExpiry(k) === normExp)?.[1];
+        if (Number(directQuote?.LTP) > 0) return Number(directQuote.LTP);
+      } else {
+        const optionType = String(instrument_type || '').toUpperCase();
+        const chainPayload = data.chains[expiry]
+          || Object.entries(data.chains || {}).find(([k]) => normExp && ptNormalizeExpiry(k) === normExp)?.[1];
+        const contract = (chainPayload?.chain?.rows || []).find(item =>
+          Number(item.strike) === Number(strike)
+          && String(item.type || '').toUpperCase() === optionType
+        );
+        if (Number(contract?.ltp) > 0) return Number(contract.ltp);
+      }
+    }
+    const activeCtx = ptActiveChainContext();
+    if (activeCtx && String(activeCtx.symbol || '').toUpperCase() === String(symbol || '').toUpperCase()) {
+      if (instrument_type === 'FUT') {
+        const ctxExp = ptNormalizeExpiry(activeCtx.futureExpiry || '');
+        if ((!normExp || !ctxExp || normExp === ctxExp) && Number(activeCtx.spot) > 0) {
+          return Number(activeCtx.spot);
+        }
+      } else if ((instrument_type === 'CE' || instrument_type === 'PE') && expiry && strike != null && !isNaN(strike)) {
+        const ctxChains = activeCtx.chains || {};
+        const matchedKey = Object.keys(ctxChains).find(k => k === expiry || (normExp && ptNormalizeExpiry(k) === normExp));
+        const rows = (matchedKey && ctxChains[matchedKey])
+          || ((!normExp || ptNormalizeExpiry(activeCtx.expiry) === normExp) ? (activeCtx.chain || []) : []);
+        const row = rows.find(r => Number(r.strike) === Number(strike));
+        if (row) {
+          const v = instrument_type === 'CE' ? row.ceLTP : row.peLTP;
+          if (v !== null && v !== undefined && !isNaN(v) && Number(v) > 0) return Number(v);
+        }
+      }
+    }
+    return null;
   }
   if(!AppState.wsState) return null;
   const sameSymbol = AppState.wsState.symbol === symbol;
@@ -592,6 +732,28 @@ let _ptQuantityTouched = false;
 
 // The form accepts exchange units. Derivative quantities must be exact
 // multiples of the resolved lot size; the paper engine still receives lots.
+function ptKnownLotSizeForSymbol(symbol){
+  const sym = String(symbol || '').trim().toUpperCase();
+  if (!sym) return null;
+  const cached = typeof ptGetLotSize === 'function' ? ptGetLotSize(sym) : null;
+  if (cached != null) return cached;
+  if (ptIsCommoditySymbol(sym)) {
+    const mcxData = PT_MCX_DATA.get(sym);
+    const mcxLot = Number(
+      Object.values(mcxData?.quotes || {}).find(q => Number(q?.LotSize) > 0)?.LotSize
+      || Object.values(mcxData?.chains || {}).find(c => Number(c?.chain?.lot_size) > 0)?.chain?.lot_size
+      || (typeof window !== 'undefined' && window.commodityPrices && String(window.commodityPrices.symbol || '').toUpperCase() === sym
+        ? (window.commodityPrices.latestChainPayload?.chain?.lot_size || window.commodityPrices.latestQuote?.LotSize)
+        : 0)
+    );
+    if (Number.isInteger(mcxLot) && mcxLot > 0) {
+      if (typeof ptSetAuthoritativeLotSize === 'function') ptSetAuthoritativeLotSize(sym, mcxLot);
+      return mcxLot;
+    }
+  }
+  return null;
+}
+
 function ptUpdateLotSizeHint(){
   const hint = $i('pt-lotsize-hint');
   if(!hint) return;
@@ -599,7 +761,7 @@ function ptUpdateLotSizeHint(){
   const instrumentType = $i('pt-instype').value;
   const isCash = instrumentType === 'INDEX' || instrumentType === 'EQ';
   const symbol = $i('pt-symbol').value;
-  const lot = ptUnitsPerLot(symbol, instrumentType);
+  const lot = ptUnitsPerLot(symbol, instrumentType, ptKnownLotSizeForSymbol(symbol));
   hint.style.display = '';
   if(qtyInput) qtyInput.placeholder = isCash ? 'Shares / units' : 'Units';
   if(lot == null){
@@ -693,7 +855,7 @@ function ptGatherOrderFromForm(){
   const strike = strikeRaw === '' ? null : parseFloat(strikeRaw);
   const side = $i('pt-side').value;
   const qty_units = Number($i('pt-qty').value);
-  const lotSize = ptUnitsPerLot(symbol, instrument_type);
+  const lotSize = ptUnitsPerLot(symbol, instrument_type, ptKnownLotSizeForSymbol(symbol));
   const qty_lots = Number.isInteger(qty_units) && lotSize != null && qty_units % lotSize === 0
     ? qty_units / lotSize : null;
   const order_type = $i('pt-ordtype').value;
@@ -756,6 +918,159 @@ function ptSubmitOrder(){
   ptDispatchOrder(order, errEl, $i('pt-submit-btn'));
 }
 
+function ptShowOrderPanelPreservingForm(){
+  const orderPanel = $i('pt-order-panel');
+  const portfolioPanel = $i('pt-portfolio-panel');
+  if(!orderPanel) return;
+  const hiddenBehindPortfolio = Boolean(
+    portfolioPanel && portfolioPanel.classList.contains('open')
+    && orderPanel.classList.contains('open')
+    && !orderPanel.classList.contains('trade-panel-foreground')
+  );
+  if(!orderPanel.classList.contains('open') || hiddenBehindPortfolio){
+    toggleOrderPanel({ preserveForm: true });
+    return;
+  }
+  if(portfolioPanel && portfolioPanel.classList.contains('open')){
+    portfolioPanel.classList.add('trade-panel-background');
+    orderPanel.classList.add('trade-panel-foreground');
+  }
+  if(typeof ptPositionPanelNear === 'function'){
+    ptPositionPanelNear('pt-order-panel', 'pt-order-toggle-btn');
+  }
+}
+
+function ptOpenOrderFormForSpec(spec){
+  if(!spec || !spec.symbol){
+    ptToast('Contract details are unavailable for ordering', 'err');
+    return false;
+  }
+  const symbol = String(spec.symbol || '').trim().toUpperCase();
+  const isCommodity = ptIsCommoditySymbol(symbol) || String(spec.exchange || '').toUpperCase() === 'MCX';
+  if(Number(spec.lot_size) > 0 && typeof ptSetAuthoritativeLotSize === 'function'){
+    ptSetAuthoritativeLotSize(symbol, Number(spec.lot_size));
+  }
+  ptSetOrderSymbolFilter(isCommodity ? 'commodities' : 'equity', false);
+  const symbolSelect = $i('pt-symbol');
+  if(!symbolSelect) return false;
+  if(isCommodity && !Array.from(symbolSelect.options).some(option => option.value === symbol)){
+    if (!PT_COMMODITY_SYMBOLS.includes(symbol)) PT_COMMODITY_SYMBOLS.push(symbol);
+    _ptSymbolUniverseSig = '';
+    ptPopulateOrderSymbols(AppState.wsState && AppState.wsState.fnoSymbols, symbol);
+    ptSetOrderSymbolFilter('commodities', false);
+  }
+  if(!Array.from(symbolSelect.options).some(option => option.value === symbol)){
+    const targetLabel = isCommodity ? 'MCX Commodities' : 'Stocks';
+    let targetGroup = Array.from(symbolSelect.querySelectorAll('optgroup'))
+      .find(group => group.label === targetLabel)
+      || Array.from(symbolSelect.querySelectorAll('optgroup'))
+        .find(group => !group.hidden);
+    if(!targetGroup){
+      targetGroup = document.createElement('optgroup');
+      targetGroup.label = targetLabel;
+      symbolSelect.appendChild(targetGroup);
+    }
+    targetGroup.appendChild(new Option(symbol, symbol));
+  }
+  symbolSelect.value = symbol;
+  _ptSymbolTouched = true;
+  symbolSelect.dispatchEvent(new Event('change'));
+
+  const rawInst = String(spec.instrument_type || 'CE').trim().toUpperCase();
+  const assetClass = (rawInst === 'INDEX' || rawInst === 'EQ') ? 'EQ'
+    : (rawInst === 'FUT' ? 'FUT' : 'OPT');
+  const resolvedInst = assetClass === 'EQ' ? 'INDEX'
+    : (assetClass === 'FUT' ? 'FUT' : (rawInst === 'PE' ? 'PE' : 'CE'));
+  $i('pt-asset-class').value = assetClass;
+  $i('pt-asset-toggle').querySelectorAll('.pt-toggle-btn').forEach(button => {
+    button.classList.toggle('active', button.dataset.value === assetClass);
+  });
+  if(assetClass === 'OPT'){
+    $i('pt-instype').value = resolvedInst;
+    $i('pt-option-type-toggle').querySelectorAll('.pt-toggle-btn').forEach(button => {
+      button.classList.toggle('active', button.dataset.value === resolvedInst);
+    });
+  }
+  $i('pt-instype').dispatchEvent(new Event('change'));
+
+  const expirySelect = $i('pt-expiry');
+  const targetExpiry = String(spec.expiry || '').trim();
+  if(targetExpiry && assetClass !== 'EQ'){
+    const normTarget = typeof ptNormalizeExpiry === 'function' ? ptNormalizeExpiry(targetExpiry) : targetExpiry;
+    const matchedExp = Array.from(expirySelect.options).find(option =>
+      option.value === targetExpiry || (normTarget && typeof ptNormalizeExpiry === 'function' && ptNormalizeExpiry(option.value) === normTarget)
+    );
+    if(matchedExp){
+      expirySelect.value = matchedExp.value;
+    } else {
+      expirySelect.appendChild(new Option(targetExpiry, targetExpiry));
+      expirySelect.value = targetExpiry;
+    }
+  }
+  expirySelect.dispatchEvent(new Event('change'));
+
+  const strikeSelect = $i('pt-strike');
+  if(assetClass === 'OPT' && spec.strike != null && !isNaN(Number(spec.strike))){
+    const strikeNum = Number(spec.strike);
+    const matchedStrike = Array.from(strikeSelect.options).find(option => Number(option.value) === strikeNum);
+    if(matchedStrike){
+      strikeSelect.value = matchedStrike.value;
+    } else {
+      strikeSelect.appendChild(new Option(fmtI(strikeNum), String(strikeNum)));
+      strikeSelect.value = String(strikeNum);
+    }
+  }
+
+  const side = String(spec.side || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
+  $i('pt-side').value = side;
+  $i('pt-side-toggle').querySelectorAll('.pt-toggle-btn').forEach(button => {
+    button.classList.toggle('active', button.dataset.value === side);
+  });
+
+  const lotSize = ptUnitsPerLot(symbol, resolvedInst, spec.lot_size || ptKnownLotSizeForSymbol(symbol));
+  if(spec.requireLotSize && lotSize == null){
+    ptToast('Cannot prefill order until its lot size is resolved', 'err');
+    return false;
+  }
+  let qtyUnits = null;
+  if(Number.isInteger(Number(spec.qty_units)) && Number(spec.qty_units) > 0){
+    qtyUnits = Number(spec.qty_units);
+  } else if(Number.isInteger(Number(spec.qty_lots)) && Number(spec.qty_lots) > 0 && lotSize != null){
+    qtyUnits = Number(spec.qty_lots) * lotSize;
+  } else if(lotSize != null){
+    qtyUnits = lotSize;
+  }
+  if(qtyUnits != null && qtyUnits > 0){
+    $i('pt-qty').value = qtyUnits;
+    _ptQuantityTouched = true;
+  } else {
+    _ptQuantityTouched = false;
+  }
+
+  const rawOrderType = String(spec.order_type || '').toUpperCase();
+  const orderType = rawOrderType === 'LIMIT' ? 'LIMIT' : 'MARKET';
+  $i('pt-ordtype').value = orderType;
+  $i('pt-ordtype-toggle').querySelectorAll('.pt-toggle-btn').forEach(button => {
+    button.classList.toggle('active', button.dataset.value === orderType);
+  });
+  $i('pt-limitprice').value = spec.limit_price != null && Number(spec.limit_price) > 0
+    ? String(spec.limit_price)
+    : '';
+  $i('pt-ordtype').dispatchEvent(new Event('change'));
+  ptUpdateLotSizeHint();
+  ptUpdateLtpHint();
+  ptShowOrderPanelPreservingForm();
+
+  const error = $i('pt-err');
+  if(error){
+    error.style.color = 'var(--text-muted,#888)';
+    error.textContent = spec.notice || 'Contract prefilled — review side, qty & price, then click Place Order.';
+  }
+  if(spec.toastMessage) ptToast(spec.toastMessage, 'ok');
+  return true;
+}
+window.ptOpenOrderFormForSpec = ptOpenOrderFormForSpec;
+
 function ptRepeatOrder(orderId){
   const orders = (AppState.wsState && AppState.wsState.orders) || [];
   const order = orders.find(item => String(item.id || item.order_id || item.client_order_id) === String(orderId));
@@ -763,73 +1078,25 @@ function ptRepeatOrder(orderId){
     ptToast('Order details are no longer available — refresh the order log', 'err');
     return;
   }
-  if(!['MARKET', 'LIMIT'].includes(String(order.order_type || '').toUpperCase())){
+  const orderType = String(order.order_type || '').toUpperCase();
+  if(!['MARKET', 'LIMIT'].includes(orderType)){
     ptToast('Only MARKET and LIMIT orders can be repeated from the Order GUI', 'err');
     return;
   }
-
-  const symbolSelect = $i('pt-symbol');
-  if(!Array.from(symbolSelect.options).some(option => option.value === order.symbol)){
-    ptToast('Symbol is not available in the Order GUI', 'err');
-    return;
-  }
-  symbolSelect.value = order.symbol;
-  symbolSelect.dispatchEvent(new Event('change'));
-
-  const assetClass = order.instrument_type === 'INDEX' ? 'EQ'
-    : (order.instrument_type === 'FUT' ? 'FUT' : 'OPT');
-  $i('pt-asset-class').value = assetClass;
-  $i('pt-asset-toggle').querySelectorAll('.pt-toggle-btn').forEach(button => {
-    button.classList.toggle('active', button.dataset.value === assetClass);
+  ptOpenOrderFormForSpec({
+    symbol: order.symbol,
+    instrument_type: order.instrument_type,
+    expiry: order.expiry,
+    strike: order.strike,
+    side: order.side,
+    qty_lots: order.qty_lots,
+    lot_size: order.lot_size,
+    order_type: orderType,
+    limit_price: orderType === 'LIMIT' ? order.limit_price : null,
+    requireLotSize: true,
+    notice: 'Order copied from history — review details, then click Place Order to submit again.',
+    toastMessage: 'Order copied to Order Entry for review',
   });
-  if(assetClass === 'OPT'){
-    $i('pt-instype').value = order.instrument_type;
-    $i('pt-option-type-toggle').querySelectorAll('.pt-toggle-btn').forEach(button => {
-      button.classList.toggle('active', button.dataset.value === order.instrument_type);
-    });
-  }
-  $i('pt-instype').dispatchEvent(new Event('change'));
-
-  const expirySelect = $i('pt-expiry');
-  if(order.expiry && !Array.from(expirySelect.options).some(option => option.value === order.expiry)){
-    expirySelect.appendChild(new Option(order.expiry, order.expiry));
-  }
-  if(order.expiry) expirySelect.value = order.expiry;
-  expirySelect.dispatchEvent(new Event('change'));
-
-  const strikeSelect = $i('pt-strike');
-  if(order.strike != null && !Array.from(strikeSelect.options).some(option => option.value === String(order.strike))){
-    strikeSelect.appendChild(new Option(fmtI(order.strike), String(order.strike)));
-  }
-  if(order.strike != null) strikeSelect.value = String(order.strike);
-
-  $i('pt-side').value = order.side;
-  $i('pt-side-toggle').querySelectorAll('.pt-toggle-btn').forEach(button => {
-    button.classList.toggle('active', button.dataset.value === order.side);
-  });
-  const lotSize = ptUnitsPerLot(order.symbol, order.instrument_type, order.lot_size);
-  if(lotSize == null){
-    ptToast('Cannot repeat order until its lot size is resolved', 'err');
-    return;
-  }
-  $i('pt-qty').value = Number(order.qty_lots) * lotSize;
-  _ptQuantityTouched = true;
-  const orderType = String(order.order_type).toUpperCase();
-  $i('pt-ordtype').value = orderType;
-  $i('pt-ordtype-toggle').querySelectorAll('.pt-toggle-btn').forEach(button => {
-    button.classList.toggle('active', button.dataset.value === orderType);
-  });
-  $i('pt-limitprice').value = orderType === 'LIMIT' ? (order.limit_price ?? '') : '';
-  $i('pt-ordtype').dispatchEvent(new Event('change'));
-  ptUpdateLotSizeHint();
-  ptUpdateLtpHint();
-
-  const panel = $i('pt-order-panel');
-  if(panel && !panel.classList.contains('open')) toggleOrderPanel();
-  const error = $i('pt-err');
-  error.style.color = 'var(--text-muted,#888)';
-  error.textContent = 'Order copied from history — review details, then click Place Order to submit again.';
-  ptToast('Order copied to Order Entry for review', 'ok');
 }
 window.ptRepeatOrder = ptRepeatOrder;
 
@@ -843,11 +1110,21 @@ function ptOpenQuickOrder(evt, strike, instrument_type, ltp){
   const anchorRect = evt.currentTarget.getBoundingClientRect();
   const pop = $i('pt-quick-popover');
   if(!pop) return;
+  const chainData = ptActiveChainContext();
   const wsState = AppState.wsState || {};
-  const chainData = typeof _data !== 'undefined' ? _data : {};
-  const symbol = wsState.symbol || chainData.symbol || $i('symbolSelect')?.value || '';
+  const isCommodityMode = window.dashboardInstrumentMode === 'commodity'
+    || chainData.instrumentMode === 'commodity'
+    || chainData.instrument === 'MCX_FUT';
+  const symbol = isCommodityMode
+    ? (chainData.symbol || window.commodityActiveSymbol || $i('symbolSelect')?.value || '')
+    : (wsState.symbol || chainData.symbol || $i('symbolSelect')?.value || '');
   const activeSelectedExpiry = (typeof app !== 'undefined' && app.chain && app.chain.selectedExpiry) || null;
-  const expiry = wsState._activeExpiry || activeSelectedExpiry || chainData.expiry || wsState.expiry || '';
+  const expiry = isCommodityMode
+    ? (chainData.expiry || window.commodityPrices?.expiry || activeSelectedExpiry || '')
+    : (wsState._activeExpiry || activeSelectedExpiry || chainData.expiry || wsState.expiry || '');
+  if (symbol && Number(chainData.lotSize) > 0 && typeof ptSetAuthoritativeLotSize === 'function') {
+    ptSetAuthoritativeLotSize(symbol, chainData.lotSize);
+  }
   const liveMode = window.ptIsLiveMode && window.ptIsLiveMode();
   const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const activeRows = (expiry && chainData.chains && Array.isArray(chainData.chains[expiry]))
@@ -907,7 +1184,7 @@ function ptOpenQuickOrder(evt, strike, instrument_type, ltp){
   const qpQty = $i('pt-qp-qty');
   let qpQtyTouched = false;
   function ptQpUpdateLotSizeHint(){
-    const lot = ptUnitsPerLot(symbol, instrument_type);
+    const lot = ptUnitsPerLot(symbol, instrument_type, ptKnownLotSizeForSymbol(symbol));
     ptSyncQuantityStep(qpQty, lot, { resetIfUntouched: true, touched: qpQtyTouched });
     if(lot == null){
       $i('pt-qp-lotsize-hint').textContent = 'Quantity in units · lot size resolving…';
@@ -951,8 +1228,15 @@ window.ptOpenQuickOrder = ptOpenQuickOrder;
 
 function ptQuickSubmit(side, strike, instrument_type, expiry){
   const qty_units = Number($i('pt-qp-qty').value);
-  const symbolForLot = (AppState.wsState && AppState.wsState.symbol) || (typeof _data !== 'undefined' && _data.symbol) || $i('symbolSelect')?.value || '';
-  const lotSize = ptUnitsPerLot(symbolForLot, instrument_type);
+  const chainData = ptActiveChainContext();
+  const wsState = AppState.wsState || {};
+  const isCommodityMode = window.dashboardInstrumentMode === 'commodity'
+    || chainData.instrumentMode === 'commodity'
+    || chainData.instrument === 'MCX_FUT';
+  const symbol = isCommodityMode
+    ? (chainData.symbol || window.commodityActiveSymbol || $i('symbolSelect')?.value || '')
+    : (wsState.symbol || chainData.symbol || $i('symbolSelect')?.value || '');
+  const lotSize = ptUnitsPerLot(symbol, instrument_type, chainData.lotSize || ptKnownLotSizeForSymbol(symbol));
   const qty_lots = Number.isInteger(qty_units) && lotSize != null && qty_units % lotSize === 0
     ? qty_units / lotSize : null;
   const order_type = $i('pt-qp-ordtype').value;
@@ -965,9 +1249,7 @@ function ptQuickSubmit(side, strike, instrument_type, expiry){
   // Same guard as the main panel: don't send a MARKET order the backend
   // has no price to fill, re-checked live (not the possibly-stale LTP the
   // popover was opened with) since some time may have passed while typing.
-  const chainData = typeof _data !== 'undefined' ? _data : {};
-  const symbol = (AppState.wsState && AppState.wsState.symbol) || chainData.symbol || $i('symbolSelect')?.value || '';
-  if(order_type==='MARKET' && (!AppState.wsState || ptResolveLtp(symbol, instrument_type, expiry, strike) == null)){
+  if(order_type==='MARKET' && ptResolveLtp(symbol, instrument_type, expiry, strike) == null){
     ptToast('No live price yet for this strike — order not sent', 'err');
     return;
   }
@@ -988,7 +1270,7 @@ window.pcPlaceOrder = function(payload){
   const instrument_type = payload.instrument_type;
   const limit_price = payload.orderType === 'MARKET' ? null : payload.price;
   const quantity = Number(payload.quantity);
-  const lotSize = ptUnitsPerLot(payload.symbol, instrument_type);
+  const lotSize = ptUnitsPerLot(payload.symbol, instrument_type, ptKnownLotSizeForSymbol(payload.symbol));
   const qty_lots = Number.isInteger(quantity) && quantity > 0 && lotSize != null && quantity % lotSize === 0
     ? quantity / lotSize : null;
   if(!payload.expiry || !Number.isFinite(Number(payload.strike)) || !['CE','PE'].includes(instrument_type)){
@@ -1037,6 +1319,18 @@ window.pcPlaceOrder = function(payload){
 function ptResolveStrategyExpiry(expiry){
   if(!expiry) return expiry;
   const norm = String(expiry).trim().toUpperCase();
+  if (typeof window !== 'undefined' && window.dashboardInstrumentMode === 'commodity') {
+    const mcxExpiries = Array.isArray(window.commodityPrices?.latestChainPayload?.expiries)
+      ? window.commodityPrices.latestChainPayload.expiries
+      : (typeof _data !== 'undefined' && _data?.expiry ? [_data.expiry] : []);
+    if (!mcxExpiries.length) return expiry;
+    if (norm === 'NEAR' || norm === 'FAR') {
+      return norm === 'NEAR' ? mcxExpiries[0] : mcxExpiries[mcxExpiries.length - 1];
+    }
+    const normInput = ptNormalizeExpiry(expiry);
+    const matched = mcxExpiries.find(e => e === expiry || (normInput && ptNormalizeExpiry(e) === normInput));
+    return matched || mcxExpiries[0];
+  }
   if(!AppState.wsState) return expiry;
   // Execution can only use expiries whose chains are actually loaded and
   // priceable. expiryDates also contains distant calendar dates that the
@@ -1433,11 +1727,24 @@ function ptSyncFormFromWsState(wsState){
   // the backend was actually streaming e.g. BANKNIFTY the form stayed
   // pinned to NIFTY forever and expiry/strike lookups never matched.
   const symSel = $i('pt-symbol');
-  const preferredSymbol = !_ptSymbolTouched ? wsState.symbol : (symSel && symSel.value);
+  const prevSymbol = symSel ? symSel.value : '';
+  const isCommodityMode = typeof window !== 'undefined' && window.dashboardInstrumentMode === 'commodity';
+  const activeModeSymbol = isCommodityMode
+    ? (window.commodityActiveSymbol || window.commodityPrices?.symbol || '')
+    : wsState.symbol;
+  if (isCommodityMode && !_ptSymbolTouched) {
+    _ptSymbolFilter = 'commodities';
+  }
+  const preferredSymbol = !_ptSymbolTouched ? activeModeSymbol : (symSel && symSel.value);
   ptPopulateOrderSymbols(wsState.fnoSymbols, preferredSymbol);
-  if(symSel && !_ptSymbolTouched && wsState.symbol && symSel.value !== wsState.symbol
-     && Array.from(symSel.options).some(o=>o.value===wsState.symbol)){
-    symSel.value = wsState.symbol;
+  if(symSel && !_ptSymbolTouched && activeModeSymbol && symSel.value !== activeModeSymbol
+     && Array.from(symSel.options).some(o=>o.value===activeModeSymbol)){
+    symSel.value = activeModeSymbol;
+  }
+  const symbolChanged = Boolean(symSel && symSel.value && symSel.value !== prevSymbol);
+  if (symbolChanged) {
+    _ptQuantityTouched = false;
+    $i('pt-asset-class')?.dispatchEvent(new Event('change'));
     ptRefreshExpiryStrikeOptions();
   }
 
@@ -1453,10 +1760,16 @@ function ptSyncFormFromWsState(wsState){
   const expSel = $i('pt-expiry');
   const instypeNow = $i('pt-instype') ? $i('pt-instype').value : '';
   const needsExpiryNow = instypeNow === 'CE' || instypeNow === 'PE' || instypeNow === 'FUT';
-  if(expSel && expSel.disabled && needsExpiryNow
-     && wsState.symbol === $i('pt-symbol').value
-     && ((wsState.chains && Object.keys(wsState.chains).length) || wsState.expiry)){
+  const curSymbol = symSel ? symSel.value : '';
+  const equityReady = wsState.symbol === curSymbol
+    && ((wsState.chains && Object.keys(wsState.chains).length) || wsState.expiry);
+  const commodityReady = ptIsCommoditySymbol(curSymbol)
+    && typeof window !== 'undefined' && window.commodityPrices
+    && String(window.commodityPrices.symbol || '').toUpperCase() === curSymbol
+    && Boolean(window.commodityPrices.latestChainPayload || window.commodityPrices.latestQuote);
+  if(expSel && expSel.disabled && needsExpiryNow && (equityReady || commodityReady)){
     ptRefreshExpiryStrikeOptions();
   }
+  ptUpdateLotSizeHint();
   ptUpdateLtpHint();
 }

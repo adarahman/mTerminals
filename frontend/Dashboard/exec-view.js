@@ -255,18 +255,23 @@ class ExecView {
                       : sm?.capitalConfirms === false ? 'var(--red)'
                       : 'var(--txt3)';
   const regimeDescription = String(mr.description || '').trim();
+  const regimeDisplayDescription = /move too small to call a regime/i.test(regimeDescription)
+    ? 'Price or futures OI movement is below its regime threshold.'
+    : regimeDescription || 'Reading market — waiting on futures OI baseline.';
   const smartMoneySummary = String(sm?.summary || '').trim();
   const showSmartMoneySummary = smartMoneySummary && smartMoneySummary !== regimeDescription;
+  const regimeTooltipAttrs = !hasRegime
+    ? `class="info-tip regime-state-tip" data-tip="${escapeHtml(regimeDisplayDescription)}" tabindex="0" aria-label="${escapeHtml(`${regime}: ${regimeDisplayDescription}`)}"`
+    : '';
 
   return `
   <div class="exec-card c-blue">
     <div class="exec-title">🧭 ${sm ? 'Market Regime &amp; Smart Money' : 'Market Regime'}</div>
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
-      <span style="font-size:13px;font-weight:700;color:${regimeColor};">${regime}</span>
+      <span ${regimeTooltipAttrs} style="font-size:13px;font-weight:700;color:${regimeColor};">${regime}</span>
       ${hasRegime ? `<span style="font-size:10px;color:var(--txt3);">(${mr.confidence||0}% confidence)</span>` : ''}
     </div>
-    ${hasRegime ? this.progress('Regime Confidence', mr.confidence||0, regimeColor) : `
-    <div class="story" style="color:var(--txt3);">${mr.description || 'Reading market — waiting on futures OI baseline.'}</div>`}
+    ${hasRegime ? this.progress('Regime Confidence', mr.confidence||0, regimeColor) : ''}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--border);">
       <div>
         <div style="font-size:10px;color:var(--txt3);">Price Chg</div>

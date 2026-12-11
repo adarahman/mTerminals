@@ -210,6 +210,7 @@ context.fetch = async () => {
     json: async () => ({
       symbol: 'CRUDEOIL',
       report_date: '2026-11-27',
+      release_date: '2026-12-02',
       actual: -2500,
       expected: -1000,
       previous: 1500,
@@ -224,6 +225,16 @@ view.symbol = 'CRUDEOIL';
 await view.refreshInventory();
 await view.refreshInventory();
 assert.equal(inventoryFetches, 1, 'warm client cache must avoid duplicate /api/commodities/inventory fetches');
+assert.match(invSummary.textContent, /Published 02 Dec 2026/,
+  'inventory summary must show publication date separately from the report week');
+assert.ok(invDetail.children.some(row =>
+  row.children?.[0]?.textContent === 'Published'
+  && row.children[1]?.textContent === '02 Dec 2026'),
+'inventory details must show the publication date');
+assert.ok(invDetail.children.some(row =>
+  row.children?.[0]?.textContent === 'Week ending'
+  && row.children[1]?.textContent === '27 Nov 2026'),
+'inventory details must retain the week-ending date');
 assert.match(invSummary.textContent, /Positive/);
 await view.refreshInventory(true);
 assert.equal(inventoryFetches, 2, 'forced refresh must bypass warm client cache');

@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 
 def test_sensex_chain_uses_bse_fo_scrip_master_and_quotes(monkeypatch):
     """SENSEX must never be looked up in Kotak's NSE F&O master."""
@@ -85,6 +87,65 @@ def test_chain_quotes_are_chunked_and_incomplete_payload_is_rejected(monkeypatch
         SimpleNamespace(client=SimpleNamespace(quotes=incomplete_quotes)),
     )
     assert kotak.get_atm_chain("NIFTY", "01-Sep-2026", strikes_around_atm=10) is None
+
+
+def test_feed_token_resolution_skips_option_quotes(monkeypatch):
+    from brokers.kotak import market_data as kotak
+
+    rows = [
+        {
+            "name": "NIFTY", "tradingsymbol": "NIFTYCE", "token": "101",
+            "option_type": "CE", "strike": 24500, "expiry": "01-Sep-2026",
+        },
+        {
+            "name": "NIFTY", "tradingsymbol": "NIFTYPE", "token": "102",
+            "option_type": "PE", "strike": 24500, "expiry": "01-Sep-2026",
+        },
+    ]
+
+    monkeypatch.setattr(kotak, "_contracts_for", lambda _underlying: rows)
+    monkeypatch.setattr(kotak, "_spot_quote", lambda _symbol: {"ltp": 24500.0})
+    monkeypatch.setattr(
+        kotak,
+        "_session",
+        SimpleNamespace(client=SimpleNamespace(quotes=lambda **_kwargs: pytest.fail("quotes called"))),
+    )
+
+    chain = kotak.get_atm_chain_tokens(
+        "NIFTY", "01-Sep-2026", strikes_around_atm=0
+    )
+
+    assert chain is not None
+    assert {row["token"] for row in chain["rows"]} == {"101", "102"}
+
+
+def test_kotak_feed_resolver_uses_token_only_chain(monkeypatch):
+    from brokers.kotak import market_data as kotak
+    from server.feeds.kotak import resolve_chain_tokens
+
+    calls = []
+    monkeypatch.setattr(
+        kotak, "list_expiries", lambda _symbol, exchange=None: ["01-Sep-2026"]
+    )
+
+    def resolve_tokens(symbol, expiry, strikes, exchange=None):
+        calls.append((symbol, expiry, strikes, exchange))
+        return {"rows": [{"token": "101", "strike": 24500, "type": "CE"}]}
+
+    monkeypatch.setattr(kotak, "get_atm_chain_tokens", resolve_tokens)
+
+    result = resolve_chain_tokens(
+        "NIFTY",
+        5,
+        None,
+        is_bse=lambda _symbol: False,
+        parse_expiry=lambda value: value,
+        report=lambda _message: None,
+    )
+
+    assert calls == [("NIFTY", "01-Sep-2026", 5, "nse_fo")]
+    assert result is not None
+    assert result[0]["101"]["option_type"] == "CE"
 
 
 def test_bfo_pipe_delimited_scrip_master_is_parsed():

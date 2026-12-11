@@ -1146,11 +1146,13 @@ class PriceChartEngine {
   // track the live feed instead of sitting stale at whatever they were on
   // mount.
   _syncOrderPanel(lastTick){
-    if(lastTick) this._lastOrderTick = lastTick;
+    const snapshot = this._activeOrderMarketData();
+    const effectiveTick = lastTick || (snapshot && Number(snapshot.spot) > 0 ? { p: Number(snapshot.spot) } : null);
+    if(effectiveTick) this._lastOrderTick = effectiveTick;
     const strikeSelect = $i('pc-order-strike');
     const priceInput = $i('pc-order-price');
-    if(!strikeSelect || !lastTick) return;
-    const contract = this._resolveOrderContract(lastTick);
+    if(!strikeSelect || !effectiveTick) return;
+    const contract = this._resolveOrderContract(effectiveTick);
     const quantityInput = $i('pc-order-qty');
     Array.from(strikeSelect.options).forEach(option => {
       option.textContent = option.dataset.label || option.textContent;
@@ -1187,9 +1189,25 @@ class PriceChartEngine {
     this._refreshOrderSubmit();
   }
 
+  _activeOrderMarketData(){
+    const ctx = this._getContext();
+    const isCommodity = (typeof window !== 'undefined' && window.dashboardInstrumentMode === 'commodity')
+      || (ctx && ctx.instrument === 'MCX_FUT');
+    if(isCommodity){
+      if(typeof _data !== 'undefined' && _data && (_data.instrumentMode === 'commodity' || _data.instrument === 'MCX_FUT')){
+        return _data;
+      }
+      if(typeof window !== 'undefined' && window.commodityPrices && typeof window.commodityPrices._toSharedDashboardData === 'function'){
+        return window.commodityPrices._toSharedDashboardData();
+      }
+    }
+    return (typeof window !== 'undefined' && window.AppState && window.AppState.wsState)
+      || (typeof _data !== 'undefined' ? _data : null);
+  }
+
   _resolveChartDepth(contract){
     const ctx = this._getContext();
-    const ws = (window.AppState && AppState.wsState) || (typeof _data !== 'undefined' ? _data : null) || {};
+    const ws = this._activeOrderMarketData() || {};
     if(ctx && ctx.instrument === 'OPT' && typeof window.ptResolveOptionDepth === 'function'){
       const exp = ctx.expiry || ws._activeExpiry || ws.expiry || '';
       const rows = (exp && ws.chains && ws.chains[exp]) || (Array.isArray(ws.chain) ? ws.chain : []);
@@ -1232,7 +1250,7 @@ class PriceChartEngine {
   }
 
   _resolveOrderContract(lastTick){
-    const ws = window.AppState && AppState.wsState;
+    const ws = this._activeOrderMarketData();
     if(!ws || !this._orderState) return null;
     const expiry = ws._activeExpiry || ws._primaryExpiry || ws.expiry || '';
     const rows = (ws.chains && ws.chains[expiry]) || (expiry === ws.expiry ? ws.chain : null) || [];

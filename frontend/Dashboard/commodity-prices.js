@@ -597,6 +597,9 @@ class CommodityPricesView {
           && typeof modalManager.updatePriceChartLiveContext === 'function') {
         modalManager.updatePriceChartLiveContext(sharedData);
       }
+      if (priceChartOpen && !viewingBenchmark && window.priceChart && typeof window.priceChart._syncOrderPanel === 'function' && Number.isFinite(chartPrice) && chartPrice > 0) {
+        window.priceChart._syncOrderPanel({ p: chartPrice });
+      }
     }
     const modal = document.getElementById('option-chain-modal');
     if (modal?.classList.contains('open') && typeof app !== 'undefined' && app.modal) {
@@ -605,6 +608,10 @@ class CommodityPricesView {
     const pulseSection = document.querySelector('#commodity-dashboard-slot [data-market-segment="pulse"]');
     if (pulseSection && !pulseSection.hidden) {
       this._renderSharedMarketPulse(sharedData);
+    }
+    if (typeof window !== 'undefined' && typeof window.renderPaperTradingPanel === 'function'
+        && window.AppState?.wsState?.portfolio?.positions?.some((pos) => String(pos.symbol || '').toUpperCase() === this.symbol)) {
+      window.renderPaperTradingPanel(window.AppState.wsState);
     }
   }
 
@@ -879,6 +886,7 @@ class CommodityPricesView {
     const signature = JSON.stringify([
       symbol,
       payload.report_date || null,
+      payload.release_date || null,
       payload.actual ?? null,
       payload.expected ?? null,
       payload.previous ?? null,
@@ -912,6 +920,7 @@ class CommodityPricesView {
         })
         : '';
       const reportDate = fmtDate(payload.report_date);
+      const releaseDate = fmtDate(payload.release_date);
       const prevDate = fmtDate(payload.previous_date);
     if (summary) {
       const surprise = payload.surprise == null ? null : Number(payload.surprise);
@@ -924,7 +933,7 @@ class CommodityPricesView {
         ? (volume < 0 ? 'Positive' : volume > 0 ? 'Negative' : 'Neutral')
         : surprise < 0 ? 'Positive' : surprise > 0 ? 'Negative' : 'Neutral';
       summary.textContent = hasReport
-        ? `${reportDate ? `${reportDate} · ` : ''}${strength ? `${strength} ` : ''}${direction}`
+        ? `${releaseDate ? `Published ${releaseDate} · ` : reportDate ? `Week ending ${reportDate} · ` : ''}${strength ? `${strength} ` : ''}${direction}`
         : 'Report unavailable';
       summary.dataset.tone = direction === 'Positive' ? 'bullish'
         : direction === 'Negative' ? 'bearish' : 'neutral';
@@ -945,9 +954,10 @@ class CommodityPricesView {
         detail.appendChild(row);
       };
       if (hasReport) {
-        if (reportDate) addRow('Report week', reportDate);
+        if (releaseDate) addRow('Published', releaseDate);
+        if (reportDate) addRow('Week ending', reportDate);
         addRow('Actual', fullFmt(payload.actual));
-        const forecastLabel = reportDate ? `Forecast (${reportDate})` : 'Forecast';
+        const forecastLabel = reportDate ? `Forecast (week ending ${reportDate})` : 'Forecast';
         addRow(forecastLabel, payload.expected == null ? 'Not available' : fullFmt(payload.expected));
         if (payload.expected != null && payload.expected_source) {
           addRow('Forecast source', payload.expected_source);
@@ -956,7 +966,7 @@ class CommodityPricesView {
           addRow('Surprise', fullFmt(payload.surprise));
         }
         addRow(
-          prevDate ? `Previous (${prevDate})` : 'Previous',
+          prevDate ? `Previous (week ending ${prevDate})` : 'Previous',
           fullFmt(payload.previous),
         );
         if (payload.week_over_week_change != null && Number.isFinite(Number(payload.week_over_week_change))) {
@@ -1931,6 +1941,74 @@ class CommodityPricesView {
         }
       });
     }
+    const confNum = Number(analysis.confidence) || 0;
+    const conflictFlag = analysis.verdict === 'NEUTRAL' || Boolean(analysis.momentum_conflict);
+    const requiredMissing = missingInputs.some((key) => key === 'pcr' || key === 'futures')
+      || analysis.verdict === 'WAIT';
+    const autoLegs = Array.isArray(resolvedAutoStrategy?.legs) ? resolvedAutoStrategy.legs : [];
+    const hasPriceableLegs = autoLegs.length > 0 && autoLegs.every((leg) => {
+      const strikeNum = Number(leg?.strike);
+      if (!Number.isFinite(strikeNum) || strikeNum <= 0) return false;
+      const sideKey = String(leg?.type || '').toUpperCase() === 'PE' ? 'pe' : 'ce';
+      const row = chainByStrike.get(strikeNum);
+      const ltpVal = Number(leg?.ltp) > 0 ? Number(leg.ltp) : Number(row?.[`${sideKey}LTP`]);
+      return Number.isFinite(ltpVal) && ltpVal > 0;
+    });
+    const quoteBlockers = [];
+    if (hasPriceableLegs) {
+      autoLegs.forEach((leg) => {
+        const strikeNum = Number(leg?.strike);
+        const side = String(leg?.type || '').toUpperCase() === 'PE' ? 'PE' : 'CE';
+        const sideKey = side.toLowerCase();
+        const row = chainByStrike.get(strikeNum);
+        const bid = row?.[`${sideKey}Bid`];
+        const ask = row?.[`${sideKey}Ask`];
+        if (bid != null && ask != null && Number(bid) > 0 && Number(ask) >= Number(bid)) {
+          const spreadPct = ((Number(ask) - Number(bid)) / ((Number(ask) + Number(bid)) / 2)) * 100;
+          if (spreadPct > 10.0) {
+            quoteBlockers.push(`${side} ${strikeNum}: spread ${spreadPct.toFixed(2)}%`);
+          }
+        }
+      });
+    }
+    const isDirectional = (bias === 'BULLISH' || bias === 'BEARISH') && !optionsUnavailable;
+    const executionEligible = isDirectional && !requiredMissing && !conflictFlag
+      && confNum >= 40 && hasPriceableLegs && quoteBlockers.length === 0;
+    let tradeability = 'NO_TRADE';
+    let tradeabilityReason = analysis.reason || 'Waiting for commodity option-chain evidence.';
+    let action = 'Wait — insufficient directional edge';
+    let strategyCaution = '';
+    if (optionsUnavailable) {
+      tradeabilityReason = `Options are not listed for ${this.symbol}.`;
+      action = 'Wait — options unavailable';
+      strategyCaution = tradeabilityReason;
+    } else if (requiredMissing) {
+      tradeabilityReason = analysis.reason || 'Required decision evidence is missing.';
+      strategyCaution = tradeabilityReason;
+    } else if (conflictFlag) {
+      tradeabilityReason = analysis.reason || 'Sub-signals are split.';
+      strategyCaution = tradeabilityReason;
+    } else if (confNum < 40) {
+      tradeabilityReason = `Confidence ${confNum}% below 40% execution threshold.`;
+      strategyCaution = tradeabilityReason;
+    } else if (!hasPriceableLegs) {
+      tradeabilityReason = 'No priceable option strategy legs available.';
+      strategyCaution = tradeabilityReason;
+    } else if (quoteBlockers.length) {
+      tradeabilityReason = `Readiness checks incomplete: ${quoteBlockers.join('; ')}`;
+      strategyCaution = quoteBlockers.join(' · ');
+    } else {
+      tradeability = 'CONDITIONAL';
+      tradeabilityReason = 'Complete the per-trade risk plan before entry';
+      action = resolvedSuggestedStrategy ? `${resolvedSuggestedStrategy} (${bias})` : `${bias} setup`;
+      strategyCaution = tradeabilityReason;
+    }
+    const readinessGates = [
+      { key: 'risk_invalidation', label: 'Invalidation point', passed: false, available: false, detail: 'Define what invalidates the setup.' },
+      { key: 'risk_position_size', label: 'Position size', passed: false, available: false, detail: 'Set position size within your risk limit.' },
+      { key: 'risk_maximum_loss', label: 'Maximum loss', passed: false, available: false, detail: 'Set the maximum acceptable loss.' },
+      { key: 'risk_exit_plan', label: 'Exit plan', passed: false, available: false, detail: 'Define stop, profit-taking, and time-based exit.' },
+    ];
     const data = {
       instrumentMode: 'commodity',
       symbol: this.symbol,
@@ -2027,16 +2105,23 @@ class CommodityPricesView {
         evidenceCoverage: Number(analysis.evidence_coverage) || 0,
         contributors,
         missingInputs,
-        degraded: missingInputs.length > 0,
-        conflictFlag: analysis.verdict === 'NEUTRAL',
-        action: '',
-        actionNote: 'Informational view · commodity order execution is not enabled here',
-        tradeability: 'NO_TRADE',
-        tradeabilityReason: analysis.reason || 'Waiting for commodity option-chain evidence.',
-        strategyCaution: 'MCX analysis is informational; verify contract liquidity and broker execution.',
+        degraded: requiredMissing,
+        conflictFlag,
+        action,
+        actionNote: '',
+        tradeability,
+        tradeabilityReason,
+        strategyCaution,
         suggestedStrategy: resolvedSuggestedStrategy,
         autoStrategy: resolvedAutoStrategy,
+        executionEligible,
         executeRecommended: false,
+        confirmationLevels: {
+          atm: atmNum || null,
+          aboveResistance: analysis.call_oi_wall ?? null,
+          belowSupport: analysis.put_oi_wall ?? null,
+        },
+        readinessGates,
         verdicts: {
           pcr: pcr == null ? '—' : `${pcr} — Put / call open interest`,
           vix: 'Unavailable — not applicable to MCX contracts',

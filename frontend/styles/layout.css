@@ -85,6 +85,7 @@ body{font-family:var(--font-sans);background:var(--bg-0);color:var(--text-primar
 .pulse-row--positive .pulse-row-main strong{color:var(--pos);}
 .pulse-row--negative .pulse-row-main strong{color:var(--neg);}
 .pulse-row--caution .pulse-row-main strong{color:var(--warn);}
+.pulse-row--theta-fast{animation:trap-pulse 1.4s ease-in-out infinite;}
 .pulse-row--muted .pulse-row-main strong{color:var(--text-tertiary);}
 
 .institutional-research-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-bottom:18px;align-items:start;}

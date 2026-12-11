@@ -400,7 +400,8 @@ class DataService {
     this.pendingSymbol = String(symbol || '').trim().toUpperCase() || null;
     this.awaitingMarketSnapshot = true;
     if (this.symbolSwitchTimer !== null) window.clearTimeout(this.symbolSwitchTimer);
-    this._setFeedStatus('RECOVERING', this.pendingSymbol
+    const socketOpen = this.wsManager.ws?.readyState === WebSocket.OPEN;
+    this._setFeedStatus(socketOpen ? 'SWITCHING' : 'RECOVERING', this.pendingSymbol
       ? `Loading ${this.pendingSymbol}` : 'Loading symbol');
 
     const dashboard = $i('dashboard');

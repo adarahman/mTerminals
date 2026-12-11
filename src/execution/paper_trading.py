@@ -361,7 +361,7 @@ class PaperTradingEngine:
                                and abs(signed_qty) <= abs(existing_net))
 
                 if not is_reducing:
-                    if side == "BUY":
+                    if side == "BUY" and instrument_type != "FUT":
                         order_margin = order_notional  # premium paid in full
                     else:
                         underlying_ref = spot_price or ref_price
@@ -412,7 +412,7 @@ class PaperTradingEngine:
                 logger.warning("Skipping margin estimate for %s — unresolved lot size", row["symbol"])
                 continue
             qty = abs(row["net_qty_lots"])
-            if row["net_qty_lots"] > 0:
+            if row["net_qty_lots"] > 0 and row["instrument_type"] != "FUT":
                 total += row["avg_price"] * qty * lot_size
             else:
                 underlying_ref = spot_price or row["avg_price"]
@@ -499,8 +499,16 @@ class PaperTradingEngine:
                 return False
 
             prices = current_prices or {}
-            current_ltp = prices.get(_instrument_key(
-                symbol, row["expiry"], row["strike"], instrument_type))
+            current_ltp = _lookup_price(
+                prices,
+                instrument_key=_instrument_key(
+                    symbol, row["expiry"], row["strike"], instrument_type
+                ),
+                symbol=symbol,
+                expiry=row["expiry"] or "",
+                strike=row["strike"],
+                instrument_type=instrument_type,
+            )
             if current_ltp:
                 band = abs(limit_price - current_ltp) / current_ltp
                 if band > PRICE_BAND_PCT:
@@ -518,7 +526,7 @@ class PaperTradingEngine:
                            and (existing_net > 0) != (signed_qty > 0)
                            and abs(signed_qty) <= abs(existing_net))
             if not is_reducing:
-                if row["side"] == "BUY":
+                if row["side"] == "BUY" and instrument_type != "FUT":
                     order_margin = notional
                 else:
                     underlying_ref = prices.get(
@@ -554,7 +562,14 @@ class PaperTradingEngine:
             for row in pending:
                 key = _instrument_key(row["symbol"], row["expiry"], row["strike"],
                                        row["instrument_type"])
-                ltp = current_prices.get(key)
+                ltp = _lookup_price(
+                    current_prices,
+                    instrument_key=key,
+                    symbol=row["symbol"],
+                    expiry=row["expiry"] or "",
+                    strike=row["strike"],
+                    instrument_type=row["instrument_type"],
+                )
                 if ltp is None:
                     continue
 

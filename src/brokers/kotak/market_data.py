@@ -95,17 +95,14 @@ from ._md.quotes import (
 from ._md.symbols import get_fno_underlyings, index_tokens
 
 
-def get_atm_chain(
+def _resolve_atm_contracts(
     underlying,
     expiry_ddmmmyyyy,
     strikes_around_atm=10,
     exchange="NFO",
     future_quote=None,
 ):
-    """Resolve the ATM window from the scrip master, then overlay live
-    ltp/oi/volume per token via quotes(). Returns the chain dict shape
-    from the MarketData Protocol ('underlying', 'spot', 'atm_strike',
-    'expiry', 'rows') or None."""
+    """Resolve the target contract rows without fetching option quotes."""
     is_commodity = str(exchange or "").upper() == "MCX"
     quote = future_quote or (get_futures_quote(underlying) if is_commodity else _spot_quote(underlying))
     if not quote:
@@ -154,6 +151,62 @@ def get_atm_chain(
     ]
     if not matches:
         return None
+    return is_commodity, spot, atm, segment, matches
+
+
+def get_atm_chain_tokens(
+    underlying,
+    expiry_ddmmmyyyy,
+    strikes_around_atm=10,
+    exchange="NFO",
+    future_quote=None,
+):
+    """Resolve feed subscription tokens without quoting every option leg."""
+    resolved = _resolve_atm_contracts(
+        underlying,
+        expiry_ddmmmyyyy,
+        strikes_around_atm,
+        exchange,
+        future_quote,
+    )
+    if not resolved:
+        return None
+    _is_commodity, spot, atm, _segment, matches = resolved
+    return {
+        "underlying": underlying.upper(),
+        "spot": spot,
+        "atm_strike": atm,
+        "expiry": expiry_ddmmmyyyy,
+        "rows": [
+            {
+                "token": str(row["token"]),
+                "strike": row["strike"],
+                "type": row["option_type"],
+            }
+            for row in matches
+            if row.get("token")
+        ],
+    }
+
+
+def get_atm_chain(
+    underlying,
+    expiry_ddmmmyyyy,
+    strikes_around_atm=10,
+    exchange="NFO",
+    future_quote=None,
+):
+    """Resolve the ATM window and overlay live ltp/oi/volume per token."""
+    resolved = _resolve_atm_contracts(
+        underlying,
+        expiry_ddmmmyyyy,
+        strikes_around_atm,
+        exchange,
+        future_quote,
+    )
+    if not resolved:
+        return None
+    is_commodity, spot, atm, segment, matches = resolved
 
     # Quote CE+PE tokens in bounded batches. Neo encodes every token into the
     # request URL, so a whole 42-leg window in one request is unreliable.

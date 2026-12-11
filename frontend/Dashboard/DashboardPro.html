@@ -666,7 +666,9 @@
   </nav>
 
   <details class="rail-tools-menu" id="rail-tools-menu">
-    <summary class="rail-group-toggle" id="rail-tools-toggle">Tools</summary>
+    <summary class="rail-group-toggle" id="rail-tools-toggle" title="Tools" aria-label="Tools" onclick="if(document.body.classList.contains('rail-collapsed')) toggleNavigationRail()">
+      <span class="rail-menu-icon" aria-hidden="true">🛠</span><span class="rail-menu-label">Tools</span>
+    </summary>
     <div class="rail-tools-list">
   <!-- Algo status and Paper trading toggles — relocated here (2026-08-02)
        from their old floating fixed positions (bottom-left/bottom-right
@@ -691,6 +693,23 @@
 <button class="sec-btn" id="backtest-toggle-btn" onclick="toggleBacktestModal()" title="Backtest decision engine thresholds"><span>📈</span>Backtest</button>
     </div>
   </details>
+
+<details class="rail-tools-menu backend-control-menu" id="backend-control-menu" hidden>
+  <summary class="rail-group-toggle" title="Backend" aria-label="Backend" onclick="if(document.body.classList.contains('rail-collapsed')) toggleNavigationRail()">
+    <span class="rail-menu-icon" aria-hidden="true">⚙</span><span class="rail-menu-label">Backend</span>
+  </summary>
+  <div class="rail-tools-list">
+    <div class="service-control-title">
+      <p class="service-control-heading">Backend</p>
+      <p class="service-control-status" id="backend-control-status" role="status">Checking</p>
+    </div>
+    <button type="button" class="sec-btn" id="backend-control-action" hidden>
+      <span aria-hidden="true">⏻</span><strong>Stop</strong>
+    </button>
+    <a class="sec-btn backend-control-return" id="backend-control-return" title="Open the launcher to start the backend or change broker settings" hidden>Open launcher</a>
+    <p class="service-control-message" id="backend-control-message" role="status" aria-live="polite"></p>
+  </div>
+</details>
 </div>
 
 <!-- Global expiry control — the ONLY expiry selector in the app. Kept as

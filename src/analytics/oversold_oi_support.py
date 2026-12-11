@@ -109,9 +109,12 @@ def seed_spot_closes(symbol: str, closes: list[tuple[int, float]]) -> int:
             continue
         if not isfinite(p) or p <= 0:
             continue
+        # Later snapshots in the same minute win — hydration feeds
+        # ascending rows, so overwrite keeps each minute's latest price
+        # (closest to a true close) rather than its earliest tick.
         if m not in existing:
             added += 1
-        existing.setdefault(m, p)
+        existing[m] = p
     ordered = sorted(existing.items(), key=lambda item: item[0])[-480:]
     _minute_closes[symbol] = deque(ordered, maxlen=480)
     return added
@@ -213,3 +216,29 @@ def recent_momentum_pct(symbol: str, lookback_minutes: int = 5) -> float | None:
     if start_price <= 0:
         return None
     return round((end_price - start_price) / start_price * 100, 4)
+
+
+def has_sustained_close_above(
+    symbol: str, level: float, consecutive_minutes: int = 2,
+) -> bool:
+    """Return whether consecutive one-minute closes held above a level."""
+    if not symbol or consecutive_minutes < 2:
+        return False
+    try:
+        threshold = float(level)
+    except (TypeError, ValueError):
+        return False
+    if not isfinite(threshold) or threshold <= 0:
+        return False
+
+    series = _minute_closes.get(symbol)
+    if not series or len(series) < consecutive_minutes:
+        return False
+    closes = list(series)[-consecutive_minutes:]
+    return (
+        all(
+            closes[index + 1][0] - closes[index][0] == 1
+            for index in range(len(closes) - 1)
+        )
+        and all(price > threshold for _, price in closes)
+    )

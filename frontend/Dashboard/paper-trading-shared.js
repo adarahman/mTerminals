@@ -392,7 +392,7 @@ function ptEstimateMarginBlocked(positions, wsState){
     if (!qty) return sum;
     const lot = p.lot_size != null ? p.lot_size : ptGetLotSize(p.symbol);
     if (lot == null) { ptWarnUnresolvedLot(p.symbol); return sum; }
-    if (p.net_qty_lots > 0) {
+    if (p.net_qty_lots > 0 && p.instrument_type !== 'FUT') {
       return sum + (Number(p.avg_price) || 0) * qty * lot;
     }
     const notional = (spot || Number(p.avg_price) || 0) * qty * lot;
@@ -412,50 +412,88 @@ function ptEstimateMarginBlocked(positions, wsState){
 // portfolio-tracker.js's ptComputePortfolioView (for the panel's own P&L
 // strip/positions table) — both need the same repriced positions so the
 // two can never drift out of sync with each other.
+function ptResolveMarketSnapshotForSymbol(symbol, primaryData){
+  const sym = String(symbol || '').trim().toUpperCase();
+  if (!sym) return primaryData || null;
+  if (primaryData && String(primaryData.symbol || '').trim().toUpperCase() === sym) {
+    return primaryData;
+  }
+  if (typeof _data !== 'undefined' && _data && String(_data.symbol || '').trim().toUpperCase() === sym) {
+    return _data;
+  }
+  const mcx = typeof window !== 'undefined' ? window.commodityPrices : null;
+  if (mcx) {
+    if (String(mcx.symbol || '').trim().toUpperCase() === sym && typeof mcx._toSharedDashboardData === 'function') {
+      return mcx._toSharedDashboardData();
+    }
+    const q = mcx.quoteCache?.get?.(sym)?.quote;
+    const ch = mcx.chainCache?.get?.(sym)?.payload;
+    if (q || ch) {
+      const chainRows = Array.isArray(ch?.chain?.rows) ? ch.chain.rows : [];
+      const byStrike = new Map();
+      chainRows.forEach(c => {
+        const k = Number(c.strike);
+        if (!Number.isFinite(k)) return;
+        const r = byStrike.get(k) || { strike: k };
+        if (String(c.type || '').toUpperCase() === 'CE') r.ceLTP = Number(c.ltp);
+        else if (String(c.type || '').toUpperCase() === 'PE') r.peLTP = Number(c.ltp);
+        byStrike.set(k, r);
+      });
+      const exp = ch?.expiry || q?.Expiry || '';
+      const mapped = Array.from(byStrike.values());
+      return {
+        symbol: sym,
+        spot: Number(q?.LTP) || Number(ch?.chain?.spot) || null,
+        futLTP: Number(q?.LTP) || Number(ch?.chain?.spot) || null,
+        expiry: exp,
+        futureExpiry: q?.Expiry || exp,
+        chains: exp ? { [exp]: mapped } : {},
+        chain: mapped,
+      };
+    }
+  }
+  return primaryData || null;
+}
+
 function ptLiveReprice(pf, d){
   if(!pf || !pf.positions || !d) return pf;
-  const activeExpiryNorm = ptNormalizeExpiry(d.expiry);
   pf.positions.forEach(p=>{
+    const snap = ptResolveMarketSnapshotForSymbol(p.symbol, d);
+    const activeExpiryNorm = ptNormalizeExpiry(snap && (snap.futureExpiry || snap.expiry));
+    const chainExpiryNorm = ptNormalizeExpiry(snap && snap.expiry);
     let liveLtp = null;
-    if(p.instrument_type === 'INDEX'){
-      liveLtp = parseFloat(d.spot) || null;
-    } else if(p.instrument_type === 'FUT'){
-      const posExpiryNorm = ptNormalizeExpiry(p.expiry);
-      if(!posExpiryNorm || posExpiryNorm === activeExpiryNorm){
-        liveLtp = parseFloat(d.futLTP) || null;
-      }
-    } else if(p.instrument_type === 'CE' || p.instrument_type === 'PE'){
-      const posExpiryNorm = ptNormalizeExpiry(p.expiry);
-      let rows = [];
-      if(d.chains && p.expiry){
-        if(d.chains[p.expiry]){
-          rows = d.chains[p.expiry];
-        } else if(posExpiryNorm){
-          const matchedKey = Object.keys(d.chains).find(k => ptNormalizeExpiry(k) === posExpiryNorm);
-          if(matchedKey) rows = d.chains[matchedKey];
+    if(snap){
+      if(p.instrument_type === 'INDEX'){
+        liveLtp = parseFloat(snap.spot) || null;
+      } else if(p.instrument_type === 'FUT'){
+        const posExpiryNorm = ptNormalizeExpiry(p.expiry);
+        if(!posExpiryNorm || posExpiryNorm === activeExpiryNorm){
+          liveLtp = parseFloat(snap.futLTP || snap.spot) || null;
         }
+      } else if(p.instrument_type === 'CE' || p.instrument_type === 'PE'){
+        const posExpiryNorm = ptNormalizeExpiry(p.expiry);
+        let rows = [];
+        if(snap.chains && p.expiry){
+          if(snap.chains[p.expiry]){
+            rows = snap.chains[p.expiry];
+          } else if(posExpiryNorm){
+            const matchedKey = Object.keys(snap.chains).find(k => ptNormalizeExpiry(k) === posExpiryNorm);
+            if(matchedKey) rows = snap.chains[matchedKey];
+          }
+        }
+        if(!rows.length && (!posExpiryNorm || posExpiryNorm === chainExpiryNorm)){
+          rows = snap.chain || [];
+        }
+        const row = rows.find(r=>r.strike === p.strike);
+        if(row) liveLtp = p.instrument_type === 'CE' ? row.ceLTP : row.peLTP;
       }
-      if(!rows.length && (!posExpiryNorm || posExpiryNorm === activeExpiryNorm)){
-        rows = d.chain || [];
-      }
-      const row = rows.find(r=>r.strike === p.strike);
-      if(row) liveLtp = p.instrument_type === 'CE' ? row.ceLTP : row.peLTP;
     }
-    // Normalize before comparing — a stray case/whitespace difference
-    // between the position's symbol (from the backend portfolio payload)
-    // and the tick's active symbol (from the WS stream) would silently
-    // fail this check on every tick, making the position never take the
-    // fast per-tick reprice path below and instead only ever update
-    // whenever paper_trading.py recomputes the portfolio server-side —
-    // i.e. it would look "slow" and tied to the backend's own refresh
-    // cadence instead of the live tick stream. Logged once per symbol
-    // pair so a genuine mismatch is easy to spot in devtools.
-    const symMatches = String(p.symbol||'').trim().toUpperCase() === String(d.symbol||'').trim().toUpperCase();
+    const symMatches = snap && String(p.symbol||'').trim().toUpperCase() === String(snap.symbol||'').trim().toUpperCase();
     if(liveLtp != null && !symMatches){
-      const key = '_ptSymMismatchLogged_' + p.symbol + '_' + d.symbol;
+      const key = '_ptSymMismatchLogged_' + p.symbol + '_' + (snap && snap.symbol);
       if(!window[key]){
         window[key] = true;
-        Logger.warn('paper-trading', 'position symbol "'+p.symbol+'" did not match active tick symbol "'+d.symbol+'" — live reprice skipped for this position. If these are supposed to be the same symbol, check for case/whitespace differences at the source.');
+        Logger.warn('paper-trading', 'position symbol "'+p.symbol+'" did not match active tick symbol "'+(snap && snap.symbol)+'" — live reprice skipped for this position. If these are supposed to be the same symbol, check for case/whitespace differences at the source.');
       }
     }
     if(liveLtp != null && symMatches){
@@ -733,12 +771,24 @@ function ptSyncToggleBtnActive(panelId, btnId){
 // left the button showing "open" after the user explicitly closed it.
 function ptClosePanel(panelId, btnId){
   const panel = $i(panelId);
+  const wasOpen = Boolean(panel && panel.classList.contains('open'));
   if(panel) panel.classList.remove('open');
+  if(panelId === 'pt-portfolio-panel' && wasOpen){
+    const orderPanel = $i('pt-order-panel');
+    if(orderPanel && orderPanel.classList.contains('open')){
+      ptClosePanel('pt-order-panel', 'pt-order-toggle-btn');
+    }
+    orderPanel?.classList.remove('trade-panel-foreground');
+    panel?.classList.remove('trade-panel-background');
+  }
   ptSyncToggleBtnActive(panelId, btnId);
   // #pt-portfolio-panel is an .oc-modal workspace — keep body scroll
   // locked while any modal is still open (same rule ModalManager uses),
   // don't just clear it unconditionally on every popover close.
   document.body.classList.toggle('focus-workspace-open', !!document.querySelector('.oc-modal.open'));
+  if(panelId === 'pt-portfolio-panel' && wasOpen && typeof app !== 'undefined' && app.ui && typeof app.ui.returnFromTrade === 'function' && !app.ui._restoringUiState){
+    app.ui.returnFromTrade();
+  }
 }
 window.ptClosePanel = ptClosePanel;
 

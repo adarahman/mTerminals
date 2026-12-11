@@ -201,6 +201,7 @@
   border:1px solid var(--border);color:var(--text-secondary);background:var(--bg-1);
 }
 .feed-status-pill[data-status="live"]{color:var(--pos);border-color:color-mix(in srgb,var(--pos) 45%,var(--border));background:var(--pos-dim);}
+.feed-status-pill[data-status="switching"]{color:var(--info);border-color:color-mix(in srgb,var(--info) 45%,var(--border));background:var(--info-dim);}
 .feed-status-pill[data-status="stale"],
 .feed-status-pill[data-status="delayed"],
 .feed-status-pill[data-status="recovering"],
@@ -497,8 +498,20 @@
 .rail-collapse-btn:hover,.rail-collapse-btn:focus-visible{color:var(--info);border-color:var(--info);outline:none;}
 
 body.rail-collapsed .sec-nav{width:46px;padding:10px 7px;bottom:auto;}
-body.rail-collapsed .sec-nav details{display:none;}
+body.rail-collapsed .sec-nav details{display:block;}
 body.rail-collapsed .db{padding-left:72px;}
+body.rail-collapsed .sec-nav .rail-tools-list{display:none;}
+body.rail-collapsed .rail-menu-label{display:none;}
+body.rail-collapsed .rail-tools-menu > .rail-group-toggle{
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  min-height:30px;
+  padding:4px 0;
+  font-size:0;
+}
+body.rail-collapsed .rail-tools-menu > .rail-group-toggle::after{display:none;}
+body.rail-collapsed .rail-menu-icon{font-size:15px;line-height:1;}
 
 .sec-nav-label{
   font-family:var(--font-display);
@@ -839,6 +852,42 @@ body.rail-collapsed .desktop-primary-nav .primary-nav-btn > span{
   text-transform:uppercase;
   letter-spacing:.08em;
 }
+
+.backend-control-menu{margin-top:auto;}
+.service-control-title{
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:3px;
+  min-width:0;
+  white-space:nowrap;
+}
+.service-control-heading{
+  margin:4px 0 0;
+  color:var(--text-secondary);
+  font-size:8px;
+  font-weight:700;
+  text-transform:uppercase;
+  letter-spacing:.06em;
+}
+.service-control-status,.service-control-message{
+  margin:0;
+  color:var(--text-tertiary);
+  font-size:var(--fs-2xs);
+  line-height:1.4;
+  overflow-wrap:anywhere;
+}
+.service-control-status[data-state="ready"],
+.service-control-status[data-state="running"]{color:var(--pos);}
+.service-control-status[data-state="stopped"],
+.service-control-message{color:var(--warn);}
+.service-control-title .service-control-status{
+  font-size:7px;
+  white-space:nowrap;
+}
+#backend-control-action,.backend-control-return{width:100%;min-width:0;}
+.backend-control-return{text-decoration:none;}
+#backend-control-action[hidden],.backend-control-return[hidden]{display:none!important;}
 
 
 /* DESKTOP DESTINATION CONTENT OWNERSHIP

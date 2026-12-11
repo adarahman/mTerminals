@@ -224,6 +224,14 @@ def handle_commodity_tick(
     loop = getattr(state, "loop", None)
     if loop is None:
         return
+    try:
+        from server.paper_portfolio import publish_commodity_prices
+        asyncio.run_coroutine_threadsafe(
+            publish_commodity_prices(meta["symbol"], future_quote=quote),
+            loop,
+        )
+    except Exception:
+        pass
     asyncio.run_coroutine_threadsafe(
         target_broadcast({
             "type": "commodityQuote",

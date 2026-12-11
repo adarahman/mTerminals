@@ -89,6 +89,7 @@ function loadDataService() {
   const eventBus = { emit(name, value) { if (name === 'feed:status') statuses.push(value.status); } };
   const context = vm.createContext({
     Date: FakeDate,
+    WebSocket: { OPEN: 1 },
     Config: { refresh: { defaultAutoRefreshMins: 5 }, ws: {
       url: 'ws://test', staleAfterMs: 12_000, staleRecoveryCooldownMs: 12_000,
     } },
@@ -143,7 +144,10 @@ function loadDataService() {
   assert.equal(AppState.feedState.status, 'LIVE', 'fresh message must recover from STALE');
   assert.equal(AppState.feedState.reason, '');
 
+  service.wsManager.ws = { readyState: 1 };
   service.beginSymbolSwitch('BANKNIFTY');
+  assert.equal(AppState.feedState.status, 'SWITCHING',
+    'a symbol handoff on an open socket must not report broker recovery');
   service.store.lastIngested = null;
   service.wsManager.emit('message', { type: 'delta', payload: { spot: 50000 } });
   assert.equal(service.store.lastIngested, null, 'a new symbol must not inherit a delta from the old baseline');
@@ -155,8 +159,8 @@ function loadDataService() {
   assert.equal(service.pendingSymbol, null);
   assert.deepEqual(statuses, [
     'CONNECTING', 'RECOVERING', 'DISCONNECTED', 'RECOVERING',
-    'LIVE', 'STALE', 'RECOVERING', 'LIVE', 'RECOVERING', 'LIVE',
-  ], 'shared consumers must receive both recovery transitions');
+    'LIVE', 'STALE', 'RECOVERING', 'LIVE', 'SWITCHING', 'LIVE',
+  ], 'shared consumers must receive the symbol-switching status transition');
 }
 
 console.log('PASS  WebSocket disconnect schedules one reconnect');

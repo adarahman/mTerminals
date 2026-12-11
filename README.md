@@ -50,11 +50,19 @@ backend from its minimal GUI:
 Open `http://127.0.0.1:5400`, choose the market-data broker, then enter any
 required broker credentials and use **Start Backend**. The backend starts on
 NIFTY with the nearest expiry by default; choose a different symbol or expiry
-from the dashboard after it opens.
+from the dashboard after it opens. When the backend is ready, the launcher
+automatically opens the dashboard in the same browser tab. Use **Backend** at
+the bottom of the dashboard's left menu to start or stop the backend. The
+dashboard stays open while stopped; an **Open launcher** link is shown then for
+broker settings. The launcher screen displays a live tail of the latest 80
+backend log lines during startup; the full log is at
+`runtime/control_backend.log`. Mobile controls remain on the launcher screen.
+Keep the launcher process running so the dashboard link works.
 The launcher masks credentials and saves supplied values to `.env`; blank fields
 preserve values already stored there. The full dashboard remains on port `5500`;
-stopping it does not close the launcher page. The launcher opens this address
-automatically; pass `--no-browser` when automatic browser opening is not wanted.
+the launcher stays available on port `5400` independently of the backend. It
+opens its control page automatically before redirecting to the dashboard;
+pass `--no-browser` when automatic browser opening is not wanted.
 
 The launcher does not start the mobile server by default. To use it, install
 mobile dependencies once with `cd mobile && npm install`, then select a mode

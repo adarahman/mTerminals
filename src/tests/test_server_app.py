@@ -232,3 +232,78 @@ def test_paper_import_broker_normalizes_expiry_and_sorts_chronologically(monkeyp
     assert round(pos["avg_price"], 2) == 109.05
     assert round(summary["realized_pnl"], 2) == round((109.60 - 106.10) * 65, 2)
     assert round(summary["unrealized_pnl"], 2) == round((78.65 - 109.05) * 65, 2)
+
+
+def test_broker_orders_excludes_unsubmitted_placeholder_rows(monkeypatch):
+    import asyncio
+    import json
+    from server import broker_services
+    from server.routes import HttpRouteHandlers
+
+    monkeypatch.setattr(
+        broker_services,
+        "get_order_book",
+        lambda: [
+            {
+                "orderid": "261210001441386",
+                "tradingsymbol": "NATURALGAS23DEC26345CE",
+                "exchange": "MCX",
+                "producttype": "CARRYFORWARD",
+                "transactiontype": "SELL",
+                "quantity": "1250",
+                "price": 19.95,
+                "averageprice": 21.05,
+                "ordertype": "MARKET",
+                "orderstatus": "complete",
+                "status": "complete",
+                "updatetime": "10-Dec-2026 17:30:05",
+            },
+            {
+                "orderid": "",
+                "tradingsymbol": "NATURALGAS23DEC26345CE",
+                "exchange": "MCX",
+                "producttype": "CARRYFORWARD",
+                "transactiontype": "SELL",
+                "quantity": "1250",
+                "price": 0.0,
+                "averageprice": 0.0,
+                "ordertype": "OCO_LIMIT",
+                "orderstatus": "",
+                "status": "",
+                "updatetime": "10-Dec-2026 17:30:05",
+            },
+            {
+                "orderid": "261210001518975",
+                "tradingsymbol": "NATURALGAS23DEC26370CE",
+                "exchange": "MCX",
+                "producttype": "INTRADAY",
+                "transactiontype": "SELL",
+                "quantity": "1250",
+                "price": 24.3,
+                "averageprice": 0.0,
+                "ordertype": "LIMIT",
+                "orderstatus": "open",
+                "status": "open",
+                "updatetime": "10-Dec-2026 22:01:48",
+            },
+        ],
+    )
+
+    handlers = HttpRouteHandlers(
+        history_api=object(),
+        backtest_response=lambda *_args: None,
+        default_symbol=lambda: "NIFTY",
+        run_backtest=lambda *_args: None,
+        health_response=lambda *_args: None,
+        health_snapshot=lambda: {},
+        record_health_transition=lambda *_args: None,
+        metrics_response=lambda *_args: None,
+        metrics=object(),
+        symbols=lambda: {},
+    )
+    resp = asyncio.run(handlers.broker_orders(object()))
+    body = json.loads(resp.text)
+    assert [o["order_id"] for o in body["orders"]] == [
+        "261210001441386",
+        "261210001518975",
+    ]

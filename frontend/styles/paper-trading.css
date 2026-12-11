@@ -199,7 +199,7 @@
 #pt-portfolio-panel .pt-side-badge{font-size:var(--fs-sm);}
 #pt-portfolio-panel .pt-table th{background:#11272a;color:#a9c9c2;border-color:rgba(91,192,174,.18);}
 #pt-portfolio-panel .pt-table tbody tr:hover{background:rgba(91,192,174,.07);}
-#pt-portfolio-panel #pt-orders-table th:last-child,#pt-portfolio-panel #pt-orders-table td:last-child{position:sticky;right:0;width:88px;text-align:center;border-left:1px solid rgba(91,192,174,.2);}
+#pt-portfolio-panel #pt-orders-table th:last-child,#pt-portfolio-panel #pt-orders-table td:last-child{position:sticky;right:0;width:118px;text-align:center;border-left:1px solid rgba(91,192,174,.2);}
 #pt-portfolio-panel #pt-orders-table th:last-child{z-index:3;background:#11272a;}
 #pt-portfolio-panel #pt-orders-table td:last-child{z-index:2;background:#0c1719;}
 #pt-portfolio-panel #pt-orders-table tbody tr:nth-child(even) td:last-child{background:#102022;}
@@ -249,8 +249,9 @@
 .pt-basket-leg-remove{cursor:pointer; opacity:.6; font-weight:800; padding:0 3px;}
 .pt-basket-leg-remove:hover{opacity:1; color:var(--neg);}
 .pt-status-tap{cursor:pointer; text-decoration:underline dotted; text-underline-offset:2px;}
-.pt-repeat-order-btn{cursor:pointer;padding:3px 9px;border:1px solid rgba(151,117,250,.38);border-radius:4px;background:rgba(151,117,250,.12);color:#d8caff;font-size:var(--fs-xs);font-weight:700;}
-.pt-repeat-order-btn:hover{background:rgba(151,117,250,.24);border-color:rgba(151,117,250,.65);}
+.pt-repeat-order-btn,.pt-section-order-btn,.pt-row-order-btn{cursor:pointer;padding:3px 9px;border:1px solid rgba(151,117,250,.38);border-radius:4px;background:rgba(151,117,250,.12);color:#d8caff;font-size:var(--fs-xs);font-weight:700;white-space:nowrap;}
+.pt-repeat-order-btn:hover,.pt-section-order-btn:hover,.pt-row-order-btn:hover{background:rgba(151,117,250,.24);border-color:rgba(151,117,250,.65);}
+.pt-row-action-group{display:inline-flex;align-items:center;justify-content:center;gap:4px;flex-wrap:nowrap;}
 .pt-modify-order-btn{cursor:pointer;padding:3px 9px;border:1px solid rgba(91,192,174,.38);border-radius:4px;background:rgba(91,192,174,.12);color:#a9c9c2;font-size:var(--fs-xs);font-weight:700;}
 .pt-modify-order-btn:hover{background:rgba(91,192,174,.24);border-color:rgba(91,192,174,.65);}
 .pt-charge-toggle{cursor:pointer;margin-right:4px;padding:1px 6px;border:1px solid rgba(255,107,107,.38);border-radius:4px;background:rgba(255,107,107,.10);color:var(--neg);font-size:var(--fs-xs);font-weight:800;line-height:1.4;}

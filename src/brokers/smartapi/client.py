@@ -1284,6 +1284,79 @@ def get_batch_quotes_by_token(
     return results
 
 
+def _resolve_atm_chain_contracts(
+    underlying, expiry_ddmmmyyyy, strikes_around_atm=10, exchange="NFO"
+):
+    quote = get_spot_quote(underlying)
+    if not quote:
+        logger.warning(f"[smartapi_client] Could not fetch spot for {underlying}")
+        return None
+
+    spot = quote["ltp"]
+    atm = _round_to_strike(spot, underlying)
+    interval = _get_strike_interval(underlying)
+    strikes = [
+        atm + (i * interval)
+        for i in range(-strikes_around_atm, strikes_around_atm + 1)
+    ]
+    strike_set = set(strikes)
+
+    _load_scrip_master()
+    name_u = (underlying or "").upper()
+    chain_map = _scrip_indexes["chain"].get(
+        (exchange, name_u, expiry_ddmmmyyyy), {}
+    )
+    if not chain_map:
+        canonical = _canonical_underlying(underlying)
+        if canonical and canonical != name_u:
+            chain_map = _scrip_indexes["chain"].get(
+                (exchange, canonical, expiry_ddmmmyyyy), {}
+            )
+    strike_lookup = {
+        key: info for key, info in chain_map.items() if key[0] in strike_set
+    }
+    if not strike_lookup:
+        logger.warning(
+            f"[smartapi_client] No contracts resolved for {underlying} "
+            f"{expiry_ddmmmyyyy} around ATM {atm} — check expiry format "
+            "matches list_expiries() output"
+        )
+        return None
+    return spot, atm, strike_lookup
+
+
+def get_atm_chain_tokens(
+    underlying, expiry_ddmmmyyyy, strikes_around_atm=10, exchange="NFO"
+):
+    """Resolve ATM option tokens without fetching quotes for every contract."""
+    resolved = _resolve_atm_chain_contracts(
+        underlying, expiry_ddmmmyyyy, strikes_around_atm, exchange
+    )
+    if not resolved:
+        return None
+    spot, atm, strike_lookup = resolved
+    rows = [
+        {
+            "strike": strike_val,
+            "type": opt_type,
+            "tradingsymbol": info["tradingsymbol"],
+            "token": info["token"],
+        }
+        for (strike_val, opt_type), info in strike_lookup.items()
+        if info.get("token")
+    ]
+    rows.sort(key=lambda row: (row["strike"], row["type"]))
+    if not rows:
+        return None
+    return {
+        "underlying": underlying.upper(),
+        "spot": spot,
+        "atm_strike": atm,
+        "expiry": expiry_ddmmmyyyy,
+        "rows": rows,
+    }
+
+
 def get_atm_chain(underlying, expiry_ddmmmyyyy, strikes_around_atm=10, exchange="NFO"):
     """
     Fetch a live CE/PE option chain centered on the current ATM strike.
@@ -1299,41 +1372,18 @@ def get_atm_chain(underlying, expiry_ddmmmyyyy, strikes_around_atm=10, exchange=
         'expiry': ..., 'rows': [ {strike, type, ltp, oi, volume, ...}, ... ]
     }
     """
-    quote = get_spot_quote(underlying)
-    if not quote:
-        logger.warning(f"[smartapi_client] Could not fetch spot for {underlying}")
+    resolved = _resolve_atm_chain_contracts(
+        underlying, expiry_ddmmmyyyy, strikes_around_atm, exchange
+    )
+    if not resolved:
         return None
-
-    spot = quote["ltp"]
-    atm = _round_to_strike(spot, underlying)
-    interval = _get_strike_interval(underlying)
-    strikes = [atm + (i * interval) for i in range(-strikes_around_atm, strikes_around_atm + 1)]
-    strike_set = set(strikes)
-
-    _load_scrip_master()
-    name_u = (underlying or "").upper()
-    chain_map = _scrip_indexes["chain"].get((exchange, name_u, expiry_ddmmmyyyy), {})
-    if not chain_map:
-        canonical = _canonical_underlying(underlying)
-        if canonical and canonical != name_u:
-            chain_map = _scrip_indexes["chain"].get(
-                (exchange, canonical, expiry_ddmmmyyyy), {}
-            )
-    strike_lookup = {
-        key: info
-        for key, info in chain_map.items()
-        if key[0] in strike_set
-    }
+    spot, atm, strike_lookup = resolved
 
     pairs = [
         (info["tradingsymbol"], info["token"])
         for info in strike_lookup.values()
     ]
     if not pairs:
-        logger.warning(
-            f"[smartapi_client] No contracts resolved for {underlying} {expiry_ddmmmyyyy} "
-            f"around ATM {atm} — check expiry format matches list_expiries() output"
-        )
         return None
 
     quotes = get_batch_quotes(exchange, pairs, mode="FULL")

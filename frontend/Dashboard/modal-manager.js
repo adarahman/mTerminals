@@ -556,7 +556,7 @@ class ModalManager {
   });
   priceChart.ensureMounted();
   const orderPanel=document.getElementById('pc-order-panel');
-  if(orderPanel) orderPanel.hidden=isCommodity||isCurrency;
+  if(orderPanel) orderPanel.hidden=isCurrency;
   const title=modal.querySelector('.oc-modal-title');
   if(title) title.textContent=isCommodity?'📈 Commodity Price Chart':isCurrency?'📈 Currency Price Chart':'📈 Price Chart';
   const commodityPrice=Number(commodityData?.spot);

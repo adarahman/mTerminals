@@ -96,17 +96,18 @@ CONTROL_PAGE = """<!doctype html>
 body{margin:0;height:100vh;height:100dvh;padding:14px;display:grid;place-items:center;overflow:hidden;background:radial-gradient(circle at top,#12233e,#07101f 55%)}
 main{width:min(620px,100%);max-height:calc(100vh - 28px);max-height:calc(100dvh - 28px);display:flex;flex-direction:column;border:1px solid #263b59;border-radius:18px;background:#0c1729;box-shadow:0 24px 70px #0008;overflow:hidden}
 .header{padding:20px 22px 0;flex:none}.header-top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.form-scroll{min-height:0;flex:1 1 auto;padding:0 22px 18px;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}.footer{padding:12px 22px 18px;border-top:1px solid #263b59;background:#0c1729;box-shadow:0 -10px 24px #07101fcc;flex:none}
-h1{font-size:22px;margin:0 0 4px}.sub{color:#94a7c3;margin:0 0 14px}.status{display:flex;align-items:center;gap:9px;padding:9px 12px;border-radius:10px;background:#101f35;white-space:nowrap}
+h1{font-size:22px;margin:0}.status{display:flex;align-items:center;gap:9px;padding:9px 12px;border-radius:10px;background:#101f35;white-space:nowrap}
 .dot{width:10px;height:10px;border-radius:50%;background:#64748b}.dot.ready{background:#22c55e}.dot.starting{background:#f59e0b}.dot.stopped{background:#ef4444}
 label{display:block;color:#aebdd2;font-size:12px;margin:11px 0 5px}input,select{width:100%;padding:9px 11px;border:1px solid #314662;border-radius:9px;background:#081321;color:#f5f8fc;font-size:14px}
 .broker-settings-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}.credential-grid{display:grid;grid-template-columns:1fr 1fr;column-gap:12px}.credentials{margin-top:12px;padding:10px 12px 12px;border:1px solid #263b59;border-radius:10px}.broker-settings-grid .credentials{min-width:0;margin-top:0;padding:0;border:0}.credentials legend{color:#aebdd2;font-size:12px}.hint{color:#7186a4;font-size:11px;margin:7px 0 0}
+.backend-log{max-height:170px;min-height:80px;margin:0;padding:8px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #263b59;border-radius:8px;background:#081321;color:#b9c9de;font:10px/1.45 ui-monospace,SFMono-Regular,monospace}
 .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}button,a.button{border:0;border-radius:9px;padding:11px;text-align:center;font-weight:700;text-decoration:none;cursor:pointer}
 #start{background:#22c55e;color:#052e16}#stop{background:#ef4444;color:white}.button{display:block;margin-top:8px;background:#2563eb;color:white}.button.disabled{opacity:.4;pointer-events:none}
 button:disabled{opacity:.4;cursor:not-allowed}input:disabled,select:disabled{opacity:.55;cursor:not-allowed}.msg{min-height:16px;margin-top:7px;color:#fbbf24;font-size:12px}
-@media(max-width:520px){body{padding:0;place-items:stretch}main{width:100%;height:100vh;height:100dvh;border:0;border-radius:0}.header{padding:14px 16px 0}.form-scroll{padding:0 16px 12px}.footer{padding:10px 16px 12px}.broker-settings-grid{grid-template-columns:1fr;gap:0}.broker-settings-grid .credentials{margin-top:12px}.credential-grid{grid-template-columns:1fr}h1{font-size:19px}.sub{font-size:13px}}
-@media(max-height:650px){.header{padding-top:12px}.sub{display:none}.status{margin-top:5px}.form-scroll{padding-bottom:10px}label{margin-top:8px}.footer{padding-top:9px;padding-bottom:9px}}
+@media(max-width:520px){body{padding:0;place-items:stretch}main{width:100%;height:100vh;height:100dvh;border:0;border-radius:0}.header{padding:14px 16px 0}.form-scroll{padding:0 16px 12px}.footer{padding:10px 16px 12px}.broker-settings-grid{grid-template-columns:1fr;gap:0}.broker-settings-grid .credentials{margin-top:12px}.credential-grid{grid-template-columns:1fr}h1{font-size:19px}}
+@media(max-height:650px){.header{padding-top:12px}.status{margin-top:5px}.form-scroll{padding-bottom:10px}label{margin-top:8px}.footer{padding-top:9px;padding-bottom:9px}}
 </style></head><body><main>
-<div class="header"><div class="header-top"><div><h1>mTerminals Launcher</h1><p class="sub">Start the backend here. Choose the symbol and expiry in the dashboard.</p></div>
+<div class="header"><div class="header-top"><div><h1>mTerminals Launcher</h1></div>
 <div class="status"><span id="dot" class="dot stopped"></span><strong id="status">Backend stopped</strong></div></div>
 <p id="backend-hint" class="hint" hidden></p>
 </div><div class="form-scroll">
@@ -130,9 +131,11 @@ button:disabled{opacity:.4;cursor:not-allowed}input:disabled,select:disabled{opa
 <div class="actions" style="margin-top:10px"><button id="mobile-start">Start Mobile</button><button id="mobile-stop">Stop Mobile</button></div>
 <p class="hint">Stop mobile before choosing another mode. Expo QR code appears in the terminal.</p>
 <div id="mobile-msg" class="msg"></div></fieldset>
+<fieldset class="credentials"><legend>Backend log</legend>
+<pre id="backend-log" class="backend-log" role="log" aria-live="off">Waiting for backend startup…</pre></fieldset>
 </div><div class="footer">
 <div class="actions"><button id="start">Start Backend</button><button id="stop">Stop Backend</button></div>
-<a id="dashboard" class="button disabled" href="http://127.0.0.1:5500/dist/Dashboard/DashboardPro.html" target="_blank" rel="noopener">Open Dashboard</a>
+<a id="dashboard" class="button disabled" href="http://127.0.0.1:5500/dist/Dashboard/DashboardPro.html">Open Dashboard</a>
 <div id="msg" class="msg"></div>
 </div></main><script>
 const $=id=>document.getElementById(id);let busy=false;
@@ -140,8 +143,9 @@ const credentialSchema=__CREDENTIAL_SCHEMA__;
 function drawCredentials(){const fields=$('credential-fields');fields.replaceChildren();const schema=credentialSchema[$('broker').value]||[];$('credentials').style.display=schema.length?'block':'none';$('broker-settings').style.gridTemplateColumns=schema.length?'':'1fr';const open=$('modify-credentials').value==='yes'&&schema.length>0;fields.hidden=!open;$('credential-hint').hidden=!open;if(!open)return;for(const [key,label] of schema){const group=document.createElement('div');const l=document.createElement('label');l.htmlFor='cred-'+key;l.textContent=label;const input=document.createElement('input');input.id='cred-'+key;input.dataset.envKey=key;input.type='password';input.autocomplete='off';input.placeholder='Existing value remains if blank';group.append(l,input);fields.append(group)}}
 function credentials(){return Object.fromEntries([...document.querySelectorAll('[data-env-key]')].map(input=>[input.dataset.envKey,input.value]))}
 async function request(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw new Error(d.error||'Request failed');return d}
-function paint(s){$('status').textContent=s.ready?'Backend ready':s.running?'Backend starting…':'Backend stopped';$('dot').className='dot '+(s.ready?'ready':s.running?'starting':'stopped');$('start').disabled=busy||s.running;$('stop').disabled=busy||!s.running;$('broker').disabled=s.running;$('modify-credentials').disabled=s.running;document.querySelectorAll('[data-env-key]').forEach(input=>input.disabled=s.running);$('dashboard').classList.toggle('disabled',!s.ready);const hint=$('backend-hint');hint.hidden=!s.running;hint.textContent=s.running?'Data-source settings are locked while the backend is active. Stop Backend before changing the broker.':'';if(s.error)$('msg').textContent=s.error;else if(!busy)$('msg').textContent=''}
-async function refresh(){try{paint(await request('/api/status'))}catch(e){$('msg').textContent=e.message}}
+async function refreshBackendLog(){const log=$('backend-log');try{const result=await request('/api/log-tail');const text=result.lines.join('\\n')||'Waiting for backend startup…';if(log.textContent!==text){log.textContent=text;log.scrollTop=log.scrollHeight}}catch(e){log.textContent='Cannot read backend log: '+e.message}}
+function paint(s){$('status').textContent=s.ready?'Backend ready':s.running?'Backend starting…':'Backend stopped';$('dot').className='dot '+(s.ready?'ready':s.running?'starting':'stopped');$('start').disabled=busy||s.running;$('stop').disabled=busy||!s.running;$('broker').disabled=s.running;$('modify-credentials').disabled=s.running;document.querySelectorAll('[data-env-key]').forEach(input=>input.disabled=s.running);$('dashboard').classList.toggle('disabled',!s.ready);$('dashboard').href=s.dashboardUrl;const hint=$('backend-hint');hint.hidden=!s.running;hint.textContent=s.running?'Data-source settings are locked while the backend is active. Stop Backend before changing the broker.':'';if(s.error)$('msg').textContent=s.error;else if(!busy)$('msg').textContent=''}
+async function refresh(){try{const s=await request('/api/status');paint(s);if(s.ready)window.location.replace(s.dashboardUrl)}catch(e){$('msg').textContent=e.message}}
 $('broker').onchange=drawCredentials;
 $('modify-credentials').onchange=drawCredentials;
 function setBusy(value){busy=value;$('start').disabled=value||$('status').textContent!=='Backend stopped';$('stop').disabled=value||$('status').textContent==='Backend stopped'}
@@ -151,17 +155,20 @@ let mobileBusy=false;
 async function refreshMobile(){try{const s=await request('/api/mobile/status');$('mobile-status').textContent=s.running?'Mobile server running ('+s.mode+')':'Mobile server stopped';$('mobile-start').disabled=mobileBusy||s.running;$('mobile-stop').disabled=mobileBusy||!s.running;$('mobile-mode').disabled=mobileBusy||s.running;if(s.running)$('mobile-mode').value=s.mode;$('mobile-msg').textContent=s.error||''}catch(e){$('mobile-msg').textContent=e.message}}
 async function mobileAction(action){mobileBusy=true;await refreshMobile();try{await request('/api/mobile/'+action,{mode:$('mobile-mode').value})}catch(e){$('mobile-msg').textContent=e.message}finally{mobileBusy=false;await refreshMobile()}}
 $('mobile-start').onclick=()=>mobileAction('start');$('mobile-stop').onclick=()=>mobileAction('stop');
-drawCredentials();refresh();refreshMobile();setInterval(refresh,1000);setInterval(refreshMobile,1500);
+drawCredentials();refresh();refreshMobile();refreshBackendLog();setInterval(refresh,1000);setInterval(refreshMobile,1500);setInterval(refreshBackendLog,1000);
 </script></body></html>"""
 
 
 class BackendSupervisor:
-    def __init__(self, *, backend_port: int = 5500) -> None:
+    def __init__(self, *, backend_port: int = 5500, control_port: int = 5400) -> None:
         self.backend_port = backend_port
+        self.control_port = control_port
         self.backend_url = f"http://127.0.0.1:{backend_port}"
         self.process: subprocess.Popen | None = None
         self.log_handle = None
         self.last_error = ""
+        self.last_broker = "SMARTAPI"
+        self._ready_reported = False
         self._lock = threading.RLock()
 
     def _ready(self) -> bool:
@@ -181,22 +188,48 @@ class BackendSupervisor:
         with self._lock:
             if self.process is not None and self.process.poll() is not None:
                 code = self.process.returncode
-                if code and not self.last_error:
-                    self.last_error = f"Backend exited with status {code}. Check runtime/control_backend.log."
+                if not self.last_error:
+                    detail = f" with status {code}" if code else ""
+                    self.last_error = f"Backend exited{detail}. Check runtime/control_backend.log."
+                    print(f"[control] {self.last_error}", flush=True)
                 self._close_log()
+            ready = self._ready()
+            if ready and not self._ready_reported:
+                print("[control] Backend ready; opening the dashboard.", flush=True)
+                self._ready_reported = True
             return {
                 "running": self.running,
-                "ready": self._ready(),
+                "ready": ready,
                 "pid": self.process.pid if self.running else None,
-                "dashboardUrl": f"{self.backend_url}/dist/Dashboard/DashboardPro.html",
+                "dashboardUrl": (
+                    f"{self.backend_url}/dist/Dashboard/DashboardPro.html"
+                    f"?controlPort={self.control_port}"
+                ),
                 "error": self.last_error,
             }
 
-    def start(self, symbol: str, expiry_iso: str = "", broker: str = "SMARTAPI", credentials: dict | None = None) -> dict:
+    def log_tail(self) -> list[str]:
+        log_path = PROJECT_ROOT / "runtime" / "control_backend.log"
+        try:
+            with log_path.open("rb") as log_file:
+                log_file.seek(0, os.SEEK_END)
+                size = log_file.tell()
+                offset = max(0, size - 65_536)
+                log_file.seek(offset)
+                content = log_file.read()
+        except FileNotFoundError:
+            return []
+
+        if offset:
+            first_line_end = content.find(b"\n")
+            content = content[first_line_end + 1:] if first_line_end >= 0 else b""
+        return content.decode("utf-8", errors="replace").splitlines()[-80:]
+
+    def start(self, symbol: str, expiry_iso: str = "", broker: str | None = None, credentials: dict | None = None) -> dict:
         symbol = (symbol or "").strip().upper()
         if not SYMBOL_RE.fullmatch(symbol):
             raise ValueError("Enter a valid symbol.")
-        broker = (broker or "").strip().upper()
+        broker = (broker or self.last_broker).strip().upper()
         if broker not in DATA_PROVIDERS:
             raise ValueError("Select a valid market-data broker.")
         credentials = credentials or {}
@@ -225,6 +258,12 @@ class BackendSupervisor:
             except Exception:
                 pass
             self.last_error = ""
+            self.last_broker = broker
+            self._ready_reported = False
+            print(
+                "[control] Backend starting; dashboard will open automatically when ready.",
+                flush=True,
+            )
             env_updates = {"MARKET_DATA_PROVIDER": broker, "LIVE_FEED_PROVIDER": broker}
             env_updates.update({key: value for key, value in credentials.items() if value})
             update_env(env_updates)
@@ -254,6 +293,7 @@ class BackendSupervisor:
             except OSError as exc:
                 self._close_log()
                 self.last_error = f"Could not start backend: {exc}"
+                print(f"[control] {self.last_error}", flush=True)
             return self.status()
 
     def stop(self) -> dict:
@@ -372,11 +412,52 @@ class ControlHandler(BaseHTTPRequestHandler):
     def _json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload).encode()
         self.send_response(status)
+        self._add_dashboard_cors_headers()
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
+
+    def _dashboard_origin_allowed(self, origin: str) -> bool:
+        try:
+            parsed = urlsplit(origin)
+            return (
+                parsed.scheme == "http"
+                and parsed.hostname in {"127.0.0.1", "localhost", "::1"}
+                and parsed.port == self.supervisor.backend_port
+                and not parsed.username
+                and not parsed.password
+            )
+        except ValueError:
+            return False
+
+    def _add_dashboard_cors_headers(self) -> None:
+        origin = self.headers.get("Origin", "")
+        if (
+            self.path in {"/api/status", "/api/start", "/api/stop"}
+            and self._dashboard_origin_allowed(origin)
+        ):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
+
+    def do_OPTIONS(self) -> None:
+        if (
+            self.path not in {
+                "/api/status",
+                "/api/start",
+                "/api/stop",
+            }
+            or not self._dashboard_origin_allowed(self.headers.get("Origin", ""))
+        ):
+            self.send_error(HTTPStatus.FORBIDDEN)
+            return
+        self.send_response(HTTPStatus.NO_CONTENT)
+        self._add_dashboard_cors_headers()
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Max-Age", "600")
+        self.end_headers()
 
     def do_GET(self) -> None:  # noqa: N802 - stdlib handler contract
         if self.path == "/":
@@ -390,6 +471,11 @@ class ControlHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
         elif self.path == "/api/status":
             self._json(HTTPStatus.OK, self.supervisor.status())
+        elif self.path == "/api/log-tail":
+            try:
+                self._json(HTTPStatus.OK, {"lines": self.supervisor.log_tail()})
+            except OSError as exc:
+                self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Cannot read backend log: {exc}"})
         elif self.path == "/api/mobile/status":
             with self.mobile.lock:
                 self._json(HTTPStatus.OK, self.mobile.status())
@@ -409,7 +495,13 @@ class ControlHandler(BaseHTTPRequestHandler):
                 parsed_origin = urlsplit(origin)
                 if (parsed_origin.scheme != "http"
                         or parsed_origin.hostname not in loopback_hosts
-                        or (parsed_origin.port or 80) != expected_port):
+                        or not (
+                            (parsed_origin.port or 80) == expected_port
+                            or (
+                                self.path in {"/api/start", "/api/stop"}
+                                and (parsed_origin.port or 80) == self.supervisor.backend_port
+                            )
+                        )):
                     self._json(HTTPStatus.FORBIDDEN, {"error": "Cross-origin control requests are not allowed."})
                     return
             length = int(self.headers.get("Content-Length", "0"))
@@ -422,7 +514,7 @@ class ControlHandler(BaseHTTPRequestHandler):
                 result = self.supervisor.start(
                     payload.get("symbol", "NIFTY"),
                     payload.get("expiry", ""),
-                    payload.get("broker", "SMARTAPI"),
+                    payload.get("broker"),
                     payload.get("credentials", {}),
                 )
             elif self.path == "/api/stop":
@@ -463,7 +555,7 @@ def main() -> None:
     if args.host not in {"127.0.0.1", "localhost", "::1"}:
         raise SystemExit("Control GUI is loopback-only; use 127.0.0.1 or localhost.")
 
-    supervisor = BackendSupervisor(backend_port=args.backend_port)
+    supervisor = BackendSupervisor(backend_port=args.backend_port, control_port=args.port)
     ControlHandler.supervisor = supervisor
     server = ThreadingHTTPServer((args.host, args.port), ControlHandler)
     mobile = MobileSupervisor(backend_port=args.backend_port, host=args.mobile_host)

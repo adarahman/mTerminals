@@ -7,6 +7,7 @@ from analytics.oversold_oi_support import reset_spot_rsi_history, update_spot_rs
 from decision.confidence import compute_confidence
 from decision.decision_engine import (
     DecisionEngine,
+    _expiry_short_covering_alert,
     _price_action_confirmation,
     _volume_price_confirmation,
 )
@@ -391,6 +392,109 @@ def test_volume_price_conflict_and_unavailable_quote_changes_are_reported():
     assert unavailable["state"] == "unavailable"
     assert unavailable["available"] is False
     assert unavailable["confidenceAdjustment"] == 0
+
+
+def test_expiry_short_covering_alert_requires_three_independent_confirmations():
+    reset_spot_rsi_history()
+    start = datetime(2026, 8, 13, 15, 7, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    update_spot_rsi("SENSEX", 84031, start.isoformat())
+    update_spot_rsi("SENSEX", 84035, (start + timedelta(minutes=1)).isoformat())
+    short_oi = pd.DataFrame([
+        {
+            "window": 3, "strike": strike, "actual_age_min": 3.0,
+            "ceNow": 10_000 - index * 1_000, "ceDOI": -200,
+            "ceLTPChangePct": 1.0,
+            "peNow": 8_000 - index * 500, "peDOI": 200,
+            "peLTPChangePct": -1.0,
+        }
+        for index, strike in enumerate((84000, 84100, 84200))
+    ])
+
+    alert = _expiry_short_covering_alert(
+        dte=0,
+        timestamp=(start + timedelta(minutes=1)).isoformat(),
+        symbol="SENSEX",
+        spot=84035,
+        strike_step=100,
+        short_oi_df=short_oi,
+        market_regime={"regime": "Long Build-up"},
+        volume_price={"state": "unavailable"},
+    )
+
+    assert alert is not None
+    assert alert.severity == "warn"
+    assert "3/4 confirmations" in alert.text
+    assert "held above nearby CE OI wall" in alert.text
+
+
+def test_expiry_short_covering_alert_is_suppressed_outside_expiry_close():
+    alert = _expiry_short_covering_alert(
+        dte=1,
+        timestamp="2026-08-13T15:10:00+05:30",
+        symbol="SENSEX",
+        spot=84035,
+        strike_step=100,
+        short_oi_df=pd.DataFrame(),
+        market_regime={},
+        volume_price={},
+    )
+    assert alert is None
+
+
+def test_expiry_short_covering_alert_needs_three_factors():
+    alert = _expiry_short_covering_alert(
+        dte=0,
+        timestamp="2026-08-13T15:10:00+05:30",
+        symbol="SENSEX_NO_PRICE",
+        spot=84035,
+        strike_step=100,
+        short_oi_df=pd.DataFrame([
+            {
+                "window": 3, "strike": strike, "actual_age_min": 3.0,
+                "ceNow": 10_000, "ceDOI": -200, "ceLTPChangePct": 1.0,
+                "peNow": 8_000, "peDOI": 200, "peLTPChangePct": -1.0,
+            }
+            for strike in (84000, 84100, 84200)
+        ]),
+        market_regime={"regime": "Long Build-up"},
+        volume_price={"state": "unavailable"},
+    )
+    assert alert is None
+
+
+def test_decision_engine_adds_expiry_alert_to_active_signals(monkeypatch):
+    from decision import decision_engine
+
+    reset_spot_rsi_history()
+    start = datetime(2026, 8, 13, 15, 7, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+    update_spot_rsi("SENSEX", 84031, start.isoformat())
+    short_oi = pd.DataFrame([
+        {
+            "window": 3, "strike": strike, "actual_age_min": 3.0,
+            "ceNow": 10_000 - index * 1_000, "ceDOI": -200,
+            "ceLTPChangePct": 1.0,
+            "peNow": 8_000 - index * 500, "peDOI": 200,
+            "peLTPChangePct": -1.0,
+        }
+        for index, strike in enumerate((84000, 84100, 84200))
+    ])
+    monkeypatch.setattr(decision_engine, "get_oi_velocity", lambda *_args, **_kwargs: short_oi)
+    monkeypatch.setattr(decision_engine, "analyze_oscillating_range", lambda _symbol: {})
+
+    result = DecisionEngine().evaluate(
+        _engine_result(
+            dte=0, expiry="2026-08-13", symbol="SENSEX", spot=84035,
+            atm=84000, strike_step=100, ce_wall=84000, pe_wall=83900,
+            master=pd.DataFrame(), market_regime={"regime": "Long Build-up"},
+        ),
+        {"_decision_timestamp": (start + timedelta(minutes=1)).isoformat()},
+    ).to_dict()
+
+    alert = next(
+        signal for signal in result["activeSignals"]
+        if signal["id"] == "expiry:short-covering-breakout"
+    )
+    assert "3/4 confirmations" in alert["text"]
 
 
 def test_evidence_coverage_reduces_confidence():

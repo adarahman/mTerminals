@@ -33,6 +33,7 @@ class ServerRoutes:
     paper_import_broker: Callable[..., Any] | None = None
     currency_quote: Callable[..., Any] | None = None
     currency_option_chain: Callable[..., Any] | None = None
+    short_horizon_calibration: Callable[..., Any] | None = None
 
 class HttpRouteHandlers:
     """Adapt HTTP requests to injected server services."""
@@ -411,8 +412,15 @@ class HttpRouteHandlers:
         for row in rows:
             if not isinstance(row, dict):
                 continue
+            order_id = str(row.get("orderid") or row.get("order_id") or "").strip()
+            status = str(row.get("orderstatus") or row.get("status") or "").strip()
+            # AngelOne orderBook can emit unsubmitted app placeholders (e.g.
+            # Spark Android OCO_LIMIT side-effect rows) with blank orderid
+            # and blank status; exclude them so they do not pollute Pending.
+            if not order_id and not status:
+                continue
             orders.append({
-                "order_id": row.get("orderid") or "",
+                "order_id": order_id,
                 "variety": row.get("variety") or "NORMAL",
                 "symbol": row.get("tradingsymbol") or row.get("symbol") or "",
                 "exchange": row.get("exchange") or "",
@@ -424,7 +432,7 @@ class HttpRouteHandlers:
                     row.get("averageprice") or row.get("price") or row.get("limitprice")
                 ),
                 "order_type": row.get("ordertype") or "",
-                "status": row.get("orderstatus") or row.get("status") or "",
+                "status": status,
                 "time": (
                     row.get("updatetime") or row.get("exchtime")
                     or row.get("ordertime") or ""
@@ -634,3 +642,20 @@ class HttpRouteHandlers:
 
     async def metrics(self, request):
         return await self._metrics_response(request, metrics=self._metrics)
+
+    async def short_horizon_calibration(self, request):
+        """Read-only hit-rate stats for recorded short-horizon predictions."""
+        import asyncio
+
+        from aiohttp import web
+
+        from backtest.short_horizon_recorder import calibration_stats
+
+        symbol = str(request.query.get("symbol") or "").strip().upper() or None
+        try:
+            stats = await asyncio.to_thread(calibration_stats, symbol)
+        except Exception as exc:
+            return web.json_response(
+                {"error": f"Calibration stats unavailable: {exc}"}, status=502
+            )
+        return web.json_response(stats)

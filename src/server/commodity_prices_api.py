@@ -64,6 +64,11 @@ BENCHMARK_TICKERS = {
     "GOLD": "GC=F",
     "SILVER": "SI=F",
     "DOW": "^DJI",
+    # E-mini Dow futures (YM) — trades ~23h Sun–Fri, stays live while the
+    # DJI index itself is closed. Deliberately absent from
+    # BENCHMARK_CFD_TICKERS: OANDA:US30USD is already DOW's CFD and the CFD
+    # scanner maps ticker→name, so a duplicate would clobber it.
+    "DJF": "YM=F",
     "SPX": "^GSPC",
     "NASDAQ": "^IXIC",
     "DAX": "^GDAXI",
@@ -89,6 +94,10 @@ BENCHMARK_CHART_TICKERS = {
     "GOLD": "TVC:GOLD",
     "SILVER": "TVC:SILVER",
     "DOW": "TVC:DJI",
+    # US30 CFD — tracks the E-mini Dow futures and trades ~23h, so it stays
+    # live while both the DJI index and the literal CBOT:YM1! futures feed
+    # are closed/delayed (the free TV quote session returns YM1! ~10min late).
+    "DJF": "OANDA:US30USD",
     "SPX": "TVC:SPX",
     "NASDAQ": "TVC:IXIC",
     "DAX": "OANDA:DE30EUR",
@@ -142,6 +151,7 @@ BENCHMARK_CACHE_SECONDS = 1
 GOOGLE_NEWS_RSS_API = "https://news.google.com/rss/search"
 EIA_CRUDE_STOCKS_API = "https://api.eia.gov/v2/seriesid/PET.WCESTUS1.W"
 EIA_NATURAL_GAS_STORAGE_API = "https://api.eia.gov/v2/natural-gas/stor/wkly/data/"
+EIA_CRUDE_RELEASE_CALENDAR = "https://www.eia.gov/petroleum/supply/weekly/includes/wpsr-calendar.json"
 _INVENTORY_CACHE_PATHS = {
     "CRUDEOIL": Path(CACHE_DIR) / "crude_inventory_report.json",
     "NATURALGAS": Path(CACHE_DIR) / "natural_gas_inventory_report.json",
@@ -1126,6 +1136,11 @@ class CommodityPricesApi:
                         **guarded,
                         "FiveMinute": self._observe_quote_metrics(symbol, guarded),
                     }
+                    try:
+                        from server.paper_portfolio import publish_commodity_prices
+                        await publish_commodity_prices(symbol, future_quote=guarded)
+                    except Exception:
+                        pass
                 else:
                     quote = None
                 if not future.done():
@@ -1304,6 +1319,11 @@ class CommodityPricesApi:
         }
         chain["expiry"] = expiry
         chain["symbol"] = symbol
+        try:
+            from server.paper_portfolio import publish_commodity_prices
+            await publish_commodity_prices(symbol, chain=chain)
+        except Exception:
+            pass
         spot_val = chain.get("spot")
         try:
             if spot_val is not None and math.isfinite(float(spot_val)) and float(spot_val) > 0:
@@ -1895,7 +1915,12 @@ class CommodityPricesApi:
         # key should take effect on the next refresh without waiting 30 min.
         cached = self._inventory_cache.get(symbol)
         if (cached and cached[1].get("actual") is not None
-                and now - cached[0] < 1800):
+                and now - cached[0] < 1800
+                and (
+                    symbol != "CRUDEOIL"
+                    or "release_date" in cached[1]
+                    or not os.getenv("EIA_API_KEY", "").strip()
+                )):
             return web.json_response(cached[1])
 
         api_key = os.getenv("EIA_API_KEY", "").strip()
@@ -1987,6 +2012,10 @@ class CommodityPricesApi:
                 _, prior_level = values[2]
                 actual = latest_level - previous_level
                 previous = previous_level - prior_level
+                release_date = (
+                    await self._fetch_crude_release_date(session, report_date)
+                    if symbol == "CRUDEOIL" else None
+                )
                 expected, expected_source = (
                     await self._get_inventory_consensus(symbol, report_date, session)
                     if symbol == "CRUDEOIL" else (None, None)
@@ -2012,6 +2041,7 @@ class CommodityPricesApi:
                 "surprise": surprise,
                 "week_over_week_change": delta,
                 "report_date": report_date,
+                "release_date": release_date,
                 "previous_date": previous_date,
                 "source": "U.S. Energy Information Administration",
                 "source_url": report_url,
@@ -2060,6 +2090,50 @@ class CommodityPricesApi:
             }
             self._inventory_error_cache[symbol] = (time.monotonic(), api_key, err_payload)
             return err_payload
+
+    @staticmethod
+    async def _fetch_crude_release_date(session, report_date: str) -> str | None:
+        """Match EIA's publication calendar to the crude inventory week."""
+        try:
+            async with session.get(EIA_CRUDE_RELEASE_CALENDAR) as response:
+                if response.status != 200:
+                    logger.warning(
+                        "EIA crude release calendar returned HTTP %s",
+                        response.status,
+                    )
+                    return None
+                calendar = await response.json(content_type=None)
+        except (
+            aiohttp.ClientError,
+            asyncio.TimeoutError,
+            OSError,
+            ValueError,
+            TypeError,
+        ) as error:
+            logger.warning("EIA crude release calendar unavailable: %s", error)
+            return None
+
+        if not isinstance(calendar, list):
+            logger.warning("EIA crude release calendar returned an invalid payload")
+            return None
+        for entry in calendar:
+            if not isinstance(entry, dict) or entry.get("data_for_date") != report_date:
+                continue
+            release_date = entry.get("release_date")
+            try:
+                return date.fromisoformat(str(release_date)).isoformat()
+            except (TypeError, ValueError):
+                logger.warning(
+                    "EIA crude release calendar has an invalid release date for %s",
+                    report_date,
+                )
+                return None
+
+        logger.warning(
+            "EIA crude release calendar has no release date for report week %s",
+            report_date,
+        )
+        return None
 
     async def _get_inventory_consensus(self, symbol: str, report_date: str, session=None):
         """Return cached or freshly fetched consensus for a report date."""

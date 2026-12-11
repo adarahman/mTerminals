@@ -18,7 +18,7 @@ def start_resolved_feed(
     tick_event: Any,
     stream_factory: Callable[..., Any],
     spawn_thread: Callable[..., Any],
-    wait_for_connection: Callable[[float], None],
+    wait_for_connection: Callable[[float], None] | None,
     report: Callable[[str], None],
     *,
     build_subscriptions: Callable[[dict], list],
@@ -45,7 +45,8 @@ def start_resolved_feed(
     )
     state.stream.connect()
     spawn_thread(target=state.stream.run_forever_with_reconnect, daemon=True).start()
-    wait_for_connection(2)
+    if wait_for_connection is not None:
+        wait_for_connection(2)
 
     subscriptions = build_subscriptions(instrument_meta)
     state.stream.subscribe(subscriptions)

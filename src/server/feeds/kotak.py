@@ -1,11 +1,7 @@
 """Kotak Neo instrument resolution and WebSocket feed lifecycle.
 
-Mirrors server/feeds/upstox.py: resolves the option-chain token set from
-the Kotak scrip master (brokers.kotak.market_data.get_atm_chain), then
-drives a KotakTickStream (brokers.kotak.websocket) over those tokens.
-Kotak has no whole-expiry Option Chain REST call, so there is no
-"fetch the full chain" path here — the chain is reconstructed the same
-way the snapshot QuoteProvider does (scrip master + per-token quotes).
+Resolve subscription tokens from the Kotak scrip master without fetching
+quotes for every option leg, then drive KotakTickStream over those tokens.
 """
 from __future__ import annotations
 
@@ -37,7 +33,7 @@ def resolve_chain_tokens(
     report: Callable[[str], None],
 ):
     """Build Kotak subscription tokens for one option chain."""
-    from brokers.kotak.market_data import get_atm_chain, list_expiries
+    from brokers.kotak.market_data import get_atm_chain_tokens, list_expiries
 
     symbol = symbol.upper()
     segment = "bse_fo" if is_bse(symbol) else "nse_fo"
@@ -61,7 +57,9 @@ def resolve_chain_tokens(
         else:
             resolved_expiry = match
 
-    chain = get_atm_chain(symbol, resolved_expiry, strikes_around_atm, exchange=segment)
+    chain = get_atm_chain_tokens(
+        symbol, resolved_expiry, strikes_around_atm, exchange=segment
+    )
     if not chain or not chain.get("rows"):
         report(f"[kotak] Could not build ATM chain for {symbol}, skipping feed")
         return None
@@ -117,7 +115,7 @@ def start_new_feed(
     tick_event: Any,
     stream_factory: Callable[..., Any],
     spawn_thread: Callable[..., Any],
-    wait_for_connection: Callable[[float], None],
+    wait_for_connection: Callable[[float], None] | None,
     report: Callable[[str], None],
 ) -> bool:
     """Create one Kotak socket and subscribe it to the resolved chain."""

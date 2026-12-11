@@ -42,6 +42,9 @@ class UiControls {
   this.analyticsSegment = saved.analyticsSegment || 'overview';
   this.dashboardWorkspace = saved.dashboardWorkspace || 'positioning';
   this.marketAction = saved.marketAction || '';
+  this._tradeReturnDestination = ['home', 'market', 'analytics'].includes(saved.tradeReturnDestination)
+    ? saved.tradeReturnDestination
+    : 'home';
   this._jumpReturnState = null;
   this._preservingJumpReturn = false;
   }
@@ -62,6 +65,7 @@ class UiControls {
     analyticsSegment: this.analyticsSegment || 'overview',
     dashboardWorkspace: this.dashboardWorkspace || 'positioning',
     marketAction: this.marketAction || '',
+    tradeReturnDestination: this._tradeReturnDestination || 'home',
   });
   }
 
@@ -263,6 +267,11 @@ class UiControls {
 
   toggleNavigationRail(button){
   const collapsed = document.body.classList.toggle('rail-collapsed');
+  if(collapsed){
+    document.querySelectorAll('#sec-nav-bar > .rail-tools-menu[open]').forEach(menu=>{
+      menu.open = false;
+    });
+  }
   const control = button || document.getElementById('rail-collapse-btn');
   if(control){
     control.textContent = collapsed ? '›' : '‹';
@@ -280,8 +289,12 @@ class UiControls {
   switchDashboardDestination(name, invoker){
   const allowed = new Set(['home','market','chain','analytics','trade']);
   const next = allowed.has(name) ? name : 'home';
+  const prevDestination = this.dashboardDestination || document.body.dataset.dashboardDestination || 'home';
   if(!this._restoringUiState && !this._preservingJumpReturn){
     this._jumpReturnState = null;
+  }
+  if(next === 'trade' && prevDestination !== 'trade' && prevDestination !== 'chain'){
+    this._tradeReturnDestination = prevDestination;
   }
 
   // Open Analytics directly on Advanced Analytics so the primary tab has
@@ -389,6 +402,19 @@ class UiControls {
       }
     }
   });
+  }
+
+  returnFromTrade(){
+  if(this.dashboardDestination !== 'trade') return;
+  const dest = ['home', 'market', 'analytics'].includes(this._tradeReturnDestination)
+    ? this._tradeReturnDestination
+    : 'home';
+  const button = document.querySelector(`[data-primary-nav="${dest}"]`);
+  this.switchDashboardDestination(dest, button || undefined);
+  if(dest === 'home'){
+    document.querySelectorAll('#sec-nav-bar .sec-btn[onclick*="secJump"]').forEach(b => b.classList.remove('active'));
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
   }
 
   /*
@@ -613,3 +639,86 @@ class UiControls {
   }
 
 }
+
+(() => {
+  const menu = document.getElementById('backend-control-menu');
+  const backendAction = document.getElementById('backend-control-action');
+  const backendReturn = document.getElementById('backend-control-return');
+  const backendStatus = document.getElementById('backend-control-status');
+  const backendMessage = document.getElementById('backend-control-message');
+  const portValue = new URLSearchParams(window.location.search).get('controlPort');
+  const controlPort = Number(portValue);
+
+  if (!menu || !backendAction || !backendReturn || !backendStatus || !backendMessage ||
+      !/^\d{1,5}$/.test(portValue || '') || controlPort < 1 || controlPort > 65535) return;
+
+  menu.hidden = false;
+  const apiUrl = `${window.location.protocol}//${window.location.hostname}:${controlPort}/api`;
+  backendReturn.href = `${window.location.protocol}//${window.location.hostname}:${controlPort}/`;
+  let backendRunning = false;
+  let backendBusy = false;
+  let backendRefreshing = false;
+
+  async function refreshBackendStatus() {
+    if (backendRefreshing) return;
+    backendRefreshing = true;
+    try {
+      const response = await fetch(`${apiUrl}/status`, { cache: 'no-store' });
+      if (!response.ok) throw new Error(`Backend status request failed (${response.status}).`);
+      const state = await response.json();
+      backendRunning = Boolean(state.running);
+      backendStatus.textContent = state.ready ? 'Ready' : backendRunning ? 'Starting' : 'Stopped';
+      backendStatus.dataset.state = state.ready ? 'ready' : backendRunning ? 'starting' : 'stopped';
+      backendAction.hidden = false;
+      backendReturn.hidden = backendRunning;
+      backendAction.querySelector('strong').textContent = backendRunning ? 'Stop' : 'Start';
+      backendAction.setAttribute('aria-label', `${backendRunning ? 'Stop' : 'Start'} backend`);
+      backendAction.title = `${backendRunning ? 'Stop' : 'Start'} backend`;
+      backendAction.disabled = backendBusy;
+      if (state.error) backendMessage.textContent = state.error;
+      else if (!backendBusy) backendMessage.textContent = '';
+    } catch (error) {
+      backendStatus.textContent = 'Offline';
+      backendStatus.dataset.state = 'stopped';
+      backendAction.disabled = true;
+      backendAction.hidden = true;
+      backendReturn.hidden = false;
+      backendMessage.textContent = error.message;
+    } finally {
+      backendRefreshing = false;
+    }
+  }
+
+  async function sendControlRequest(path, payload) {
+    const response = await fetch(`${apiUrl}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || `Service request failed (${response.status}).`);
+    return result;
+  }
+
+  backendAction.addEventListener('click', async () => {
+    if (backendBusy) return;
+    const start = !backendRunning;
+    if (!start && !window.confirm('Stop the mTerminals backend? The dashboard will stay open.')) return;
+    backendBusy = true;
+    backendAction.disabled = true;
+    backendMessage.textContent = start ? 'Starting backend…' : 'Stopping backend…';
+    try {
+      await sendControlRequest(start ? '/start' : '/stop', start ? { symbol: 'NIFTY' } : {});
+      await refreshBackendStatus();
+    } catch (error) {
+      backendMessage.textContent = error.message;
+    } finally {
+      backendBusy = false;
+      backendAction.disabled = false;
+      await refreshBackendStatus();
+    }
+  });
+
+  refreshBackendStatus();
+  window.setInterval(refreshBackendStatus, 2000);
+})();

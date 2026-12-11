@@ -79,6 +79,71 @@ def test_call_happy_path_returns_result_unmodified(session):
     assert session.login_calls["n"] == 1
 
 
+def test_atm_chain_token_resolution_skips_option_quote_batch(
+    smartapi_modules, monkeypatch
+):
+    smartapi_client, _ = smartapi_modules
+    contracts = {
+        (25000, "CE"): {"tradingsymbol": "NIFTY28AUG25000CE", "token": "101"},
+        (25000, "PE"): {"tradingsymbol": "NIFTY28AUG25000PE", "token": "102"},
+    }
+    monkeypatch.setitem(
+        smartapi_client._scrip_indexes["chain"],
+        ("NFO", "NIFTY", "28AUG2026"),
+        contracts,
+    )
+    monkeypatch.setattr(smartapi_client, "_load_scrip_master", lambda: None)
+    monkeypatch.setattr(smartapi_client, "_canonical_underlying", lambda _symbol: "NIFTY")
+    monkeypatch.setattr(smartapi_client, "get_spot_quote", lambda _symbol: {"ltp": 25000})
+    monkeypatch.setattr(smartapi_client, "_round_to_strike", lambda *_args: 25000)
+    monkeypatch.setattr(smartapi_client, "_get_strike_interval", lambda _symbol: 100)
+    monkeypatch.setattr(
+        smartapi_client,
+        "get_batch_quotes",
+        lambda *_args, **_kwargs: pytest.fail("token resolution must not fetch option quotes"),
+    )
+
+    chain = smartapi_client.get_atm_chain_tokens(
+        "NIFTY", "28AUG2026", strikes_around_atm=0
+    )
+
+    assert [row["token"] for row in chain["rows"]] == ["101", "102"]
+    assert all("ltp" not in row for row in chain["rows"])
+
+
+def test_atm_chain_still_returns_quote_enriched_rows(smartapi_modules, monkeypatch):
+    smartapi_client, _ = smartapi_modules
+    contracts = {
+        (25000, "CE"): {"tradingsymbol": "NIFTY28AUG25000CE", "token": "101"},
+    }
+    monkeypatch.setitem(
+        smartapi_client._scrip_indexes["chain"],
+        ("NFO", "NIFTY", "28AUG2026"),
+        contracts,
+    )
+    monkeypatch.setattr(smartapi_client, "_load_scrip_master", lambda: None)
+    monkeypatch.setattr(smartapi_client, "_canonical_underlying", lambda _symbol: "NIFTY")
+    monkeypatch.setattr(smartapi_client, "get_spot_quote", lambda _symbol: {"ltp": 25000})
+    monkeypatch.setattr(smartapi_client, "_round_to_strike", lambda *_args: 25000)
+    monkeypatch.setattr(smartapi_client, "_get_strike_interval", lambda _symbol: 100)
+    monkeypatch.setattr(
+        smartapi_client,
+        "get_batch_quotes",
+        lambda _exchange, pairs, mode: {
+            pairs[0][0]: {"ltp": 123.45, "opnInterest": 1000}
+        },
+    )
+
+    chain = smartapi_client.get_atm_chain(
+        "NIFTY", "28AUG2026", strikes_around_atm=0
+    )
+
+    assert chain["spot"] == 25000
+    assert chain["rows"][0]["token"] == "101"
+    assert chain["rows"][0]["ltp"] == 123.45
+    assert chain["rows"][0]["oi"] == 1000
+
+
 def test_call_result_with_unrelated_error_code_returned_as_is(session):
     """An error dict whose errorcode isn't one of the recognized
     rate-limit/token codes (e.g. a plain order rejection) should be

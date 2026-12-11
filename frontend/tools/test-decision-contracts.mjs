@@ -4,8 +4,10 @@ import vm from 'node:vm';
 import * as formattersMod from '../shared/modules/formatters.mjs';
 
 const source = fs.readFileSync(new URL('../Dashboard/chain/chain-template.js', import.meta.url), 'utf8');
+const panelsCss = fs.readFileSync(new URL('../styles/panels.css', import.meta.url), 'utf8');
 const dashboardRenderer = fs.readFileSync(new URL('../Dashboard/chain/chain-dashboard-renderer.js', import.meta.url), 'utf8');
 const strategyView = fs.readFileSync(new URL('../Dashboard/strategy-view.js', import.meta.url), 'utf8');
+const execView = fs.readFileSync(new URL('../Dashboard/exec-view.js', import.meta.url), 'utf8');
 
 assert.match(source, /Evidence Confidence/, 'confidence must be labelled as evidence confidence');
 assert.match(source, /dec\.evidenceCoverage/, 'decision view must consume backend evidence coverage');
@@ -74,6 +76,20 @@ assert.match(source, /secJump\('strategy-simulator-card'\)/,
   'decision detail strategy summary must jump to Strategy Payoff & Simulator');
 assert.match(source, /sh\.oscillatingRange[\s\S]*short-horizon-osc/,
   'short horizon on Home must surface intraday oscillation context compactly');
+assert.doesNotMatch(source, /render(?:NotableActivity|MixedSignals)Html/,
+  'Active Signals at the bottom must be the single owner of live signal summaries');
+assert.match(source, /aria-label="Active Signals"/,
+  'Home must retain its consolidated Active Signals section');
+assert.match(source, /class="dd-col-title active-signals-header"[\s\S]*class="signal-family-summary"/,
+  'CE/PE and other evidence counts must share the Active Signals header');
+assert.doesNotMatch(source, /class="signal-family-grid"/,
+  'signal-family counts must not take extra rows above the active observations');
+assert.match(panelsCss, /\.verdict:has\(\.short-horizon\)\{margin-bottom:0;padding-bottom:0;\}/,
+  'intraday oscillation must not leave trailing verdict padding above Active Signals');
+assert.match(panelsCss, /#decision-detail-dock \.decision-detail-card \.detail-body\{padding-top:0;\}/,
+  'docked Active Signals must not add top padding above its heading');
+assert.ok(source.indexOf('aria-label="Active Signals"') < source.indexOf('${strategySummaryHtml}'),
+  'Suggested Strategy must appear below Active Signals');
 assert.match(strategyView, /strategy-rationale/,
   'strategy panel must display strategy rationale text');
 assert.match(strategyView, /strategy-grade-badge/,
@@ -93,6 +109,38 @@ assert.match(dashboardRenderer, /id="decision-detail-dock"[^>]*>\$\{this\.buildS
 const validationSectionMatch = dashboardRenderer.match(/<section id="workspace-validation"[\s\S]*?<\/section>/);
 assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strategy-simulator-card'),
   'Analytics validation workspace must not render strategy-simulator-card');
+
+// Behavioral test: regime explanation must not repeat price/OI changes shown as separate metrics
+{
+  const execCtx = vm.createContext({
+    fmtN: formattersMod.fmtN,
+    escapeHtml: formattersMod.escapeHtml,
+    signColor: () => 'var(--text-tertiary)',
+  });
+  vm.runInContext(`${execView}\nthis.ExecView = ExecView;`, execCtx);
+  const repeatedDescription =
+    'Price and/or futures OI move too small to call a regime (price +0.11%, futures OI -0.05%).';
+  const html = new execCtx.ExecView().buildMarketRegimeCard({
+    marketRegime: {
+      regime: 'Indeterminate',
+      description: repeatedDescription,
+      price_chg_pct: 0.11,
+      fut_oi_chg_pct: -0.05,
+    },
+    smartMoneySummary: {
+      bias: 'Neutral',
+      summary: repeatedDescription,
+      capitalConfirms: null,
+    },
+  });
+  assert.match(html, /class="info-tip regime-state-tip" data-tip="Price or futures OI movement is below its regime threshold\." tabindex="0"/);
+  assert.doesNotMatch(html, /class="story"[^>]*>Price or futures OI movement/,
+    'indeterminate explanation should be available on hover, not repeated inline');
+  assert.equal((html.match(/\+0\.11%/g) || []).length, 1,
+    'price change should appear only in its dedicated metric');
+  assert.equal((html.match(/-0\.05%/g) || []).length, 1,
+    'futures OI change should appear only in its dedicated metric');
+}
 
 // Behavioral test: StrategyView renders rationale/grade/metadata and skips negative canvas sizing while collapsed
 {
@@ -227,6 +275,7 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
     hidden: true,
   }));
   const uiCtx = vm.createContext({
+    URLSearchParams,
     document: {
       documentElement: {},
       body: { dataset: {} },
@@ -236,6 +285,7 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
       querySelectorAll: (sel) => (sel === '[data-dashboard-workspace]' ? workspaces : []),
     },
     window: {
+      location: { search: '' },
       scrollY: 420,
       scrollTo(opts) { scrollCalls.push(opts); },
     },

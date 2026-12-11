@@ -358,6 +358,77 @@ def record_short_horizon_observation(
         )
 
 
+# |score| bands used to check whether the experimental "Move Likelihood"
+# actually predicts realised direction. Bands mirror the state thresholds
+# in decision.short_horizon (0.35 / 0.55 / 0.75).
+_CALIBRATION_BUCKETS = (
+    (0.0, 0.35),
+    (0.35, 0.55),
+    (0.55, 0.75),
+    (0.75, 1.01),
+)
+
+
+def calibration_stats(
+    symbol: str | None = None,
+    db_path: str = DB_PATH,
+) -> dict:
+    """Summarise resolved short-horizon predictions into hit-rate stats.
+
+    Read-only companion to the recorder: buckets directional calls by
+    absolute score so the UI (and humans) can see whether higher scores
+    actually hit more often before the % is ever treated as calibrated.
+    """
+    _ensure_schema(db_path)
+
+    where = "WHERE hit_{horizon}m IS NOT NULL"
+    params: list[object] = []
+    if symbol:
+        where += " AND symbol = ?"
+        params.append(symbol)
+
+    horizons: dict[str, dict] = {}
+    with sqlite3.connect(db_path) as conn:
+        for horizon in (1, 2, 3):
+            rows = conn.execute(
+                f"""
+                SELECT ABS(score) AS abs_score, hit_{horizon}m AS hit
+                FROM short_horizon_observations
+                {where.format(horizon=horizon)}
+                """,
+                params,
+            ).fetchall()
+
+            calls = len(rows)
+            hits = sum(1 for _, hit in rows if hit)
+            buckets = []
+            for low, high in _CALIBRATION_BUCKETS:
+                band = [hit for score, hit in rows if low <= score < high]
+                band_hits = sum(1 for hit in band if hit)
+                buckets.append({
+                    "minScore": low,
+                    "maxScore": high,
+                    "calls": len(band),
+                    "hits": band_hits,
+                    "accuracy": (
+                        round(band_hits / len(band), 4) if band else None
+                    ),
+                })
+
+            horizons[f"{horizon}m"] = {
+                "calls": calls,
+                "hits": hits,
+                "accuracy": round(hits / calls, 4) if calls else None,
+                "buckets": buckets,
+            }
+
+    return {
+        "generatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "symbol": symbol,
+        "horizons": horizons,
+    }
+
+
 def load_short_horizon_observations(
     symbol: str,
     start: str | None = None,

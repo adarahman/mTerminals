@@ -1126,6 +1126,10 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
       current.count += 1;
       signalFamilies.set(family.key, current);
     });
+    const signalFamilySummaryHtml = [...signalFamilies.values()]
+      .sort((a,b)=>b.count-a.count)
+      .map(f => `<span class="signal-family-chip ${f.direction}" title="${escapeHtml(`${f.label}: ${f.count} active observation${f.count === 1 ? '' : 's'}`)}">${escapeHtml(f.label)} <strong>${f.count}</strong></span>`)
+      .join('');
     const directionalFamilies = [...signalFamilies.values()].filter(f => f.direction !== 'neutral');
     const bullishSignalCount = directionalFamilies.filter(f => f.direction === 'bullish').reduce((sum,f) => sum+f.count,0);
     const bearishSignalCount = directionalFamilies.filter(f => f.direction === 'bearish').reduce((sum,f) => sum+f.count,0);
@@ -1226,9 +1230,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
                 return `<div class="decision-engine-evidence-row"><span>${escapeHtml(g.label || g.key || 'Check')}<small>${escapeHtml(g.detail || '')}</small></span><strong>${state}</strong></div>`;
               }).join('')}</div>` : ''}
             ${riskDraft.missing && riskDraft.missing.length ? `<div class="decision-engine-evidence-reason">Before entry, complete: ${riskDraft.missing.map(escapeHtml).join(', ')}. These are mandatory per-trade checks and are not part of the directional score.</div>` : ''}
-            <div class="decision-engine-evidence-execution"><span>Execution</span><strong>${isCommodity
-                ? 'Informational only · no execution trigger'
-                : confirmationLevels.belowSupport != null || confirmationLevels.aboveResistance != null
+            <div class="decision-engine-evidence-execution"><span>Execution</span><strong>${confirmationLevels.belowSupport != null || confirmationLevels.aboveResistance != null
                   ? `${tradeability === 'NO_TRADE' ? 'Upgrade when' : 'Confirm at'} ${confirmationLevels.belowSupport != null ? `below ${fmtI(confirmationLevels.belowSupport)}` : ''}${confirmationLevels.belowSupport != null && confirmationLevels.aboveResistance != null ? ' · ' : ''}${confirmationLevels.aboveResistance != null ? `above ${fmtI(confirmationLevels.aboveResistance)}` : ''}`
                   : `ATM ${confirmationLevels.atm != null ? fmtI(confirmationLevels.atm) : '—'}`}</strong></div>
             ${actionTip ? `<div class="decision-engine-evidence-reason">${escapeHtml(actionTip)}</div>` : ''}
@@ -1367,8 +1369,44 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
             ? 'Expanding'
             : 'Inactive';
 
+    // Human-readable reasons computed by detect_short_horizon() — surfaced
+    // as chips so the card explains itself instead of only showing numbers.
+    const shEvidence = Array.isArray(sh.evidence)
+      ? sh.evidence.filter(e => typeof e === 'string' && e.trim())
+      : [];
+
+    const shPct = v => `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(3)}%`;
+    const shVelocityTitle = [shPrice.move1mPct, shPrice.move2mPct, shPrice.move3mPct]
+      .every(Number.isFinite)
+      ? `Spot change — 1m ${shPct(shPrice.move1mPct)} · 2m ${shPct(shPrice.move2mPct)} · 3m ${shPct(shPrice.move3mPct)}`
+      : 'Spot change per minute';
+    const shFuturesTitle = Number.isFinite(Number(shFutures.priceVsVwapPct))
+      ? `Futures vs VWAP: ${shPct(shFutures.priceVsVwapPct)}`
+      : 'Futures directional confirmation';
+    const shCompressionTitle = Number.isFinite(Number(shCompression.range3mPct))
+      ? `3m range ${shCompression.range3mPct}% · expanding past prior range`
+      : 'Recent range compression / expansion';
+
     const shHasData = !!dec.shortHorizon || window.dashboardInstrumentMode === 'equity';
     const shAvailable = !!dec.shortHorizon;
+
+    // Track-record line from the recorder's resolved outcomes. Fetched
+    // once per symbol (5-minute cache) — observation-only, never feeds
+    // the decision. Only the equity pipeline records observations.
+    const shCalSymbol = (window.dashboardInstrumentMode || 'equity') === 'equity'
+      ? String(d.symbol || '').toUpperCase()
+      : '';
+    if (shCalSymbol && shAvailable) this._ensureShCalibration(shCalSymbol);
+    const shCal = shCalSymbol ? (this._shCal || {})[shCalSymbol] : null;
+    const shCal3m = shCal && shCal.horizons ? shCal.horizons['3m'] : null;
+    const shCalBuckets = shCal3m && Array.isArray(shCal3m.buckets) ? shCal3m.buckets : [];
+    const shCalLine = shCal3m && shCal3m.calls >= 10 && shCal3m.accuracy != null
+      ? `Track record · ${shCal3m.calls} resolved · ${Math.round(shCal3m.accuracy * 100)}% hit @ +3m`
+      : '';
+    const shCalTitle = shCalBuckets
+      .filter(b => b && b.calls > 0)
+      .map(b => `|score| ${Number(b.minScore).toFixed(2)}–${Number(b.maxScore) > 1 ? '1.0' : Number(b.maxScore).toFixed(2)}: ${Math.round((b.accuracy || 0) * 100)}% (n=${b.calls})`)
+      .join(' · ');
     const shHasOsc = shAvailable && Object.prototype.hasOwnProperty.call(sh, 'oscillatingRange');
     const shOsc = (shHasOsc && sh.oscillatingRange && typeof sh.oscillatingRange === 'object') ? sh.oscillatingRange : {};
     const shOscStatus = String(shOsc.status || 'Insufficient history');
@@ -1615,7 +1653,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
           : 'Experimental · uncalibrated'}">
           <div class="short-horizon-prob-label info-tip-label">Move Likelihood</div>
           <div class="short-horizon-prob-value" style="color:${shDirectionColor};">
-            ${shProbability}%
+            ${shDirection === 'NEUTRAL' ? '—' : shProbability + '%'}
           </div>
         </div>
         ` : ''}
@@ -1628,12 +1666,12 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
           <strong>${shScore >= 0 ? '+' : ''}${shScore.toFixed(2)}</strong>
         </div>
 
-        <div class="short-horizon-metric">
+        <div class="short-horizon-metric" title="${escapeHtml(shVelocityTitle)}">
           <span>Velocity</span>
           <strong>${shVelocity >= 0 ? '+' : ''}${shVelocity.toFixed(3)}%/min</strong>
         </div>
 
-        <div class="short-horizon-metric">
+        <div class="short-horizon-metric" title="Change in 1-minute velocity">
           <span>Acceleration</span>
           <strong>${shAcceleration >= 0 ? '+' : ''}${shAcceleration.toFixed(3)}%/min²</strong>
         </div>
@@ -1645,18 +1683,22 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
           </strong>
         </div>
 
-        <div class="short-horizon-metric">
+        <div class="short-horizon-metric" title="${escapeHtml(shFuturesTitle)}">
           <span>Futures</span>
           <strong style="color:${shConfirmedColor(shFutures.confirmed)};">
             ${shConfirmed(shFutures.confirmed)}
           </strong>
         </div>
 
-        <div class="short-horizon-metric">
+        <div class="short-horizon-metric" title="${escapeHtml(shCompressionTitle)}">
           <span>Compression</span>
           <strong>${escapeHtml(shCompressionText)}</strong>
         </div>
       </div>
+      ${shEvidence.length ? `
+      <div class="short-horizon-evidence">${shEvidence.map(e => `<span class="short-horizon-evidence-chip">${escapeHtml(e)}</span>`).join('')}</div>` : ''}
+      ${shCalLine ? `
+      <div class="short-horizon-cal" title="${escapeHtml(shCalTitle)}">${escapeHtml(shCalLine)}</div>` : ''}
       ${shHasOsc ? `
       <div class="short-horizon-osc" aria-label="Intraday oscillation context">
         <div class="short-horizon-osc-head">
@@ -1681,14 +1723,13 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
   <!-- ── Supporting signals; mounted always-expanded at the dashboard end ── -->
   <section class="card decision-detail-card" id="decision-detail-card" style="margin-bottom:10px;" aria-label="Active Signals">
     <div class="detail-body">
-      ${strategySummaryHtml}
-
       <!-- Key levels are shown in the top decision grid. -->
       <div class="dd-grid dd-grid-signals">
         <div class="dd-col">
-          <div class="dd-col-title" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-            <span><span class="ic">🧭</span> Active Signals · ${sigs.length} observations · ${escapeHtml(signalFreshness)}</span>
-            <span style="font-size:9px;font-weight:500;color:var(--text-tertiary);text-transform:none;letter-spacing:0;white-space:nowrap;">Observed ${escapeHtml(signalObservedLabel)}</span>
+          <div class="dd-col-title active-signals-header">
+            <span class="active-signals-title"><span class="ic">🧭</span> Active Signals · ${sigs.length} observations · ${escapeHtml(signalFreshness)}</span>
+            ${sigs.length ? `<div class="signal-family-summary" aria-label="Active signal families">${signalFamilySummaryHtml}</div>` : ''}
+            <span class="active-signals-observed">Observed ${escapeHtml(signalObservedLabel)}</span>
           </div>
           ${hasTrapWarn ? `
           <div class="dd-trap">
@@ -1697,9 +1738,6 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
             <span class="txt" title="${escapeHtml(risk.trapWarn)}">${escapeHtml(risk.trapWarn)}</span>
           </div>` : ''}
           ${sigs.length ? `
-          <div class="signal-family-grid" aria-label="Grouped active signal families">
-            ${[...signalFamilies.values()].sort((a,b)=>b.count-a.count).map(f=>`<div class="signal-family ${f.direction}"><span>${escapeHtml(f.label)}</span><strong>${f.count}</strong></div>`).join('')}
-          </div>
           <div class="dd-sig-list">
           ${sigs.map(s=>`
             <div class="dd-sig" data-signal-id="${escapeHtml(s.id || s.text)}">
@@ -1713,6 +1751,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
 
       </div>
 
+      ${strategySummaryHtml}
     </div>
   </section>
 </div>`;
@@ -1893,9 +1932,9 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
     const changeHtml = chg == null
       ? '<small>—</small>'
       : `<small class="${changeClass(chg)}" title="${percentChange}">${isCommodity ? formatLtpAmount(chg) : signedFmt(chg)}${percentSuffix}</small>`;
-    const primaryClick = isCommodity ? chartCall : `ptOpenQuickOrder(event,${strike},'${sideLabel}',${ltpArg})`;
-    const primaryLabel = isCommodity ? `Open ${fmtI(strike)} ${sideLabel} chart` : `Buy or sell ${fmtI(strike)} ${sideLabel}`;
-    return `<td class="ltp ${side}"><div class="oc-ltp-cell${isCommodity ? ' commodity' : ''}"><button type="button" class="pt-ltp-click" onclick="event.stopPropagation();${primaryClick}" aria-label="${primaryLabel}"><strong>${fmtN(ltp, 2)}</strong>${changeHtml}</button>${isCommodity ? '' : `<span role="button" tabindex="0" class="oc-ltp-chart-btn" onclick="event.stopPropagation();${chartCall}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();${chartCall}}" aria-label="Open ${fmtI(strike)} ${sideLabel} live chart" title="Open ${fmtI(strike)} ${sideLabel} chart">📈</span>`}</div></td>`;
+    const primaryClick = `ptOpenQuickOrder(event,${strike},'${sideLabel}',${ltpArg})`;
+    const primaryLabel = `Buy or sell ${fmtI(strike)} ${sideLabel}`;
+    return `<td class="ltp ${side}"><div class="oc-ltp-cell"><button type="button" class="pt-ltp-click" onclick="event.stopPropagation();${primaryClick}" aria-label="${primaryLabel}"><strong>${fmtN(ltp, 2)}</strong>${changeHtml}</button><span role="button" tabindex="0" class="oc-ltp-chart-btn" onclick="event.stopPropagation();${chartCall}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();${chartCall}}" aria-label="Open ${fmtI(strike)} ${sideLabel} live chart" title="Open ${fmtI(strike)} ${sideLabel} chart">📈</span></div></td>`;
   };
 
   return `
@@ -2163,4 +2202,26 @@ ChainView.prototype.buildIvSurfaceHtml = function(d, chain, atm) {
       <span>Max IV <strong style="color:var(--neg);">${fmtN(maxIV,2)}%</strong></span>
       <span>Min IV <strong style="color:var(--pos);">${fmtN(minIV,2)}%</strong></span>
     </div>`;
+};
+
+// Fetches (and caches for 5 minutes) the recorder's resolved hit-rate
+// stats for the Short Horizon card's track-record line. Read-only —
+// the stats never influence the decision itself.
+ChainView.prototype._ensureShCalibration = function(symbol) {
+  this._shCal = this._shCal || {};
+  this._shCalInflight = this._shCalInflight || {};
+  const cached = this._shCal[symbol];
+  if ((cached && Date.now() - (cached._fetchedAt || 0) < 300000)
+      || this._shCalInflight[symbol]) return;
+  this._shCalInflight[symbol] = true;
+  fetch(`/api/short-horizon/calibration?symbol=${encodeURIComponent(symbol)}`)
+    .then(r => (r.ok ? r.json() : null))
+    .then(data => {
+      if (data && !data.error) {
+        data._fetchedAt = Date.now();
+        this._shCal[symbol] = data;
+      }
+    })
+    .catch(() => {})
+    .finally(() => { delete this._shCalInflight[symbol]; });
 };

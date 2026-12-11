@@ -744,6 +744,10 @@ def get_oi_velocity(current_df, symbol, expiry, windows=(5, 15, 30), lot_size=1,
             pe_now = float(cur.get("PE_OI", 0) or 0) * lot_size
             ce_doi = (ce_now - float(prev.get("CE_OI", 0) or 0) * lot_size) * scale
             pe_doi = (pe_now - float(prev.get("PE_OI", 0) or 0) * lot_size) * scale
+            ce_ltp = float(cur.get("CE_LTP", 0) or 0)
+            pe_ltp = float(cur.get("PE_LTP", 0) or 0)
+            prev_ce_ltp = float(prev.get("CE_LTP", 0) or 0)
+            prev_pe_ltp = float(prev.get("PE_LTP", 0) or 0)
 
             if ce_now == 0 and pe_now == 0:
                 continue
@@ -754,9 +758,17 @@ def get_oi_velocity(current_df, symbol, expiry, windows=(5, 15, 30), lot_size=1,
                 "window": w,
                 "strike": int(strike),
                 "ceNow": ce_now, "ceDOI": ce_doi,
-                "ceLTP": round(float(cur.get("CE_LTP", 0) or 0), 1),
+                "ceLTP": round(ce_ltp, 1),
+                "ceLTPChangePct": (
+                    round((ce_ltp - prev_ce_ltp) / prev_ce_ltp * 100.0, 3)
+                    if ce_ltp > 0 and prev_ce_ltp > 0 else None
+                ),
                 "peNow": pe_now, "peDOI": pe_doi,
-                "peLTP": round(float(cur.get("PE_LTP", 0) or 0), 1),
+                "peLTP": round(pe_ltp, 1),
+                "peLTPChangePct": (
+                    round((pe_ltp - prev_pe_ltp) / prev_pe_ltp * 100.0, 3)
+                    if pe_ltp > 0 and prev_pe_ltp > 0 else None
+                ),
                 "signal": signal,
                 "actual_age_min": round(actual_age / 60.0, 2),
             })

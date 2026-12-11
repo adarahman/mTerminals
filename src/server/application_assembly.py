@@ -146,6 +146,7 @@ def build_server_application(
         paper_import_broker=handlers.paper_import_broker,
         currency_quote=handlers.currency_quote,
         currency_option_chain=handlers.currency_option_chain,
+        short_horizon_calibration=handlers.short_horizon_calibration,
         host=host,
         port=http_port,
         symbol=lambda: runtime_state.MARKET_SELECTION.symbol,

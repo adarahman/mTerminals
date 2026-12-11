@@ -133,7 +133,7 @@ def _start_kotak(state, loop, symbol, strikes_around_atm, expiry):
         runtime_state.TICK_ACTIVITY_EVENT,
         KotakTickStream,
         threading.Thread,
-        time.sleep,
+        None,
         _report,
     )
     _subscribe_commodity_async("KOTAK", state, loop)

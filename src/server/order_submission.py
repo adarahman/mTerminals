@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime
+import inspect
 import uuid
 from collections.abc import Awaitable, Callable
 
+from execution.paper_trading import _lookup_price, _normalize_dash_expiry
 from server.order_intent import parse_order_intent, validate_order_intent
 
 
@@ -74,20 +77,50 @@ class OrderSubmissionService:
             intent.strike,
             intent.instrument_type,
         )
-        current_ltp = current_prices.get(key)
-        if current_ltp is None and intent.symbol in await asyncio.to_thread(self._commodity_symbols):
+        current_ltp = _lookup_price(
+            current_prices,
+            instrument_key=key,
+            symbol=intent.symbol,
+            expiry=intent.expiry,
+            strike=intent.strike,
+            instrument_type=intent.instrument_type,
+        )
+        is_commodity = intent.symbol in await asyncio.to_thread(self._commodity_symbols)
+        if current_ltp is None and is_commodity:
             current_ltp = await self._commodity_ltp(intent)
+        spot_price = _lookup_price(
+            current_prices,
+            instrument_key=self._instrument_key(intent.symbol, "", None, "INDEX"),
+            symbol=intent.symbol,
+            expiry="",
+            strike=None,
+            instrument_type="INDEX",
+        )
+        if spot_price is None and is_commodity:
+            spot_price = _lookup_price(
+                current_prices,
+                instrument_key=self._instrument_key(intent.symbol, intent.expiry, None, "FUT"),
+                symbol=intent.symbol,
+                expiry=intent.expiry,
+                strike=None,
+                instrument_type="FUT",
+            )
+        order_kwargs = {
+            "instrument_type": intent.instrument_type,
+            "expiry": intent.expiry,
+            "strike": intent.strike,
+            "order_type": intent.order_type,
+            "limit_price": intent.limit_price,
+            "current_ltp": current_ltp,
+            "client_order_id": intent.client_order_id,
+        }
+        if spot_price is not None:
+            order_kwargs["spot_price"] = spot_price
         order = self._paper_engine.place_order(
             intent.symbol,
             intent.side,
             intent.qty_lots,
-            instrument_type=intent.instrument_type,
-            expiry=intent.expiry,
-            strike=intent.strike,
-            order_type=intent.order_type,
-            limit_price=intent.limit_price,
-            current_ltp=current_ltp,
-            client_order_id=intent.client_order_id,
+            **order_kwargs,
         )
         displayed_price = (
             order.fill_price if order.fill_price is not None else intent.limit_price
@@ -115,24 +148,82 @@ class OrderSubmissionService:
         return get_commodity_underlyings()
 
     @staticmethod
-    async def _commodity_ltp(intent):
+    def _compact_expiry(expiry: str) -> str:
+        text = (expiry or "").strip()
+        for fmt in ("%d-%b-%Y", "%d%b%Y", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(text, fmt).strftime("%d%b%Y").upper()
+            except ValueError:
+                continue
+        return text.upper()
+
+    @staticmethod
+    def _extract_commodity_option_ltp(rows, strike: float | None, option_type: str):
+        if strike is None:
+            return None
+        target_strike = float(strike)
+        side = str(option_type or "").strip().upper()
+        for item in rows or []:
+            if not isinstance(item, dict):
+                continue
+            try:
+                item_strike = float(item.get("strike"))
+            except (TypeError, ValueError):
+                continue
+            if abs(item_strike - target_strike) >= 1e-6:
+                continue
+            item_type = str(item.get("type") or "").strip().upper()
+            if item_type == side:
+                if item.get("ltp") is not None:
+                    return item.get("ltp")
+            if not item_type:
+                flat_key = "ceLTP" if side == "CE" else "peLTP"
+                if item.get(flat_key) is not None:
+                    return item.get(flat_key)
+                nested_key = "call" if side == "CE" else "put"
+                nested = item.get(nested_key)
+                if isinstance(nested, dict) and nested.get("ltp") is not None:
+                    return nested.get("ltp")
+        return None
+
+    @classmethod
+    async def _commodity_ltp(cls, intent):
         try:
             from brokers.market_data_registry import market_data
             get_future = getattr(market_data, "get_commodity_futures_quote", None)
             if not callable(get_future):
                 return None
-            future = await asyncio.to_thread(get_future, intent.symbol)
-            if not future:
-                return None
+            try:
+                supports_which = "which" in inspect.signature(get_future).parameters
+            except (TypeError, ValueError):
+                supports_which = False
             if intent.instrument_type == "FUT":
-                return future.get("LTP")
+                target_expiry = _normalize_dash_expiry(intent.expiry)
+                slots = ("NEAR", "NEXT", "FAR") if (target_expiry and supports_which) else ("NEAR",)
+                fallback_ltp = None
+                for slot in slots:
+                    future = await asyncio.to_thread(
+                        (lambda s=slot: get_future(intent.symbol, which=s))
+                        if supports_which and slot != "NEAR"
+                        else (lambda: get_future(intent.symbol))
+                    )
+                    if not future:
+                        continue
+                    if fallback_ltp is None:
+                        fallback_ltp = future.get("LTP")
+                    future_expiry = _normalize_dash_expiry(str(future.get("Expiry") or ""))
+                    if not target_expiry or (future_expiry and future_expiry == target_expiry):
+                        return future.get("LTP")
+                return fallback_ltp
             get_chain = getattr(market_data, "get_commodity_option_chain", None)
             if not callable(get_chain):
                 return None
-            chain = await asyncio.to_thread(get_chain, intent.symbol, intent.expiry)
+            compact_expiry = cls._compact_expiry(intent.expiry)
+            chain = await asyncio.to_thread(get_chain, intent.symbol, compact_expiry)
+            if not chain and compact_expiry != intent.expiry:
+                chain = await asyncio.to_thread(get_chain, intent.symbol, intent.expiry)
             rows = (chain or {}).get("rows") or []
-            row = next((item for item in rows if float(item.get("strike") or 0) == float(intent.strike or 0)), None)
-            return row.get("ceLTP" if intent.instrument_type == "CE" else "peLTP") if row else None
+            return cls._extract_commodity_option_ltp(rows, intent.strike, intent.instrument_type)
         except Exception:
             return None
 

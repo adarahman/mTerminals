@@ -98,6 +98,7 @@ def build_core_runtime(
         broadcast=broadcast,
         last_payload=lambda: runtime_state.LAST_PAYLOAD,
     )
+    runtime_state.PAPER_PORTFOLIO = paper_portfolio
     bridge = DashboardBridge(
         state=lambda: {
             "symbol": runtime_state.MARKET_SELECTION.symbol,

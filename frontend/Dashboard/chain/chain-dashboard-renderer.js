@@ -50,7 +50,8 @@ ChainView.prototype.buildMarketPulseHtml = function(d) {
   const gammaTone = netGex < 0 ? 'caution' : 'positive';
   const gamma = `${netGex < 0 ? 'Short gamma' : 'Long gamma'} · Net GEX ${fmtN(netGex, 3)}B${flip ? ` · Flip ${fmtI(flip.strike)}` : ' · no flip in range'}`;
   const theta = getThetaDecayMetric(greeks, activeAtm(d), d);
-  const thetaAttention = theta.available && (theta.thetaPct > THETA_DECAY_ALERT_THRESHOLD_PCT || theta.rising);
+  const thetaElevated = theta.available && theta.thetaPct > THETA_DECAY_ALERT_THRESHOLD_PCT;
+  const thetaAttention = thetaElevated || (theta.available && theta.rising);
   const thetaText = theta.available
     ? `Theta ${fmtN(theta.thetaPct, 1)}%/day${thetaAttention ? (theta.thetaPct > THETA_DECAY_ALERT_THRESHOLD_PCT ? ' · Fast decay' : ' · Rising') : ''}`
     : 'Theta alert unavailable';
@@ -59,8 +60,8 @@ ChainView.prototype.buildMarketPulseHtml = function(d) {
     ? `${direction} price action; participation / options are not aligned. Check the confirmation detail.`
     : `${direction} session move. Check participation and structure for context; confirmation is ${alignment.toLowerCase()}.`;
 
-  const item = (key, label, headline, detail, href, tone = 'neutral') => `
-    <button class="pulse-row pulse-row--${tone}" type="button" onclick="${href}" aria-label="${label}: ${headline}. Open details">
+  const item = (key, label, headline, detail, href, tone = 'neutral', extraClass = '') => `
+    <button class="pulse-row pulse-row--${tone}${extraClass ? ` ${extraClass}` : ''}" type="button" onclick="${href}" aria-label="${label}: ${headline}. Open details">
       <span class="pulse-row-label">${label}</span>
       <span class="pulse-row-main"><strong>${headline}</strong><small>${detail}</small></span>
       <span class="pulse-row-link">Details <span aria-hidden="true">↗</span></span>
@@ -70,7 +71,7 @@ ChainView.prototype.buildMarketPulseHtml = function(d) {
     <div class="market-pulse-heading"><div class="market-pulse-title-wrap"><span class="pulse-kicker pulse-read-trigger" tabindex="0" aria-label="The session at a glance. Show session read" aria-describedby="market-pulse-read">THE SESSION AT A GLANCE ⓘ</span><div class="market-pulse-read" id="market-pulse-read" role="tooltip">${escapeHtml(read)}</div></div></div>
     <div class="pulse-rows">
       ${item('participation', 'Participation', flowText, 'Futures context in the header · option OI and volume activity', "secJump('zone-capital-flow')", flowReady ? 'neutral' : 'muted')}
-      ${item('structure', 'Structure', `${pcr}${oiPcr ? ` · ${oiPcr}` : ''}`, `${gamma} · ${thetaText}`, "openGreeksModal()", thetaAttention ? 'caution' : gammaTone)}
+      ${item('structure', 'Structure', `${pcr}${oiPcr ? ` · ${oiPcr}` : ''}`, `${gamma} · ${thetaText}`, "openGreeksModal()", thetaAttention ? 'caution' : gammaTone, thetaElevated ? 'pulse-row--theta-fast' : '')}
     </div>
   </section>`;
 };

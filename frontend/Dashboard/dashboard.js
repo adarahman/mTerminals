@@ -93,7 +93,20 @@ window.desktopPrimaryNav = function(name, button) {
   switch (name) {
     case 'home':
       app.ui.switchDashboardDestination('home', button);
-      secJump('sec-decision');
+      if (typeof ptClosePanel === 'function') {
+        if (document.getElementById('pt-order-panel')?.classList.contains('open')) {
+          ptClosePanel('pt-order-panel', 'pt-order-toggle-btn');
+        }
+        if (document.getElementById('pt-portfolio-panel')?.classList.contains('open')) {
+          ptClosePanel('pt-portfolio-panel', 'pt-toggle-btn');
+        }
+      }
+      if (app.modal && typeof app.modal._activeCloseFn === 'function') {
+        app.modal._modalStack.length = 0;
+        app.modal._activeCloseFn();
+      }
+      document.querySelectorAll('#sec-nav-bar .sec-btn[onclick*="secJump"]').forEach((b) => b.classList.remove('active'));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       break;
 
     case 'market':

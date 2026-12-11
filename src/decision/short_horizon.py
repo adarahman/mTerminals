@@ -111,6 +111,13 @@ def detect_short_horizon(
     velocity_prev = _pct_change(prices[-2], prices[-3])
     acceleration = velocity_now - velocity_prev
 
+    # Robust smoothing for the score only: the impulse is the median of
+    # the last three 1-minute moves, so a single odd print cannot flip
+    # the read while sustained same-direction moves still register.
+    # Reported velocity, acceleration, and evidence stay on raw values.
+    oldest_move = _pct_change(prices[-3], prices[-4])
+    smoothed_move1 = sorted([move1, velocity_prev, oldest_move])[1]
+
     base["price"] = {
         "move1mPct": round(move1, 4),
         "move2mPct": round(move2, 4),
@@ -122,7 +129,7 @@ def detect_short_horizon(
     # Normalised price impulse. The threshold is deliberately conservative:
     # approximately 0.10% over a minute represents meaningful short-term
     # movement for an index while still allowing smaller moves to accumulate.
-    price_score = _clamp(move1 / 0.10)
+    price_score = _clamp(smoothed_move1 / 0.10)
 
     if move2 != 0 and move3 != 0:
         if (move1 > 0 and move2 > 0 and move3 > 0):

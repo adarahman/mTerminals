@@ -409,6 +409,7 @@ def test_commodity_benchmarks_prefer_chart_ws_then_cfd_yahoo_oilpriceapi(monkeyp
             ("GOLD", {"price": 3756.63, "change": 92.68, "change_pct": 2.53, "feed": "TradingView Chart", "source": "TVC:GOLD"}),
             ("SILVER", {"price": 46.44, "change": 1.88, "change_pct": 4.22, "feed": "TradingView Chart", "source": "TVC:SILVER"}),
             ("DOW", {"price": 51162.13, "change": -100.01, "change_pct": -0.2, "feed": "TradingView Chart", "source": "TVC:DJI"}),
+            ("DJF", {"price": 51234.56, "change": 12.34, "change_pct": 0.02, "feed": "TradingView Chart", "source": "OANDA:US30USD"}),
             ("SPX", {"price": 7405.98, "change": 4.72, "change_pct": 0.06, "feed": "TradingView Chart", "source": "TVC:SPX"}),
             ("NASDAQ", {"price": 24773.02, "change": 84.01, "change_pct": 0.34, "feed": "TradingView Chart", "source": "TVC:IXIC"}),
             ("DAX", {"price": 25973.9, "change": 101.5, "change_pct": 0.39, "feed": "TradingView Chart", "source": "OANDA:DE30EUR"}),
@@ -478,6 +479,8 @@ def test_commodity_benchmarks_prefer_chart_ws_then_cfd_yahoo_oilpriceapi(monkeyp
     assert result["benchmarks"]["GOLD"]["price"] == 3756.63
     assert result["benchmarks"]["SILVER"]["price"] == 46.44
     assert result["benchmarks"]["DOW"]["price"] == 51162.13
+    assert result["benchmarks"]["DJF"]["price"] == 51234.56
+    assert result["benchmarks"]["DJF"]["source"] == "OANDA:US30USD"
     assert result["benchmarks"]["SPX"]["price"] == 7405.98
     assert result["benchmarks"]["NASDAQ"]["price"] == 24773.02
     assert result["benchmarks"]["DAX"]["price"] == 25973.9
@@ -500,7 +503,7 @@ def test_commodity_benchmarks_use_yahoo_before_oilpriceapi_when_tv_missing(monke
     async def fake_chart(_session):
         return [
             ("WTI", None), ("BRENT", None), ("NATGAS", None), ("GOLD", None), ("SILVER", None),
-            ("DOW", None), ("SPX", None), ("NASDAQ", None), ("DAX", None), ("FTSE", None),
+            ("DOW", None), ("DJF", None), ("SPX", None), ("NASDAQ", None), ("DAX", None), ("FTSE", None),
             ("CAC", None), ("SX5E", None), ("NIKKEI", None), ("HSI", None),
             ("DXY", None), ("USDINR", None), ("EURINR", None), ("GBPINR", None), ("JPYINR", None),
             ("AUDINR", None), ("CADINR", None), ("CHFINR", None), ("SGDINR", None),
@@ -517,7 +520,7 @@ def test_commodity_benchmarks_use_yahoo_before_oilpriceapi_when_tv_missing(monke
     async def fake_yahoo(_session, name, _ticker):
         prices = {
             "WTI": 88.0, "BRENT": 96.0, "NATGAS": 3.511, "GOLD": 3784.0, "SILVER": 46.47,
-            "DOW": 51156.87, "SPX": 7405.98, "NASDAQ": 24773.02, "DAX": 25904.18, "FTSE": 10998.86,
+            "DOW": 51156.87, "DJF": 51200.5, "SPX": 7405.98, "NASDAQ": 24773.02, "DAX": 25904.18, "FTSE": 10998.86,
             "CAC": 8402.36, "SX5E": 6240.17, "NIKKEI": 59944.73, "HSI": 22272.52,
             "DXY": 104.9, "USDINR": 92.96, "EURINR": 100.68, "GBPINR": 120.74, "JPYINR": 0.5787,
             "AUDINR": 61.31, "CADINR": 65.46, "CHFINR": 109.21, "SGDINR": 71.8,
@@ -543,6 +546,7 @@ def test_commodity_benchmarks_use_yahoo_before_oilpriceapi_when_tv_missing(monke
     assert result["benchmarks"]["GOLD"]["price"] == 3784.0
     assert result["benchmarks"]["SILVER"]["price"] == 46.47
     assert result["benchmarks"]["DOW"]["price"] == 51156.87
+    assert result["benchmarks"]["DJF"]["price"] == 51200.5
     assert result["benchmarks"]["SPX"]["price"] == 7405.98
     assert result["benchmarks"]["NASDAQ"]["price"] == 24773.02
     assert result["benchmarks"]["DAX"]["price"] == 25904.18
@@ -723,9 +727,13 @@ def test_inventory_coalesces_concurrent_requests_and_respects_disk_cache_age(mon
     monkeypatch.delenv("TRADING_ECONOMICS_API_KEY", raising=False)
 
     upstream_calls = 0
+    calendar_calls = 0
 
     class _FakeResp:
         status = 200
+
+        def __init__(self, payload):
+            self.payload = payload
 
         async def __aenter__(self):
             return self
@@ -735,15 +743,7 @@ def test_inventory_coalesces_concurrent_requests_and_respects_disk_cache_age(mon
 
         async def json(self, content_type=None):
             await asyncio.sleep(0.02)
-            return {
-                "response": {
-                    "data": [
-                        {"period": "2026-11-27", "value": "420000"},
-                        {"period": "2026-11-20", "value": "422500"},
-                        {"period": "2026-11-13", "value": "421000"},
-                    ]
-                }
-            }
+            return self.payload
 
     class _FakeSession:
         def __init__(self, **_kwargs):
@@ -755,10 +755,26 @@ def test_inventory_coalesces_concurrent_requests_and_respects_disk_cache_age(mon
         async def __aexit__(self, *_args):
             return None
 
-        def get(self, _url, params=None, timeout=None):
-            nonlocal upstream_calls
+        def get(self, url, params=None, timeout=None):
+            nonlocal upstream_calls, calendar_calls
+            if url == module.EIA_CRUDE_RELEASE_CALENDAR:
+                calendar_calls += 1
+                return _FakeResp([
+                    {
+                        "data_for_date": "2026-11-27",
+                        "release_date": "2026-12-02",
+                    },
+                ])
             upstream_calls += 1
-            return _FakeResp()
+            return _FakeResp({
+                "response": {
+                    "data": [
+                        {"period": "2026-11-27", "value": "420000"},
+                        {"period": "2026-11-20", "value": "422500"},
+                        {"period": "2026-11-13", "value": "421000"},
+                    ]
+                }
+            })
 
     monkeypatch.setattr(module.aiohttp, "ClientSession", _FakeSession)
 
@@ -772,11 +788,13 @@ def test_inventory_coalesces_concurrent_requests_and_respects_disk_cache_age(mon
 
     r1, r2 = asyncio.run(_both())
     assert upstream_calls == 1
+    assert calendar_calls == 1
     p1 = json.loads(r1.text)
     p2 = json.loads(r2.text)
     assert p1["actual"] == -2500.0
     assert p1["previous"] == 1500.0
     assert p1["week_over_week_change"] == -4000.0
+    assert p1["release_date"] == "2026-12-02"
     assert p2["report_date"] == "2026-11-27"
 
 
@@ -946,6 +964,31 @@ def test_commodity_option_chain_populates_uniform_analytics_fields():
         sig.get("id") and sig.get("text") and sig.get("severity")
         for sig in payload["analysis"]["active_signals"]
     )
+
+
+def test_commodity_active_signals_do_not_repeat_buildup_labels():
+    from analytics.commodity_chain_analytics import _build_commodity_active_signals
+
+    signals = _build_commodity_active_signals(
+        grouped_rows=[{"strike": 7650}],
+        row_signals={
+            "7650": {
+                "ceSignal": "Buying BuildUp",
+                "peSignal": "Writing BuildUp",
+            },
+        },
+        atm_strike=7650,
+        market_regime={},
+        capital_confirmation={},
+        futures_options_divergence={},
+        atm_skew=None,
+        analysis={},
+    )
+
+    assert [signal["text"] for signal in signals] == [
+        "Strike 7650 CE Buying BuildUp",
+        "Strike 7650 PE Writing BuildUp",
+    ]
 
 
 def test_commodity_parquet_writes_run_off_caller_thread_with_coalescing_and_health_metrics(

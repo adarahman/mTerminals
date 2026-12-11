@@ -12,13 +12,9 @@ class KotakMarketData:
     converts to/from the Protocol's documented SmartAPI-format boundary
     (DDMMMYYYY).
 
-    Capability note: Kotak has REST market data but NO WebSocket tick
-    client in this codebase (there is no brokers/kotak_ws_client.py), so
-    PROVIDER_CAPABILITIES marks websocket=False and the dashboard reports
-    POLLING for Kotak. The SDK's two-step TOTP+MPIN login auto-runs from
-    KOTAK_TOTP_SECRET/KOTAK_MPIN on first use (see
-    brokers/kotak_client.py), so provider_status() reports UNAVAILABLE only
-    when those credentials are missing."""
+    Kotak uses REST snapshots alongside its live WebSocket tick feed. The
+    SDK's two-step TOTP+MPIN login auto-runs from KOTAK_TOTP_SECRET/KOTAK_MPIN
+    on first use (see brokers.kotak.client)."""
 
     @staticmethod
     def _to_dash(expiry):

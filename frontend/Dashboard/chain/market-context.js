@@ -132,6 +132,7 @@ const GLOBAL_BENCHMARK_SPECS = {
   GOLD:   { sym: 'GOLD',   label: 'Gold',            unit: 'USD',   decimals: 2, modalTitle: '📈 Gold (USD)' },
   SILVER: { sym: 'SILVER', label: 'Silver',          unit: 'USD',   decimals: 2, modalTitle: '📈 Silver (USD)' },
   DOW:    { sym: 'DOW',    label: 'Dow Jones',       unit: 'INDEX', decimals: 2, modalTitle: '📈 Dow Jones (DJIA)' },
+  DJF:    { sym: 'DJF',    label: 'Dow Futures',     unit: 'INDEX', decimals: 2, modalTitle: '📈 Dow Jones Futures (US30 · ~24h)' },
   SPX:    { sym: 'SPX',    label: 'S&P 500',         unit: 'INDEX', decimals: 2, modalTitle: '📈 S&P 500' },
   NASDAQ: { sym: 'NASDAQ', label: 'Nasdaq',          unit: 'INDEX', decimals: 2, modalTitle: '📈 Nasdaq Composite' },
   DAX:    { sym: 'DAX',    label: 'DAX 40',          unit: 'INDEX', decimals: 2, modalTitle: '📈 DAX 40 (Germany)' },
@@ -151,7 +152,7 @@ const GLOBAL_BENCHMARK_SPECS = {
   SGDINR: { sym: 'SGDINR', label: 'SGD/INR Spot',    unit: 'INR',   decimals: 2, modalTitle: '📈 SGD/INR Spot Rate' },
 };
 const COMMODITY_BENCHMARK_KEYS = ['WTI', 'BRENT', 'NATGAS', 'GOLD', 'SILVER'];
-const WORLD_INDEX_KEYS = ['DOW', 'SPX', 'NASDAQ', 'DAX', 'FTSE', 'CAC', 'SX5E', 'NIKKEI', 'HSI'];
+const WORLD_INDEX_KEYS = ['DOW', 'DJF', 'SPX', 'NASDAQ', 'DAX', 'FTSE', 'CAC', 'SX5E', 'NIKKEI', 'HSI'];
 const FX_BENCHMARK_KEYS = ['DXY', 'USDINR', 'EURINR', 'GBPINR', 'JPYINR', 'AUDINR', 'CADINR', 'CHFINR', 'SGDINR'];
 const ALL_BENCHMARK_KEYS = COMMODITY_BENCHMARK_KEYS.concat(WORLD_INDEX_KEYS, FX_BENCHMARK_KEYS);
 const BENCHMARK_PIN_CONFIG = {
