@@ -115,7 +115,10 @@ window.desktopPrimaryNav = function(name, button) {
         const target = window.dashboardInstrumentMode === 'commodity'
           ? (document.querySelector('#commodity-market-overview-host .market-overview')
             || document.getElementById('commodity-option-chain'))
-          : document.querySelector('.market-overview');
+          : (app.ui.marketSegment === 'pulse'
+            ? document.getElementById('zone-structure')
+            : document.getElementById('zone-market-snapshot'))
+            || document.querySelector('.market-overview');
         if (target) {
           const offset =
             parseFloat(
@@ -156,7 +159,14 @@ window.desktopPrimaryNav = function(name, button) {
       app.ui.switchDashboardDestination('analytics', button);
 
       requestAnimationFrame(() => {
-        const target = document.querySelector('.analytics-overview');
+        const targetBySegment = {
+          flow: document.getElementById('zone-capital-flow'),
+          institutional: document.getElementById('zone-institutional'),
+          advanced: document.getElementById('zone-advanced-analytics'),
+          validation: document.getElementById('zone-confirmation'),
+        };
+        const target = targetBySegment[app.ui.analyticsSegment]
+          || document.querySelector('.analytics-overview');
 
         if (target) {
           const offset =
@@ -183,7 +193,10 @@ window.desktopPrimaryNav = function(name, button) {
       app.ui.switchDashboardDestination('trade', button);
 
       if (typeof togglePortfolioPanel === 'function') {
-        togglePortfolioPanel();
+        const portfolioPanel = document.getElementById('pt-portfolio-panel');
+        if (portfolioPanel && !portfolioPanel.classList.contains('open')) {
+          togglePortfolioPanel();
+        }
       }
       break;
   }

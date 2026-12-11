@@ -53,6 +53,7 @@
   .db{padding-left: var(--space-6);} /* vertical rail collapses/overlays on narrow screens, see .sec-nav */
   .workspace-overview{grid-template-columns:1fr;gap:16px;padding:16px;}
   body[data-dashboard-destination="analytics"] .analytics-overview{grid-template-columns:1fr;gap:8px;padding:10px 12px;}
+  body[data-dashboard-destination="analytics"] .analytics-research-nav{grid-template-columns:repeat(2,minmax(0,1fr));}
   body[data-dashboard-destination="market"] .market-overview{grid-template-columns:1fr;gap:10px;padding:0;}
   .workspace-overview-copy p{max-width:620px;}
   .zone-divider{align-items:flex-start;gap:2px;}
@@ -133,6 +134,7 @@
 @media (max-width:390px){
   .workspace-segment-nav,.market-segment-nav{grid-template-columns:1fr;}
   body[data-dashboard-destination="analytics"] .analytics-segment-nav{grid-template-columns:1fr;}
+  body[data-dashboard-destination="analytics"] .analytics-research-nav{grid-template-columns:1fr;}
   .greeks-moneyness-summary .atm-greeks-summary{grid-template-columns:repeat(2,minmax(0,1fr));}
   .greeks-moneyness-summary .atm-greeks-heading{grid-column:1/-1;}
 }

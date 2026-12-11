@@ -1,15 +1,18 @@
 // Dashboard-level chain rendering and incremental Decision Engine updates.
 
 ChainView.prototype.buildAnalyticsOverviewHtml = function(activeAnalyticsSegment = 'overview') {
-  return `<div class="workspace-overview analytics-overview" aria-label="Analytics overview">
-    <div class="workspace-overview-copy"><span class="workspace-kicker">RESEARCH WORKSPACE</span><h1>Analytics Research</h1><p>Follow the evidence from market participation to institutional activity and risk validation.</p></div>
-    <nav class="workspace-segment-nav analytics-segment-nav" aria-label="Analytics segments">
-      <button type="button" data-segment-key="flow" class="workspace-segment-link${activeAnalyticsSegment === 'flow' ? ' active' : ''}"${activeAnalyticsSegment === 'flow' ? ' aria-current="page"' : ''} onclick="secJump('zone-capital-flow')"><span class="workspace-segment-index">01</span><span><strong>Participation</strong><small>Capital flow &amp; turnover</small></span><span class="workspace-segment-arrow">↘</span></button>
-      <button type="button" data-segment-key="institutional" class="workspace-segment-link${activeAnalyticsSegment === 'institutional' ? ' active' : ''}"${activeAnalyticsSegment === 'institutional' ? ' aria-current="page"' : ''} onclick="secJump('zone-institutional')"><span class="workspace-segment-index">02</span><span><strong>Institutional</strong><small>Positioning &amp; footprint</small></span><span class="workspace-segment-arrow">↘</span></button>
-      <button type="button" data-segment-key="advanced" class="workspace-segment-link${activeAnalyticsSegment === 'advanced' ? ' active' : ''}"${activeAnalyticsSegment === 'advanced' ? ' aria-current="page"' : ''} onclick="secJump('zone-advanced-analytics')"><span class="workspace-segment-index">03</span><span><strong>Advanced Analytics</strong><small>Market regime &amp; confirmation</small></span><span class="workspace-segment-arrow">↘</span></button>
-      <button type="button" data-segment-key="validation" class="workspace-segment-link${activeAnalyticsSegment === 'validation' ? ' active' : ''}"${activeAnalyticsSegment === 'validation' ? ' aria-current="page"' : ''} onclick="secJump('zone-confirmation')"><span class="workspace-segment-index">04</span><span><strong>Validation</strong><small>Volatility &amp; scenario P&amp;L</small></span><span class="workspace-segment-arrow">↘</span></button>
+  const segments = [
+    { key: 'flow', id: 'zone-capital-flow', number: '01', title: 'Participation', question: 'Where is options capital moving?', detail: 'Capital flow · turnover' },
+    { key: 'institutional', id: 'zone-institutional', number: '02', title: 'Institutional', question: 'Where is positioning concentrated?', detail: 'Footprint · concentration' },
+    { key: 'advanced', id: 'zone-advanced-analytics', number: '03', title: 'Advanced analysis', question: 'What regime and signals align?', detail: 'Regime · confirmation' },
+    { key: 'validation', id: 'zone-confirmation', number: '04', title: 'Risk validation', question: 'How could volatility change the view?', detail: 'Volatility · scenario risk' },
+  ];
+  return `<section class="workspace-overview analytics-overview" aria-label="Analytics research workspace">
+    <div class="workspace-overview-copy"><span class="workspace-kicker">RESEARCH WORKSPACE</span><h1>Analytics</h1><p>Move from participation evidence through positioning and signal context to risk validation.</p></div>
+    <nav class="analytics-research-nav" aria-label="Research stages">
+      ${segments.map(segment => `<button type="button" data-segment-key="${segment.key}" class="analytics-research-step${activeAnalyticsSegment === segment.key ? ' active' : ''}"${activeAnalyticsSegment === segment.key ? ' aria-current="step"' : ''} onclick="secJump('${segment.id}')"><span class="analytics-research-step-number">${segment.number}</span><span class="analytics-research-step-copy"><strong>${segment.title}</strong><small>${segment.question}</small><em>${segment.detail}</em></span><span class="analytics-research-step-arrow" aria-hidden="true">↘</span></button>`).join('')}
     </nav>
-  </div>`;
+  </section>`;
 };
 
 ChainView.prototype.buildMarketOverviewHtml = function(activeSegment = app.ui.marketSegment || 'snapshot') {

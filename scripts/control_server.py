@@ -93,14 +93,14 @@ CONTROL_PAGE = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>mTerminals Control</title><style>
 :root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#07101f;color:#e8eef8}*{box-sizing:border-box}[hidden]{display:none!important}
-body{margin:0;height:100vh;height:100dvh;padding:14px;display:grid;place-items:center;overflow:hidden;background:radial-gradient(circle at top,#12233e,#07101f 55%)}
-main{width:min(620px,100%);max-height:calc(100vh - 28px);max-height:calc(100dvh - 28px);display:flex;flex-direction:column;border:1px solid #263b59;border-radius:18px;background:#0c1729;box-shadow:0 24px 70px #0008;overflow:hidden}
+body{margin:0;width:100%;height:100vh;height:100dvh;padding:0;display:grid;place-items:stretch;overflow:hidden;background:radial-gradient(circle at top,#12233e,#07101f 55%)}
+main{width:100%;height:100vh;height:100dvh;max-height:none;display:flex;flex-direction:column;border:0;border-radius:0;background:#0c1729;box-shadow:none;overflow:hidden}
 .header{padding:20px 22px 0;flex:none}.header-top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.form-scroll{min-height:0;flex:1 1 auto;padding:0 22px 18px;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}.footer{padding:12px 22px 18px;border-top:1px solid #263b59;background:#0c1729;box-shadow:0 -10px 24px #07101fcc;flex:none}
 h1{font-size:22px;margin:0}.status{display:flex;align-items:center;gap:9px;padding:9px 12px;border-radius:10px;background:#101f35;white-space:nowrap}
 .dot{width:10px;height:10px;border-radius:50%;background:#64748b}.dot.ready{background:#22c55e}.dot.starting{background:#f59e0b}.dot.stopped{background:#ef4444}
 label{display:block;color:#aebdd2;font-size:12px;margin:11px 0 5px}input,select{width:100%;padding:9px 11px;border:1px solid #314662;border-radius:9px;background:#081321;color:#f5f8fc;font-size:14px}
 .broker-settings-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}.credential-grid{display:grid;grid-template-columns:1fr 1fr;column-gap:12px}.credentials{margin-top:12px;padding:10px 12px 12px;border:1px solid #263b59;border-radius:10px}.broker-settings-grid .credentials{min-width:0;margin-top:0;padding:0;border:0}.credentials legend{color:#aebdd2;font-size:12px}.hint{color:#7186a4;font-size:11px;margin:7px 0 0}
-.backend-log{max-height:170px;min-height:80px;margin:0;padding:8px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid #263b59;border-radius:8px;background:#081321;color:#b9c9de;font:10px/1.45 ui-monospace,SFMono-Regular,monospace}
+.backend-log{height:clamp(240px,45dvh,520px);min-height:200px;margin:0;padding:10px;overflow:auto;white-space:pre;border:1px solid #263b59;border-radius:8px;background:#081321;color:#b9c9de;font:11px/1.5 ui-monospace,SFMono-Regular,monospace;tab-size:2}
 .actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}button,a.button{border:0;border-radius:9px;padding:11px;text-align:center;font-weight:700;text-decoration:none;cursor:pointer}
 #start{background:#22c55e;color:#052e16}#stop{background:#ef4444;color:white}.button{display:block;margin-top:8px;background:#2563eb;color:white}.button.disabled{opacity:.4;pointer-events:none}
 button:disabled{opacity:.4;cursor:not-allowed}input:disabled,select:disabled{opacity:.55;cursor:not-allowed}.msg{min-height:16px;margin-top:7px;color:#fbbf24;font-size:12px}

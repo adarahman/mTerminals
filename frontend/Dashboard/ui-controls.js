@@ -297,16 +297,6 @@ class UiControls {
     this._tradeReturnDestination = prevDestination;
   }
 
-  // Open Analytics directly on Advanced Analytics so the primary tab has
-  // useful content visible immediately.
-  if(next === 'analytics' && invoker?.dataset?.primaryNav === 'analytics'){
-    this.analyticsSegment = 'advanced';
-  }
-  if(next === 'market' && invoker?.dataset?.primaryNav === 'market'){
-    this.marketSegment = 'snapshot';
-    this.marketAction = '';
-  }
-
   this.dashboardDestination = next;
   document.body.dataset.dashboardDestination = next;
   this._persistNavState();
@@ -361,7 +351,8 @@ class UiControls {
   document.querySelectorAll('[data-primary-nav]').forEach(button=>{
     const active = button.dataset.primaryNav === next;
     button.classList.toggle('primary-active', active);
-    button.setAttribute('aria-current', active ? 'page' : 'false');
+    if(active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
   });
 
   if(invoker) invoker.focus({preventScroll:true});
@@ -391,14 +382,6 @@ class UiControls {
       if(simCard && simCard.open){
         if(window.renderStratPayoff) window.renderStratPayoff();
         if(window.simUpdate) window.simUpdate();
-      }
-    }
-
-    if(next === 'analytics' && invoker?.dataset?.primaryNav === 'analytics'){
-      const advancedAnalytics = document.getElementById('advanced-analytics-card');
-      if(advancedAnalytics){
-        advancedAnalytics.open = true;
-        this.scrollExpandedCardIntoView(advancedAnalytics);
       }
     }
 
