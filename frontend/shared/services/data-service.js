@@ -669,7 +669,11 @@ class DataService {
         if (app.chainDense && typeof app.chainDense.refreshView === 'function') {
           app.chainDense.refreshView(this.data);
         }
-        if (window._afterRenderStratPayoff) _afterRenderStratPayoff();
+        const simVisible = Boolean(
+      document.getElementById('strategy-simulator-card')?.open
+      || document.getElementById('strat-payoff-modal')?.classList.contains('open')
+    );
+    if (simVisible && window._afterRenderStratPayoff) _afterRenderStratPayoff();
         if (window._rerenderChainPanels) app.chain._rerenderChainPanels();
         if (window.patchTopBarAndDecision) patchTopBarAndDecision(currencyData);
         if (window.updateGreeksMoneynessChart) window.updateGreeksMoneynessChart(currencyData);
@@ -708,7 +712,11 @@ class DataService {
     if (app.chainDense && typeof app.chainDense.refreshView === 'function') {
       app.chainDense.refreshView(equityProjection);
     }
-    if (window._afterRenderStratPayoff) _afterRenderStratPayoff();
+    const simVisible = Boolean(
+      document.getElementById('strategy-simulator-card')?.open
+      || document.getElementById('strat-payoff-modal')?.classList.contains('open')
+    );
+    if (simVisible && window._afterRenderStratPayoff) _afterRenderStratPayoff();
     if (window._rerenderChainPanels) app.chain._rerenderChainPanels();
     // Decision Engine box + top-bar spot/badge/DTE strip are cheap to patch
     // in place too, so they stay live without rebuilding their containers.

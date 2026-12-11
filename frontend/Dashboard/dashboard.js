@@ -531,8 +531,22 @@ document.addEventListener('DOMContentLoaded', function(){
 // Escape closes the topmost non-modal popup/panel. Full-screen modals own
 // Escape inside ModalManager and mark that event handled, preventing one
 // keypress from also closing a panel underneath the modal.
+document.addEventListener('click', function(e){
+  const openEvidence = document.querySelector('.verdict-reason-hover.evidence-open');
+  if(openEvidence && !openEvidence.contains(e.target)){
+    openEvidence.classList.remove('evidence-open');
+  }
+});
+
 document.addEventListener('keydown', function(e){
   if(e.key !== 'Escape' || e.defaultPrevented) return;
+
+  const openEvidence = document.querySelector('.verdict-reason-hover.evidence-open');
+  if(openEvidence){
+    e.preventDefault();
+    openEvidence.classList.remove('evidence-open');
+    return;
+  }
 
   const liveConfirm = document.getElementById('pt-live-confirm-overlay');
   if(liveConfirm && liveConfirm.classList.contains('open')){

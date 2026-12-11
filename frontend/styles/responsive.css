@@ -48,6 +48,10 @@
   .expiry-strip{margin-left:auto;flex:0 0 auto;max-width:100%;}
 }
 
+@media (max-width:1024px){
+  .decision-risk-plan-grid{grid-template-columns:repeat(2,minmax(0,1fr));}
+}
+
 /* was inline after: .db  —  @media (max-width:900px) */
 @media (max-width:900px){
   .brand-logo{display:none;}
@@ -60,6 +64,7 @@
   .zone-divider-title,.zone-divider-subtitle{width:100%;}
   .decision-flow{grid-template-columns:1fr;}
   .verdict-top{grid-template-columns:1fr;}
+  .verdict-reason-hover>.decision-engine-evidence{left:auto;right:0;max-width:calc(100vw - 24px);}
   .verdict-top>.verdict-conf{grid-column:auto;justify-self:start;}
   .short-horizon-head{
     gap:14px;
@@ -104,7 +109,8 @@
 }
 
 @media (max-width:640px){
-  .decision-engine-evidence-summary{grid-template-columns:repeat(3,minmax(0,1fr));}
+  .decision-engine-evidence-summary{grid-template-columns:repeat(2,minmax(0,1fr));}
+  .decision-risk-plan-grid{grid-template-columns:1fr;}
   .db{padding:10px 12px 24px;}
   body.rail-collapsed .db{padding-left:12px;}
   .spot-block{min-width:0;flex:1 1 170px;}

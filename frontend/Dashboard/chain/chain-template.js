@@ -828,11 +828,13 @@ ChainView.prototype._buildMiniChartHtml = function(d) {
     const mcTotalOi = d.quoteOI != null && Number.isFinite(quoteOiNum) ? quoteOiNum : chainOi;
     const mcVolOiText = (mcTotalVol > 0 || mcTotalOi > 0)
       ? `Vol <span class="voi-vol">${fmtK(mcTotalVol)}</span> · OI <span class="voi-oi">${fmtK(mcTotalOi)}</span>` : '';
+    const chartMeta = (mcVolOiText || dayRange)
+      ? `<div class="verdict-mini-chart-meta">${mcVolOiText ? `<div class="verdict-mini-chart-voi">${mcVolOiText}</div>` : ''}${dayRange ? `<div class="verdict-mini-chart-range">O <span class="ohlc-o">${rangeFmt(dayRange.open)}</span> · H <span class="ohlc-h">${rangeFmt(dayRange.high)}</span> · L <span class="ohlc-l">${rangeFmt(dayRange.low)}</span></div>` : ''}</div>`
+      : '';
     return `
       <div id="verdict-mini-chart" class="verdict-mini-chart" ${chartTrigger}>
         <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${svgInner}</svg>
-        ${mcVolOiText ? `<div class="verdict-mini-chart-voi">${mcVolOiText}</div>` : ''}
-        ${dayRange ? `<div class="verdict-mini-chart-range">O <span class="ohlc-o">${rangeFmt(dayRange.open)}</span> · H <span class="ohlc-h">${rangeFmt(dayRange.high)}</span> · L <span class="ohlc-l">${rangeFmt(dayRange.low)}</span></div>` : ''}
+        ${chartMeta}
       </div>`;
 };
 
@@ -847,102 +849,6 @@ ChainView.prototype.patchCommodityMiniChart = function(d) {
 };
 
 // ── EQUITY 5-MINUTE MOMENTUM STRIP ──
-ChainView.prototype._momentumStats = function(d) {
-    const stats = { priceMove: null, pricePct: null, oiChange: null, volChange: null };
-    // Market closed / holiday: candle history and snapshot diffs still
-    // produce numbers, but they measure the last session's tail — not a
-    // live 5-minute move. Report closed so the strip shows '—'.
-    const session = (window.AppState && AppState.feedState
-      && AppState.feedState.marketSession) || 'UNKNOWN';
-    if (session === 'MARKET_CLOSED' || session === 'HOLIDAY') {
-      stats.closed = true;
-      return stats;
-    }
-    const hist = Array.isArray(this._miniChartHistory) ? this._miniChartHistory : [];
-    if (hist.length >= 2) {
-      const last = hist[hist.length - 1];
-      const target = last.t - 5 * 60 * 1000;
-      let ref = null;
-      for (let i = hist.length - 2; i >= 0; i--) {
-        if (hist[i].t <= target) { ref = hist[i]; break; }
-      }
-      // History is bucketed by the price-chart interval. Accept only a
-      // reference about five minutes back — a 2-minute warmup and a
-      // 15m/1h/1d candle are not a 5-minute move.
-      if (ref) {
-        const span = last.t - ref.t;
-        if (span >= 4 * 60 * 1000 && span <= 7 * 60 * 1000
-            && Number.isFinite(last.p) && Number.isFinite(ref.p)) {
-          stats.priceMove = last.p - ref.p;
-          stats.pricePct = ref.p ? (stats.priceMove / ref.p) * 100 : null;
-        }
-      }
-    }
-    const vel5 = (Array.isArray(d.oiVelocity) ? d.oiVelocity : [])
-      .find(block => Number(block.window) === 5);
-    if (vel5 && Array.isArray(vel5.rows) && vel5.rows.length) {
-      stats.oiChange = vel5.rows.reduce(
-        (sum, row) => sum + (Number(row.ceDOI) || 0) + (Number(row.peDOI) || 0), 0
-      );
-    }
-    const chain = Array.isArray(d.chain) ? d.chain : [];
-    if (chain.length) {
-      stats.volChange = chain.reduce(
-        (sum, row) => sum + (Number(row.ceVolChg) || 0) + (Number(row.peVolChg) || 0), 0
-      );
-    }
-    return stats;
-};
-
-ChainView.prototype.renderMomentumStatsHtml = function(d) {
-    const s = this._momentumStats(d);
-    const pending = s.closed ? '—' : 'Collecting 5m baseline';
-    const signed = (value, digits = 0) => {
-      const n = Number(value);
-      return Number.isFinite(n)
-        ? `${n > 0 ? '+' : ''}${n.toLocaleString('en-IN', { maximumFractionDigits: digits })}`
-        : pending;
-    };
-    const priceText = Number.isFinite(s.priceMove) && Number.isFinite(s.pricePct)
-      ? `${signed(s.priceMove, 2)} (${signed(s.pricePct, 2)}%)`
-      : pending;
-    const volText = Number.isFinite(s.volChange)
-      ? `${s.volChange >= 0 ? '+' : ''}${fmtK(s.volChange)}`
-      : pending;
-    return '';
-};
-
-ChainView.prototype.patchMomentumStats = function(d) {
-    const priceEl = document.getElementById('eq-mom-price');
-    const oiEl = document.getElementById('eq-mom-oi');
-    const volEl = document.getElementById('eq-mom-vol');
-    if (!priceEl && !oiEl && !volEl) return;
-    const s = this._momentumStats(d);
-    const pending = s.closed ? '—' : 'Collecting 5m baseline';
-    const signed = (value, digits = 0) => {
-      const n = Number(value);
-      return Number.isFinite(n)
-        ? `${n > 0 ? '+' : ''}${n.toLocaleString('en-IN', { maximumFractionDigits: digits })}`
-        : pending;
-    };
-    if (priceEl) {
-      priceEl.textContent = Number.isFinite(s.priceMove) && Number.isFinite(s.pricePct)
-        ? `${signed(s.priceMove, 2)} (${signed(s.pricePct, 2)}%)`
-        : pending;
-      priceEl.className = s.priceMove > 0 ? 'chg-pos' : s.priceMove < 0 ? 'chg-neg' : '';
-    }
-    if (oiEl) {
-      oiEl.textContent = signed(s.oiChange);
-      oiEl.className = s.oiChange > 0 ? 'chg-pos' : s.oiChange < 0 ? 'chg-neg' : '';
-    }
-    if (volEl) {
-      volEl.textContent = Number.isFinite(s.volChange)
-        ? `${s.volChange >= 0 ? '+' : ''}${fmtK(s.volChange)}`
-        : pending;
-      volEl.className = s.volChange > 0 ? 'chg-pos' : s.volChange < 0 ? 'chg-neg' : '';
-    }
-};
-
 ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
     const dec  = d.decision || {};
     const vrd  = dec.verdicts || {};
@@ -1208,14 +1114,14 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
     const vixPopupHtml = hasVix
       ? `${fmtN(vixNum, 2)}${hasVixPct ? ` <em class="decision-vix-chg ${vixUp ? 'up' : 'down'}">${vixUp ? '▲' : '▼'}${Math.abs(vixPctNum).toFixed(2)}%</em>` : ''}`
       : escapeHtml(shortVal(vrd.vix));
+    const isEquityDecision = !isCommodity && !d._currencyPayload && window.dashboardInstrumentMode !== 'commodity' && window.dashboardInstrumentMode !== 'currency';
     const decisionEvidenceHtml = `<div class="decision-evidence-top"><div class="decision-flow-content">${heroWhyHtml}</div></div>`;
     const decisionEvidenceDetailsHtml = `<div id="decision-engine-evidence" class="decision-engine-evidence" role="tooltip">
         <div class="decision-engine-evidence-title">Decision Evidence · ${visibleContributors.length} factors</div>
         <div class="decision-engine-evidence-summary">
           <span><small>Confidence</small><strong>${conf}%</strong></span>
           <span><small>Coverage</small><strong>${evidenceCoverage}%</strong></span>
-          <span><small>PCR</small><strong>${shortVal(vrd.pcr)}</strong></span>
-          <span title="${escapeHtml(vixPopupTitle)}"><small>India VIX</small><strong class="decision-vix-value">${vixPopupHtml}</strong></span>
+          ${isEquityDecision ? `<span title="${escapeHtml(vixPopupTitle)}"><small>India VIX</small><strong class="decision-vix-value">${vixPopupHtml}</strong></span>` : ''}
           <span><small>Grade</small><strong style="color:${gradeColor};">${risk.tradeGrade || '—'}</strong></span>
           <span><small>IV</small><strong style="color:${ivRgColor};">${risk.ivRegime || '—'}</strong></span>
         </div>
@@ -1493,7 +1399,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
             ${strategyGrade ? `<span class="dd-strategy-grade">Grade ${escapeHtml(strategyGrade)}</span>` : ''}
             <span class="dd-strategy-status ${riskDraft.complete ? 'conditional' : tradeabilityCls}">${escapeHtml(visibleTradeability)}</span>
           </div>
-          ${(strategiesList.length || (!isCommodity && !d.optionsUnavailable))
+          ${(strategiesList.length || (Array.isArray(d.greeks) && d.greeks.length))
             ? `<button type="button" class="dd-strategy-jump" onclick="secJump('strategy-simulator-card')">Payoff &amp; Simulator →</button>`
             : ''}
         </div>
@@ -1543,6 +1449,28 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
       || capitalConfirmation.confirmation
       || 'Compare price action with futures and option activity.';
 
+    const shGlanceChips = this._buildGlanceChipsHtml(d);
+
+    const showRiskPlan = !d._currencyPayload && window.dashboardInstrumentMode !== 'currency' && !d.optionsUnavailable;
+    const riskPlanHtml = showRiskPlan ? `
+        <details class="decision-risk-plan" data-risk-plan data-risk-plan-key="${escapeHtml(riskPlanKey)}" data-risk-symbol="${escapeHtml(riskContext.symbol)}" data-risk-expiry="${escapeHtml(riskContext.expiry)}" data-execution-eligible="${dec.executionEligible === true}" data-blocking-reason="${escapeHtml(remainingBlocker || tradeabilityReason)}" aria-label="Per-trade risk plan" ${riskDraft.complete ? '' : 'open'}>
+          <summary class="decision-risk-plan-heading"><strong>${riskDraft.complete ? 'Per-trade risk plan' : 'Before entry: complete your risk plan'}</strong><span class="decision-risk-plan-state">${riskDraft.complete ? (dec.executionEligible ? 'Complete' : 'Plan complete · setup blocked') : 'Required'}</span></summary>
+          <div class="decision-risk-plan-help">
+            <span>Type your own limits and exit conditions, or let the algo auto-fill from capital &amp; OI levels.</span>
+            <span class="decision-risk-plan-actions">
+              <button type="button" class="decision-risk-plan-autofill-btn${riskAutoFillOn ? ' active' : ''}" aria-pressed="${riskAutoFillOn ? 'true' : 'false'}" onclick="ptToggleDecisionRiskPlanAutoFill(this)" title="Automatically compute and keep all four fields filled using 1.5% capital sizing and live OI levels unless manually edited">${riskAutoFillOn ? 'Auto-fill: ON' : 'Auto-fill: OFF'}</button>
+              <button type="button" class="decision-risk-plan-example-btn" onclick="ptFillDecisionRiskPlanExample(this)" title="Populate all four fields once with an example based on the current setup — review and adjust to your own limits">Fill example</button>
+            </span>
+          </div>
+          <div class="decision-risk-plan-grid">
+            <label>1 · Invalidation point<input data-risk-field="invalidation" data-risk-example="${escapeHtml(exampleInvalidation)}" type="text" value="${escapeHtml(riskDraft.invalidation || '')}" placeholder="e.g. ${escapeHtml(exampleInvalidation)}" oninput="ptSaveDecisionRiskPlan(this)"><small>What price or event proves the setup wrong?</small></label>
+            <label>2 · Position size<input data-risk-field="positionSizeLots" data-risk-example="${exampleLots}" type="number" min="1" step="1" value="${escapeHtml(riskDraft.positionSizeLots || '')}" placeholder="e.g. ${escapeHtml(lotHint)}" oninput="ptSaveDecisionRiskPlan(this)"><small>How many lots will you take?</small></label>
+            <label>3 · Maximum loss<input data-risk-field="maximumLoss" data-risk-example="${exampleMaxLossNum}" type="number" min="0.01" step="0.01" value="${escapeHtml(riskDraft.maximumLoss || '')}" placeholder="e.g. ${exampleMaxLossNum}" oninput="ptSaveDecisionRiskPlan(this)"><small>Largest loss you will accept (₹).</small></label>
+            <label>4 · Exit plan<input data-risk-field="exitPlan" data-risk-example="${escapeHtml(exampleExitPlan)}" type="text" value="${escapeHtml(riskDraft.exitPlan || '')}" placeholder="e.g. ${escapeHtml(exampleExitPlan)}" oninput="ptSaveDecisionRiskPlan(this)"><small>State your stop, target, and time exit.</small></label>
+          </div>
+          <div class="decision-risk-plan-status" aria-live="polite">${riskDraft.complete ? (dec.executionEligible ? (riskDraft.source === 'algo' ? 'Auto-filled by risk algo (1.5% capital cap). Review or edit anytime; user-triggered paper strategy is available.' : 'Saved for this setup. The user-triggered paper strategy is available.') : `${riskDraft.source === 'algo' ? 'Auto-filled by risk algo' : 'Saved'}. Setup blocked: ${escapeHtml(remainingBlocker || tradeabilityReason)}`) : `Complete ${riskDraft.missing && riskDraft.missing.length ? riskDraft.missing.map(escapeHtml).join(', ') : 'all four fields'} to enable the user-triggered paper strategy action.`}</div>
+        </details>` : '';
+
     return `
 <!-- Single root wrapper is required here: chain-renderer.js's live-tick
      path does document.getElementById('sec-decision').outerHTML =
@@ -1577,7 +1505,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
         <div class="verdict-heading-row">
           <div class="verdict-label">Decision Engine</div>
           <div class="verdict-reason-hover" tabindex="0" aria-describedby="decision-engine-evidence">
-            <div class="verdict-tradeability ${riskDraft.complete ? 'conditional' : tradeabilityCls}" data-default-label="${escapeHtml(tradeabilityLabel)}" data-default-class="${escapeHtml(tradeabilityCls)}" title="Hover for decision evidence and blockers">
+            <div class="verdict-tradeability ${riskDraft.complete ? 'conditional' : tradeabilityCls}" data-default-label="${escapeHtml(tradeabilityLabel)}" data-default-class="${escapeHtml(tradeabilityCls)}" title="Hover or click for decision evidence and blockers">
               ${visibleTradeability}
             </div>
             ${decisionEvidenceDetailsHtml}
@@ -1586,23 +1514,6 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
         <div class="verdict-call verdict-bias">${bias}${str?` · <span class="verdict-bias-strength">${str}</span>`:''}${conflict?' ⚡':''}</div>
         ${d.futSignal && d.futSignal !== bias ? `<div class="verdict-fut">Fut: <strong style="color:${biasCls(d.futSignal).includes('bull')?'var(--pos)':biasCls(d.futSignal).includes('bear')?'var(--neg)':'var(--warn)'}">${d.futSignal}</strong></div>` : ''}
         ${decisionEvidenceHtml}
-        <details class="decision-risk-plan" data-risk-plan data-risk-plan-key="${escapeHtml(riskPlanKey)}" data-risk-symbol="${escapeHtml(riskContext.symbol)}" data-risk-expiry="${escapeHtml(riskContext.expiry)}" data-execution-eligible="${dec.executionEligible === true}" data-blocking-reason="${escapeHtml(remainingBlocker || tradeabilityReason)}" aria-label="Per-trade risk plan" ${riskDraft.complete ? '' : 'open'}>
-          <summary class="decision-risk-plan-heading"><strong>${riskDraft.complete ? 'Per-trade risk plan' : 'Before entry: complete your risk plan'}</strong><span class="decision-risk-plan-state">${riskDraft.complete ? (dec.executionEligible ? 'Complete' : 'Plan complete · setup blocked') : 'Required'}</span></summary>
-          <div class="decision-risk-plan-help">
-            <span>Type your own limits and exit conditions, or let the algo auto-fill from capital &amp; OI levels.</span>
-            <span class="decision-risk-plan-actions">
-              <button type="button" class="decision-risk-plan-autofill-btn${riskAutoFillOn ? ' active' : ''}" aria-pressed="${riskAutoFillOn ? 'true' : 'false'}" onclick="ptToggleDecisionRiskPlanAutoFill(this)" title="Automatically compute and keep all four fields filled using 1.5% capital sizing and live OI levels unless manually edited">${riskAutoFillOn ? 'Auto-fill: ON' : 'Auto-fill: OFF'}</button>
-              <button type="button" class="decision-risk-plan-example-btn" onclick="ptFillDecisionRiskPlanExample(this)" title="Populate all four fields once with an example based on the current setup — review and adjust to your own limits">Fill example</button>
-            </span>
-          </div>
-          <div class="decision-risk-plan-grid">
-            <label>1 · Invalidation point<input data-risk-field="invalidation" data-risk-example="${escapeHtml(exampleInvalidation)}" type="text" value="${escapeHtml(riskDraft.invalidation || '')}" placeholder="e.g. ${escapeHtml(exampleInvalidation)}" oninput="ptSaveDecisionRiskPlan(this)"><small>What price or event proves the setup wrong?</small></label>
-            <label>2 · Position size<input data-risk-field="positionSizeLots" data-risk-example="${exampleLots}" type="number" min="1" step="1" value="${escapeHtml(riskDraft.positionSizeLots || '')}" placeholder="e.g. ${escapeHtml(lotHint)}" oninput="ptSaveDecisionRiskPlan(this)"><small>How many lots will you take?</small></label>
-            <label>3 · Maximum loss<input data-risk-field="maximumLoss" data-risk-example="${exampleMaxLossNum}" type="number" min="0.01" step="0.01" value="${escapeHtml(riskDraft.maximumLoss || '')}" placeholder="e.g. ${exampleMaxLossNum}" oninput="ptSaveDecisionRiskPlan(this)"><small>Largest loss you will accept (₹).</small></label>
-            <label>4 · Exit plan<input data-risk-field="exitPlan" data-risk-example="${escapeHtml(exampleExitPlan)}" type="text" value="${escapeHtml(riskDraft.exitPlan || '')}" placeholder="e.g. ${escapeHtml(exampleExitPlan)}" oninput="ptSaveDecisionRiskPlan(this)"><small>State your stop, target, and time exit.</small></label>
-          </div>
-          <div class="decision-risk-plan-status" aria-live="polite">${riskDraft.complete ? (dec.executionEligible ? (riskDraft.source === 'algo' ? 'Auto-filled by risk algo (1.5% capital cap). Review or edit anytime; user-triggered paper strategy is available.' : 'Saved for this setup. The user-triggered paper strategy is available.') : `${riskDraft.source === 'algo' ? 'Auto-filled by risk algo' : 'Saved'}. Setup blocked: ${escapeHtml(remainingBlocker || tradeabilityReason)}`) : `Complete ${riskDraft.missing && riskDraft.missing.length ? riskDraft.missing.map(escapeHtml).join(', ') : 'all four fields'} to enable the user-triggered paper strategy action.`}</div>
-        </details>
       </div>
       ${this._buildMiniChartHtml(d)}
       <section class="decision-flow-block decision-flow-levels verdict-key-levels">
@@ -1629,6 +1540,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
         </div>
       </section>
     </div>
+    ${riskPlanHtml}
 
     ${shHasData ? `
     <section class="short-horizon" aria-label="Short horizon move observation">
@@ -1715,6 +1627,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
         <div class="short-horizon-osc-note">${escapeHtml(shOsc.description || `Collected ${shOscDurationLabel} of minute history (${shOsc.sampleCount || 0} samples); at least one hour is required.`)}</div>`}
       </div>` : ''}
       ` : ''}
+      ${shGlanceChips ? `<div class="short-horizon-glance">${shGlanceChips}</div>` : ''}
     </section>
     ` : ''}
 
@@ -2220,8 +2133,52 @@ ChainView.prototype._ensureShCalibration = function(symbol) {
       if (data && !data.error) {
         data._fetchedAt = Date.now();
         this._shCal[symbol] = data;
+        const payload = (typeof _data !== 'undefined' && _data) ? _data : null;
+        if (payload && String(payload.symbol || '').toUpperCase() === symbol
+            && (window.dashboardInstrumentMode || 'equity') === 'equity'
+            && typeof this.patchTopBarAndDecision === 'function') {
+          this.patchTopBarAndDecision(payload);
+        }
       }
     })
     .catch(() => {})
     .finally(() => { delete this._shCalInflight[symbol]; });
+};
+
+// Compact market-context chips rendered inside the Short Horizon card
+// (below its content, right-aligned): PCR, GEX regime, theta decay — all
+// figures already computed for Market Pulse. The 2–3m read itself is not
+// repeated here because the card already shows it. Rendered inside
+// #sec-decision so the per-tick outerHTML swap keeps the chips live.
+ChainView.prototype._buildGlanceChipsHtml = function(d) {
+  const glanceMode = window.dashboardInstrumentMode || 'equity';
+  if (glanceMode !== 'equity' && glanceMode !== 'commodity') return '';
+  const finite = v => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v));
+  const chips = [];
+  const chip = (label, valueHtml, tone, title) => chips.push(
+    `<div class="glance-chip${tone ? ` glance-chip--${tone}` : ''}" title="${escapeHtml(title || '')}"><span>${escapeHtml(label)}</span><strong>${valueHtml}</strong></div>`);
+
+  if (finite(d.totalPCR)) {
+    const doi = finite(d.oiChgPCR) ? ` · ΔOI ${fmtN(d.oiChgPCR, 2)}` : '';
+    chip('PCR', `${fmtN(d.totalPCR, 2)}${doi}`, '', 'Put/Call open-interest ratio across visible strikes');
+  }
+
+  const greeks = typeof getVisibleRangeGreeks === 'function' ? getVisibleRangeGreeks(d) : [];
+  const atm = typeof activeAtm === 'function' ? activeAtm(d) : null;
+  const netGex = typeof computeNetGEX === 'function' ? computeNetGEX(greeks) : NaN;
+  if (Number.isFinite(netGex)) {
+    const flip = typeof computeGammaFlip === 'function' ? computeGammaFlip(greeks, atm) : null;
+    const flipText = flip ? ` · Flip ${fmtI(flip.strike)}` : '';
+    chip('GEX', `${netGex < 0 ? 'Short gamma' : 'Long gamma'} · ${fmtN(netGex, 2)}B${flipText}`,
+      netGex < 0 ? 'caution' : 'positive', 'Net gamma exposure across visible strikes');
+  }
+
+  const theta = typeof getThetaDecayMetric === 'function' ? getThetaDecayMetric(greeks, atm, d) : null;
+  if (theta && theta.available) {
+    const fast = theta.thetaPct > (typeof THETA_DECAY_ALERT_THRESHOLD_PCT === 'number' ? THETA_DECAY_ALERT_THRESHOLD_PCT : Infinity);
+    chip('Theta', `${fmtN(theta.thetaPct, 1)}%/day${fast ? ' · fast decay' : ''}`,
+      fast ? 'caution' : '', 'Estimated daily theta decay at the ATM strike');
+  }
+
+  return chips.join('');
 };

@@ -346,4 +346,81 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
   assert.equal(advCard.open, false);
 }
 
+// Home tab contracts: Currency omits empty simulator/risk-plan/VIX, mini-chart meta avoids overlap,
+// commodity quote sync updates decision box, and risk-plan saves refresh Engine Pick state.
+{
+  const commodityView = fs.readFileSync(new URL('../Dashboard/commodity-prices.js', import.meta.url), 'utf8');
+  const orderEntry = fs.readFileSync(new URL('../Dashboard/order-entry.js', import.meta.url), 'utf8');
+  const responsiveCss = fs.readFileSync(new URL('../styles/responsive.css', import.meta.url), 'utf8');
+
+  assert.match(commodityView, /_syncSharedQuoteContext\(\)[\s\S]*refreshDecisionBoxGuarded\(sharedData\)/,
+    'commodity live quote sync must refresh Home decision panel');
+  assert.match(orderEntry, /function ptSaveDecisionRiskPlan[\s\S]*renderStratPayoff\(\)/,
+    'saving Home risk plan must refresh Execute Engine Pick button state');
+  assert.match(source, /verdict-mini-chart-meta/,
+    'mini chart metadata must live in a dedicated footer row below the SVG');
+  assert.match(panelsCss, /\.verdict-mini-chart-meta\{/,
+    'mini chart metadata footer must be styled in panels.css');
+  assert.match(panelsCss, /\.dd-sig-list\{[^}]*max-height:\s*210px[^}]*overflow-y:\s*auto/,
+    'Active Signals list on Home must stay height-bounded above Suggested Strategy');
+  assert.match(responsiveCss, /@media \(max-width:900px\)[\s\S]*\.verdict-reason-hover>\.decision-engine-evidence\{left:auto;right:0;/,
+    'mobile Decision Evidence popup must right-align so it stays inside the viewport');
+
+  const tmplCtx = vm.createContext({
+    ...formattersMod,
+    URLSearchParams,
+    Config: { api: { history: '/api/history' } },
+    Logger: { warn() {} },
+    fetch: async () => ({ ok: false, json: async () => [] }),
+    window: {
+      dashboardInstrumentMode: 'currency',
+      matchMedia: () => ({ matches: false }),
+      fetchMarketHistory: async () => [],
+    },
+    localStorage: { getItem: () => null },
+    document: { getElementById: () => null },
+    ChainView: function ChainView() {},
+    activeAtm: (d) => d.atm || 0,
+    computeNetGEX: () => 0,
+    computeGammaFlip: () => null,
+    getVisibleRangeGreeks: () => [],
+    getThetaDecayMetric: () => ({ available: false }),
+    robustPriceExtent: (vals) => ({ min: Math.min(...vals), max: Math.max(...vals) }),
+    isBearBias: () => false,
+    biasCls: () => '',
+  });
+  vm.runInContext(`${source}\n${dashboardRenderer}\nthis.ChainView = ChainView;`, tmplCtx);
+  const cv = new tmplCtx.ChainView();
+  assert.equal(cv.buildStrategySimulatorCardHtml({ strategies: [], greeks: [] }), '',
+    'Home must omit Strategy Payoff & Simulator when both strategies and greeks are empty');
+  const currHtml = cv.renderDecisionBoxHtml({
+    symbol: 'USDINR',
+    _currencyPayload: true,
+    spot: 86.42,
+    chain: [],
+    decision: { bias: 'NEUTRAL', tradeability: 'NO_TRADE', activeSignals: [] },
+  });
+  assert.doesNotMatch(currHtml, /data-risk-plan/,
+    'Currency Home must not render an open equity/option risk-plan form');
+  assert.doesNotMatch(currHtml, /<small>India VIX<\/small>/,
+    'Currency Home Decision Evidence must omit Equity-only India VIX');
+  assert.doesNotMatch(currHtml, /dd-strategy-jump/,
+    'Currency Home must not show Payoff & Simulator jump button when simulator card is omitted');
+
+  // Equity mode keeps risk-plan and India VIX, and formats mini-chart meta row cleanly
+  tmplCtx.window.dashboardInstrumentMode = 'equity';
+  const eqHtml = cv.renderDecisionBoxHtml({
+    symbol: 'NIFTY',
+    spot: 24800,
+    atm: 24800,
+    indiaVix: 14.25,
+    indiaVixChgPct: -2.1,
+    chain: [{ strike: 24800, ceOI: 1000, peOI: 1200, ceVol: 500, peVol: 600 }],
+    decision: { bias: 'BULLISH', tradeability: 'CONDITIONAL', activeSignals: [] },
+  });
+  assert.match(eqHtml, /data-risk-plan/, 'Equity Home must render the per-trade risk plan');
+  assert.match(eqHtml, /<small>India VIX<\/small>/, 'Equity Home Decision Evidence must render India VIX');
+  assert.match(eqHtml, /verdict-mini-chart-meta/, 'Mini chart must render Vol/OI in .verdict-mini-chart-meta');
+}
+
 console.log('Decision contracts passed');

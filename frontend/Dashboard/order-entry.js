@@ -1663,6 +1663,9 @@ function ptSaveDecisionRiskPlan(input, source = 'manual'){
         : 'Saved for this setup. The user-triggered paper strategy is available.')
       : `${saved.source === 'algo' ? 'Auto-filled by risk algo' : 'Saved'}. Setup blocked: ${box.dataset.blockingReason || 'another readiness check is failing.'}`)
     : 'Complete all four fields to enable the user-triggered paper strategy action.';
+  if(typeof window.renderStratPayoff === 'function' && document.getElementById('strat-select')){
+    window.renderStratPayoff();
+  }
 }
 
 function ptFillDecisionRiskPlanExample(trigger, source = 'manual'){

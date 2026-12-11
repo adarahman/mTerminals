@@ -914,6 +914,44 @@ body[data-dashboard-destination="home"] .dashboard-workspace{
   display:none !important;
 }
 
+/* Market-context chips inside the Short Horizon card — right-aligned
+   footer row under the card's content. */
+.short-horizon-glance{
+  display:flex;
+  flex-wrap:wrap;
+  justify-content:flex-end;
+  gap:8px;
+  margin-top:10px;
+}
+.glance-chip{
+  display:flex;
+  align-items:baseline;
+  gap:8px;
+  padding:6px 12px;
+  border:1px solid var(--border);
+  border-radius:var(--radius-sm);
+  background:var(--bg-1);
+  min-width:0;
+}
+.glance-chip>span{
+  font-size:var(--fs-xs);
+  font-weight:700;
+  letter-spacing:.06em;
+  text-transform:uppercase;
+  color:var(--text-tertiary);
+  white-space:nowrap;
+}
+.glance-chip>strong{
+  font-size:var(--fs-sm);
+  color:var(--text-primary);
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.glance-chip--positive>strong{color:var(--pos);}
+.glance-chip--negative>strong{color:var(--neg);}
+.glance-chip--caution>strong{color:var(--warn);}
+
 /* Chain uses the existing authoritative Option Chain modal/surface.
    Do not leave Market/Analytics workspaces underneath it visually. */
 body[data-dashboard-destination="chain"] .dashboard-workspace{

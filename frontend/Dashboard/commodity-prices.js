@@ -561,6 +561,14 @@ class CommodityPricesView {
     if (chainView && typeof chainView.patchCommodityMiniChart === 'function') {
       chainView.patchCommodityMiniChart(sharedData);
     }
+    if (chainView && typeof chainView.refreshDecisionBoxGuarded === 'function'
+        && document.getElementById('sec-decision')) {
+      chainView.refreshDecisionBoxGuarded(sharedData);
+    }
+    if (document.getElementById('strategy-simulator-card')?.open) {
+      if (typeof window.renderStratPayoff === 'function') window.renderStratPayoff();
+      if (typeof window.simInit === 'function') window.simInit();
+    }
     const chartContext = {
       symbol: this.symbol,
       instrument: 'MCX_FUT',

@@ -607,7 +607,12 @@ ChainView.prototype._rerenderChainPanels = function() {
   // panels above, so the simulator's GEX chart/stats/table/vol-grid kept
   // showing whatever expiry was loaded first, and moving the Scenario
   // Control sliders had no visible effect until the next full page reload.
-  if (document.getElementById('sim-gex-canvas')) simInit();
+  const simActive = Boolean(
+    document.getElementById('strategy-simulator-card')?.open
+    || document.getElementById('simulator-focus-modal')?.classList.contains('open')
+    || document.getElementById('sim-gex-modal')?.classList.contains('open')
+  );
+  if (simActive && document.getElementById('sim-gex-canvas')) simInit();
   // Keep an open PDS-03 report current from the canonical payload tick,
   // independently of whether the simulator panel exists or is active.
   if (app.strikeDetail) app.strikeDetail.refresh();
@@ -719,6 +724,7 @@ document.addEventListener('toggle', (event) => {
   if (card.id === 'strategy-simulator-card') {
     requestAnimationFrame(() => {
       if (window.renderStratPayoff) window.renderStratPayoff();
+      if (window.simInit) window.simInit();
       if (window.simUpdate) window.simUpdate();
     });
     return;

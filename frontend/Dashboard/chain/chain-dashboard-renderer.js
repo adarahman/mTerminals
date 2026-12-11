@@ -198,7 +198,6 @@ ChainView.prototype.patchTopBarAndDecision = function(d) {
   // updates) instead of rebuilding every tick and racing to patch `open`
   // back on afterward.
   this.refreshDecisionBoxGuarded(d);
-  this.patchMomentumStats(d);
   const chartWorkspace = document.getElementById('price-chart-modal');
   if(chartWorkspace && chartWorkspace.classList.contains('open') && app.modal){
     app.modal.renderPriceChartContext(d);
@@ -217,7 +216,7 @@ ChainView.prototype.refreshDecisionBoxGuarded = function(d) {
   const detailNode = document.getElementById('decision-detail-card');
   const riskPlanEditing = !!decEl.querySelector('[data-risk-plan]:focus-within');
   if (riskPlanEditing) return;
-  const decisionHoverActive = !!decEl.querySelector('.decision-evidence-hover:hover, .decision-evidence-hover:focus-within, .verdict-reason-hover:hover, .verdict-reason-hover:focus-within, [data-risk-plan] summary:hover');
+  const decisionHoverActive = !!decEl.querySelector('.decision-evidence-hover:hover, .decision-evidence-hover:focus-within, .verdict-reason-hover:hover, .verdict-reason-hover:focus-within, .verdict-reason-hover.evidence-open, [data-risk-plan] summary:hover');
 
   // Build once, then refresh the docked supporting card independently from
   // the decision anchor so Active Signals stays current.
@@ -241,8 +240,9 @@ ChainView.prototype.refreshDecisionBoxGuarded = function(d) {
   // has focus or is being activated by a pointer or keyboard.
   const detailInteractionActive = detailNode && (
     detailNode.contains(document.activeElement) ||
-    detailNode.querySelector('summary:hover, summary:focus-within')
+    detailNode.querySelector('summary:hover, summary:focus-within, .dd-strategy-jump:hover, .dd-sig-list:hover')
   );
+  const prevSigListScrollTop = detailNode?.querySelector?.('.dd-sig-list')?.scrollTop || 0;
   if (detailNode && freshDetail && !detailInteractionActive) {
     const oldDetails = [...detailNode.querySelectorAll('details')];
     freshDetail.querySelectorAll('details').forEach((details, index) => {
@@ -254,12 +254,17 @@ ChainView.prototype.refreshDecisionBoxGuarded = function(d) {
     // Keep the docked card outside #sec-decision when replacing the
     // decision anchor; it is updated independently below.
     if (freshDetail) freshDetail.remove();
-    const wasRiskOpen = Boolean(decEl.querySelector('[data-risk-plan]')?.open);
-    if (wasRiskOpen) {
-      const freshRiskPlan = freshDecision.querySelector('[data-risk-plan]');
-      if (freshRiskPlan) freshRiskPlan.open = true;
+    const prevRiskPlan = decEl.querySelector('[data-risk-plan]');
+    const freshRiskPlan = freshDecision.querySelector('[data-risk-plan]');
+    if (prevRiskPlan && freshRiskPlan) {
+      const prevKey = prevRiskPlan.dataset?.riskPlanKey;
+      const freshKey = freshRiskPlan.dataset?.riskPlanKey;
+      if (!prevKey || !freshKey || prevKey === freshKey) {
+        freshRiskPlan.open = Boolean(prevRiskPlan.open);
+      }
     }
     decEl.outerHTML = freshDecision.outerHTML;
+    if (typeof this._bindDecisionDetailGuard === 'function') this._bindDecisionDetailGuard();
   }
   if (detailDock && freshDetail && !detailInteractionActive) {
     const liveDetail = (detailNode && detailNode.isConnected)
@@ -268,26 +273,21 @@ ChainView.prototype.refreshDecisionBoxGuarded = function(d) {
     if (liveDetail && liveDetail.isConnected) liveDetail.replaceWith(freshDetail);
     else if (typeof detailDock.prepend === 'function') detailDock.prepend(freshDetail);
     else detailDock.appendChild(freshDetail);
+    if (prevSigListScrollTop > 0) {
+      const freshSigList = freshDetail.querySelector?.('.dd-sig-list');
+      if (freshSigList) freshSigList.scrollTop = prevSigListScrollTop;
+    }
   }
 };
 
-// Attaches mousedown/mouseup (and keyboard equivalent) tracking to
-// whichever #decision-detail-card <summary> currently exists in the DOM.
-// Must be re-called after every outerHTML rebuild of #sec-decision, since
-// that swap destroys the old node's listeners along with the node itself.
+// Attaches click-guards and touch/click popover handlers to whichever
+// #sec-decision / #decision-detail-card controls currently exist in the DOM.
+// Must be re-called after every outerHTML rebuild of #sec-decision.
 ChainView.prototype._bindDecisionDetailGuard = function() {
-  const summary = document.querySelector('#decision-detail-card > summary');
-  if (!summary) return;
-  const details = summary.parentElement;
   const self = this;
   let safetyTimer = null;
   const setPending = () => {
     self._decisionDetailPending = true;
-    // Safety net: if the gesture never completes (mouse released off the
-    // element, focus lost mid keypress, etc.) `toggle` never fires and
-    // clearPending below would never run, permanently wedging the guard
-    // and freezing all future live updates to this box. Cap how long a
-    // single gesture can hold the guard.
     clearTimeout(safetyTimer);
     safetyTimer = setTimeout(clearPending, 500);
   };
@@ -295,20 +295,35 @@ ChainView.prototype._bindDecisionDetailGuard = function() {
     self._decisionDetailPending = false;
     clearTimeout(safetyTimer);
   };
-  summary.addEventListener('mousedown', setPending);
-  // Enter/Space activation on a focused <summary> has no mousedown pair —
-  // cover it separately so the flag gets set for keyboard toggling too.
-  summary.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') setPending();
-  });
-  // Clear only once the browser has actually committed the open/closed
-  // change — the <details> `toggle` event — not on mouseup/click. Those
-  // fire as separate event-loop tasks *before* the browser's native
-  // toggle default-action runs, so a live-tick rebuild landing in that
-  // gap would see the guard already cleared but `open` not yet flipped,
-  // defeating the whole point of the guard (this was the residual cause
-  // of the intermittent freeze even after the mousedown/mouseup fix).
-  if (details) details.addEventListener('toggle', clearPending);
+
+  const riskDetails = document.querySelector('#sec-decision [data-risk-plan]');
+  const riskSummary = riskDetails?.querySelector('summary');
+  if (riskSummary && riskSummary.dataset.guardBound !== '1') {
+    riskSummary.dataset.guardBound = '1';
+    riskSummary.addEventListener('mousedown', setPending);
+    riskSummary.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') setPending();
+    });
+    riskDetails.addEventListener('toggle', clearPending);
+  }
+
+  const evidenceTrigger = document.querySelector('#sec-decision .verdict-tradeability');
+  const evidenceWrap = evidenceTrigger?.closest('.verdict-reason-hover');
+  if (evidenceTrigger && evidenceWrap && evidenceTrigger.dataset.evidenceBound !== '1') {
+    evidenceTrigger.dataset.evidenceBound = '1';
+    evidenceTrigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      evidenceWrap.classList.toggle('evidence-open');
+    });
+    evidenceTrigger.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        evidenceWrap.classList.toggle('evidence-open');
+      } else if (e.key === 'Escape') {
+        evidenceWrap.classList.remove('evidence-open');
+      }
+    });
+  }
 };
 
 ChainView.prototype.buildGreeksMoneynessHtml = function(d) {
@@ -375,7 +390,10 @@ ChainView.prototype.buildStratSimulatorHtml = function(d) {
   const greeksData = d.greeks || [];
   const spot = d.spot || simCtx.spot || 0;
   const atmStrike = d.atm || simCtx.atm || 0;
-  const step = greeksData.length > 1 ? (greeksData[1].strike - greeksData[0].strike) : 50;
+  const defaultStep = spot > 0 && spot < 100 ? 0.5 : spot > 0 && spot < 1000 ? 5 : 50;
+  const step = greeksData.length > 1
+    ? (Math.abs(greeksData[1].strike - greeksData[0].strike) || defaultStep)
+    : defaultStep;
   const totalGEX = computeNetGEX(greeksData);
   const flipRow = computeGammaFlip(greeksData, atmStrike);
   const flipStrike = flipRow ? flipRow.strike : 0;
@@ -385,7 +403,7 @@ ChainView.prototype.buildStratSimulatorHtml = function(d) {
     { id: 'spot', label: window.dashboardInstrumentMode === 'currency' ? 'Futures Price' : 'Spot Price',
       min: Math.round(spot * 0.97), max: Math.round(spot * 1.03), step: step,
       override: _simSpotOverride, overrideVar: '_simSpotOverride',
-      base: spot, clamp: true, fmt: v => fmtI(Math.round(v)) },
+      base: spot, clamp: true, fmt: v => (spot > 0 && spot < 200 ? fmtN(v, 2) : fmtI(Math.round(v))) },
     { id: 'iv', label: 'IV (%)',
       min: 8, max: 50, step: 0.5,
       override: _simIvOverride, overrideVar: '_simIvOverride',
@@ -515,6 +533,8 @@ ChainView.prototype.buildStratSimulatorHtml = function(d) {
 
 ChainView.prototype.buildStrategySimulatorCardHtml = function(d) {
   const strats = d?.strategies || [];
+  const greeks = d?.greeks || [];
+  if (!strats.length && !greeks.length) return '';
   const stratSimulatorHtml = this.buildStratSimulatorHtml(d);
   if (!stratSimulatorHtml) return '';
   return `<details class="card" id="strategy-simulator-card">
@@ -641,7 +661,6 @@ ChainView.prototype.renderDashboard = function(d) {
   // rendered inline inside renderTopBarHtml() itself, so no separate patch
   // call is needed here.
   h+=this.renderTopBarHtml(d, isBear);
-  h+=this.renderMomentumStatsHtml(d);
 
   h+=this.renderDecisionBoxHtml(d);
 
@@ -795,6 +814,10 @@ ChainView.prototype.renderDashboard = function(d) {
   const _oldSimSection       = _keepInteractiveSubtrees ? document.getElementById('sec-simulator') : null;
   const _oldSimDetailSection = _keepInteractiveSubtrees ? document.getElementById('sdt-panel') : null;
   const _wasSimCardOpen = Boolean(document.getElementById('strategy-simulator-card')?.open);
+  const _prevRiskPlanEl = document.querySelector('#sec-decision [data-risk-plan]');
+  const _prevRiskPlanState = _prevRiskPlanEl
+    ? { key: _prevRiskPlanEl.dataset?.riskPlanKey || '', open: Boolean(_prevRiskPlanEl.open) }
+    : null;
 
   // The dense Option Chain block is never part of the `h` string above (it
   // only contains a `#chain-anchor` placeholder for it) — it's always the
@@ -832,6 +855,12 @@ ChainView.prototype.renderDashboard = function(d) {
   if (decisionDetail && decisionDetailDock) decisionDetailDock.prepend(decisionDetail);
   const freshSimCard = document.getElementById('strategy-simulator-card');
   if (freshSimCard && _wasSimCardOpen) freshSimCard.open = true;
+  if (_prevRiskPlanState) {
+    const freshRiskPlan = document.querySelector('#sec-decision [data-risk-plan]');
+    if (freshRiskPlan && (!freshRiskPlan.dataset?.riskPlanKey || !_prevRiskPlanState.key || freshRiskPlan.dataset.riskPlanKey === _prevRiskPlanState.key)) {
+      freshRiskPlan.open = _prevRiskPlanState.open;
+    }
+  }
   if(dashEl) dashEl.dataset.stratsSig = _stratsSig;
   const initialExecWrap = document.getElementById('exec-section-wrap');
   if(initialExecWrap) initialExecWrap.dataset.lastHtml = executiveDashboardHtml;
