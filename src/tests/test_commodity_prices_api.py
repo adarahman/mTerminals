@@ -1102,3 +1102,30 @@ def test_commodity_parquet_writes_run_off_caller_thread_with_coalescing_and_heal
     assert health_snap["status"] == "degraded"
     assert health_snap["commodityPersistence"]["status"] == "degraded"
     assert any("disk full" in r for r in health_snap["reasons"])
+
+
+def test_commodity_option_chain_attaches_five_minute_volume_change():
+    expiry = "31DEC2099"
+    old_rows = [
+        {"strike": 6000, "type": "CE", "oi": 100, "volume": 20},
+        {"strike": 6000, "type": "PE", "oi": 200, "volume": 40},
+    ]
+    chain = {
+        "atm_strike": 6000,
+        "rows": [
+            {"strike": 6000, "type": "CE", "oi": 110, "volume": 35},
+            {"strike": 6000, "type": "PE", "oi": 210, "volume": 30},
+        ],
+    }
+    provider = _Provider(expiries=[expiry], chain=chain)
+    api = CommodityPricesApi(market_data=lambda: provider)
+    api._chain_history[("CRUDEOIL", expiry)] = deque(
+        [(time.monotonic() - 300, [dict(row) for row in old_rows])],
+        maxlen=400,
+    )
+
+    response = asyncio.run(api.option_chain(_request()))
+
+    rows = json.loads(response.text)["chain"]["rows"]
+    assert rows[0]["volume_change"] == 15
+    assert rows[1]["volume_change"] == -10

@@ -804,7 +804,11 @@ class CommodityPricesApi:
                     return 0.0
                 return value if math.isfinite(value) else 0.0
 
-            indexed[(strike, side)] = {"oi": _num("oi"), "ltp": _num("ltp")}
+            indexed[(strike, side)] = {
+                "oi": _num("oi"),
+                "ltp": _num("ltp"),
+                "volume": _num("volume"),
+            }
         return indexed
 
     def _oi_velocity(self, symbol, expiry):
@@ -876,6 +880,46 @@ class CommodityPricesApi:
                     }
                 )
         return blocks
+
+    def _attach_volume_changes(self, chain, symbol, expiry):
+        """Attach a ~5-minute per-contract volume delta as ``volume_change``.
+
+        Equity chains get ceVolChg/peVolChg from the snapshot-history
+        serializer; MCX chains poll over REST, so we reuse _chain_history
+        the same way _oi_velocity does. Rows keep the field absent until a
+        baseline old enough exists, so consumers must treat it as optional.
+        """
+        history = self._chain_history.get((symbol, expiry))
+        if not history or len(history) < 2:
+            return
+        now = time.monotonic()
+        baseline_rows, _ = select_velocity_baseline(
+            ((now - timestamp, rows) for timestamp, rows in history),
+            300,  # 5 minutes, matching the equity snapshot window
+        )
+        if baseline_rows is None:
+            return
+        baseline = self._chain_rows_by_key(baseline_rows)
+        current = self._chain_rows_by_key(history[-1][1])
+        changes = {}
+        for key, cur in current.items():
+            old = baseline.get(key)
+            if old is None:
+                continue
+            vol_now = cur.get("volume")
+            vol_old = old.get("volume")
+            if vol_now is None or vol_old is None:
+                continue
+            changes[key] = vol_now - vol_old
+        for row in chain.get("rows") or []:
+            try:
+                strike = float(row.get("strike"))
+            except (TypeError, ValueError):
+                continue
+            side = str(row.get("type") or "").upper()
+            delta = changes.get((strike, side))
+            if delta is not None:
+                row["volume_change"] = round(delta, 2)
 
     def _schedule_previous_close_oi(
         self,
@@ -1385,6 +1429,7 @@ class CommodityPricesApi:
                 self._commodity_greeks_tasks.add(task)
                 task.add_done_callback(self._commodity_greeks_tasks.discard)
         chain["oi_velocity"] = self._oi_velocity(symbol, expiry)
+        self._attach_volume_changes(chain, symbol, expiry)
         if chain["flow_baseline_status"] == "pending":
             chain["flow_baseline_status"] = baseline_status
         recent_fut_quote = recent_quote[1] if (quote_is_fresh and isinstance(recent_quote, tuple)) else None

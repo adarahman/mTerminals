@@ -384,10 +384,17 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
     computeNetGEX: () => 0,
     computeGammaFlip: () => null,
     getVisibleRangeGreeks: () => [],
+    getFilteredChain: (d) => d.chain || [],
+    computeRangeChainTotals: (rows) => {
+      const ceOI = rows.reduce((s, r) => s + (r.ceOI || 0), 0);
+      const peOI = rows.reduce((s, r) => s + (r.peOI || 0), 0);
+      return { pcr: ceOI > 0 ? peOI / ceOI : null };
+    },
     getThetaDecayMetric: () => ({ available: false }),
     robustPriceExtent: (vals) => ({ min: Math.min(...vals), max: Math.max(...vals) }),
     isBearBias: () => false,
     biasCls: () => '',
+    app: { ui: {} },
   });
   vm.runInContext(`${source}\n${dashboardRenderer}\nthis.ChainView = ChainView;`, tmplCtx);
   const cv = new tmplCtx.ChainView();
@@ -421,6 +428,56 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
   assert.match(eqHtml, /data-risk-plan/, 'Equity Home must render the per-trade risk plan');
   assert.match(eqHtml, /<small>India VIX<\/small>/, 'Equity Home Decision Evidence must render India VIX');
   assert.match(eqHtml, /verdict-mini-chart-meta/, 'Mini chart must render Vol/OI in .verdict-mini-chart-meta');
+
+  // Home glance chips: PCR falls back to filtered-chain totals when totalPCR
+  // is omitted, and the GEX/chart-link chips stay hidden without greeks.
+  const noGreeksChips = cv._buildGlanceChipsHtml({
+    symbol: 'CRUDEOIL',
+    spot: 6150,
+    atm: 6150,
+    chain: [{ strike: 6150, ceOI: 100, peOI: 200 }],
+    greeks: [],
+    optionsUnavailable: true,
+    decision: { bias: 'BULLISH', confidence: 72, tradeability: 'CONDITIONAL' },
+  });
+  assert.match(noGreeksChips, /<span>PCR<\/span><strong>2\.00/,
+    'glance chips must compute chain PCR fallback when totalPCR is omitted');
+  assert.doesNotMatch(noGreeksChips, /Long gamma|Short gamma|Net gamma exposure/,
+    'glance chips must omit the GEX chip when greeks are empty or optionsUnavailable');
+  assert.doesNotMatch(noGreeksChips, /glance-chip--link/,
+    'glance chips must hide the Greeks/GEX chart link when greeks are empty');
+
+  // activeMarketSegment defaults to 'snapshot' instead of 'overview'
+  const marketOverviewNoSeg = cv.buildMarketOverviewHtml();
+  assert.match(marketOverviewNoSeg, /data-segment-key="snapshot"[^>]*class="workspace-segment-link active"/,
+    'buildMarketOverviewHtml fallback must select snapshot when ui.marketSegment is unset');
+  assert.match(dashboardRenderer, /const activeMarketSegment = app\.ui\.marketSegment \|\| 'snapshot';/,
+    'renderDashboard must fall back activeMarketSegment to snapshot instead of overview');
+  assert.doesNotMatch(dashboardRenderer, /exec-section-wrap|renderExecutiveDashboard/,
+    'dashboard renderer must not compute or patch dead #exec-section-wrap');
+
+  // patchOuterHtmlIfChanged skips [hidden] workspace nodes unless patchHidden is set
+  const domUtils = await import('../shared/modules/dom-utils.mjs');
+  let builds = 0;
+  const hiddenNode = {
+    outerHTML: '<div id="hidden-card">old</div>',
+    dataset: {},
+    closest: (sel) => (sel === '[hidden]' ? { hidden: true } : null),
+  };
+  globalThis.document = {
+    getElementById: (id) => (id === 'hidden-card' ? hiddenNode : null),
+  };
+  domUtils.patchOuterHtmlIfChanged('hidden-card', () => {
+    builds += 1;
+    return '<div id="hidden-card">new</div>';
+  });
+  assert.equal(builds, 0, 'patchOuterHtmlIfChanged must skip building HTML when ancestor is [hidden]');
+  domUtils.patchOuterHtmlIfChanged('hidden-card', () => {
+    builds += 1;
+    return '<div id="hidden-card">forced</div>';
+  }, { patchHidden: true });
+  assert.equal(builds, 1, 'patchOuterHtmlIfChanged must build HTML when patchHidden: true');
+  delete globalThis.document;
 }
 
 console.log('Decision contracts passed');

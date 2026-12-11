@@ -113,7 +113,8 @@ window.desktopPrimaryNav = function(name, button) {
       app.ui.switchDashboardDestination('market', button);
       requestAnimationFrame(() => {
         const target = window.dashboardInstrumentMode === 'commodity'
-          ? document.getElementById('commodity-option-chain')
+          ? (document.querySelector('#commodity-market-overview-host .market-overview')
+            || document.getElementById('commodity-option-chain'))
           : document.querySelector('.market-overview');
         if (target) {
           const offset =
@@ -306,7 +307,6 @@ window.switchOiFlowTab = (...args) => app.oiFlow.switchOiFlowTab(...args);
 window.switchNativeOiFlowChart = (...args) => app.oiFlow.switchNativeChart(...args);
 window.setNativeOiVelocity = (...args) => app.oiFlow.setNativeVelocity(...args);
 window.switchNativeOiFlowView = (...args) => app.oiFlow.switchNativeView(...args);
-window.renderExecutiveDashboard = (...args) => app.exec.renderExecutiveDashboard(...args);
 window.onStrategyPicked = (...args) => app.strategy.selectStrategy(...args);
 window.buildFiiDiiCard = (...args) => app.exec.buildFiiDiiCard(...args);
 window.buildFiiDiiSummaryCard = (...args) => app.exec.buildFiiDiiSummaryCard(...args);

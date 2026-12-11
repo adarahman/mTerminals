@@ -13,10 +13,6 @@
 /* PDS-01 Compact layout: below 1280px every multi-column Dashboard zone
    becomes a single-column stack while preserving DOM/source order. */
 @media (max-width:1279px){
-  .pulse-rows{grid-template-columns:1fr;}
-  .market-pulse-heading{align-items:flex-start;flex-direction:column;gap:6px;}
-  .exec-grid,
-  .exec-grid--context,
   .capital-flow-grid,
   .capital-flow-support-grid,
   .market-capital-view-grid,
@@ -24,7 +20,6 @@
   .row3,
   .two-col,
   .three-col{grid-template-columns:1fr;}
-  .exec-grid .exec-card.c-movers{grid-column:auto;}
   .decision-flow{grid-template-columns:1fr 1fr;row-gap:16px;}
   .short-horizon-grid{
     grid-template-columns:repeat(3,minmax(0,1fr));
@@ -131,23 +126,19 @@
   .decision-detail-summary{gap:8px;padding:10px 12px!important;}
   .decision-detail-crux{max-width:42vw;}
   .greeks-moneyness-summary{flex-wrap:wrap;gap:8px;}
-  .greeks-moneyness-atm{order:3;flex:1 0 100%;margin-left:0;white-space:normal;line-height:1.5;}
+  .greeks-moneyness-summary>.atm-greeks-summary{order:3;flex:1 0 100%;margin-left:0;}
   .greeks-moneyness-details-link{margin-left:auto;}
 }
 
 @media (max-width:390px){
   .workspace-segment-nav,.market-segment-nav{grid-template-columns:1fr;}
   body[data-dashboard-destination="analytics"] .analytics-segment-nav{grid-template-columns:1fr;}
+  .greeks-moneyness-summary .atm-greeks-summary{grid-template-columns:repeat(2,minmax(0,1fr));}
+  .greeks-moneyness-summary .atm-greeks-heading{grid-column:1/-1;}
 }
 
 @media (max-width:1100px){
   .index-ticker{max-width:100%;}
-}
-
-/* was inline after: .exec-grid  —  @media (max-width:900px) */
-@media (max-width:900px){
-  .exec-grid{grid-template-columns:1fr;}
-  .exec-grid .exec-card.c-movers{grid-column:1 / -1;}
 }
 
 /* .row2 (Chain Snapshot / Greeks Alerts / FII-DII Sentiment) and .row3

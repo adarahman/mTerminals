@@ -75,6 +75,14 @@ function applyDelta(target, diff, keyField='strike'){
               delete patch[oiField];
             }
           }
+          // ceVolChg/peVolChg are 5-minute window metrics computed only on
+          // full snapshot builds (serializer's compute_volume_changes).
+          // Tick deltas carry per-tick new_vol - prev_vol instead, which
+          // would overwrite the windowed figure with near-zero noise
+          // between fulls — drop them from delta patches so the last
+          // full-build value survives until the next snapshot.
+          delete patch.ceVolChg;
+          delete patch.peVolChg;
           Object.assign(existingRow, patch);
           for(const field of removedFields) delete existingRow[field];
         } else {

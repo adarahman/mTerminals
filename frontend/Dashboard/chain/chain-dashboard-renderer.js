@@ -22,59 +22,6 @@ ChainView.prototype.buildMarketOverviewHtml = function(activeSegment = app.ui.ma
   </div>`;
 };
 
-ChainView.prototype.buildMarketPulseHtml = function(d) {
-  const display = typeof resolveEquitySpotDisplay === 'function'
-    ? resolveEquitySpotDisplay(d)
-    : { spotChange: d.spotChange, spotChgPct: d.spotChgPct };
-  const finite = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
-  const signed = (value, digits = 0) => `${Number(value) > 0 ? '+' : ''}${Number(value).toLocaleString('en-IN', { maximumFractionDigits: digits })}`;
-  const direction = finite(display.spotChgPct)
-    ? Number(display.spotChgPct) > 0 ? 'Advancing' : Number(display.spotChgPct) < 0 ? 'Declining' : 'Flat'
-    : 'Awaiting price data';
-
-  const velocity = (d.oiVelocity || []).find(block => Number(block.window) === 5);
-  const oiDelta = velocity?.rows?.reduce((sum, row) => sum + (Number(row.ceDOI) || 0) + (Number(row.peDOI) || 0), 0);
-  const volumeDelta = (d.chain || []).reduce((sum, row) => sum + (Number(row.ceVolChg) || 0) + (Number(row.peVolChg) || 0), 0);
-  const flowReady = Boolean(velocity?.rows?.length || (d.chain || []).some(row => finite(row.ceVolChg) || finite(row.peVolChg)));
-  const flowText = flowReady
-    ? `5m ΔOI ${Number.isFinite(oiDelta) ? signed(oiDelta) : '—'} · volume change ${signed(volumeDelta)}`
-    : 'OI / volume changes unavailable';
-  const confirmation = d.capitalConfirmation || {};
-  const futuresOptions = d.futuresOptionsDivergence || {};
-  const alignment = futuresOptions.status || confirmation.confirmation || 'Confirmation unavailable';
-  const pcr = finite(d.totalPCR) ? `PCR ${fmtN(d.totalPCR, 2)}` : 'PCR unavailable';
-  const oiPcr = finite(d.oiChgPCR) ? `ΔOI PCR ${fmtN(d.oiChgPCR, 2)}` : '';
-  const greeks = getVisibleRangeGreeks(d);
-  const flip = computeGammaFlip(greeks, activeAtm(d));
-  const netGex = computeNetGEX(greeks);
-  const gammaTone = netGex < 0 ? 'caution' : 'positive';
-  const gamma = `${netGex < 0 ? 'Short gamma' : 'Long gamma'} · Net GEX ${fmtN(netGex, 3)}B${flip ? ` · Flip ${fmtI(flip.strike)}` : ' · no flip in range'}`;
-  const theta = getThetaDecayMetric(greeks, activeAtm(d), d);
-  const thetaElevated = theta.available && theta.thetaPct > THETA_DECAY_ALERT_THRESHOLD_PCT;
-  const thetaAttention = thetaElevated || (theta.available && theta.rising);
-  const thetaText = theta.available
-    ? `Theta ${fmtN(theta.thetaPct, 1)}%/day${thetaAttention ? (theta.thetaPct > THETA_DECAY_ALERT_THRESHOLD_PCT ? ' · Fast decay' : ' · Rising') : ''}`
-    : 'Theta alert unavailable';
-  const moveConflict = finite(display.spotChgPct) && /divergence|conflict/i.test(alignment);
-  const read = moveConflict
-    ? `${direction} price action; participation / options are not aligned. Check the confirmation detail.`
-    : `${direction} session move. Check participation and structure for context; confirmation is ${alignment.toLowerCase()}.`;
-
-  const item = (key, label, headline, detail, href, tone = 'neutral', extraClass = '') => `
-    <button class="pulse-row pulse-row--${tone}${extraClass ? ` ${extraClass}` : ''}" type="button" onclick="${href}" aria-label="${label}: ${headline}. Open details">
-      <span class="pulse-row-label">${label}</span>
-      <span class="pulse-row-main"><strong>${headline}</strong><small>${detail}</small></span>
-      <span class="pulse-row-link">Details <span aria-hidden="true">↗</span></span>
-    </button>`;
-
-  return `<section class="market-pulse" id="market-pulse" aria-label="Market Pulse summary">
-    <div class="market-pulse-heading"><div class="market-pulse-title-wrap"><span class="pulse-kicker pulse-read-trigger" tabindex="0" aria-label="The session at a glance. Show session read" aria-describedby="market-pulse-read">THE SESSION AT A GLANCE ⓘ</span><div class="market-pulse-read" id="market-pulse-read" role="tooltip">${escapeHtml(read)}</div></div></div>
-    <div class="pulse-rows">
-      ${item('participation', 'Participation', flowText, 'Futures context in the header · option OI and volume activity', "secJump('zone-capital-flow')", flowReady ? 'neutral' : 'muted')}
-      ${item('structure', 'Structure', `${pcr}${oiPcr ? ` · ${oiPcr}` : ''}`, `${gamma} · ${thetaText}`, "openGreeksModal()", thetaAttention ? 'caution' : gammaTone, thetaElevated ? 'pulse-row--theta-fast' : '')}
-    </div>
-  </section>`;
-};
 
 ChainView.prototype.patchTopBarAndDecision = function(d) {
   if (!d) return;
@@ -332,7 +279,13 @@ ChainView.prototype.buildGreeksMoneynessHtml = function(d) {
       ontoggle="if(this.open&&window.resizeGreeksMoneynessChart)requestAnimationFrame(()=>window.resizeGreeksMoneynessChart('greeksChart'))">
       <summary class="greeks-moneyness-summary">
         <span class="section-title"><span class="section-icon">Δ</span>Greeks by Moneyness</span>
-        <span class="greeks-moneyness-atm">ATM ${fmtI(d.atm)} · Δ ${fmtN(d.atmDelta,3)} · Γ ${fmtN(d.atmGamma,4)} · Θ ${fmtN(d.atmTheta,2)} · Vega ${fmtN(d.atmVega,2)}</span>
+        <div class="atm-greeks-summary" aria-label="ATM Greeks at ${fmtI(d.atm)}">
+          <div class="atm-greeks-heading" id="atm-greeks-heading">ATM ${fmtI(d.atm)}</div>
+          <div><span>Delta</span><strong id="atm-greek-delta">${fmtN(d.atmDelta,4)}</strong></div>
+          <div title="Gamma scaled ×10,000 for readability"><span>Gamma ×10⁴</span><strong id="atm-greek-gamma">${fmtN(d.atmGamma,4)}</strong></div>
+          <div><span>Theta/day</span><strong id="atm-greek-theta" class="bear">${fmtN(d.atmTheta,2)}</strong></div>
+          <div><span>Vega</span><strong id="atm-greek-vega">${fmtN(d.atmVega,2)}</strong></div>
+        </div>
         <span class="greeks-moneyness-details-link">Chart details <span aria-hidden="true">⌄</span></span>
       </summary>
       <div class="greeks-moneyness-body">
@@ -345,13 +298,6 @@ ChainView.prototype.buildGreeksMoneynessHtml = function(d) {
         <div class="chart-expand-wrap greeks-moneyness-chart" role="button" tabindex="0" aria-label="Expand Greeks by Moneyness chart" onclick="openGreeksChartModal()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openGreeksChartModal();}" title="Click to expand">
           <span class="chart-expand-icon" title="Expand">⤢</span>
           <canvas id="greeksChart" role="img" aria-label="Line chart showing how delta, gamma, theta, and vega change shape from deep OTM through ATM to deep ITM for a call option, updated live from the option chain.">Delta rises steadily from OTM to ITM. Gamma, theta decay, and vega all peak at the at-the-money strike and fall off toward both deep ITM and deep OTM.</canvas>
-        </div>
-        <div class="atm-greeks-summary" aria-label="ATM Greeks at ${fmtI(d.atm)}">
-          <div class="atm-greeks-heading" id="atm-greeks-heading">ATM ${fmtI(d.atm)}</div>
-          <div><span>Delta</span><strong id="atm-greek-delta">${fmtN(d.atmDelta,4)}</strong></div>
-          <div title="Gamma scaled ×10,000 for readability"><span>Gamma ×10⁴</span><strong id="atm-greek-gamma">${fmtN(d.atmGamma,4)}</strong></div>
-          <div><span>Theta/day</span><strong id="atm-greek-theta" class="bear">${fmtN(d.atmTheta,2)}</strong></div>
-          <div><span>Vega</span><strong id="atm-greek-vega">${fmtN(d.atmVega,2)}</strong></div>
         </div>
       </div>
     </details>`;
@@ -670,7 +616,7 @@ ChainView.prototype.renderDashboard = function(d) {
   const activeWorkspace = app.ui.dashboardWorkspace || 'positioning';
   const activeDestination = app.ui.dashboardDestination || 'home';
   const activeAnalyticsSegment = app.ui.analyticsSegment || 'overview';
-  const activeMarketSegment = app.ui.marketSegment || 'overview';
+  const activeMarketSegment = app.ui.marketSegment || 'snapshot';
 
   // Primary desktop destinations group the existing analytical workspaces.
   // No analytics are duplicated or recomputed here.
@@ -717,12 +663,7 @@ ChainView.prototype.renderDashboard = function(d) {
   // Build the collapsed Greeks-by-Moneyness detail beneath the Pulse summary.
   const greeksMoneynessHtml = this.buildGreeksMoneynessHtml(d);
 
-  // ── LARGE EXECUTIVE BOXES (original 3-column positioning grid) ──
-  // Keep the exact markup so the live-refresh path can later compare it
-  // without immediately rebuilding this entire section on its first tick.
-  const executiveDashboardHtml = renderExecutiveDashboard(d);
   h += `<div class="market-segment-content" data-market-segment="pulse" id="zone-structure"${marketSegmentVisible('pulse')?'':' hidden'}>
-    ${this.buildMarketPulseHtml(d)}
     ${greeksMoneynessHtml}
   </div>`;
 
@@ -862,8 +803,6 @@ ChainView.prototype.renderDashboard = function(d) {
     }
   }
   if(dashEl) dashEl.dataset.stratsSig = _stratsSig;
-  const initialExecWrap = document.getElementById('exec-section-wrap');
-  if(initialExecWrap) initialExecWrap.dataset.lastHtml = executiveDashboardHtml;
   if (window.moveExpirySelectIntoTopBar) moveExpirySelectIntoTopBar();
   // Top-bar content (VIX pill, badges, etc.) can change its rendered
   // height on any tick, so re-measure the sticky stack after each rebuild.

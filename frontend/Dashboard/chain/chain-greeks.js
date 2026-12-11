@@ -4,10 +4,10 @@
 // for the full split rationale and load-order requirement (this file
 // must load after chain-view.js, and before dashboard.js).
 //
-// This file holds ChainView's Greeks/Net GEX rendering: the main-
-// dashboard alerts summary, the ATM Greeks card, and the full per-strike
-// Greeks & GEX table (the Greeks modal's content). Moved verbatim from
-// chain-views.js.
+// This file holds ChainView's Greeks/Net GEX rendering: theta decay
+// metrics (`getThetaDecayMetric`) and the full per-strike Greeks & GEX
+// table (`renderGreeksGex`, the Greeks modal's content). Moved verbatim
+// from chain-views.js.
 // ============================================================
 
 const THETA_DECAY_ALERT_THRESHOLD_PCT = 5;
@@ -104,162 +104,6 @@ function getThetaDecayMetric(greeks, atm, d) {
     && history[2].rate - history[0].rate >= THETA_DECAY_TREND_MIN_CHANGE_PCT;
   return { available: true, thetaPct, premiumBasis, rising };
 }
-
-  // ── GREEKS ALERTS (main-dashboard summary card) ──
-  // IA redesign step 2: scope tag added to the title so this card's raw,
-  // un-adjusted totalGEX (summed off the live greeks array) reads as
-  // distinct from the other two GEX-themed cards flagged in
-  // dashboard-redesign-proposal.md §1's "Same story for Gamma/GEX"
-  // paragraph — Advanced Analytics' GEX Table ("Top |GEX| Strikes",
-  // per-strike ranked view) and the Institutional Simulator's Net GEX
-  // Profile chart ("Scenario-Adjusted", vanna/IV-slider-adjusted, not the
-  // live figure). Same underlying greeks array, three different
-  // treatments of it.
-  //
-  // CORRECTION (step 6 audit): this card was labeled "Live, Whole-Chain"
-  // but both call sites (exec-view.js's renderExecutiveDashboard and
-  // chain-renderer.js's patchOuterHtmlIfChanged('greeks-alerts-card', ...))
-  // actually pass it `greeks` filtered through getFilteredChain(d) — the
-  // same user-controlled ±N strike range Range PCR uses, not the true
-  // full chain (getFilteredChain only returns the unfiltered chain when
-  // the range selector is set to "All", _chainRange===9999). Relabeled to
-  // "Live, Visible Range" to match what's actually computed, same honesty
-  // Range PCR already gets on the neighboring Chain Snapshot card,
-  // instead of silently changing a live gamma/GEX alert's scope as a
-  // side effect of a labeling fix. If true whole-chain GEX is wanted
-  // here later, that's a deliberate follow-up (pass d.greeks unfiltered),
-  // not this one.
-  // The full per-strike Greeks/GEX table (Δ/Γ/Θ/Vega tabs + Net GEX +
-  // Regime columns) moved out of the main dashboard into its own modal —
-  // openGreeksModal()/closeGreeksModal() in ModalManager, mirroring the
-  // existing OI Dashboard modal — so it never crowds the main view. What
-  // stays inline here is just the handful of things worth reacting to:
-  // a gamma-flip strike sitting inside the visible ATM range, a
-  // short-gamma dealer regime (hedging flows amplify rather than dampen
-  // moves), and unusually fast theta burn relative to the ATM straddle's
-  // own premium. The %/day threshold below is a tunable heuristic — the
-  // backend doesn't send an explicit "this is high" flag — not a value
-  // pulled from the payload.
-ChainView.prototype.buildGreeksAlertsHtml = function(greeks, atm, d) {
-  // computeNetGEX/computeGammaFlip (metrics.js, IA redesign step 6) —
-  // `greeks` is whatever scope the caller passed in (currently always
-  // visible-range, see the callers' own comments); this function doesn't
-  // decide the scope, it just computes off whatever array it's given.
-  const totalGEX = computeNetGEX(greeks);
-  const flipRow  = computeGammaFlip(greeks, atm);
-  const thetaMetric = getThetaDecayMetric(greeks, atm, d || {});
-
-  const alerts=[];
-  if(flipRow){
-    alerts.push({
-      icon:'∿', clr:'var(--amber)',
-      title:'GAMMA FLIP',
-      text:`Regime crosses ${flipRow.netGEX>=0?'short → long':'long → short'} γ here`,
-      num: fmtI(flipRow.strike)
-    });
-  }
-  if(totalGEX<0){
-    alerts.push({
-      icon:'↘', clr:'var(--red)',
-      title:'SHORT Γ',
-      text:'Dealer hedging flows likely amplify moves',
-      num: fmtN(totalGEX,3)+'B'
-    });
-  } else {
-    // Was previously omitted whenever totalGEX>=0, which made this row
-    // disappear entirely any time net dealer gamma crossed zero (even a
-    // tick-to-tick flicker right around the boundary) instead of just
-    // updating in place — the row should always reflect the current
-    // regime, not vanish for one side of it.
-    alerts.push({
-      icon:'↗', clr:'var(--green)',
-      title:'LONG Γ',
-      text:'Dealer hedging flows likely dampen moves',
-      num: fmtN(totalGEX,3)+'B'
-    });
-  }
-  // VANNA MULTIPLIER — same formula already used for the F&O Simulator's
-  // initial-paint value (see renderDashboard()'s simulator section in
-  // chain-renderer.js: `1.0 + Math.abs(totalGEX) / 30`), off the same
-  // totalGEX already computed above, so this row can't drift out of sync
-  // with what the simulator itself shows.
-  const vannaMultiplier = 1.0 + Math.abs(totalGEX) / 30;
-  alerts.push({
-    icon:'ν', clr:'var(--amber)',
-    title:'VANNA',
-    text:'GEX-implied vol-move sensitivity multiplier',
-    num: fmtN(vannaMultiplier,2)+'x'
-  });
-  // The trend label requires three distinct fresh snapshots, not a single
-  // quote move. Theta remains an informational metric, never an order signal.
-  const thetaElevated = thetaMetric.available
-    && thetaMetric.thetaPct > THETA_DECAY_ALERT_THRESHOLD_PCT;
-  const thetaAttention = thetaElevated || thetaMetric.rising;
-  const thetaColor = !thetaMetric.available
-    ? 'var(--txt3)'
-    : thetaElevated
-      ? 'var(--red)'
-      : thetaMetric.rising ? 'var(--amber)' : 'var(--blue)';
-  const thetaText = !thetaMetric.available
-    ? `Unavailable — ${thetaMetric.reason}`
-    : `${thetaElevated ? 'High modeled decay' : 'Below the 5%/day high-decay heuristic'}; ${thetaMetric.premiumBasis}.`
-      + `${thetaMetric.rising ? ' Rate rising across 3 fresh snapshots.' : ''} Not a trade signal.`;
-  alerts.unshift({
-    kind:'theta',
-    icon:'θ', clr: thetaColor,
-    title:'THETA WATCH · ATM STRADDLE',
-    text: thetaText,
-    num: thetaMetric.available ? fmtN(thetaMetric.thetaPct,1)+'%/day' : '—'
-  });
-
-  // Icon-badge row layout — circular colour-coded icon, title + description
-  // stacked on the left, headline number on the right. Matches the
-  // redesign mockup's alert-row treatment; replaces the older flat
-  // .alert-row/.flag pill (single line: flag + text + num) which read as
-  // a dense list rather than a set of individually scannable signals.
-  // Self-contained inline styles (same approach as buildChainSummaryHtml)
-  // rather than new CSS classes, since panels.css isn't in scope here.
-  const rows = alerts.length
-    ? alerts.map((a,i)=>{
-      const thetaWatch = a.kind === 'theta';
-      const rowStyle = thetaWatch
-        ? `display:flex;align-items:center;gap:14px;padding:${thetaAttention ? '16px 14px' : '12px'};background:color-mix(in srgb, ${a.clr} ${thetaAttention ? '16%' : '7%'}, var(--bg-0));border:1px solid color-mix(in srgb, ${a.clr} ${thetaAttention ? '58%' : '28%'}, transparent);border-left:${thetaAttention ? '5px' : '3px'} solid ${a.clr};border-radius:8px;margin:6px 0 10px;${thetaAttention ? 'box-shadow:0 0 0 1px color-mix(in srgb, var(--red) 10%, transparent),0 5px 18px color-mix(in srgb, var(--red) 14%, transparent);' : ''}`
-        : `display:flex;align-items:center;gap:12px;padding:10px 2px;${i<alerts.length-1?'border-bottom:1px solid var(--border);':''}`;
-      const iconSize = thetaWatch ? thetaAttention ? 50 : 42 : 38;
-      const titleSize = thetaWatch ? thetaAttention ? 13.5 : 12 : 11.5;
-      const valueSize = thetaWatch ? thetaAttention ? 24 : 20 : 15;
-      return `
-      <div data-alert-kind="${thetaWatch ? 'theta-watch' : 'market-context'}" ${thetaWatch ? 'role="status" aria-live="polite"' : ''} style="${rowStyle}">
-        <div style="width:${iconSize}px;height:${iconSize}px;flex:0 0 ${iconSize}px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:color-mix(in srgb, ${a.clr} 16%, transparent);${thetaWatch ? '' : `border:1px solid color-mix(in srgb, ${a.clr} 45%, transparent);`}">
-          <span style="font-size:${thetaWatch ? 21 : 17}px;color:${a.clr};line-height:1;">${a.icon}</span>
-        </div>
-        <div style="flex:1;min-width:0;">
-          <div style="font-size:${titleSize}px;font-weight:800;color:${a.clr};letter-spacing:.03em;">${a.title}</div>
-          <div style="font-size:${thetaWatch ? 12 : 11}px;color:var(--txt3);line-height:1.45;margin-top:3px;">${a.text}</div>
-        </div>
-        <div style="font-size:${valueSize}px;font-weight:800;color:var(--txt);white-space:nowrap;flex:0 0 auto;">${a.num}</div>
-      </div>`;
-    }).join('')
-    : `<div class="dd-empty">No Greek alerts right now — γ regime stable, theta normal.</div>`;
-
-  const gammaSummary = totalGEX < 0 ? 'Short gamma' : 'Long gamma';
-  const thetaSummary = thetaMetric.available
-    ? `${fmtN(thetaMetric.thetaPct,1)}%/day theta`
-    : 'Theta unavailable';
-  const exposureSummary = `${gammaSummary} · Net GEX ${fmtN(totalGEX,3)}B · ${thetaSummary}`;
-
-  return `<div class="section-card sc-violet" id="greeks-alerts-card" style="min-width:0;">
-    <button class="section-header nav-card-header" onclick="openGreeksModal()"
-       aria-label="Open Greeks &amp; GEX — view full table" title="Open full Greeks &amp; GEX table">
-      <span class="section-title nav-card-header-label"><span class="section-icon">Δ</span>Greeks / Net GEX <span class="section-sub">Θ WATCH · Live, Visible Range</span></span>
-      <span class="nav-card-header-arrow" aria-hidden="true">↗</span>
-    </button>
-    <div class="greeks-watch-summary" title="${escapeHtml(exposureSummary)}">${escapeHtml(exposureSummary)}</div>
-    <div class="greeks-hover-content" style="display:flex;flex-direction:column;padding:2px 0;">
-      ${rows}
-    </div>
-  </div>`;
-};
 
   // Merged Greeks + Net GEX table. One <td> per strike shared by both
   // datasets (previously two separate cards each repeating the strike

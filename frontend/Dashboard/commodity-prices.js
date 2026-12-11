@@ -200,6 +200,10 @@ class CommodityPricesView {
     }
     const pulseSection = document.querySelector('#commodity-dashboard-slot [data-market-segment="pulse"]');
     if (pulseSection) pulseSection.id = 'commodity-market-pulse-section';
+    const pulseHost = document.getElementById('commodity-market-pulse-shared');
+    if (pulseHost) pulseHost.replaceChildren();
+    const chainHost = document.getElementById('commodity-chain-shared');
+    if (chainHost) chainHost.replaceChildren();
   }
 
   select(symbol) {
@@ -1458,17 +1462,16 @@ class CommodityPricesView {
 
   _renderSharedMarketPulse(data = this._toSharedDashboardData()) {
     if (window.dashboardInstrumentMode !== 'commodity') return;
+    if (typeof isCardClickPending === 'function' && isCardClickPending('greeksMoneyness')) return;
     const pulseSection = document.querySelector('#commodity-dashboard-slot [data-market-segment="pulse"]');
     if (pulseSection) pulseSection.id = 'zone-structure';
     const host = document.getElementById('commodity-market-pulse-shared');
     const chainView = typeof app !== 'undefined' && app.chain;
-    if (!host || !chainView || typeof chainView.buildMarketPulseHtml !== 'function') return;
+    if (!host || !chainView || typeof chainView.buildGreeksMoneynessHtml !== 'function') return;
     const existingGreeks = host.querySelector('#sec-greeks-moneyness');
     const greeksOpen = Boolean(existingGreeks && existingGreeks.open);
-    const greeksHtml = typeof chainView.buildGreeksMoneynessHtml === 'function'
-      ? chainView.buildGreeksMoneynessHtml(data)
-      : '';
-    host.innerHTML = `${chainView.buildMarketPulseHtml(data)}${greeksHtml}`;
+    const greeksHtml = chainView.buildGreeksMoneynessHtml(data);
+    host.innerHTML = greeksHtml;
     const refreshedGreeks = host.querySelector('#sec-greeks-moneyness');
     if (refreshedGreeks && greeksOpen) refreshedGreeks.open = true;
     if (typeof bindCardClickGuard === 'function' && refreshedGreeks) {
@@ -1561,6 +1564,7 @@ class CommodityPricesView {
         ceIV: null, peIV: null, ceChgOI: null, peChgOI: null,
         ceChg: null, peChg: null, ceCapitalFlow: null, peCapitalFlow: null,
         cePremiumLocked: null, pePremiumLocked: null,
+        ceVolChg: null, peVolChg: null,
       };
       const side = contract.type === 'CE' ? 'ce' : 'pe';
       row[`${side}OI`] = Number(contract.oi) || 0;
@@ -1579,6 +1583,8 @@ class CommodityPricesView {
       row[`${side}Chg`] = Number.isFinite(netChange) ? netChange : null;
       row[`${side}ChgPct`] = Number.isFinite(percentChange) ? percentChange : null;
       row[`${side}Vol`] = Number(contract.volume) || 0;
+      const volChg = contract.volume_change == null ? null : Number(contract.volume_change);
+      row[`${side}VolChg`] = Number.isFinite(volChg) ? volChg : null;
       row[`${side}IV`] = contract.iv == null ? null : Number(contract.iv);
       const oiChange = contract.oi_change == null ? null : Number(contract.oi_change);
       row[`${side}ChgOI`] = Number.isFinite(oiChange) ? oiChange : null;

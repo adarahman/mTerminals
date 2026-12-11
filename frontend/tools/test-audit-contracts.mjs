@@ -27,7 +27,7 @@ const checks = [
   ['all 22 historical findings have a disposition', (current.match(/\| P[012]-\d\d /g) || []).length === 22],
   ['persistent feed status evidence exists', template.includes('id="feed-status-pill"') && template.includes('data-source-status-pill') && template.includes('id="dataSourceSelect"')],
   ['strike handoff evidence exists', sync.includes('openOptionChainAtStrike') && sync.includes('openStrikeDetailReportModal(n)')],
-  ['compact breakpoint evidence exists', responsive.includes('@media (max-width:1279px)') && responsive.includes('.exec-grid{grid-template-columns:1fr;}')],
+  ['compact breakpoint evidence exists', responsive.includes('@media (max-width:1279px)') && responsive.includes('.capital-flow-grid,')],
   ['modal accessibility evidence exists', modal.includes('aria-modal') && modal.includes('invoker.focus()') && modal.includes("e.key !== 'Tab'")],
   ['metric ownership evidence exists', template.includes('<span>Max Pain</span>') && execView.includes('capital-concentration-wall-label') && execView.includes('FII / DII Cash Flow')],
   ['D-12 ledger evidence exists', execView.includes('oic-ledger-row') && execView.includes('footprintRanked')],

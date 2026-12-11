@@ -244,9 +244,7 @@ function patchChainSummaryHeadlines(card, chain) {
         chain, _data, Boolean(window._marketDisclosureState?.oiSummary),
       ),
     );
-    return;
-  }
-  if (capitalCard) {
+  } else if (capitalCard) {
     const capitalValue = capitalCard.querySelector('[data-live-capital-flow]');
     if (capitalValue) {
       const amount = Math.abs(capital.netFlow);
@@ -269,6 +267,15 @@ function patchChainSummaryHeadlines(card, chain) {
     capitalCard.querySelectorAll('.oi-snap-title, .oi-snap-head-net').forEach((el) => {
       el.title = capital.flowScopeTitle;
     });
+    const contextMini = capitalCard.querySelector('.capital-context-mini');
+    if (contextMini && typeof app.oiFlow.buildCapitalFlowSnapshotHtml === 'function') {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = app.oiFlow.buildCapitalFlowSnapshotHtml(chain, _data, false).trim();
+      const freshContext = tpl.content.querySelector('.capital-context-mini');
+      if (freshContext && freshContext.innerHTML !== contextMini.innerHTML) {
+        contextMini.innerHTML = freshContext.innerHTML;
+      }
+    }
   }
   card.querySelectorAll('.oi-snap-card[open]').forEach(_refreshOpenedSnapshotCard);
 }
@@ -290,10 +297,6 @@ ChainView.prototype._rerenderChainPanels = function() {
   }
   if(!_data) return;
   if(app.modal && typeof app.modal._updateOptionChainContext === 'function') app.modal._updateOptionChainContext();
-
-  // Market Pulse is a compact read of live price, flow, PCR and confirmation
-  // data, so keep it on the same tick cadence as the Option Snapshot.
-  patchOuterHtmlIfChanged('market-pulse', () => app.chain.buildMarketPulseHtml(_data));
 
   const chain          = getFilteredChain(_data);
   const atm            = activeAtm(_data);
@@ -390,9 +393,8 @@ ChainView.prototype._rerenderChainPanels = function() {
   // file) — never on a WS tick or expiry switch — so it went stale and
   // silently drifted from the OI Flow Snapshot card below (which *does*
   // refresh every tick), even though both read the exact same
-  // getFilteredChain(_data) source. Same fix as oi-flow-summary-card /
-  // greeks-alerts-card / atm-greeks-card just below: outerHTML-diff it in
-  // here too, so all four summary cards stay in lockstep tick-to-tick.
+  // getFilteredChain(_data) source. Same outerHTML-diff pattern as
+  // oi-flow-summary-card below, so summary cards stay in lockstep tick-to-tick.
   // FIX: this card's header (now a .nav-card-header link, previously the
   // "Full Chain" button — see components.css) was getting torn out from
   // under an in-progress click by the outerHTML swap below — same freeze
@@ -401,9 +403,10 @@ ChainView.prototype._rerenderChainPanels = function() {
   // dataset.lastHtml stays stale so the very next tick retries once the
   // click has committed, same as refreshDecisionBoxGuarded.
   const chainSummaryCard = document.getElementById('chain-summary-card');
+  const chainSummaryVisible = Boolean(chainSummaryCard && !chainSummaryCard.closest?.('[hidden]'));
   const expandedChain = document.getElementById('option-chain-table');
   const snapshotDetailsOpen = chainSummaryCard?.querySelector('.oi-snap-card[open]');
-  if(chainSummaryCard && expandedChain && !expandedChain.hidden){
+  if(chainSummaryVisible && expandedChain && !expandedChain.hidden){
     // Never replace the physical scroll container while it is expanded.
     // A wheel/trackpad gesture targets that exact DOM node; outerHTML
     // replacement detaches it mid-gesture and makes scrolling appear
@@ -434,7 +437,7 @@ ChainView.prototype._rerenderChainPanels = function() {
     const freshBadge = freshCard && freshCard.querySelector('.oi-snap-badge');
     if(currentBadge && freshBadge) currentBadge.textContent = freshBadge.textContent;
     chainSummaryCard.dataset.lastHtml = freshHtml;
-  } else if (chainSummaryCard && !snapshotDetailsOpen && chainSummaryCard.querySelector('.oi-snap-grid')) {
+  } else if (chainSummaryVisible && !snapshotDetailsOpen && chainSummaryCard.querySelector('.oi-snap-grid')) {
     // The compact Option Snapshot headlines change on every tick. Update
     // those values directly and defer the full summary template until its
     // expandable detail rows or chain table are open.
@@ -485,13 +488,6 @@ ChainView.prototype._rerenderChainPanels = function() {
   // refreshes independently from Capital Flow in Option Snapshot.
   patchOuterHtmlIfChanged('capital-concentration-card', () => app.exec.buildCapitalConcentrationCard(_data));
 
-  // 4b. Greeks Alerts card (gamma flip / short-gamma regime / theta decay)
-  // — now lives in the row2 Tier-2 row alongside Chain Summary and
-  // FII/DII, same outerHTML-diff treatment as the OI Flow card above, so
-  // an expiry switch reflects the new expiry's Greeks immediately instead
-  // of waiting for the next tick.
-  patchOuterHtmlIfChanged('greeks-alerts-card', () => app.chain.buildGreeksAlertsHtml(greeks, atm, _data));
-
   // 4b-ii. FII/DII Sentiment card — now rendered inside the Capital Flow
   // zone (see the h += oi-flow-section block in renderDashboard above),
   // but this incremental patch still finds it fine via getElementById
@@ -521,18 +517,10 @@ ChainView.prototype._rerenderChainPanels = function() {
     }
   });
 
-  // NOTE: the old "6. IV Surface" refresh block (targeting the now-removed
-  // #sec-iv .section-card) is gone — its content had merged into the
-  // iv-hv-skew-detail-card, which is itself now removed (2026-08-01) as a
-  // duplicate of Advanced Analytics' "IV Rank Details" card. Nothing
-  // needs a Tier-3 refresh block anymore; ATM Greeks refreshes as part of
-  // greeks-alerts-card below (4b), and Advanced Analytics refreshes as
-  // part of advanced-analytics-card further down.
-
-  // ATM Greeks — no longer a separate Tier-3 collapsible (2026-08-01);
-  // folded into the Δ Greeks / Net GEX exec card, so it refreshes as part
-  // of that card's own outerHTML-diff block (4b, buildGreeksAlertsHtml)
-  // instead of needing its own here.
+  // NOTE: the old IV Surface, iv-hv-skew-detail-card, and Greeks Alerts
+  // exec cards are gone; Market Pulse now surfaces PCR/Net GEX/Theta and
+  // ATM Greeks refreshes inside #sec-greeks-moneyness below, while Advanced
+  // Analytics refreshes inside advanced-analytics-card further down.
 
   // Volatility — new standalone Tier-3-style collapsible (IA redesign
   // step 7, first Advanced Analytics sub-card extracted out), same
@@ -617,38 +605,21 @@ ChainView.prototype._rerenderChainPanels = function() {
   // independently of whether the simulator panel exists or is active.
   if (app.strikeDetail) app.strikeDetail.refresh();
 
-  // ── 10. Executive dashboard (Market Health / Market Story / Top Movers) ────
-  // Same gap as above — this block was only ever built once, during the
-  // full renderDashboard() pass, so GEX/PCR/theta figures in these three
-  // cards went stale after an expiry-only switch.
-  // This wrapper sits alongside the Chain Snapshot card's nav-card-header
-  // link — reuses the 'chainSummary' guard key so it doesn't get replaced
-  // out from under that click either. Doesn't bind its own guard (no
-  // action buttons of its own), only checks the one chain-summary-card
-  // already owns.
-  patchOuterHtmlIfChanged('exec-section-wrap', () => {
-    // computeNetGEX (metrics.js, IA redesign step 6) — `greeks` here is
-    // the same visible-range array as renderDashboard's, so this stays
-    // consistent with what the Greeks/Net GEX Alerts card itself shows.
-    const totalGEX = computeNetGEX(greeks);
-    const execSnapshot = _data.totalGEX === totalGEX
-      ? _data
-      : Object.freeze({ ..._data, totalGEX });
-    return renderExecutiveDashboard(execSnapshot);
-  }, { guardKey: 'chainSummary' });
-
-  if (window.updateGreeksMoneynessChart) window.updateGreeksMoneynessChart(_data);
-  const atmGreekText = {
-    'atm-greeks-heading': `ATM ${fmtI(_data.atm)}`,
-    'atm-greek-delta': fmtN(_data.atmDelta,4),
-    'atm-greek-gamma': fmtN(_data.atmGamma,4),
-    'atm-greek-theta': fmtN(_data.atmTheta,2),
-    'atm-greek-vega': fmtN(_data.atmVega,2)
-  };
-  Object.entries(atmGreekText).forEach(([id,value]) => {
-    const el = document.getElementById(id);
-    if(el) el.textContent = value;
-  });
+  const greeksMoneynessCard = document.getElementById('sec-greeks-moneyness');
+  if (greeksMoneynessCard && !greeksMoneynessCard.closest?.('[hidden]')) {
+    if (window.updateGreeksMoneynessChart) window.updateGreeksMoneynessChart(_data);
+    const atmGreekText = {
+      'atm-greeks-heading': `ATM ${fmtI(_data.atm)}`,
+      'atm-greek-delta': fmtN(_data.atmDelta,4),
+      'atm-greek-gamma': fmtN(_data.atmGamma,4),
+      'atm-greek-theta': fmtN(_data.atmTheta,2),
+      'atm-greek-vega': fmtN(_data.atmVega,2)
+    };
+    Object.entries(atmGreekText).forEach(([id,value]) => {
+      const el = document.getElementById(id);
+      if(el) el.textContent = value;
+    });
+  }
 };
 
 // These detailed analytics sections are collapsed by default. Don't build

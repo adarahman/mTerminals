@@ -25,15 +25,16 @@ test('dashboard loads and exposes primary tools without page errors', async ({ p
   expect(pageErrors).toEqual([]);
 });
 
-test('Market workspace keeps Theta Watch visible without opening Greeks modal', async ({ page }) => {
+test('Home places Participation after structure metrics and Market Pulse has no duplicate rows', async ({ page }) => {
   await openDashboard(page);
   await page.evaluate(() => {
     window.parseAndRender(JSON.stringify({
       symbol:'NIFTY', expiry:'31-DEC-2099', spot:24800, atm:24800,
       chain:[{
         strike:24800, ceBid:9, ceAsk:11, peBid:19, peAsk:21,
-        ceLTP:10, peLTP:20,
+        ceLTP:10, peLTP:20, ceVolChg:5, peVolChg:4,
       }],
+      totalPCR:1.2,
       greeks:[{ strike:24800, cTheta:-1, pTheta:-1, netGEX:0 }],
       lastUpdated:new Date().toISOString(),
     }));
@@ -42,12 +43,14 @@ test('Market workspace keeps Theta Watch visible without opening Greeks modal', 
       lastMessageAt:Date.now(),
     };
   });
+  const glanceLabels = await page.locator('#sec-decision .short-horizon-glance .glance-chip > span').allTextContents();
+  expect(glanceLabels.indexOf('Participation')).toBeGreaterThan(glanceLabels.indexOf('PCR'));
+
   await page.locator('button[data-primary-nav="market"]').click();
   await page.locator('.market-segment-nav [data-market-key="pulse"]').click();
 
-  const pulse = page.locator('#market-pulse');
-  await expect(pulse).toBeVisible();
-  await expect(pulse).toContainText(/Theta \d+\.\d+%\/day/);
+  await expect(page.locator('#market-pulse')).toHaveCount(0);
+  await expect(page.locator('#sec-greeks-moneyness')).toBeVisible();
   await expect(page.locator('#greeks-dashboard-modal')).not.toHaveClass(/open/);
 });
 

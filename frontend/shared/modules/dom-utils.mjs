@@ -2,7 +2,7 @@
 
 /**
  * @template T
- * @typedef {{ guardKey?: string, bindGuard?: boolean, shouldSkip?: (el: HTMLElement) => boolean, preserveState?: (el: HTMLElement) => T, restoreState?: (el: HTMLElement, state: T | undefined) => void }} PatchOuterOptions
+ * @typedef {{ guardKey?: string, bindGuard?: boolean, patchHidden?: boolean, shouldSkip?: (el: HTMLElement) => boolean, preserveState?: (el: HTMLElement) => T, restoreState?: (el: HTMLElement, state: T | undefined) => void }} PatchOuterOptions
  */
 
 /**
@@ -112,6 +112,7 @@ export function patchOuterHtmlIfChanged(elId, buildHtml, opts) {
   const options = opts || {};
   const el = document.getElementById(elId);
   if (!el) return;
+  if (!options.patchHidden && el.closest?.('[hidden]')) return;
   if (options.guardKey && isCardClickPending(options.guardKey)) return;
   if (options.shouldSkip && options.shouldSkip(el)) return;
   const freshHtml = buildHtml();

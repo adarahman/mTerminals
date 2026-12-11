@@ -2158,14 +2158,26 @@ ChainView.prototype._buildGlanceChipsHtml = function(d) {
   const chip = (label, valueHtml, tone, title) => chips.push(
     `<div class="glance-chip${tone ? ` glance-chip--${tone}` : ''}" title="${escapeHtml(title || '')}"><span>${escapeHtml(label)}</span><strong>${valueHtml}</strong></div>`);
 
-  if (finite(d.totalPCR)) {
-    const doi = finite(d.oiChgPCR) ? ` · ΔOI ${fmtN(d.oiChgPCR, 2)}` : '';
-    chip('PCR', `${fmtN(d.totalPCR, 2)}${doi}`, '', 'Put/Call open-interest ratio across visible strikes');
-  }
-
   const greeks = typeof getVisibleRangeGreeks === 'function' ? getVisibleRangeGreeks(d) : [];
   const atm = typeof activeAtm === 'function' ? activeAtm(d) : null;
-  const netGex = typeof computeNetGEX === 'function' ? computeNetGEX(greeks) : NaN;
+  const linkChip = greeks.length
+    ? `<button type="button" class="glance-chip glance-chip--link" onclick="openGreeksModal()" title="Open the per-strike Greeks &amp; Net GEX table"><span>Chart</span><strong>Greeks / GEX ↗</strong></button>`
+    : '';
+
+  const fallbackChain = !finite(d.totalPCR) && Array.isArray(d.chain) && d.chain.length
+    && typeof getFilteredChain === 'function' && typeof computeRangeChainTotals === 'function'
+    ? computeRangeChainTotals(getFilteredChain(d))
+    : null;
+  const resolvedPcr = finite(d.totalPCR) ? Number(d.totalPCR)
+    : (fallbackChain && finite(fallbackChain.pcr) ? Number(fallbackChain.pcr) : null);
+  if (resolvedPcr != null) {
+    const doi = finite(d.oiChgPCR) ? ` · ΔOI ${fmtN(d.oiChgPCR, 2)}` : '';
+    chip('PCR', `${fmtN(resolvedPcr, 2)}${doi}`, '', 'Put/Call open-interest ratio across visible strikes');
+  }
+
+  const netGex = greeks.length && !d.optionsUnavailable && typeof computeNetGEX === 'function'
+    ? computeNetGEX(greeks)
+    : NaN;
   if (Number.isFinite(netGex)) {
     const flip = typeof computeGammaFlip === 'function' ? computeGammaFlip(greeks, atm) : null;
     const flipText = flip ? ` · Flip ${fmtI(flip.strike)}` : '';
@@ -2180,5 +2192,17 @@ ChainView.prototype._buildGlanceChipsHtml = function(d) {
       fast ? 'caution' : '', 'Estimated daily theta decay at the ATM strike');
   }
 
-  return chips.join('');
+  const vel5 = (d.oiVelocity || []).find(b => Number(b.window) === 5);
+  const flowReady = Boolean(vel5?.rows?.length
+    || (d.chain || []).some(r => finite(r.ceVolChg) || finite(r.peVolChg)));
+  if (flowReady) {
+    const oiDelta = (vel5?.rows || []).reduce((s, r) => s + (Number(r.ceDOI) || 0) + (Number(r.peDOI) || 0), 0);
+    const volDelta = (d.chain || []).reduce((s, r) => s + (Number(r.ceVolChg) || 0) + (Number(r.peVolChg) || 0), 0);
+    const fmtSignedCompact = typeof fmtCrLK === 'function'
+      ? v => `${Number(v) > 0 ? '+' : ''}${fmtCrLK(v)}`
+      : v => fmtN(v, 0);
+    chips.push(`<button type="button" class="glance-chip glance-chip--action" onclick="secJump('zone-capital-flow')" title="5-minute OI and volume change — open Participation evidence"><span>Participation</span><strong>OI ${fmtSignedCompact(oiDelta)} · Vol ${fmtSignedCompact(volDelta)} ↗</strong></button>`);
+  }
+
+  return linkChip + chips.join('');
 };

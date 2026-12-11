@@ -318,7 +318,7 @@ class UiControls {
    *   Decision anchor and live market header.
    *
    * Market
-   *   Market Research landing with pulse, snapshot, flow and chain segments.
+   *   Market Research landing with pulse and snapshot segments.
    *
    * Analytics
    *   Analytics Research landing with participation, institutional and validation segments.
@@ -399,6 +399,20 @@ class UiControls {
       if(advancedAnalytics){
         advancedAnalytics.open = true;
         this.scrollExpandedCardIntoView(advancedAnalytics);
+      }
+    }
+
+    // Hidden workspaces/segments skip live-tick patching; sync newly revealed
+    // containers immediately so switching tabs never shows stale data.
+    if((next === 'market' || next === 'analytics') && !this._restoringUiState){
+      if(window.dashboardInstrumentMode === 'commodity' && window.commodityPrices && next === 'market'){
+        const pulseSection = document.querySelector('#commodity-dashboard-slot [data-market-segment="pulse"]');
+        if(pulseSection && !pulseSection.hidden && typeof window.commodityPrices._renderSharedMarketPulse === 'function'){
+          window.commodityPrices._renderSharedMarketPulse();
+        }
+      }
+      if(typeof window._rerenderChainPanels === 'function' && typeof _data !== 'undefined' && _data){
+        window._rerenderChainPanels();
       }
     }
   });

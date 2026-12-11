@@ -222,11 +222,10 @@
 </div>
 
 <!-- ── GREEKS / GEX MODAL OVERLAY (same-screen, no new window) ──
-     Full per-strike Greeks/GEX table, moved out of the main dashboard so
-     the main view only shows the compact alerts card (#greeks-alerts-card,
-     built by ChainView.buildGreeksAlertsHtml()) — gamma flip / short-gamma
-     regime / high theta decay flags, with a "Full Table →" button that
-     opens this modal. Not an iframe like the OI Flow modal above:
+     Full per-strike Greeks/GEX table, opened from Market Pulse's Structure
+     row via openGreeksModal()/closeGreeksModal() in ModalManager, mirroring
+     the OI Dashboard modal so it never crowds the main view. Not an iframe
+     like the OI Flow modal above:
      ChainView.renderGreeksGex() already writes straight into
      #grkgex-content/#grkgex-footer below on every render and live tick
      (those ids used to sit inline in the dashboard template — moving them

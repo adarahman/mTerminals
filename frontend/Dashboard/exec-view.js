@@ -5,81 +5,13 @@
 // load after it.
 // ============================================================
 
-// Hoisted — was defined identically inside both renderExecutiveDashboard
-// and buildFiiDiiComparisonHtml.
+// Shared signed numeric formatter used across ExecView cards.
 const fmtSigned = (v, dp=0) => {
   const n = Number(v)||0;
   return `${n>=0?'+':''}${fmtN(n,dp)}`;
 };
 
 class ExecView {
-  renderExecutiveDashboard(d){
-  // ── Use Decision Engine output if available ───────────────────────────────
-  const dec       = d.decision || {};
-  const decBias   = dec.bias || '';           // BULLISH | BEARISH | NEUTRAL | CONFLICTED
-
-  return `
-<div id="exec-section-wrap">
-<div class="exec-grid exec-grid--context">
-
-  <!-- ── CARD 1: MARKET CONTEXT & RANGE ── -->
-  <!-- Only context not already owned by the hero/top bar lives here. -->
-  <div class="exec-card c-blue">
-    <div class="exec-title" tabindex="0" aria-label="Market Context &amp; Range. Hover or focus for more details">
-      <span>📊 Market Context &amp; Range</span>
-    </div>
-    ${(() => {
-      const atmStraddlePrem = (d.callPremium||0) + (d.putPremium||0);
-      const enginePickName = dec.autoStrategy?.name || null;
-      return `
-        <div class="exec-market-summary" title="Expected move is estimated from the selected expiry ATM straddle; theta shows estimated daily time decay.">
-          <span>Expected move</span><strong>±${Math.round(atmStraddlePrem)}</strong>
-          <span class="exec-market-summary-divider">·</span><span>ATM Θ/day</span><strong>${fmtN(d.atmTheta,2)}</strong>
-        </div>
-        ${enginePickName ? `<div style="font-size:11px;line-height:1.4;color:var(--txt2);">Engine Pick <strong style="color:var(--amber);">${escapeHtml(enginePickName)}</strong></div>` : ''}
-        <div class="exec-card-hover-content">
-        <div style="font-size:12px;line-height:1.55;color:var(--txt2);padding:2px 0 10px;">Expected range and premium context for the selected expiry.</div>
-        <div class="kv-grid">
-          <div class="kv"><span class="k">Call Premium</span><span class="v">₹${fmtN(d.callPremium||0,1)}</span></div>
-          <div class="kv"><span class="k">Put Premium</span><span class="v">₹${fmtN(d.putPremium||0,1)}</span></div>
-        </div>
-        </div>`;
-    })()}
-  </div>
-
-  <!-- ── CARD 2: GREEKS / NET GEX ── -->
-  <!-- Compact dealer-exposure context beside Market Context. The Option
-       Chain Snapshot now owns the full row below this context grid. -->
-  ${(() => {
-    const gAtm = activeAtm(d);
-    // getVisibleRangeGreeks (metrics.js, IA redesign step 6) — same
-    // visible-range filter chain-renderer.js's renderDashboard/
-    // _rerenderChainPanels use for this same card's per-tick patch, so
-    // the initial render and every subsequent tick agree on scope.
-    const gGreeks = getVisibleRangeGreeks(d);
-    return app.chain.buildGreeksAlertsHtml(gGreeks, gAtm, d);
-  })()}
-
-  <!-- Cards 4-6 (Market Regime & Smart Money / Institutional Footprint
-       Score / Capital Concentration) moved out of this grid — IA redesign
-       step 1 (Zone reorg, see dashboard-redesign-proposal.md §2.1/§5).
-       Capital Concentration now belongs to the Market Research Capital Flow view;
-       Market Regime now sits in Advanced Analytics beside its confirmation
-       vote. The separate Footprint Score list is omitted because the
-       Institutional Activity Crux already summarizes ranked strikes. -->
-
-</div>
-
-<!-- FII/DII Sentiment used to render here, full-width below the exec
-     grid. It now lives in the Capital Flow zone (chain-renderer.js),
-     grouped with OI Flow — see renderDashboard() and layout.css's
-     .row2. -->
-<!-- Institutional Activity Crux used to render here too, full-width
-     below FII/DII. It now renders alongside the Institutional-zone cards,
-     instead of pairing with Greeks by Moneyness in the old #sec-tier2 row. -->
-</div>
-`;}
-
   // ── INSTITUTIONAL ACTIVITY CRUX (main dashboard card) ──
   // Same "always-visible read, full detail lives elsewhere" pattern as
   // buildFiiDiiSummaryCard() above: the Strike Detail table (Simulator

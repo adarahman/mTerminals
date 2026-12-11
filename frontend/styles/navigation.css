@@ -907,7 +907,6 @@ body[data-dashboard-destination="market"] #scenario-analysis-card{
   display:none !important;
 }
 body:not([data-dashboard-destination="home"]) #decision-detail-dock{display:none !important;}
-body:not([data-dashboard-destination="market"]) #exec-section-wrap{display:none !important;}
 
 /* Home stays focused on the decision anchor and live market header. */
 body[data-dashboard-destination="home"] .dashboard-workspace{
@@ -919,10 +918,11 @@ body[data-dashboard-destination="home"] .dashboard-workspace{
 .short-horizon-glance{
   display:flex;
   flex-wrap:wrap;
-  justify-content:flex-end;
+  justify-content:flex-start;
   gap:8px;
   margin-top:10px;
 }
+body[data-dashboard-destination="market"] .short-horizon-glance{display:none;}
 .glance-chip{
   display:flex;
   align-items:baseline;
@@ -951,6 +951,18 @@ body[data-dashboard-destination="home"] .dashboard-workspace{
 .glance-chip--positive>strong{color:var(--pos);}
 .glance-chip--negative>strong{color:var(--neg);}
 .glance-chip--caution>strong{color:var(--warn);}
+.glance-chip--link{
+  cursor:pointer;
+  font:inherit;
+  color:var(--info);
+}
+.glance-chip--link>strong{color:var(--info);}
+.glance-chip--action{
+  cursor:pointer;
+  font:inherit;
+  color:var(--info);
+}
+.glance-chip--action>strong{color:var(--info);}
 
 /* Chain uses the existing authoritative Option Chain modal/surface.
    Do not leave Market/Analytics workspaces underneath it visually. */
