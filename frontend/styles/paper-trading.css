@@ -57,6 +57,15 @@
   box-shadow:0 18px 52px rgba(0,0,0,.5),0 0 0 1px rgba(151,117,250,.08),var(--shadow-lg);
 }
 #pt-order-panel .pt-order-header{margin:-4px -2px 10px;padding:4px 2px 11px;border-bottom:1px solid rgba(151,117,250,.25);color:#f1ecff;letter-spacing:.02em;}
+#pt-order-panel .pt-order-depth-link{padding:3px 7px;border:1px solid rgba(151,117,250,.36);border-radius:5px;background:rgba(151,117,250,.1);color:#d9ccff;font-size:10px;font-weight:750;cursor:pointer;}
+#pt-order-panel .pt-order-depth-link:hover,#pt-order-panel .pt-order-depth-link[aria-expanded="true"]{border-color:#9775fa;background:rgba(151,117,250,.22);color:#fff;}
+#pt-order-depth-panel{position:fixed;z-index:2147483000!important;overflow:auto;box-sizing:border-box;padding:12px;border:1px solid rgba(151,117,250,.72);border-radius:12px;background:#11121b!important;box-shadow:0 18px 52px rgba(0,0,0,.7);color:#ede9f7;pointer-events:auto;}
+#pt-order-depth-panel[hidden]{display:none;}
+#pt-order-depth-panel:not([hidden]){display:block!important;}
+.pt-order-depth-header{display:grid;grid-template-columns:1fr auto;gap:3px 8px;align-items:center;margin-bottom:10px;}
+.pt-order-depth-header strong{font-size:13px;color:#f1ecff;}
+.pt-order-depth-header span{grid-column:1;color:#aaa0bf;font-size:10px;}
+.pt-order-depth-header button{grid-column:2;grid-row:1/3;border:0;background:transparent;color:#c7bbdf;font-size:20px;cursor:pointer;}
 #pt-order-panel .pt-mode-control{display:flex;align-items:center;gap:8px;margin-left:auto;}
 #pt-order-panel .pt-mode-label{font-size:11px;font-weight:900;letter-spacing:.08em;color:#d7cbff;}
 #pt-order-panel .pt-mode-label:before{content:"";display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;background:#a3a32e;vertical-align:1px;}
@@ -92,19 +101,33 @@
 #pt-order-panel #pt-submit-btn{min-height:38px;background:linear-gradient(135deg,#7b59dc,#a78bfa);color:#110c1d;box-shadow:0 7px 18px rgba(123,89,220,.24);letter-spacing:.025em;}
 #pt-order-panel #pt-submit-btn:hover{background:linear-gradient(135deg,#8a68e8,#b69cff);box-shadow:0 9px 22px rgba(123,89,220,.34);transform:translateY(-1px);}
 #pt-order-panel #pt-err{padding:0 2px;}
-/* Portfolio Tracker is a full-screen workspace now — the same .oc-modal
-   pattern the Price Chart / Option Chain modals use (oc-modal-bar header,
-   scrollable main column, right-hand .focus-context-pane with the key
-   figures). It sits one step below the popover layer so the Order Entry
-   popover can still float above it; toggleOrderPanel()'s
-   trade-panel-background/foreground classes raise both explicitly when
-   Order is launched from inside this panel. The teal accent that used to
-   fill the small floating window now lives on the modal panel + right
-   pane instead. */
+/* Portfolio Tracker keeps the shared full-screen mobile surface and
+   becomes the desktop Trade workspace beneath the market bar. Order Entry
+   can open as a docked side panel above it. */
 #pt-portfolio-panel{
-  z-index:calc(var(--z-popover) - 1);
+  z-index:calc(var(--z-sticky) - 1);
   color:var(--text-primary);
 }
+/* On the Trade destination, Portfolio is the page workspace rather than a
+   blocking modal. Keep the product rail and market context bar available. */
+body[data-dashboard-destination="trade"] #pt-portfolio-panel.oc-modal.open{
+  position:fixed;
+  inset:var(--trade-workspace-top,calc(var(--panel-top,60px) + 8px)) 12px 12px 106px;
+  z-index:calc(var(--z-sticky) - 1);
+  display:flex;
+  justify-content:stretch;
+  padding:0;
+  background:transparent;
+  backdrop-filter:none;
+  min-width:0;
+  box-sizing:border-box;
+  overflow:hidden;
+}
+body.rail-collapsed[data-dashboard-destination="trade"] #pt-portfolio-panel.oc-modal.open{left:66px;}
+body[data-dashboard-destination="trade"] #pt-portfolio-panel .oc-modal-panel{width:100%;min-width:0;height:100%;box-sizing:border-box;border:1px solid rgba(91,192,174,.2);border-radius:12px;}
+.trade-risk-plan-slot:empty{display:none;}
+.trade-risk-plan-slot:not(:empty){padding:0 14px;}
+.trade-risk-plan-slot .decision-risk-plan{margin:0;}
 #pt-portfolio-panel .oc-modal-panel{
   background:
     radial-gradient(circle at 85% 0%, rgba(73,190,166,.10), transparent 40%),
@@ -113,8 +136,8 @@
 #pt-portfolio-panel .oc-modal-title{color:#e8fffa;}
 #pt-portfolio-panel .oc-modal-back:hover{border-color:#5bc0ae;color:#fff;}
 #pt-portfolio-panel .focus-context-pane{border-left-color:rgba(91,192,174,.25);}
-.pt-portfolio-focus-grid{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,3.8fr) minmax(260px,.8fr);overflow:hidden;}
-.pt-portfolio-main{min-width:0;min-height:0;overflow-y:auto;padding:14px;}
+.pt-portfolio-focus-grid{flex:1;width:100%;min-width:0;min-height:0;display:grid;grid-template-columns:minmax(0,3.8fr) minmax(260px,.8fr);overflow:hidden;}
+.pt-portfolio-main{width:100%;min-width:0;min-height:0;overflow-x:hidden;overflow-y:auto;padding:14px;box-sizing:border-box;}
 /* .pt-ctx-pane's display:grid would beat [hidden]'s UA display:none —
    keep the Live/Paper context swap actually hiding the inactive pane. */
 #pt-ctx-live[hidden],#pt-ctx-paper[hidden]{display:none;}
@@ -130,25 +153,33 @@
 #pt-portfolio-panel .focus-context-row{min-width:0;align-items:flex-start;}
 #pt-portfolio-panel .focus-context-row>span{min-width:0;overflow-wrap:anywhere;}
 #pt-portfolio-panel .focus-context-row>b{min-width:0;max-width:62%;text-align:right;white-space:normal;overflow-wrap:anywhere;word-break:break-word;font-variant-numeric:tabular-nums;}
-#pt-portfolio-panel .focus-context-grid{flex:1;align-content:start;grid-template-rows:auto 1fr;}
-#pt-portfolio-panel #pt-ctx-live{display:flex;flex-direction:column;min-height:100%;}
+#pt-portfolio-panel .focus-context-grid{display:block;flex:1;min-height:0;}
+#pt-portfolio-panel #pt-ctx-live{display:grid;grid-template-rows:min-content;align-content:start;min-height:0;}
 #pt-portfolio-panel #pt-ctx-live .focus-context-card:last-child{align-content:start;}
-#pt-portfolio-panel #pt-live-market-context{display:grid;gap:10px;}
-#pt-portfolio-panel #pt-live-market-context .focus-context-card{padding:10px 12px;}
-#pt-portfolio-panel #pt-live-market-context .focus-context-price{display:inline-block;min-width:11ch;font-size:24px;font-variant-numeric:tabular-nums;white-space:nowrap;}
-#pt-portfolio-panel #pt-live-market-context .focus-context-head{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;}
-#pt-portfolio-panel #pt-live-market-context .focus-context-decision{width:100%;box-sizing:border-box;text-align:left;border-right:0;border-left:3px solid var(--text-tertiary);padding:0 0 0 8px;}
-#pt-portfolio-panel #pt-live-market-context .focus-context-decision strong{white-space:normal;overflow-wrap:anywhere;}
-#pt-portfolio-panel .pt-account-margin-card{margin-top:auto;}
+#pt-portfolio-panel .pt-account-margin-card{margin-top:0;}
 .pt-ctx-refresh{margin-left:auto;font-size:9px;font-weight:700;padding:2px 8px;border:1px solid rgba(91,192,174,.4);border-radius:4px;background:rgba(91,192,174,.1);color:#a9c9c2;cursor:pointer;white-space:nowrap;}
 .pt-ctx-refresh:hover{background:rgba(91,192,174,.22);color:#fff;}
 @media(max-width:1100px){
-  .pt-portfolio-focus-grid{grid-template-columns:1fr;overflow-y:auto;}
-  .pt-portfolio-main{overflow:visible;}
-  #pt-portfolio-panel .focus-context-pane{border-left:0;border-top:1px solid var(--border);overflow:visible;}
+  .pt-portfolio-focus-grid{display:flex;flex-direction:column;overflow-y:auto;}
+  .pt-portfolio-main{flex:1 0 auto;overflow:visible;}
+  #pt-portfolio-panel .focus-context-pane{order:-1;max-height:34vh;border-left:0;border-top:1px solid var(--border);overflow-y:auto;}
   #pt-portfolio-panel .oc-modal-bar{flex-wrap:wrap;row-gap:6px;}
 }
-#pt-portfolio-panel .pt-portfolio-header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;flex:1;min-width:0;color:#e8fffa;letter-spacing:.02em;}
+body[data-dashboard-destination="trade"] #pt-order-panel.open{
+  z-index:calc(var(--z-modal) + 1);
+  width:min(420px,calc(100vw - 32px));
+  max-height:calc(100dvh - var(--panel-top,60px) - 28px);
+  border-radius:12px;
+}
+@media(max-width:900px){
+  body[data-dashboard-destination="trade"] #pt-portfolio-panel.oc-modal.open{inset:var(--trade-workspace-top,calc(var(--panel-top,60px) + 8px)) 0 0;z-index:var(--z-modal);background:var(--bg-0);}
+  body.rail-collapsed[data-dashboard-destination="trade"] #pt-portfolio-panel.oc-modal.open{inset:var(--trade-workspace-top,calc(var(--panel-top,60px) + 8px)) 0 0;}
+  body[data-dashboard-destination="trade"] #pt-portfolio-panel .oc-modal-panel{border:0;border-radius:0;}
+  body[data-dashboard-destination="trade"] #pt-order-panel.open{left:12px!important;right:12px!important;bottom:12px!important;top:auto!important;width:auto;max-height:82dvh;}
+}
+#pt-portfolio-panel .oc-modal-bar{min-width:0;box-sizing:border-box;}
+#pt-portfolio-panel .oc-modal-id{min-width:0;flex:0 0 auto;}
+#pt-portfolio-panel .pt-portfolio-header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;flex:1;min-width:0;max-width:100%;color:#e8fffa;letter-spacing:.02em;}
 #pt-portfolio-panel .pt-section-count{display:inline-flex;align-items:center;gap:4px;margin-right:8px;color:var(--text-tertiary);font-size:10px;white-space:nowrap;}
 #pt-portfolio-panel .pt-section-count b{color:#e8fffa;font-family:var(--font-mono);}
 #pt-portfolio-panel .pt-details-summary{min-height:34px;}
@@ -177,7 +208,7 @@
    — those rules went with it. */
 #pt-portfolio-panel .focus-context-row{font-size:var(--fs-sm);}
 #pt-portfolio-panel .focus-context-label{font-size:var(--fs-xs);}
-#pt-portfolio-panel .pt-table-scroll{border:1px solid rgba(91,192,174,.16);border-radius:8px;background:rgba(3,10,14,.32);}
+#pt-portfolio-panel .pt-table-scroll{width:100%;max-width:100%;min-width:0;overflow-x:auto;overscroll-behavior-inline:contain;-webkit-overflow-scrolling:touch;border:1px solid rgba(91,192,174,.16);border-radius:8px;background:rgba(3,10,14,.32);}
 #pt-portfolio-panel #pt-live-positions-table{min-width:1120px;}
 #pt-portfolio-panel #pt-live-orders-table{min-width:1040px;}
 #pt-portfolio-panel #pt-broker-trades-table{min-width:980px;}

@@ -49,6 +49,10 @@ body{font-family:var(--font-sans);background:var(--bg-0);color:var(--text-primar
 
 .db{padding:16px 24px 28px 104px;max-width:none;margin:0 auto;}
 
+/* The dashboard is a sibling of .db (which only contains the fixed
+   Jumprail), so rail spacing must be reserved here rather than on .db. */
+#dashboard{box-sizing:border-box;padding:0 24px 28px 64px;}
+
 /* NOTE: the old "METRICS GRID" block (.metrics-grid / .metric-card /
    .metric-label / .metric-val / .metric-sub) lived here and is gone —
    confirmed unused anywhere in the file. Removed during cleanup. */

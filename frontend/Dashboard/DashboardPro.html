@@ -122,12 +122,13 @@
         <div id="commodity-market-pulse-shared"></div>
       </section>
       <section id="commodity-option-chain" class="commodity-option-chain dashboard-workspace" data-dashboard-workspace="positioning" data-market-segment="snapshot" aria-label="Commodity option snapshot" title="Option chain refreshes every 10 seconds while this screen is open." tabindex="-1">
-        <div id="zone-market-snapshot"><div id="commodity-chain-shared"></div></div>
+        <div id="commodity-option-snapshot-content"><div id="commodity-chain-shared"></div></div>
       </section>
       <details class="commodity-news" data-dashboard-workspace="positioning" open>
         <summary>
           <span>Latest commodity news</span>
           <small id="commodity-news-status" role="status">Recent headlines for the selected contract</small>
+          <span class="commodity-inventory-slot"></span>
           <button id="commodity-news-toggle" class="commodity-news-toggle" type="button" hidden>Show all</button>
         </summary>
         <ul id="commodity-news-list" class="commodity-news-list" aria-label="Latest commodity news"></ul>
@@ -544,11 +545,12 @@
       </div>
     </div>
     <div class="chart-modal-body">
-      <div class="sim-controls" style="grid-template-columns:1fr;margin:0 4px 14px;">
+      <div class="sim-vel-toolbar">
+        <div class="sim-vel-guide"><strong>Turnover pressure by strike</strong><span>Volume ÷ open interest. A flag marks readings above the near/far threshold.</span></div>
         <div class="sim-ctrl-row">
-          <span class="sim-ctrl-label">Vol/OI Velocity</span>
+          <label class="sim-ctrl-label" for="sim-vel-slider">Sensitivity</label>
           <input type="range" class="sim-ctrl-slider" id="sim-vel-slider" min="0.1" max="5" step="0.1" value="1.2" oninput="_simVelOverride=parseFloat(this.value);simUpdate()">
-          <span class="sim-ctrl-val" id="sim-vel-val">1.2</span>
+          <span class="sim-ctrl-val"><span id="sim-vel-val">1.2</span><small>×</small></span>
         </div>
       </div>
       <div class="sim-vol-grid" id="sdt-voi-grid"></div>
@@ -562,22 +564,28 @@
     <div class="oc-modal-bar">
       <div class="oc-modal-id">
         <button id="strike-detail-report-modal-close" class="oc-modal-back" onclick="closeInstitutionalStrikeReportModal()" title="Back to dashboard">←</button>
-        <span class="oc-modal-title">🏛️ Strike Detail Report</span>
+        <span class="oc-modal-title">🏛️ Institutional Activity Report</span>
       </div>
     </div>
-    <div class="chart-modal-body" style="padding:14px;overflow:auto;">
-      <div class="sdt-statbar">
-        <div class="sdt-stat"><div class="sdt-stat-label">ATM Strike</div><div class="sdt-stat-value" id="sdt-stat-atm">&mdash;</div></div>
-        <div class="sdt-stat"><div class="sdt-stat-label">Spot Price</div><div class="sdt-stat-value" id="sdt-stat-spot">&mdash;</div></div>
-        <div class="sdt-stat"><div class="sdt-stat-label">Total OI (Near ATM)</div><div class="sdt-stat-value" id="sdt-stat-totaloi">&mdash;</div></div>
-        <div class="sdt-stat"><div class="sdt-stat-label">PCR (Near ATM)</div><div class="sdt-stat-value" id="sdt-stat-pcr">&mdash;</div></div>
+    <div class="chart-modal-body sdt-report-body">
+      <section class="sdt-report-overview" aria-label="Institutional activity report summary">
+        <div class="sdt-report-intro"><div><span class="sdt-report-kicker">LIVE QUALIFIED SHORTLIST</span><h2>Option positioning</h2><p>High-conviction strikes around the current ATM range.</p></div><span class="sdt-live-pill"><i></i> Updates with market data</span></div>
+        <div class="sdt-statbar">
+          <div class="sdt-stat"><div class="sdt-stat-label">ATM strike</div><div class="sdt-stat-value" id="sdt-stat-atm">&mdash;</div></div>
+          <div class="sdt-stat"><div class="sdt-stat-label">Spot price</div><div class="sdt-stat-value" id="sdt-stat-spot">&mdash;</div></div>
+          <div class="sdt-stat"><div class="sdt-stat-label">Visible near-band OI</div><div class="sdt-stat-value" id="sdt-stat-totaloi">&mdash;</div></div>
+          <div class="sdt-stat"><div class="sdt-stat-label">Visible near-band PCR</div><div class="sdt-stat-value" id="sdt-stat-pcr">&mdash;</div></div>
+        </div>
+        <div class="sdt-qualification-note"><strong>Qualification rules</strong><span><b>Near ATM</b> score ≥70</span><span><b>Far strikes</b> score ≥80</span><span>Near ranked by footprint · far ranked by OI</span></div>
       </div>
+      <div class="sdt-table-titlebar"><div><span class="sdt-report-kicker">FILTERED RESULTS</span><h2>Qualified strikes</h2></div><span>Strike rows open the option chain</span></div>
       <div class="sdt-table-wrap">
         <div class="sdt-head">
           <span class="sdt-head-cell">Strike <span class="sdt-sort-arrows">⇅</span></span>
           <span class="sdt-head-cell">Dist. from ATM <span class="sdt-sort-arrows">⇅</span></span>
           <span class="sdt-head-cell sdt-oi-cell"><span>Open Interest ⇅</span><span class="sdt-oi-legend"><span><span class="dot" style="background:var(--ce);"></span>Call OI</span><span><span class="dot" style="background:var(--pe);"></span>Put OI</span></span></span>
           <span class="sdt-head-cell">ΔOI Today ⇅</span>
+          <span class="sdt-head-cell" style="justify-content:flex-end;">Vol/OI ⇅</span>
           <span class="sdt-head-cell" style="justify-content:flex-end;">IV ⇅</span>
           <span class="sdt-head-cell" style="justify-content:flex-end;">Delta ⇅</span>
           <span class="sdt-head-cell">Smart Money ⇅</span>
@@ -635,7 +643,7 @@
             onclick="desktopPrimaryNav('home', this)"
             title="Home — decision and executive overview"
             aria-current="page">
-      <span>⌂</span><strong>Home</strong>
+      <span aria-hidden="true">⌂</span><strong>Home</strong>
     </button>
 
     <button type="button"
@@ -643,7 +651,7 @@
             data-primary-nav="market"
             onclick="desktopPrimaryNav('market', this)"
             title="Market — positioning, futures and OI flow">
-      <span>▥</span><strong>Market</strong>
+      <span aria-hidden="true">▥</span><strong>Market</strong>
     </button>
 
     <button type="button"
@@ -651,7 +659,7 @@
             data-primary-nav="analytics"
             onclick="desktopPrimaryNav('analytics', this)"
             title="Analytics — capital flow, institutional and validation">
-      <span>◫</span><strong>Analytics</strong>
+      <span aria-hidden="true">◫</span><strong>Analytics</strong>
     </button>
 
     <button type="button"
@@ -659,13 +667,13 @@
             data-primary-nav="trade"
             onclick="desktopPrimaryNav('trade', this)"
             title="Trade — portfolio, positions, orders and P&amp;L">
-      <span>↗</span><strong>Trade</strong>
+      <span aria-hidden="true">↗</span><strong>Trade</strong>
     </button>
 
   </nav>
 
   <details class="rail-tools-menu" id="rail-tools-menu">
-    <summary class="rail-group-toggle" id="rail-tools-toggle" title="Tools" aria-label="Tools" onclick="if(document.body.classList.contains('rail-collapsed')) toggleNavigationRail()">
+    <summary class="rail-group-toggle" id="rail-tools-toggle" title="Tools" aria-label="Tools">
       <span class="rail-menu-icon" aria-hidden="true">🛠</span><span class="rail-menu-label">Tools</span>
     </summary>
     <div class="rail-tools-list">
@@ -694,7 +702,7 @@
   </details>
 
 <details class="rail-tools-menu backend-control-menu" id="backend-control-menu" hidden>
-  <summary class="rail-group-toggle" title="Backend" aria-label="Backend" onclick="if(document.body.classList.contains('rail-collapsed')) toggleNavigationRail()">
+  <summary class="rail-group-toggle" title="Backend" aria-label="Backend">
     <span class="rail-menu-icon" aria-hidden="true">⚙</span><span class="rail-menu-label">Backend</span>
   </summary>
   <div class="rail-tools-list">
@@ -772,6 +780,7 @@
 <script src="chart-legend.js"></script>
 <script type="module" src="../shared/modules/legacy-bridge.mjs"></script>
 <script src="chain/chain-helpers.js"></script>
+<script src="chain/option-chain-normalizer.js"></script>
 <script src="chain/market-context.js"></script>
 <script src="currency-rates.js"></script>
 <!-- chain-views.js split (Phase 2 chain-view decomposition) into 7 files.

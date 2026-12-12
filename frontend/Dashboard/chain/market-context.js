@@ -10,6 +10,7 @@ const COMMODITY_SYMBOLS = [
 const CURRENCY_SYMBOLS = ['USDINR', 'EURINR', 'GBPINR', 'JPYINR'];
 const DASHBOARD_MODE_STORAGE_KEY = 'dashboard.instrumentMode';
 const COMMODITY_SYMBOL_STORAGE_KEY = 'dashboard.commoditySymbol';
+const COMMODITY_TICKER_STORAGE_KEY = 'dashboard.globalCommodityTickerPins';
 const DATA_SOURCE_STORAGE_KEY = 'dashboard.dataSource';
 let savedInstrumentMode = 'equity';
 let savedCommoditySymbol = 'CRUDEOIL';
@@ -24,6 +25,41 @@ try {
 } catch (_) {}
 window.dashboardInstrumentMode = savedInstrumentMode;
 window.commodityActiveSymbol = savedCommoditySymbol;
+
+function getCommodityTickerPins() {
+  let pins = ['WTI', 'BRENT'];
+  try {
+    const saved = JSON.parse(localStorage.getItem(COMMODITY_TICKER_STORAGE_KEY) || 'null');
+    if (Array.isArray(saved)) {
+      pins = saved.map(value => String(value || '').toUpperCase())
+        .filter(value => COMMODITY_BENCHMARK_KEYS.includes(value)).slice(0, 2);
+    }
+  } catch (_) {}
+  while (pins.length < 2) {
+    const next = COMMODITY_BENCHMARK_KEYS.find(value => !pins.includes(value));
+    if (!next) break;
+    pins.push(next);
+  }
+  return pins;
+}
+
+function setCommodityTickerPin(slot, symbol) {
+  const index = Number(slot);
+  const next = String(symbol || '').toUpperCase();
+  if (![0, 1].includes(index) || !COMMODITY_BENCHMARK_KEYS.includes(next)) return;
+  const pins = getCommodityTickerPins();
+  const other = 1 - index;
+  if (pins[other] === next) pins[other] = pins[index];
+  pins[index] = next;
+  try { localStorage.setItem(COMMODITY_TICKER_STORAGE_KEY, JSON.stringify(pins)); } catch (_) {}
+  const ticker = document.getElementById('index-ticker-bar');
+  if (ticker) {
+    const fresh = renderIndexTicker(window.AppState?.wsState || {});
+    ticker.innerHTML = fresh.slice(fresh.indexOf('>') + 1, fresh.lastIndexOf('</div>'));
+  }
+}
+window.getCommodityTickerPins = getCommodityTickerPins;
+window.setCommodityTickerPin = setCommodityTickerPin;
 
 function persistCommoditySymbol(symbol) {
   const normalized = String(symbol || '').toUpperCase();
@@ -190,20 +226,11 @@ function setBenchmarkPin(scope = 'world', value = '') {
     }
   } catch (_) {}
 
-  const benchmarks = window._globalBenchmarks
-    || (window.commodityPrices && window.commodityPrices.latestBenchmarks)
-    || {};
-  if (normalizedScope === 'world') {
-    const commodityTicker = document.getElementById('commodity-benchmark-ticker');
-    if (commodityTicker) {
-      commodityTicker.innerHTML = renderCommodityBenchmarkTickerInner(benchmarks);
-    }
-  }
-  const equityTicker = document.getElementById('index-ticker-bar');
-  if (equityTicker) {
+  const ticker = document.getElementById('index-ticker-bar');
+  if (ticker) {
     const fresh = renderIndexTicker(window.AppState?.wsState || {});
     const start = fresh.indexOf('>') + 1;
-    equityTicker.innerHTML = fresh.slice(start, fresh.lastIndexOf('</div>'));
+    ticker.innerHTML = fresh.slice(start, fresh.lastIndexOf('</div>'));
   }
 }
 
@@ -322,8 +349,9 @@ const NSE_INDEX_SPECS = {
   BANKNIFTY:  { sym: 'BANKNIFTY',  label: 'Bank Nifty' },
   FINNIFTY:   { sym: 'FINNIFTY',   label: 'Fin Nifty' },
   MIDCPNIFTY: { sym: 'MIDCPNIFTY', label: 'Midcap Nifty' },
+  SENSEX:     { sym: 'SENSEX',     label: 'BSE Sensex' },
 };
-const NSE_INDEX_KEYS = ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY'];
+const NSE_INDEX_KEYS = ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'SENSEX'];
 const NSE_INDEX_PIN_STORAGE_KEY = 'dashboard.nseIndexPin';
 
 function isSensexIndex(idx) {
@@ -332,12 +360,11 @@ function isSensexIndex(idx) {
 }
 
 function getNseIndexCandidates(indices = [], active = 'NIFTY') {
-  const activeUpper = String(active || 'NIFTY').trim().toUpperCase();
   const keys = [];
   const seen = new Set();
   const addKey = (raw) => {
     const key = String(raw || '').trim().toUpperCase();
-    if (!key || key === 'SENSEX' || key === 'VIX' || key === 'INDIA VIX' || seen.has(key)) return;
+    if (!key || key === 'VIX' || key === 'INDIA VIX' || seen.has(key)) return;
     seen.add(key);
     keys.push(key);
   };
@@ -345,8 +372,7 @@ function getNseIndexCandidates(indices = [], active = 'NIFTY') {
   (Array.isArray(indices) ? indices : []).forEach((idx) => {
     addKey(idx?.BackendSymbol || idx?.Symbol);
   });
-  const filtered = keys.filter((key) => key !== activeUpper);
-  return filtered.length ? filtered : keys;
+  return keys;
 }
 
 function getNseIndexPin(active = 'NIFTY', indices = []) {
@@ -377,11 +403,11 @@ function setNseIndexPin(value = '') {
     }
   } catch (_) {}
 
-  const equityTicker = document.getElementById('index-ticker-bar');
-  if (equityTicker) {
+  const ticker = document.getElementById('index-ticker-bar');
+  if (ticker) {
     const fresh = renderIndexTicker(window.AppState?.wsState || {});
     const start = fresh.indexOf('>') + 1;
-    equityTicker.innerHTML = fresh.slice(start, fresh.lastIndexOf('</div>'));
+    ticker.innerHTML = fresh.slice(start, fresh.lastIndexOf('</div>'));
   }
 }
 
@@ -431,9 +457,25 @@ function renderFxBenchmarkControl(benchmarks = {}, idPrefix = '') {
   return renderPinnedBenchmarkControl('fx', benchmarks, idPrefix, 'Select Dollar Index or INR spot rate', 'Select Dollar Index or INR currency spot rate');
 }
 
-function renderCommodityBenchmarkTickerInner(benchmarks = {}) {
-  const commodityPills = renderGlobalBenchmarkPills(COMMODITY_BENCHMARK_KEYS, benchmarks, 'benchmark');
-  return `${commodityPills}${renderWorldIndexControl(benchmarks, 'benchmark')}`;
+function renderCommodityTickerPins(benchmarks = {}) {
+  const pins = getCommodityTickerPins();
+  return `<span class="commodity-ticker-pins">${pins.map((symbol, slot) => {
+    const options = COMMODITY_BENCHMARK_KEYS.map(option => `<option value="${escapeHtml(option)}"${option === symbol ? ' selected' : ''}>${escapeHtml(GLOBAL_BENCHMARK_SPECS[option]?.label || option)}</option>`).join('');
+    const pill = renderGlobalBenchmarkPills([symbol], benchmarks, `commodity-pin-${slot}`);
+    return `<span class="world-index-control commodity-instrument-control">
+      ${pill}
+      <select class="ticker-pin-select commodity-pin-select" data-commodity-slot="${slot}" aria-label="Select global commodity ticker ${slot + 1}" title="Choose global commodity reference ${slot + 1}" onchange="setCommodityTickerPin(${slot},this.value)">${options}</select>
+    </span>`;
+  }).join('')}</span>`;
+}
+
+function renderSharedMarketTickerControls(d = {}, benchmarks = {}) {
+  const indices = uniqueTickerIndices(d.allIndices);
+  const active = String(d.symbol || window.commodityActiveSymbol || 'NIFTY').trim().toUpperCase();
+  const selectedNse = getNseIndexPin(active, indices);
+  const sensexIdx = selectedNse === 'SENSEX' ? null : indices.find(idx => isSensexIndex(idx)
+    && String(idx.BackendSymbol || idx.Symbol || '').trim().toUpperCase() !== active);
+  return `${renderCommodityTickerPins(benchmarks)}${sensexIdx ? renderIndianIndexPill(sensexIdx, 'SENSEX') : ''}${renderNseIndexControl(indices, active)}${renderWorldIndexControl(benchmarks, 'shared-benchmark')}${renderFxBenchmarkControl(benchmarks, 'shared-fx')}`;
 }
 
 window.GLOBAL_BENCHMARK_SPECS = GLOBAL_BENCHMARK_SPECS;
@@ -455,35 +497,20 @@ window.formatBenchmarkPrice = formatBenchmarkPrice;
 window.renderGlobalBenchmarkPills = renderGlobalBenchmarkPills;
 window.renderWorldIndexControl = renderWorldIndexControl;
 window.renderFxBenchmarkControl = renderFxBenchmarkControl;
-window.renderCommodityBenchmarkTickerInner = renderCommodityBenchmarkTickerInner;
 window.applyGlobalBenchmarksToTicker = applyGlobalBenchmarksToTicker;
 
 function renderIndexTicker(d) {
   if (!d) d = {};
-  if (window.dashboardInstrumentMode === 'currency') return '';
-
-  // The 'indices' array comes from your new unified stream in mTerminals_json.py
-  const indices = uniqueTickerIndices(d.allIndices);
-  const active = String(d.symbol || 'NIFTY').trim().toUpperCase();
-
-  // Keep SENSEX fixed in the equity ticker (when not already the active headline
-  // symbol) and expose a single selectable pill for NSE indices alongside the
-  // selectable world index and FX/DXY controls.
-  const sensexIdx = indices.find((idx) => isSensexIndex(idx) && String(idx.BackendSymbol || idx.Symbol || '').trim().toUpperCase() !== active);
-  const sensexHtml = sensexIdx ? renderIndianIndexPill(sensexIdx, 'SENSEX') : '';
-  const nseControlHtml = renderNseIndexControl(indices, active);
-
   const latestBenchmarks = window._globalBenchmarks
     || (window.commodityPrices && window.commodityPrices.latestBenchmarks)
     || {};
-  const worldControlHtml = renderWorldIndexControl(latestBenchmarks, 'eq-benchmark');
-  const fxControlHtml = renderFxBenchmarkControl(latestBenchmarks, 'eq-fx');
+  const sharedControls = renderSharedMarketTickerControls(d, latestBenchmarks);
 
   requestAnimationFrame(() => {
     const ticker = document.getElementById('index-ticker-bar');
     if (ticker) startIndexTickerMotion(ticker);
   });
-  return `<div class="index-ticker" id="index-ticker-bar">${sensexHtml}${nseControlHtml}${worldControlHtml}${fxControlHtml}</div>`;
+  return `<div class="index-ticker" id="index-ticker-bar">${sharedControls}</div>`;
 }
 
 // Patch the frequently-changing quote values without replacing ticker buttons.
@@ -496,17 +523,19 @@ function patchIndexTicker(d) {
   const active = String(d.symbol || 'NIFTY').trim().toUpperCase();
   const indices = uniqueTickerIndices(d.allIndices)
     .filter((idx) => String(idx.BackendSymbol || idx.Symbol || '').trim().toUpperCase() !== active);
-  const sensexIdx = indices.find((idx) => isSensexIndex(idx));
+  const sensexIdx = selectedNse === 'SENSEX' ? null : indices.find((idx) => isSensexIndex(idx));
   const selectedNse = getNseIndexPin(active, indices);
   const selectedWorld = getWorldIndexPin();
   const selectedFx = getFxBenchmarkPin();
-  const expected = (sensexIdx ? [`IDX:${sensexIdx.BackendSymbol || sensexIdx.Symbol}`] : [])
+  const expected = getCommodityTickerPins().map(key => `BM:${key}`)
+    .concat(sensexIdx ? [`IDX:${sensexIdx.BackendSymbol || sensexIdx.Symbol}`] : [])
     .concat([`IDX:${selectedNse}`, `BM:${selectedWorld}`, `BM:${selectedFx}`]);
   const existing = Array.from(ticker.querySelectorAll('[data-index-symbol],[data-benchmark]'))
     .map((el) => (el.dataset.indexSymbol ? `IDX:${el.dataset.indexSymbol}` : `BM:${el.dataset.benchmark}`));
   const selects = Array.from(ticker.querySelectorAll('.ticker-pin-select'));
   const selectBusy = selects.some((el) => typeof document !== 'undefined' && document.activeElement === el);
   const selectMismatch = selects.some((el) => {
+    if (el.dataset.commoditySlot != null) return el.value !== getCommodityTickerPins()[Number(el.dataset.commoditySlot)];
     if (el.dataset.pinScope === 'fx') return el.value !== selectedFx;
     if (el.dataset.pinScope === 'nse') return el.value !== selectedNse;
     return el.value !== selectedWorld;

@@ -72,6 +72,7 @@ const pages = [
         "shared/modules/legacy-bridge.mjs",
 
         "Dashboard/chain/chain-helpers.js",
+        "Dashboard/chain/option-chain-normalizer.js",
         "Dashboard/chain/market-context.js",
         "Dashboard/currency-rates.js",
         "Dashboard/chain/chain-view.js",

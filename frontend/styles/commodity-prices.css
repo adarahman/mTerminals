@@ -16,9 +16,7 @@ body.commodity-mode #dashboard{display:block!important;}
 .symbol-switch-banner{display:flex;align-items:center;gap:9px;margin:0 0 10px;padding:9px 12px;border:1px solid color-mix(in srgb,var(--warn) 32%,var(--border));border-radius:var(--radius-sm,6px);background:color-mix(in srgb,var(--warn) 8%,var(--bg-1));color:var(--text-secondary);font-size:var(--fs-xs);line-height:1.4;}
 .symbol-switch-indicator{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 3px color-mix(in srgb,var(--warn) 14%,transparent);animation:symbol-switch-pulse 1.5s ease-in-out infinite;}
 @keyframes symbol-switch-pulse{50%{opacity:.4;}}
-body.commodity-mode #sec-topbar{margin-bottom:2px;}
-body.commodity-mode #dashboard>*:not(#symbol-switch-banner):not(#sec-topbar):not(#sec-decision):not(#decision-detail-dock):not(#commodity-dashboard-slot):not(.commodity-price-card):not(.dashboard-workspace):not(.analytics-overview){display:none!important;}
-body.commodity-mode #dashboard>#sec-decision{display:block!important;}
+body.commodity-mode #dashboard>*:not(#symbol-switch-banner):not(.market-header-grid):not(#sec-topbar):not(#sec-decision):not(#decision-detail-dock):not(#decision-risk-plan-dock):not(#commodity-dashboard-slot):not(.commodity-price-card):not(.dashboard-workspace):not(.analytics-overview){display:none!important;}
 body.commodity-mode #dashboard .dashboard-workspace[hidden]{display:none!important;}
 body.commodity-mode[data-dashboard-destination="analytics"] #dashboard .dashboard-workspace:not([hidden]){display:block!important;}
 .commodity-topbar-status{flex:0 0 auto;min-height:0;margin:0 0 0 auto;text-align:right;white-space:nowrap;font-size:var(--fs-xs);}
@@ -28,8 +26,7 @@ body.commodity-mode[data-dashboard-destination="analytics"] #dashboard .dashboar
 .instrument-mode-switch button.active{background:var(--bg-2);color:var(--text-primary);}
 .instrument-mode-switch button:focus-visible{outline:1px solid var(--info);outline-offset:1px;}
 .instrument-picker-stack{display:flex;flex-direction:column;align-items:flex-start;align-self:flex-start;gap:3px;flex:0 0 auto;}
-.equity-topbar .instrument-picker-stack,.currency-topbar .instrument-picker-stack,.commodity-topbar .instrument-picker-stack{position:relative;padding-top:40px;}
-.equity-topbar .instrument-picker-stack>.instrument-mode-switch,.currency-topbar .instrument-picker-stack>.instrument-mode-switch,.commodity-topbar .instrument-picker-stack>.instrument-mode-switch{position:absolute;top:0;left:0;}
+.equity-topbar .instrument-picker-stack,.currency-topbar .instrument-picker-stack,.commodity-topbar .instrument-picker-stack{position:relative;padding-top:0;}
 .instrument-picker-stack .instrument-mode-switch{align-self:flex-start;}
 .instrument-picker-stack .active-symbol-pill{height:auto;min-height:46px;grid-template-rows:auto auto;gap:2px;padding:5px 10px;}
 .instrument-picker-stack .symbol-select{font-size:var(--fs-sm);}
@@ -61,15 +58,17 @@ body.currency-mode #dashboard{display:block!important;}
 .instrument-mode-price .spot{font-size:var(--fs-base);}
 .commodity-topbar{padding:8px 12px;gap:6px;}
 .commodity-topbar .commodity-topbar-quote{margin-left:0;}
-.commodity-topbar .top-bar-left{gap:4px;}
 .commodity-topbar-quote{display:flex;flex:0 0 auto;flex-direction:column;align-items:flex-start;gap:2px;white-space:nowrap;}
-.commodity-topbar .commodity-topbar-quote{align-self:start;margin:38px 0 0;}
-.equity-topbar .spot-block,.currency-topbar .spot-block{align-self:start;margin:38px 0 0;}
+.commodity-topbar .commodity-topbar-quote{align-self:start;margin:0;}
+.equity-topbar .spot-block,.currency-topbar .spot-block{align-self:start;margin:0;}
+/* Keep the ticker's starting point and available width consistent between
+   Equity and Commodities. Both headline quote blocks reserve the same column. */
+.equity-topbar .spot-block,.commodity-topbar .commodity-topbar-quote{width:240px;min-width:240px;max-width:240px;flex:0 0 240px;box-sizing:border-box;}
 .commodity-topbar-price-row{display:flex;align-items:baseline;gap:9px;}
 .commodity-topbar-contract-row{display:flex;align-items:baseline;gap:6px;}
 .commodity-topbar-lot{color:var(--text-tertiary);font-size:var(--fs-2xs);white-space:nowrap;flex:0 0 auto;}
 .commodity-topbar-lot b{color:var(--text-secondary);font-family:var(--font-mono);}
-.commodity-topbar .commodity-benchmark-ticker{flex:1 1 0%;min-width:0;max-width:none;gap:4px;padding-left:6px;}
+.commodity-ticker-pins{display:inline-flex;flex:0 0 auto;align-items:center;gap:4px;white-space:nowrap;}
 .commodity-topbar .commodity-expiry-strip{gap:4px;padding:3px 5px 3px 2px;}
 .commodity-topbar .commodity-expiry-strip .expiry-pill{padding:3px 5px;}
 .commodity-topbar .commodity-option-expiry-pill{min-width:96px;padding-left:7px;}
@@ -77,12 +76,6 @@ body.currency-mode #dashboard{display:block!important;}
 .commodity-topbar .commodity-option-expiry-pill #commodity-expiry{max-width:118px;}
 .commodity-topbar .data-source-select{max-width:110px;text-overflow:ellipsis;}
 @media (max-width:1380px){
-  .commodity-topbar .commodity-benchmark-ticker{gap:3px 2px;padding-left:4px;}
-  .commodity-topbar .commodity-benchmark-ticker .idx-pill{padding:2px 4px;gap:2px;}
-  .commodity-topbar .commodity-benchmark-ticker .idx-pill-sym,.commodity-topbar .commodity-benchmark-ticker .idx-pill-val,.commodity-topbar .commodity-benchmark-ticker .idx-pill-chg{font-size:var(--fs-xs);}
-  .commodity-topbar .commodity-benchmark-ticker .idx-pill-sym{letter-spacing:0;}
-  .commodity-topbar .commodity-benchmark-ticker .idx-pill-chg{gap:1px;}
-  .commodity-topbar .commodity-benchmark-ticker .ticker-pin-select{width:16px;min-width:16px;padding:0;}
   .commodity-topbar .active-symbol-pill .symbol-select{width:11ch;min-width:11ch;max-width:11ch;}
   .commodity-topbar .data-source-select{max-width:94px;}
   .commodity-topbar-contract-slot #commodity-futures-expiry{max-width:168px;text-overflow:ellipsis;}
@@ -105,9 +98,9 @@ body.currency-mode #dashboard{display:block!important;}
 .commodity-topbar-contract-slot #commodity-futures-expiry{min-width:0;max-width:230px;font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:400;color:var(--text-secondary);background:transparent;border:0;padding:0 16px 0 0;}
 .commodity-topbar-contract-slot #commodity-futures-expiry:focus{color:var(--info);outline:none;}
 @media(max-width:820px){
-  .commodity-topbar .top-bar-left{align-items:flex-start;flex-wrap:wrap;row-gap:8px;}
-  .commodity-topbar-quote{flex:1 1 170px;min-width:0;}
-  .commodity-topbar .commodity-benchmark-ticker{flex:1 0 100%;width:100%;padding-left:0;border-left:0;padding-top:6px;border-top:1px solid var(--border-2);}
+.commodity-topbar .topbar-instrument-grid{align-items:flex-start;flex-wrap:wrap;row-gap:5px;}
+  .commodity-topbar .commodity-topbar-quote{width:auto;min-width:0;max-width:none;flex:1 1 170px;}
+  .equity-topbar .spot-block{width:auto;min-width:0;max-width:none;flex:1 1 170px;}
 }
 @media(max-width:640px){
   .commodity-topbar-ltp{font-size:clamp(22px,6vw,30px);}
@@ -220,7 +213,11 @@ body.currency-mode #dashboard{display:block!important;}
 
 .commodity-price-details i{font-style:normal;}
 
-.commodity-inventory-outlook{position:relative;display:flex;min-width:0;align-items:baseline;}
+.commodity-inventory-slot{display:inline-flex;min-width:0;max-width:100%;align-items:baseline;vertical-align:middle;}
+.commodity-news .commodity-inventory-slot{flex:0 1 320px;margin-left:auto;}
+.commodity-news .commodity-inventory-outlook{width:100%;}
+.commodity-news .commodity-inventory-toggle{min-width:0;}
+.commodity-inventory-outlook{position:relative;display:flex;min-width:0;max-width:100%;align-items:baseline;}
 .commodity-inventory-outlook[hidden]{display:none;}
 .commodity-inventory-heading{flex:0 0 auto;margin-right:6px;color:var(--text-primary);font-size:var(--fs-xs);font-weight:700;}
 .commodity-inventory-toggle{display:inline-flex;max-width:100%;align-items:center;padding:0;border:0;background:transparent;color:inherit;text-align:left;cursor:help;}
@@ -243,7 +240,10 @@ body.currency-mode #dashboard{display:block!important;}
 .commodity-analytics-grid span{color:var(--text-secondary);font-size:var(--fs-xs);}
 .commodity-analytics-grid strong{overflow:hidden;color:var(--text-primary);font-family:var(--font-mono);font-size:var(--fs-sm);text-overflow:ellipsis;white-space:nowrap;}
 .commodity-analytics-reason{margin:10px 0 0;color:var(--text-secondary);font-size:var(--fs-xs);line-height:1.5;}
-@media(max-width:720px){.commodity-price-details{grid-template-columns:repeat(2,minmax(0,1fr));}}
+@media(max-width:720px){
+  .commodity-price-details{grid-template-columns:repeat(2,minmax(0,1fr));}
+  .commodity-news .commodity-inventory-slot{margin-left:0;flex-basis:auto;}
+}
 
 /* Equity twin of the commodity stats card — same markup/classes, pulled
    tight under the (sticky) equity top bar. The card class is excluded

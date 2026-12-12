@@ -14,10 +14,12 @@
    based on .active. */
 
 .index-ticker{
-  display:flex;gap:5px 6px;flex-wrap:wrap;
+  display:flex;gap:5px 6px;flex-wrap:nowrap;
   align-items:center;
   align-content:center;
-  overflow-x:visible;
+  min-height:34px;
+  overflow-x:auto;
+  scrollbar-width:none;
   -webkit-font-smoothing:antialiased;
   -moz-osx-font-smoothing:grayscale;
   text-rendering:optimizeLegibility;
@@ -102,13 +104,12 @@
 /* ── TOP BAR ── */
 
 .top-bar{
-  display:flex;align-items:center;justify-content:space-between;
+  display:grid;grid-template-columns:minmax(0,1fr);align-items:start;justify-content:stretch;
   padding:8px 12px;
   background:var(--bg-1);
   border:1px solid var(--border);
   border-radius:var(--radius);
   margin-bottom: var(--space-2);
-  flex-wrap:nowrap;
   gap: 8px;
   min-height:44px;
   position:sticky;
@@ -245,21 +246,50 @@
    lives in the Portfolio Tracker panel (#pt-portfolio-panel), not the
    top-bar. See chain/chain-template.js's renderTopBarHtml(). */
 
-.top-bar-left{
-  display:flex;align-items:center;
-  gap:4px;
-  flex-wrap:nowrap;
-  flex:1 1 auto;
-  min-width:0; /* keeps .top-bar-left bounded so .index-ticker wraps inside its space */
-}
+.topbar-primary{display:grid;grid-template-rows:auto auto auto;gap:6px;min-width:0;}
+.topbar-instrument-grid{display:flex;align-items:flex-start;gap:7px;min-width:0;}
+.topbar-marketline{display:flex;align-items:center;gap:8px;min-width:0;}
+.topbar-marketline .instrument-mode-switch{flex:0 0 auto;}
+.topbar-marketline .index-ticker{flex:1 1 auto;min-width:0;max-width:none;padding-left:8px;border-left:1px solid var(--border);}
+.topbar-marketline>.topbar-feed-update{flex:0 0 auto;min-height:42px;height:auto;margin-left:auto;padding:2px 6px;gap:5px;border-radius:14px;}
+.topbar-marketline>.topbar-feed-update .expiry-pill{padding:2px 5px;}
 
-.top-bar-left .index-ticker{
-  padding-left:10px;
-  border-left:1px solid var(--border);
-  flex:1 1 auto;
-  min-width:0;
-  max-width:none;
-}
+.topbar-expiry-row{display:flex;align-items:baseline;gap:7px;padding-left:3px;font-size:var(--fs-xs);}
+.topbar-expiry-row .expiry-pill-label{font-size:var(--fs-2xs);text-transform:none;letter-spacing:0;}
+.topbar-expiry-row #expiry-slot,.topbar-expiry-row #commodity-expiry-slot{display:inline-flex;align-items:baseline;min-width:0;max-width:170px;overflow:hidden;}
+.topbar-expiry-row #expiry-slot select,.topbar-expiry-row #commodity-expiry{display:inline-block;max-width:170px;padding:0 14px 0 0;border:0;border-radius:0;background-color:transparent;color:var(--text-primary);font-family:var(--font-mono);font-size:var(--fs-xs);line-height:1.5;}
+.market-header-grid{display:grid;grid-template-columns:minmax(0,1fr);align-items:start;gap:8px;width:100%;max-width:none;margin-bottom:var(--space-2);box-sizing:border-box;}
+.market-header-grid>.topbar-marketline{width:100%;min-height:58px;position:relative;z-index:2;}
+.market-header-instrument-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:start;justify-items:stretch;column-gap:4px;row-gap:8px;width:100%;min-width:0;box-sizing:border-box;}
+.market-header-instrument-row>.top-bar,.market-header-instrument-row>#decision-engine-card,.market-header-instrument-row>#decision-detail-dock{min-width:0;margin-bottom:0;}
+.market-header-instrument-row>.top-bar{width:100%;max-width:100%;box-sizing:border-box;}
+.market-header-instrument-row>#decision-engine-card{width:100%;max-width:100%;height:auto;box-sizing:border-box;justify-self:stretch;margin-top:0;padding-top:0;padding-bottom:0;}
+.market-header-instrument-row>#decision-engine-card .verdict-top{display:block;}
+.market-header-instrument-row>#decision-engine-card .verdict-decision-core{width:max-content;max-width:min(620px,calc(100vw - 48px));}
+.market-header-instrument-row>#decision-engine-card .verdict-heading-row{justify-content:flex-start;gap:12px;}
+.market-header-instrument-row>#decision-engine-card .verdict-confidence-chip{display:inline-flex;align-items:center;gap:4px;flex:0 0 auto;padding:2px 6px;border:1px solid var(--border-2);border-radius:999px;background:var(--bg-0);color:var(--text-tertiary);font-size:9px;line-height:1.2;}
+.market-header-instrument-row>#decision-engine-card .verdict-confidence-chip strong{color:var(--text-primary);font-family:var(--font-mono);font-size:10px;font-weight:700;}
+.market-header-instrument-row>#decision-engine-card .verdict-call{font-size:var(--fs-3xl);line-height:1.1;}
+.market-header-instrument-row>#decision-detail-dock{display:block;grid-column:3!important;grid-row:1;width:100%!important;max-width:none;min-width:0;height:auto;margin:0;padding:0;justify-self:stretch;align-self:start;}
+.market-header-instrument-row>#decision-detail-dock .decision-detail-card{display:block;width:100%!important;max-width:none;height:auto;box-sizing:border-box;justify-self:stretch;margin:0;padding:0;}
+.market-header-instrument-row>#decision-detail-dock .decision-detail-card .detail-body{width:100%;box-sizing:border-box;margin:0;padding:0 0 8px;}
+.market-header-instrument-row>#decision-detail-dock .decision-detail-card .dd-grid.dd-grid-signals{margin-top:0;}
+.market-header-instrument-row>#decision-detail-dock .dd-sig-list{max-height:150px;}
+.decision-secondary-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));align-items:stretch;column-gap:4px;row-gap:8px;width:100%;min-width:0;margin-top:4px;box-sizing:border-box;}
+.decision-secondary-grid>#decision-overview-dock{grid-column:1/3;min-width:0;}
+.decision-secondary-grid>#decision-strategy-dock{grid-column:3;min-width:0;display:flex;}
+.decision-overview-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:stretch;gap:4px;min-width:0;}
+.decision-overview-pair>.verdict-mini-chart,.decision-overview-pair>.verdict-key-levels{min-width:0;width:100%;box-sizing:border-box;margin:0;}
+.decision-overview-pair>.verdict-mini-chart{align-self:stretch;padding:4px 8px 8px;}
+.decision-overview-pair>.verdict-key-levels{padding:4px 8px 8px;border:1px solid var(--border);border-radius:var(--radius-sm,6px);background:var(--bg-1);}
+.decision-secondary-grid .dd-strategy-summary{height:100%;box-sizing:border-box;margin:0;padding:4px 12px 8px;}
+.gex-support-group{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:stretch;flex:1;gap:8px;width:100%;box-sizing:border-box;}
+.gex-support-group>.glance-chip{width:100%;height:100%;box-sizing:border-box;}
+.gex-support-group>.glance-chip--link{grid-column:1/-1;}
+/* Analytics keeps the same upper and lower three-column tracks as Home/Market. */
+body[data-dashboard-destination="analytics"] .decision-secondary-grid{grid-template-columns:repeat(3,minmax(0,1fr));column-gap:4px;}
+body[data-dashboard-destination="analytics"] .short-horizon-three-grid{grid-template-columns:repeat(3,minmax(0,1fr));column-gap:4px;}
+.top-bar>.expiry-strip{justify-self:start;}
 
 /* Active underlying mirrors the bordered FUT reference pill. */
 .active-symbol-pill{
@@ -380,7 +410,6 @@
 .spot-meta-fut .futures-expiry-select:focus{color:var(--info);outline:none;}
 .spot-meta-fut-price{color:var(--text-primary);font-weight:700;font-variant-numeric:tabular-nums;}
 .spot-meta-fut #topbar-fut-chg{font-size:var(--fs-2xs);}
-.spot-meta-basis{font-size:var(--fs-2xs);color:var(--text-tertiary);font-variant-numeric:tabular-nums;white-space:nowrap;}
 
 /* Data-source status pill — POLLING (ZERODHA/ICICI DIRECT/KOTAK NEO/NSE_BSE have no
    websocket client; the expected mode for them, not an error) gets the
@@ -477,10 +506,12 @@
   align-items:stretch;
   position:fixed;
   left:10px;top:10px;bottom:10px;
-  width:86px;
+  width:92px;
   z-index:var(--z-sticky);
   box-shadow:0 4px 20px rgba(0,0,0,0.40);
+  overflow-x:hidden;
   overflow-y:auto;
+  scrollbar-width:thin;
   backdrop-filter:blur(12px);
   background:rgba(22,24,29,0.93);
 }
@@ -497,9 +528,9 @@
 }
 .rail-collapse-btn:hover,.rail-collapse-btn:focus-visible{color:var(--info);border-color:var(--info);outline:none;}
 
-body.rail-collapsed .sec-nav{width:46px;padding:10px 7px;bottom:auto;}
+body.rail-collapsed .sec-nav{width:54px;padding:10px 7px;bottom:auto;}
 body.rail-collapsed .sec-nav details{display:block;}
-body.rail-collapsed .db{padding-left:72px;}
+body.rail-collapsed .db{padding-left:80px;}
 body.rail-collapsed .sec-nav .rail-tools-list{display:none;}
 body.rail-collapsed .rail-menu-label{display:none;}
 body.rail-collapsed .rail-tools-menu > .rail-group-toggle{
@@ -512,6 +543,21 @@ body.rail-collapsed .rail-tools-menu > .rail-group-toggle{
 }
 body.rail-collapsed .rail-tools-menu > .rail-group-toggle::after{display:none;}
 body.rail-collapsed .rail-menu-icon{font-size:15px;line-height:1;}
+
+.rail-tools-popover{
+  position:fixed!important;
+  display:grid!important;
+  gap:var(--space-2);
+  width:210px;
+  padding:10px;
+  margin:0!important;
+  border:1px solid var(--border);
+  border-radius:12px;
+  background:var(--bg-1);
+  box-shadow:0 12px 36px rgba(0,0,0,.42);
+  overflow:auto;
+  z-index:calc(var(--z-sticky) + 2);
+}
 
 .sec-nav-label{
   font-family:var(--font-display);
@@ -782,7 +828,7 @@ body.rail-collapsed .rail-menu-icon{font-size:15px;line-height:1;}
 
 .desktop-primary-nav .primary-nav-btn{
   position:relative;
-  min-height:40px;
+  min-height:46px;
   font-weight:700;
   letter-spacing:.01em;
 }
@@ -843,7 +889,7 @@ body.rail-collapsed .desktop-primary-nav .primary-nav-btn > span{
 
 /* The old rail contents are now secondary operational controls. */
 .rail-tools-menu{
-  margin-top:2px;
+  margin-top:4px;
 }
 
 .rail-tools-menu > .rail-group-toggle{
@@ -852,6 +898,10 @@ body.rail-collapsed .desktop-primary-nav .primary-nav-btn > span{
   text-transform:uppercase;
   letter-spacing:.08em;
 }
+.rail-tools-menu > .rail-group-toggle{display:flex;align-items:center;justify-content:center;gap:7px;min-height:40px;}
+.rail-menu-icon{font-size:15px;line-height:1;}
+.rail-tools-menu > .rail-group-toggle::after{content:'⌄';margin-left:auto;color:var(--info);font-size:14px;}
+.rail-tools-menu[open] > .rail-group-toggle::after{content:'⌃';}
 
 .backend-control-menu{margin-top:auto;}
 .service-control-title{
@@ -906,47 +956,57 @@ body[data-dashboard-destination="market"] #probability-card,
 body[data-dashboard-destination="market"] #scenario-analysis-card{
   display:none !important;
 }
-body:not([data-dashboard-destination="home"]) #decision-detail-dock{display:none !important;}
+body:not([data-dashboard-destination="trade"]) #decision-risk-plan-dock{display:none !important;}
+#decision-risk-plan-dock{margin:10px 0 24px;}
 
-/* Home stays focused on the decision anchor and live market header. */
+/* Home and Market share a fixed decision-card layout so the mini chart,
+   readiness label, and evidence columns do not move when the tab changes. */
 body[data-dashboard-destination="home"] .dashboard-workspace{
   display:none !important;
 }
+body[data-dashboard-destination="home"] .short-horizon-context-column{display:none!important;}
+body[data-dashboard-destination="home"] .short-horizon-three-grid{grid-template-columns:repeat(2,minmax(0,1fr));}
+body[data-dashboard-destination="market"] .verdict-supporting-card,
+body[data-dashboard-destination="analytics"] .verdict-supporting-card,
+body[data-dashboard-destination="trade"] .verdict-supporting-card{display:none!important;}
+body[data-dashboard-destination="trade"] .decision-secondary-grid{display:none!important;}
 
 /* Market-context chips inside the Short Horizon card — right-aligned
    footer row under the card's content. */
 .short-horizon-glance{
-  display:flex;
-  flex-wrap:wrap;
-  justify-content:flex-start;
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(175px,1fr));
   gap:8px;
-  margin-top:10px;
+  margin-top:9px;
 }
-body[data-dashboard-destination="market"] .short-horizon-glance{display:none;}
 .glance-chip{
   display:flex;
-  align-items:baseline;
-  gap:8px;
-  padding:6px 12px;
-  border:1px solid var(--border);
-  border-radius:var(--radius-sm);
-  background:var(--bg-1);
+  flex-direction:column;
+  align-items:flex-start;
+  justify-content:center;
+  gap:4px;
   min-width:0;
+  min-height:54px;
+  padding:8px 10px;
+  border:1px solid var(--border);
+  border-radius:10px;
+  background:linear-gradient(135deg,color-mix(in srgb, var(--bg-2) 72%, transparent),var(--bg-1));
+  text-align:left;
 }
 .glance-chip>span{
-  font-size:var(--fs-xs);
+  font-size:10px;
   font-weight:700;
-  letter-spacing:.06em;
+  letter-spacing:.08em;
   text-transform:uppercase;
   color:var(--text-tertiary);
   white-space:nowrap;
 }
 .glance-chip>strong{
-  font-size:var(--fs-sm);
+  font-size:var(--fs-xs);
+  line-height:1.35;
   color:var(--text-primary);
-  white-space:nowrap;
-  overflow:hidden;
-  text-overflow:ellipsis;
+  white-space:normal;
+  overflow-wrap:anywhere;
 }
 .glance-chip--positive>strong{color:var(--pos);}
 .glance-chip--negative>strong{color:var(--neg);}
@@ -955,14 +1015,18 @@ body[data-dashboard-destination="market"] .short-horizon-glance{display:none;}
   cursor:pointer;
   font:inherit;
   color:var(--info);
+  border-color:color-mix(in srgb, var(--info) 32%, var(--border));
 }
 .glance-chip--link>strong{color:var(--info);}
 .glance-chip--action{
   cursor:pointer;
   font:inherit;
   color:var(--info);
+  border-color:color-mix(in srgb, var(--info) 32%, var(--border));
 }
 .glance-chip--action>strong{color:var(--info);}
+.glance-chip--unavailable{cursor:default;}
+.glance-chip--unavailable>strong{color:var(--text-tertiary);}
 
 /* Chain uses the existing authoritative Option Chain modal/surface.
    Do not leave Market/Analytics workspaces underneath it visually. */
@@ -992,25 +1056,23 @@ body[data-dashboard-destination="market"] .market-overview{
   background:linear-gradient(115deg,rgba(77,171,247,.09),rgba(22,24,29,.94) 46%);
 }
 body[data-dashboard-destination="market"] .market-overview{grid-template-columns:minmax(145px,.55fr) minmax(0,3.45fr);align-items:center;gap:14px;margin:6px 0 14px;padding:0;}
-body[data-dashboard-destination="analytics"] .analytics-overview{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;margin:8px 0 18px;padding:16px;border-color:rgba(77,171,247,.22);background:linear-gradient(125deg,rgba(77,171,247,.08),rgba(22,24,29,.97) 48%);}
+body[data-dashboard-destination="analytics"] .analytics-overview{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin:8px 0 18px;padding:16px;border-color:rgba(77,171,247,.22);background:linear-gradient(125deg,rgba(77,171,247,.08),rgba(22,24,29,.97) 48%);}
 body[data-dashboard-destination="analytics"] .analytics-overview-copy{display:block;}
 body[data-dashboard-destination="analytics"] .analytics-overview-copy .workspace-kicker{display:block;}
 body[data-dashboard-destination="analytics"] .analytics-overview-copy p{display:block;max-width:680px;margin-top:5px;}
 body[data-dashboard-destination="analytics"] .analytics-overview h1{margin:4px 0 0;font-size:1.55rem;}
 body[data-dashboard-destination="analytics"] .analytics-research-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;}
-body[data-dashboard-destination="analytics"] .analytics-research-step{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:10px;min-width:0;min-height:82px;padding:11px 12px;border:1px solid var(--border);border-radius:10px;background:rgba(12,14,19,.62);color:var(--text-primary);text-align:left;cursor:pointer;transition:border-color .16s ease,background .16s ease,transform .16s ease;}
+body[data-dashboard-destination="analytics"] .analytics-research-step{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px;min-width:0;min-height:68px;padding:10px 12px;border:1px solid var(--border);border-radius:10px;background:rgba(12,14,19,.62);color:var(--text-primary);text-align:left;cursor:pointer;transition:border-color .16s ease,background .16s ease,transform .16s ease;}
 body[data-dashboard-destination="analytics"] .analytics-research-step:hover{transform:translateY(-1px);border-color:rgba(77,171,247,.5);background:rgba(77,171,247,.07);}
 body[data-dashboard-destination="analytics"] .analytics-research-step.active{border-color:rgba(77,171,247,.62);background:rgba(77,171,247,.1);box-shadow:inset 0 -2px 0 var(--info-strong);}
 body[data-dashboard-destination="analytics"] .analytics-research-step:focus-visible{outline:2px solid var(--info-strong);outline-offset:2px;}
 body[data-dashboard-destination="analytics"] .analytics-research-step-number{color:var(--info-strong);font-family:var(--font-mono);font-size:var(--fs-2xs);font-weight:700;}
 body[data-dashboard-destination="analytics"] .analytics-research-step-copy{display:block;min-width:0;}
 body[data-dashboard-destination="analytics"] .analytics-research-step-copy strong,
-body[data-dashboard-destination="analytics"] .analytics-research-step-copy small,
-body[data-dashboard-destination="analytics"] .analytics-research-step-copy em{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+body[data-dashboard-destination="analytics"] .analytics-research-step-copy small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
 body[data-dashboard-destination="analytics"] .analytics-research-step-copy strong{font-size:var(--fs-sm);}
 body[data-dashboard-destination="analytics"] .analytics-research-step.active .analytics-research-step-copy strong{color:var(--info-strong);}
 body[data-dashboard-destination="analytics"] .analytics-research-step-copy small{margin-top:4px;color:var(--text-secondary);font-size:var(--fs-2xs);}
-body[data-dashboard-destination="analytics"] .analytics-research-step-copy em{margin-top:3px;color:var(--text-tertiary);font-size:9px;font-style:normal;}
 body[data-dashboard-destination="analytics"] .analytics-research-step-arrow{align-self:center;color:var(--text-tertiary);font-size:var(--fs-sm);}
 .workspace-overview-copy{min-width:0;}
 .workspace-kicker{color:var(--info-strong);font-size:var(--fs-2xs);font-weight:700;letter-spacing:.12em;}
@@ -1048,6 +1110,7 @@ body[data-dashboard-destination="analytics"] .workspace-segment-link{min-height:
 .market-segment-content[hidden]{display:none!important;}
 body[data-dashboard-destination="analytics"] #workspace-flow,
 body[data-dashboard-destination="analytics"] #workspace-institutional,
+body[data-dashboard-destination="analytics"] #workspace-advanced,
 body[data-dashboard-destination="analytics"] #workspace-validation{margin-bottom:26px;}
 body[data-dashboard-destination="analytics"] .zone-divider,
 body[data-dashboard-destination="analytics"] .zone-divider--primary,

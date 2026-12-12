@@ -22,22 +22,24 @@
 function ptMountPortfolioPanel(){
   const portfolioPanel = document.createElement('div');
   portfolioPanel.id = 'pt-portfolio-panel';
-  // .oc-modal gives the fullscreen workspace chrome (fixed inset:0,
-  // display:none until .open, dim backdrop) shared with the Price Chart /
-  // Option Chain modals — see the oc-modal rules in components.css.
+  // Keep the shared .oc-modal visibility lifecycle for restored portfolio
+  // panels. On the Trade destination CSS presents it as the in-page desktop
+  // workspace, while narrower layouts retain the full-screen mobile surface.
   portfolioPanel.className = 'oc-modal';
+  portfolioPanel.setAttribute('role', 'region');
+  portfolioPanel.setAttribute('aria-label', 'Trade workspace');
   portfolioPanel.innerHTML = `
     <div class="oc-modal-panel">
       <div class="oc-modal-bar">
         <div class="oc-modal-id">
-          <button class="oc-modal-back" onclick="togglePortfolioPanel()" aria-label="Back to dashboard">←</button>
-          <span class="oc-modal-title">📋 Portfolio Tracker</span>
+          <button class="oc-modal-back" onclick="togglePortfolioPanel()" aria-label="Return to dashboard">←</button>
+          <span class="oc-modal-title">Trade · Portfolio</span>
         </div>
         <div class="pt-portfolio-header">
           <div id="trade-context-actions" class="trade-context-actions"></div>
-          <div class="pt-view-tabs" role="tablist">
-            <button type="button" id="pt-view-tab-live" class="pt-view-tab active" onclick="ptSetPortfolioView('live')">Live</button>
-            <button type="button" id="pt-view-tab-paper" class="pt-view-tab" onclick="ptSetPortfolioView('paper')">Paper</button>
+          <div class="pt-view-tabs" role="tablist" aria-label="Portfolio data source">
+            <button type="button" id="pt-view-tab-live" class="pt-view-tab active" role="tab" aria-selected="true" aria-controls="pt-view-live" tabindex="0" onclick="ptSetPortfolioView('live')">Broker account</button>
+            <button type="button" id="pt-view-tab-paper" class="pt-view-tab" role="tab" aria-selected="false" aria-controls="pt-view-paper" tabindex="-1" onclick="ptSetPortfolioView('paper')">Paper book</button>
             <span class="pt-tab-account">
               <span class="pt-broker-badge" id="pt-live-broker-name">Broker</span>
               <span class="pt-account-code" id="pt-live-client-code"></span>
@@ -45,11 +47,12 @@ function ptMountPortfolioPanel(){
           </div>
         </div>
       </div>
+      <div id="trade-risk-plan-slot" class="trade-risk-plan-slot"></div>
       <div class="pt-portfolio-focus-grid">
         <div class="pt-portfolio-main">
-    <div id="pt-view-live">
+    <div id="pt-view-live" role="tabpanel" aria-labelledby="pt-view-tab-live" tabindex="0">
       <div class="pt-section pt-simulation-note">
-        <strong>LIVE ACCOUNT</strong> — positions, orders and trades come straight from your connected broker account. Charges are estimated statutory rates (brokers report exact charges on the contract note).
+        <strong>BROKER ACCOUNT DATA</strong> — positions, orders and trades come from your connected broker. Charges are estimated statutory rates. Order execution mode is set separately in Order Entry.
       </div>
       <details id="pt-live-sec-positions" class="pt-section pt-collapsible" open>
         <summary class="pt-details-summary">
@@ -135,9 +138,9 @@ function ptMountPortfolioPanel(){
         </div>
       </details>
     </div>
-    <div id="pt-view-paper" hidden>
+    <div id="pt-view-paper" role="tabpanel" aria-labelledby="pt-view-tab-paper" tabindex="0" hidden>
     <div class="pt-section pt-simulation-note" id="pt-portfolio-source-note">
-      <strong>SIMULATION ONLY</strong> — fills are not exchange confirmations. MARKET fills use the backend's latest live tick; LIMIT fills use the live tick that crosses the limit. Enter quantities in units; derivative quantities must be multiples of the resolved lot size.
+      <strong>PAPER BOOK · SIMULATION ONLY</strong> — fills are not exchange confirmations. MARKET fills use the backend's latest live tick; LIMIT fills use the live tick that crosses the limit. Order execution mode is set separately in Order Entry.
     </div>
     <div class="pt-section" style="display:flex;gap:8px;align-items:center;">
       <button type="button" onclick="ptImportBrokerTrades()" title="Wipe this paper book and import every executed broker trade as FILLED paper orders at actual fill prices"
@@ -179,7 +182,6 @@ function ptMountPortfolioPanel(){
         <aside class="focus-context-pane" aria-label="Portfolio summary">
           <div class="focus-context-grid">
             <div id="pt-ctx-live" class="pt-ctx-pane">
-              <div id="pt-live-market-context"></div>
               <section class="focus-context-card pt-account-margin-card">
                 <div class="focus-context-head">
                   <div><span class="focus-context-label">Account &amp; Margin</span></div>
@@ -211,6 +213,15 @@ function ptMountPortfolioPanel(){
     </div>
   `;
   document.body.appendChild(portfolioPanel);
+  const portfolioTabs = [$i('pt-view-tab-live'), $i('pt-view-tab-paper')].filter(Boolean);
+  portfolioTabs.forEach((tab, index) => tab.addEventListener('keydown', event => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const nextIndex = (index + (event.key === 'ArrowRight' ? 1 : portfolioTabs.length - 1)) % portfolioTabs.length;
+    const nextTab = portfolioTabs[nextIndex];
+    ptSetPortfolioView(nextTab.id === 'pt-view-tab-paper' ? 'paper' : 'live');
+    nextTab.focus();
+  }));
   if(typeof _data !== 'undefined' && _data && typeof app !== 'undefined' && app.modal?.renderOptionChainContext){
     app.modal.renderOptionChainContext(_data);
   }
@@ -301,6 +312,7 @@ function togglePortfolioPanel(){
     return;
   }
   panel.classList.add('open');
+  ptPlaceDecisionRiskPlanForDestination();
   ptSyncToggleBtnActive('pt-portfolio-panel', 'pt-toggle-btn');
   document.body.classList.add('focus-workspace-open');
   if(_ptPortfolioView === 'live') ptRefreshLiveView();
@@ -308,6 +320,17 @@ function togglePortfolioPanel(){
   if(AppState.wsState) renderPaperTradingPanel(AppState.wsState);
 }
 window.togglePortfolioPanel = togglePortfolioPanel;
+
+function ptPlaceDecisionRiskPlanForDestination(){
+  const plan = document.querySelector('[data-risk-plan]');
+  if(!plan) return;
+  const isTrade = document.body.dataset.dashboardDestination === 'trade';
+  const host = isTrade
+    ? document.getElementById('trade-risk-plan-slot')
+    : document.getElementById('decision-risk-plan-dock');
+  if(host && plan.parentElement !== host) host.replaceChildren(plan);
+}
+window.ptPlaceDecisionRiskPlanForDestination = ptPlaceDecisionRiskPlanForDestination;
 
 // Flattens one open position with a single opposite-side MARKET order —
 // e.g. net_qty_lots=+3 (long) sends a SELL 3, net_qty_lots=-2 (short)
@@ -756,6 +779,8 @@ function ptSetPortfolioView(mode){
   if(paperCtx) paperCtx.hidden = _ptPortfolioView !== 'paper';
   if(liveTab) liveTab.classList.toggle('active', _ptPortfolioView === 'live');
   if(paperTab) paperTab.classList.toggle('active', _ptPortfolioView === 'paper');
+  if(liveTab){ liveTab.setAttribute('aria-selected', String(_ptPortfolioView === 'live')); liveTab.tabIndex = _ptPortfolioView === 'live' ? 0 : -1; }
+  if(paperTab){ paperTab.setAttribute('aria-selected', String(_ptPortfolioView === 'paper')); paperTab.tabIndex = _ptPortfolioView === 'paper' ? 0 : -1; }
   if(_ptPortfolioView === 'live') ptRefreshLiveView();
 }
 window.ptSetPortfolioView = ptSetPortfolioView;
@@ -1495,11 +1520,16 @@ window.ptRenderBrokerTrades = ptRenderBrokerTrades;
 // overlay — paper-trading-shared.js), the order panel (order-entry.js),
 // and finally this file's own portfolio panel.
 function ptMountPanel(){
-  if($i('pt-order-panel')) return; // already mounted, e.g. after bfcache-forced reload path
+  if($i('pt-order-panel')) {
+    if(document.body.dataset.dashboardDestination === 'trade'
+        && !$i('pt-portfolio-panel')?.classList.contains('open')) togglePortfolioPanel();
+    return; // already mounted, e.g. after bfcache-forced reload path
+  }
   ptMountSharedHosts();
   ptMountOrderPanel();
   ptMountPortfolioPanel();
   if(typeof ptRefreshLotSizes === 'function') ptRefreshLotSizes();
+  if(document.body.dataset.dashboardDestination === 'trade') togglePortfolioPanel();
   if(_ptBrokerTradesTimer === null){
     ptRefreshLiveView();
     _ptBrokerTradesTimer = window.setInterval(ptRefreshLiveView, 30000);
@@ -1521,6 +1551,9 @@ function renderPaperTradingPanel(wsState){
   // genuinely does need the backend's paper-trading portfolio feed, so
   // this is the right place — and the ONLY place — to bail on it missing.
   if(!wsState.portfolio) return;
+  // The trade workspace refreshes from the latest socket snapshot when it
+  // opens. Avoid rebuilding its tables for every background market tick.
+  if(!_ptLivePanelOpen()) return;
 
   const sourceNote = $i('pt-portfolio-source-note');
   if(sourceNote){

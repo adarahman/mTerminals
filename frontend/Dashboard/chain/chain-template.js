@@ -222,6 +222,7 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
     isBear = isBearBias(d);
   }
   const isCurrency = mode === 'currency';
+  const expiryRowHtml = (slotId, extraClass = '') => `<div class="topbar-expiry-row${extraClass ? ` ${extraClass}` : ''}"><span class="expiry-pill-label">Expiry · <b id="dte-display">${Number(d.dte) || 0}d</b></span><span id="${slotId}"></span></div>`;
   const modeSwitch = `<div class="instrument-mode-switch" role="group" aria-label="Instrument category">
     <div class="instrument-mode-option"><button type="button" data-mode="equity" class="${mode === 'equity' ? 'active' : ''}" aria-pressed="${mode === 'equity'}" onclick="setDashboardInstrumentMode('equity')">Equity</button></div>
     <div class="instrument-mode-option"><button type="button" data-mode="commodity" class="${mode === 'commodity' ? 'active' : ''}" aria-pressed="${mode === 'commodity'}" onclick="setDashboardInstrumentMode('commodity')">Commodities</button></div>
@@ -232,29 +233,26 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
     const sourceStatus = d.quoteAvailable ? 'AVAILABLE' : d.quoteError ? 'UNAVAILABLE' : 'CHECKING';
     const sourceStatusTitle = d.quoteError || `MCX quote source: ${activeDataSource.label || activeDataSource.id || d.dataSource || 'Unknown'}`;
     return `<div id="sec-topbar" class="top-bar commodity-topbar">
-      <div class="top-bar-left">
+      <div class="topbar-primary">
+        <div class="topbar-marketline">${modeSwitch}${renderIndexTicker(d)}
+          <div class="expiry-strip commodity-expiry-strip topbar-feed-update">
+            <div class="expiry-pill feed-health-pill">
+              <span class="feed-row"><span class="expiry-pill-label">Feed</span><span id="commodity-price-status" class="feed-status-pill commodity-feed-status" data-status="${commodityFeedState.toLowerCase()}" role="status" title="MCX quote refresh status">${commodityFeedState}</span></span>
+              <span class="feed-row data-source-selector-row"><select id="dataSourceSelect" class="price-source-select data-source-select" title="Market-data source — runtime switch, no server restart" onchange="onDataSourcePicked(this.value)">${this.renderDataSourceOptions(d.dataSources, d.dataSource, false)}</select><span class="feed-status-pill data-source-status-pill" data-status="${sourceStatus.toLowerCase().replaceAll('_','-')}" title="${escapeHtml(sourceStatusTitle)}">${escapeHtml(sourceStatus)}</span></span>
+            </div>
+            <div class="expiry-pill"><span class="expiry-pill-label">Updated</span><span class="expiry-pill-val time-val" id="commodity-updated-time">—</span></div>
+          </div>
+        </div>
+        <div class="topbar-instrument-grid">
         <div class="instrument-picker-stack">
-          ${modeSwitch}
           <div class="active-symbol-pill"><select id="symbolSelect" class="symbol symbol-select" title="Select commodity" onchange="onSymbolPicked(this.value)">${this.renderSymbolOptions(activeSymbol, d.fnoSymbols, mode)}</select></div>
         </div>
         <div class="commodity-topbar-quote">
           <div class="commodity-topbar-price-row"><strong id="commodity-price-ltp" class="commodity-topbar-ltp">—</strong><span id="commodity-price-change" class="commodity-price-change commodity-topbar-change">—</span></div>
           <div class="commodity-topbar-contract-row"><span id="commodity-futures-expiry-slot" class="commodity-topbar-contract-slot"></span><span class="commodity-topbar-lot">Lot size <b id="commodity-price-lot-size">—</b></span></div>
         </div>
-        <div class="index-ticker commodity-benchmark-ticker" id="commodity-benchmark-ticker">
-          ${typeof renderCommodityBenchmarkTickerInner === 'function' ? renderCommodityBenchmarkTickerInner(window._globalBenchmarks || window.commodityPrices?.latestBenchmarks || {}) : ''}
         </div>
-      </div>
-      <div class="expiry-strip commodity-expiry-strip">
-        <div class="expiry-pill topbar-expiry-pill commodity-option-expiry-pill">
-          <span class="expiry-row"><span class="expiry-pill-label">Options</span></span>
-          <span class="expiry-row"><span id="commodity-expiry-slot"></span></span>
-        </div>
-        <div class="expiry-pill feed-health-pill">
-          <span class="feed-row"><span class="expiry-pill-label">Feed</span><span id="commodity-price-status" class="feed-status-pill commodity-feed-status" data-status="${commodityFeedState.toLowerCase()}" role="status" title="MCX quote refresh status">${commodityFeedState}</span></span>
-          <span class="feed-row data-source-selector-row"><select id="dataSourceSelect" class="price-source-select data-source-select" title="Market-data source — runtime switch, no server restart" onchange="onDataSourcePicked(this.value)">${this.renderDataSourceOptions(d.dataSources, d.dataSource, false)}</select><span class="feed-status-pill data-source-status-pill" data-status="${sourceStatus.toLowerCase().replaceAll('_','-')}" title="${escapeHtml(sourceStatusTitle)}">${escapeHtml(sourceStatus)}</span></span>
-        </div>
-        <div class="expiry-pill"><span class="expiry-pill-label">Updated</span><span class="expiry-pill-val time-val" id="commodity-updated-time">—</span></div>
+        ${expiryRowHtml('commodity-expiry-slot', 'topbar-commodity-expiry')}
       </div>
     </div>`;
   }
@@ -284,12 +282,30 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
   const futChgCls = futChgPctNum >= 0 ? 'chg-pos' : 'chg-neg';
   const futPriceNum = Number(d.future) || 0;
   const futExpiryKey = d.futuresExpiry || 'NEAR';
-  const futMetaTitle = `Futures ${fmtI(d.future)} · ${Number(d.futureChange) >= 0 ? '+' : ''}${Math.round(Number(d.futureChange) || 0)} pts · Basis ${Number(d.basis) >= 0 ? '+' : ''}${fmtN(Number(d.basis) || 0, 1)}`;
+  const futMetaTitle = `Futures ${fmtI(d.future)} · ${Number(d.futureChange) >= 0 ? '+' : ''}${Math.round(Number(d.futureChange) || 0)} pts`;
   const futOptions = ['NEAR', 'NEXT', 'FAR']
     .map(v => `<option value="${v}"${futExpiryKey === v ? ' selected' : ''}>${v}</option>`)
     .join('');
   return `<div id="sec-topbar" class="top-bar${isCurrency ? ' currency-topbar' : ' equity-topbar'}">
-    <div class="top-bar-left">
+    <div class="topbar-primary">
+    <div class="topbar-marketline">${modeSwitch}${renderIndexTicker(d)}
+      <div class="expiry-strip topbar-feed-update">
+        <div class="expiry-pill feed-health-pill">
+          <span class="feed-row"><span class="expiry-pill-label">Feed</span><span class="feed-status-pill" id="feed-status-pill" data-status="${feedStatus}" title="${feedReason}">${feedLabel}</span></span>
+          <span class="feed-row data-source-selector-row">
+            <select id="dataSourceSelect" class="price-source-select data-source-select" title="Market-data source — runtime switch, no server restart" onchange="onDataSourcePicked(this.value)">${this.renderDataSourceOptions(d.dataSources, d.dataSource, false)}</select>
+            ${(() => {
+              const list = Array.isArray(d.dataSources) ? d.dataSources : [];
+              const active = list.find(s => s.active) || (d.dataSource ? list.find(s => s.id === d.dataSource) : null) || {};
+              const st = active.status || '';
+              return st ? `<span class="feed-status-pill data-source-status-pill" data-status="${String(st).toLowerCase()}" title="Active market-data source status">${escapeHtml(st)}</span>` : '';
+            })()}
+          </span>
+        </div>
+        <div class="expiry-pill"><span class="expiry-pill-label">Updated</span><span class="expiry-pill-val time-val" id="time-display">${d.refreshTime||'--'}</span></div>
+      </div>
+    </div>
+    <div class="topbar-instrument-grid">
       <!-- Symbol is now a picker, not static text — picking a value calls
            the same switchActiveIndex(sym) the index-ticker pills already
            use (reconnects WS with ?symbol=..., see ws_handler's
@@ -304,7 +320,6 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
            F&O contracts, grouped Indices/Stocks) plus whatever custom
            symbol is currently active if it isn't already in that list. -->
       <div class="instrument-picker-stack">
-        ${modeSwitch}
         <div class="active-symbol-pill" title="${escapeHtml(symbolName)}">
           <select id="symbolSelect" class="symbol symbol-select" title="Switch ${mode === 'currency' ? 'currency pair' : 'equity or index'}" onchange="onSymbolPicked(this.value)">${this.renderSymbolOptions(activeSymbol, d.fnoSymbols, mode)}</select>
         <span class="symbol-name">${escapeHtml(symbolName)}</span>
@@ -326,61 +341,16 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
             <select id="futuresExpirySelect" class="price-source-select futures-expiry-select" title="Futures reference contract" onchange="onFuturesExpiryPicked(this.value)">${futOptions}</select>
             ${isCurrency ? '' : `
             <b id="topbar-future" class="spot-meta-fut-price">${futPriceNum > 0 ? fmtI(futPriceNum) : '—'}</b>
-            <b id="topbar-fut-chg" class="${futChgCls}">${futChgPctNum >= 0 ? '+' : ''}${futChgPctNum.toFixed(2)}%</b>
-            <small id="topbar-basis" class="spot-meta-basis">Basis ${Number(d.basis) >= 0 ? '+' : ''}${fmtN(Number(d.basis) || 0, 1)}</small>`}
+            <b id="topbar-fut-chg" class="${futChgCls}">${futChgPctNum >= 0 ? '+' : ''}${futChgPctNum.toFixed(2)}%</b>`}
           </span>
           <span class="spot-meta">Lot <b id="topbar-lot-size">${d.lotSize ? Number(d.lotSize).toLocaleString('en-IN') : '—'}</b></span>
           ${casUnavailable ? `<span class="spot-meta cas-unavailable" role="status" title="${escapeHtml(spotDisplay.cas?.reason || 'CAS indicative unavailable')}">CAS unavailable · ${escapeHtml(casCoverageLabel)}</span>` : ''}
           ${isCurrency ? `<span class="spot-meta" id="currency-quote-status" role="status" title="${escapeHtml(d.quoteError || 'Currency futures quote status')}">${d.quoteError ? 'CDS · unavailable' : d.quoteAvailable ? 'CDS · live' : 'CDS · connecting'}</span>` : ''}
         </span>
       </span>
-     ${renderIndexTicker(d)}
+      <div class="commodity-inventory-slot"></div>
     </div>
-    <div class="expiry-strip">
-      <!-- Option expiry pill sits first in the strip — left of the
-           feed-health/broker pill — same pill-row layout as the
-           commodity Options pill. -->
-      <div class="expiry-pill topbar-expiry-pill">
-       <span class="expiry-row">
-         <span class="expiry-pill-label">Expiry</span>
-         <span class="expiry-dte" id="dte-display">${(d.dte||0)}d</span>
-       </span>
-       <span class="expiry-row"><span id="expiry-slot"></span></span>
-     </div>
-
-      <div class="expiry-pill feed-health-pill">
-        <span class="feed-row">
-          <span class="expiry-pill-label">Feed</span>
-          <span class="feed-status-pill" id="feed-status-pill" data-status="${feedStatus}" title="${feedReason}">${feedLabel}</span>
-        </span>
-        <!-- DATA SOURCE (broker) dropdown — sits on its own aligned row
-             below the feed status. The runtime market-data provider
-             (ANGEL ONE/UPSTOX/SHOONYA/ZERODHA/ICICI DIRECT/KOTAK NEO/NSE/BSE);
-             picking one
-             reconnects the WS with ?dataSource=... (see
-             switchDataSource() in market-context.js); the backend applies
-             it process-wide on the next engine_loop tick via
-             switch_data_source() — no server restart. Per-provider status
-             lives in each option's tooltip; the active provider's live
-             state (LIVE/POLLING/UNAVAILABLE/SESSION_REQUIRED) is the small
-             pill to its right. -->
-        <span class="feed-row data-source-selector-row">
-          <select id="dataSourceSelect" class="price-source-select data-source-select" title="Market-data source — runtime switch, no server restart" onchange="onDataSourcePicked(this.value)">${this.renderDataSourceOptions(d.dataSources, d.dataSource, false)}</select>
-          ${(() => {
-            const list = Array.isArray(d.dataSources) ? d.dataSources : [];
-            const active = list.find(s => s.active) || (d.dataSource ? list.find(s => s.id === d.dataSource) : null) || {};
-            const st = active.status || '';
-            // Tiny plain borderless readout (see .data-source-status-pill in
-            // navigation.css) — sits on the same row as the dropdown itself.
-            return st ? `<span class="feed-status-pill data-source-status-pill" data-status="${String(st).toLowerCase()}" title="Active market-data source status">${escapeHtml(st)}</span>` : '';
-          })()}
-        </span>
-      </div>
-
-      <div class="expiry-pill">
-        <span class="expiry-pill-label">Updated</span>
-        <span class="expiry-pill-val time-val" id="time-display">${d.refreshTime||'--'}</span>
-      </div>
+    ${expiryRowHtml('expiry-slot', 'topbar-equity-expiry')}
     </div>
   </div>`;
 };
@@ -403,9 +373,8 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
   //
   // History buffer lives on `this` (the ChainView singleton, app.chain)
   // rather than as a module-level var — same pattern as this._lastSpot
-  // above — so it survives the #sec-decision outerHTML swap that
-  // happens on every live tick (patchTopBarAndDecision in
-  // chain-renderer.js) instead of resetting to a single point each time.
+  // above — so it survives the live card refresh in
+  // patchTopBarAndDecision instead of resetting to a single point each time.
   // Capped at MINI_CHART_MAX_POINTS; a symbol switch clears it the same
   // way renderTopBarHtml resets _lastSpot, so BANKNIFTY ticks never
   // trail in after a switch away from NIFTY mid-buffer.
@@ -1119,7 +1088,6 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
     const decisionEvidenceDetailsHtml = `<div id="decision-engine-evidence" class="decision-engine-evidence" role="tooltip">
         <div class="decision-engine-evidence-title">Decision Evidence · ${visibleContributors.length} factors</div>
         <div class="decision-engine-evidence-summary">
-          <span><small>Confidence</small><strong>${conf}%</strong></span>
           <span><small>Coverage</small><strong>${evidenceCoverage}%</strong></span>
           ${isEquityDecision ? `<span title="${escapeHtml(vixPopupTitle)}"><small>India VIX</small><strong class="decision-vix-value">${vixPopupHtml}</strong></span>` : ''}
           <span><small>Grade</small><strong style="color:${gradeColor};">${risk.tradeGrade || '—'}</strong></span>
@@ -1278,7 +1246,8 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
     // Human-readable reasons computed by detect_short_horizon() — surfaced
     // as chips so the card explains itself instead of only showing numbers.
     const shEvidence = Array.isArray(sh.evidence)
-      ? sh.evidence.filter(e => typeof e === 'string' && e.trim())
+      ? sh.evidence.filter(e => typeof e === 'string' && e.trim()
+        && !(shDirection === 'NEUTRAL' && /no strong short[- ]horizon pressure/i.test(e)))
       : [];
 
     const shPct = v => `${Number(v) >= 0 ? '+' : ''}${Number(v).toFixed(3)}%`;
@@ -1293,7 +1262,9 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
       ? `3m range ${shCompression.range3mPct}% · expanding past prior range`
       : 'Recent range compression / expansion';
 
-    const shHasData = !!dec.shortHorizon || window.dashboardInstrumentMode === 'equity';
+    const shHasData = !!dec.shortHorizon
+      || window.dashboardInstrumentMode === 'equity'
+      || window.dashboardInstrumentMode === 'commodity';
     const shAvailable = !!dec.shortHorizon;
 
     // Track-record line from the recorder's resolved outcomes. Fetched
@@ -1397,7 +1368,6 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
             <span class="dd-strategy-kicker">Suggested Strategy</span>
             <strong class="dd-strategy-name">${escapeHtml(suggestedStrategyName || (d.optionsUnavailable ? 'Unavailable (options offline)' : 'Wait — no directional setup'))}</strong>
             ${strategyGrade ? `<span class="dd-strategy-grade">Grade ${escapeHtml(strategyGrade)}</span>` : ''}
-            <span class="dd-strategy-status ${riskDraft.complete ? 'conditional' : tradeabilityCls}">${escapeHtml(visibleTradeability)}</span>
           </div>
           ${(strategiesList.length || (Array.isArray(d.greeks) && d.greeks.length))
             ? `<button type="button" class="dd-strategy-jump" onclick="secJump('strategy-simulator-card')">Payoff &amp; Simulator →</button>`
@@ -1499,9 +1469,9 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
        name) is likewise supporting detail, so it moved to Decision Detail
        — same Tier-3 treatment as ATM Greeks / IV vs HV further down the
        page. ── -->
-  <div class="verdict ${biasCardCls}${d.optionsUnavailable ? ' options-unavailable' : ''}">
+  <div id="decision-engine-card" class="verdict ${biasCardCls}${d.optionsUnavailable ? ' options-unavailable' : ''}">
     <div class="verdict-top">
-      <div>
+      <div class="verdict-decision-core">
         <div class="verdict-heading-row">
           <div class="verdict-label">Decision Engine</div>
           <div class="verdict-reason-hover" tabindex="0" aria-describedby="decision-engine-evidence">
@@ -1510,6 +1480,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
             </div>
             ${decisionEvidenceDetailsHtml}
           </div>
+          <div class="verdict-confidence-chip" title="Decision confidence"><span>CONF</span><strong>${conf}%</strong></div>
         </div>
         <div class="verdict-call verdict-bias">${bias}${str?` · <span class="verdict-bias-strength">${str}</span>`:''}${conflict?' ⚡':''}</div>
         ${d.futSignal && d.futSignal !== bias ? `<div class="verdict-fut">Fut: <strong style="color:${biasCls(d.futSignal).includes('bull')?'var(--pos)':biasCls(d.futSignal).includes('bear')?'var(--neg)':'var(--warn)'}">${d.futSignal}</strong></div>` : ''}
@@ -1522,8 +1493,8 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
           <button type="button" class="decision-confirmation-chip decision-confirmation-chip--${confirmationTone}" onclick="secJump('zone-advanced-analytics')" title="${escapeHtml(confirmationTitle)}" aria-label="Confirmation: ${escapeHtml(confirmationStatus)}. Open Advanced Analytics"><span>Confirmation</span><strong>${escapeHtml(confirmationStatus)}</strong></button>
         </div>
         <div class="decision-flow-level-grid">
+          <div class="decision-flow-level-max-pain"><span>Max Pain</span><strong>${d.maxPain!=null?fmtI(d.maxPain):'—'}</strong></div>
           <div><span>ATM</span><strong>${atm?fmtI(atm):'—'}</strong></div>
-          <div><span>Max Pain</span><strong>${d.maxPain!=null?fmtI(d.maxPain):'—'}</strong></div>
         </div>
         <div class="oic-tile decision-flow-walls">
           ${wallBuild.ceStrike!==null ? `
@@ -1540,39 +1511,35 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
         </div>
       </section>
     </div>
-    ${riskPlanHtml}
-
     ${shHasData ? `
     <section class="short-horizon" aria-label="Short horizon move observation">
+      <div class="short-horizon-three-grid">
+      <div class="short-horizon-column short-horizon-primary-column">
       <div class="short-horizon-head">
         <div>
-          <div class="short-horizon-label">
-            Short Horizon · ${escapeHtml(String(sh.horizon || '2–3m'))}
-          </div>
+          <div class="short-horizon-label">Short Horizon · ${escapeHtml(String(sh.horizon || '2–3m'))}</div>
           ${shAvailable ? `
-          <div class="short-horizon-call">
-            <span style="color:${shDirectionColor};">${escapeHtml(shDirection)}</span>
-            <span class="short-horizon-state" style="color:${shStateColor};">
-              ${escapeHtml(shStateLabel)}
-            </span>
+          <div class="short-horizon-decision-badge" style="--short-horizon-accent:${shDirectionColor};">
+            <span class="short-horizon-direction">${escapeHtml(shDirection)}</span>
+            <span class="short-horizon-state">${escapeHtml(shStateLabel)}</span>
           </div>
           ` : '<div class="short-horizon-pending">Collecting live inputs for the 2–3 minute read</div>'}
         </div>
 
         ${shAvailable ? `
-        <div class="short-horizon-probability info-tip" data-tip="${sh.probabilityCalibrated === true
+        <div class="short-horizon-probability short-horizon-probability-badge info-tip" data-tip="${sh.probabilityCalibrated === true
           ? 'Calibrated'
           : 'Experimental · uncalibrated'}">
-          <div class="short-horizon-prob-label info-tip-label">Move Likelihood</div>
-          <div class="short-horizon-prob-value" style="color:${shDirectionColor};">
+          <span class="short-horizon-prob-label info-tip-label">Likelihood</span>
+          <strong class="short-horizon-prob-value" style="color:${shDirectionColor};">
             ${shDirection === 'NEUTRAL' ? '—' : shProbability + '%'}
-          </div>
+          </strong>
         </div>
         ` : ''}
       </div>
 
       ${shAvailable ? `
-      <div class="short-horizon-grid">
+      <div class="short-horizon-grid short-horizon-grid--row-one">
         <div class="short-horizon-metric">
           <span>Score</span>
           <strong>${shScore >= 0 ? '+' : ''}${shScore.toFixed(2)}</strong>
@@ -1594,7 +1561,9 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
             ${shConfirmed(shOi.confirmed)}
           </strong>
         </div>
-
+      </div>
+      <div class="short-horizon-bottom-row">
+      <div class="short-horizon-grid short-horizon-grid--row-two">
         <div class="short-horizon-metric" title="${escapeHtml(shFuturesTitle)}">
           <span>Futures</span>
           <strong style="color:${shConfirmedColor(shFutures.confirmed)};">
@@ -1607,10 +1576,22 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
           <strong>${escapeHtml(shCompressionText)}</strong>
         </div>
       </div>
-      ${shEvidence.length ? `
-      <div class="short-horizon-evidence">${shEvidence.map(e => `<span class="short-horizon-evidence-chip">${escapeHtml(e)}</span>`).join('')}</div>` : ''}
-      ${shCalLine ? `
-      <div class="short-horizon-cal" title="${escapeHtml(shCalTitle)}">${escapeHtml(shCalLine)}</div>` : ''}
+      ${(shEvidence.length || shCalLine) ? `<div class="short-horizon-summary">
+        ${shEvidence.length ? `<div class="short-horizon-evidence">${shEvidence.map(e => `<span class="short-horizon-evidence-chip">${escapeHtml(e)}</span>`).join('')}</div>` : ''}
+        ${shCalLine ? `<div class="short-horizon-cal" title="${escapeHtml(shCalTitle)}">${escapeHtml(shCalLine)}</div>` : ''}
+      </div>` : ''}
+      </div>
+      ` : (window.dashboardInstrumentMode === 'commodity' ? `
+      <div class="short-horizon-grid short-horizon-grid--unavailable" aria-label="Short horizon data availability">
+        <div class="short-horizon-metric"><span>Score</span><strong>—</strong></div>
+        <div class="short-horizon-metric"><span>Velocity</span><strong>—</strong></div>
+        <div class="short-horizon-metric"><span>Acceleration</span><strong>—</strong></div>
+        <div class="short-horizon-metric"><span>OI</span><strong>Unavailable</strong></div>
+        <div class="short-horizon-metric"><span>Futures</span><strong>Unavailable</strong></div>
+        <div class="short-horizon-metric"><span>Compression</span><strong>Unavailable</strong></div>
+      </div>` : '')}
+      </div>
+      <div class="short-horizon-column short-horizon-osc-column">
       ${shHasOsc ? `
       <div class="short-horizon-osc" aria-label="Intraday oscillation context">
         <div class="short-horizon-osc-head">
@@ -1626,8 +1607,13 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
         </div>` : `
         <div class="short-horizon-osc-note">${escapeHtml(shOsc.description || `Collected ${shOscDurationLabel} of minute history (${shOsc.sampleCount || 0} samples); at least one hour is required.`)}</div>`}
       </div>` : ''}
-      ` : ''}
+      ${!shHasOsc && window.dashboardInstrumentMode === 'commodity' ? `<div class="short-horizon-osc" aria-label="Intraday oscillation context"><div class="short-horizon-osc-head"><span class="short-horizon-osc-kicker">Intraday Oscillation</span><strong class="short-horizon-osc-status" style="color:var(--text-tertiary);">Unavailable</strong></div><div class="short-horizon-osc-note">Collecting commodity futures history for the short-horizon view.</div></div>` : ''}
+      ${!shHasOsc && window.dashboardInstrumentMode !== 'commodity' ? `<div class="short-horizon-osc" aria-label="Intraday oscillation context"><div class="short-horizon-osc-head"><span class="short-horizon-osc-kicker">Intraday Oscillation</span><strong class="short-horizon-osc-status" style="color:var(--text-tertiary);">Unavailable</strong></div><div class="short-horizon-osc-note">Collecting minute history for the oscillation view.</div></div>` : ''}
+      </div>
+      <div class="short-horizon-column short-horizon-context-column">
       ${shGlanceChips ? `<div class="short-horizon-glance">${shGlanceChips}</div>` : ''}
+      </div>
+      </div>
     </section>
     ` : ''}
 
@@ -1667,7 +1653,51 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
       ${strategySummaryHtml}
     </div>
   </section>
+  ${riskPlanHtml}
 </div>`;
+};
+
+ChainView.prototype.splitDecisionBoxHtml = function(html) {
+  const template = document.createElement('template');
+  template.innerHTML = html || '';
+  const root = template.content.querySelector('#sec-decision');
+  const card = root && root.querySelector('#decision-engine-card');
+  const core = card && card.querySelector('.verdict-decision-core');
+  const miniChart = root && root.querySelector('.verdict-mini-chart');
+  const keyLevels = root && root.querySelector('.verdict-key-levels');
+  const strategySummary = root && root.querySelector('#decision-detail-card .dd-strategy-summary');
+  const glance = root && root.querySelector('.short-horizon-glance');
+  const glanceChips = glance ? [...glance.querySelectorAll('.glance-chip')] : [];
+  const gexChip = glanceChips
+    .find(chip => chip.querySelector('span')?.textContent.trim() === 'GEX');
+  const contextColumn = root && root.querySelector('.short-horizon-context-column');
+  let decisionEngineHtml = '';
+  if (card && core) {
+    const engineCard = card.cloneNode(false);
+    engineCard.innerHTML = core.outerHTML;
+    engineCard.setAttribute('aria-label', 'Decision Engine');
+    decisionEngineHtml = engineCard.outerHTML;
+    core.remove();
+    card.removeAttribute('id');
+    card.classList.add('verdict-supporting-card');
+    card.querySelector('.verdict-top')?.classList.add('verdict-top-supporting');
+  }
+  const overviewHtml = miniChart || keyLevels
+    ? `<div class="decision-overview-pair">${miniChart?.outerHTML || ''}${keyLevels?.outerHTML || ''}</div>`
+    : '';
+  miniChart?.remove();
+  keyLevels?.remove();
+  let strategyHtml = strategySummary?.outerHTML || '';
+  if (strategySummary && contextColumn && gexChip) {
+    gexChip.replaceWith(strategySummary);
+    const gexSupportGroup = document.createElement('div');
+    gexSupportGroup.className = 'gex-support-group';
+    glanceChips.forEach(chip => gexSupportGroup.append(chip));
+    strategyHtml = gexSupportGroup.outerHTML;
+  } else {
+    strategySummary?.remove();
+  }
+  return { decisionEngineHtml, overviewHtml, strategyHtml, supportingHtml: root ? root.outerHTML : html };
 };
 
   // Compact "Option Chain Snapshot" card — sits between the Executive
@@ -2195,13 +2225,19 @@ ChainView.prototype._buildGlanceChipsHtml = function(d) {
   const vel5 = (d.oiVelocity || []).find(b => Number(b.window) === 5);
   const flowReady = Boolean(vel5?.rows?.length
     || (d.chain || []).some(r => finite(r.ceVolChg) || finite(r.peVolChg)));
-  if (flowReady) {
+  {
     const oiDelta = (vel5?.rows || []).reduce((s, r) => s + (Number(r.ceDOI) || 0) + (Number(r.peDOI) || 0), 0);
     const volDelta = (d.chain || []).reduce((s, r) => s + (Number(r.ceVolChg) || 0) + (Number(r.peVolChg) || 0), 0);
     const fmtSignedCompact = typeof fmtCrLK === 'function'
       ? v => `${Number(v) > 0 ? '+' : ''}${fmtCrLK(v)}`
       : v => fmtN(v, 0);
-    chips.push(`<button type="button" class="glance-chip glance-chip--action" onclick="secJump('zone-capital-flow')" title="5-minute OI and volume change — open Participation evidence"><span>Participation</span><strong>OI ${fmtSignedCompact(oiDelta)} · Vol ${fmtSignedCompact(volDelta)} ↗</strong></button>`);
+    const participationValue = flowReady
+      ? `OI ${fmtSignedCompact(oiDelta)} · Vol ${fmtSignedCompact(volDelta)} ↗`
+      : 'Unavailable';
+    const participationTitle = flowReady
+      ? '5-minute OI and volume change — open Participation evidence'
+      : 'Participation flow data is not available for this instrument yet';
+    chips.push(`<button type="button" class="glance-chip glance-chip--action${flowReady ? '' : ' glance-chip--unavailable'}" onclick="secJump('zone-capital-flow')" title="${participationTitle}"><span>Participation</span><strong>${participationValue}</strong></button>`);
   }
 
   return linkChip + chips.join('');

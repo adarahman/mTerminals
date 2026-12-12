@@ -13,6 +13,11 @@
 /* PDS-01 Compact layout: below 1280px every multi-column Dashboard zone
    becomes a single-column stack while preserving DOM/source order. */
 @media (max-width:1279px){
+  .short-horizon-three-grid,
+  body[data-dashboard-destination="analytics"] .short-horizon-three-grid{grid-template-columns:minmax(0,1fr);margin-left:0;margin-right:0;}
+  .short-horizon-column{padding:12px;border:1px solid var(--border-2);}
+  .short-horizon-osc-column .short-horizon-osc-stats{grid-template-columns:repeat(3,minmax(0,1fr));}
+  .short-horizon-context-column .short-horizon-glance{grid-template-columns:repeat(2,minmax(0,1fr));}
   .capital-flow-grid,
   .capital-flow-support-grid,
   .market-capital-view-grid,
@@ -37,13 +42,17 @@
 }
 
 @media (max-width:1280px){
-  .top-bar{flex-wrap:wrap;}
-  .top-bar-left{width:100%;}
-  .top-bar-left .index-ticker{display:flex;max-width:100%;}
-  .expiry-strip{margin-left:auto;flex:0 0 auto;max-width:100%;}
+  .expiry-strip{margin-left:0;max-width:100%;}
 }
 
 @media (max-width:1024px){
+  .market-header-instrument-row{grid-template-columns:minmax(0,1fr);}
+  .market-header-instrument-row>.top-bar{width:auto;}
+  .market-header-instrument-row>#decision-detail-dock{grid-column:1!important;grid-row:auto;}
+  .decision-secondary-grid,
+  body[data-dashboard-destination="analytics"] .decision-secondary-grid{grid-template-columns:minmax(0,1fr);}
+  .decision-secondary-grid>#decision-overview-dock,.decision-secondary-grid>#decision-strategy-dock{grid-column:1;}
+  .decision-overview-pair{grid-template-columns:repeat(2,minmax(0,1fr));}
   .decision-risk-plan-grid{grid-template-columns:repeat(2,minmax(0,1fr));}
 }
 
@@ -51,6 +60,14 @@
 @media (max-width:900px){
   .brand-logo{display:none;}
   .db{padding-left: var(--space-6);} /* vertical rail collapses/overlays on narrow screens, see .sec-nav */
+  #dashboard{padding:0 12px 24px;}
+  .market-header-grid{width:100%;}
+  .market-header-instrument-row{grid-template-columns:minmax(0,1fr);}
+  .market-header-instrument-row>.top-bar{grid-template-columns:minmax(0,1fr);width:auto;}
+  .decision-overview-pair{grid-template-columns:minmax(0,1fr);}
+  .market-header-instrument-row>.top-bar .expiry-strip{margin-left:0;justify-self:start;}
+  .topbar-marketline{flex-wrap:wrap;}
+  .topbar-marketline .index-ticker{width:100%;padding:5px 0 0;border-left:0;border-top:1px solid var(--border);}
   .workspace-overview{grid-template-columns:1fr;gap:16px;padding:16px;}
   body[data-dashboard-destination="analytics"] .analytics-overview{grid-template-columns:1fr;gap:8px;padding:10px 12px;}
   body[data-dashboard-destination="analytics"] .analytics-research-nav{grid-template-columns:repeat(2,minmax(0,1fr));}
@@ -70,8 +87,7 @@
     row-gap:14px;
   }
   .short-horizon-osc{
-    flex-direction:column;
-    align-items:flex-start;
+    grid-template-columns:minmax(0,1fr);
     gap:10px;
   }
   .short-horizon-osc-stats{
@@ -79,6 +95,7 @@
     grid-template-columns:repeat(2,minmax(0,1fr));
     row-gap:10px;
   }
+  .short-horizon-osc-note{grid-column:1;}
   .short-horizon-osc-stats>.short-horizon-metric:nth-child(3){
     padding-left:0;
     border-left:0;
@@ -157,31 +174,53 @@
 @media (max-width:900px){
   .sec-nav{
     position:sticky;top:8px;bottom:auto;left:auto;
-    display:flex;flex-direction:row;flex-wrap:wrap;width:auto;height:auto;
-    margin-bottom: var(--space-2);
+    display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;width:auto;height:auto;
+    gap:8px;
+    margin-bottom: var(--space-3);
+    padding:10px;
+    border-radius:14px;
   }
   .rail-collapse-btn{display:none;}
-  body.rail-collapsed .sec-nav{width:auto;padding:14px 10px;bottom:auto;}
+  body.rail-collapsed .sec-nav{width:auto;padding:10px;bottom:auto;}
   body.rail-collapsed .sec-nav details{display:block;}
   body.rail-collapsed .db{padding-left:var(--space-6);}
-  .rail-context-menu,.rail-tools-menu{min-width:100%;}
-  .rail-context-list,.rail-tools-list{grid-template-columns:repeat(3,minmax(0,1fr));}
-  /* The rail goes horizontal at this breakpoint, so the primary
-     destination switcher must flow as a row too — left as column it
-     stacks all five destinations vertically and eats ~300px of viewport. */
+  .rail-context-menu,.rail-tools-menu{min-width:0;}
+  .rail-context-list,.rail-tools-list{grid-template-columns:repeat(auto-fit,minmax(120px,1fr));}
+  /* The rail goes horizontal here, so keep the four primary destinations
+     in a compact row and put the utility groups on their own line. */
   .desktop-primary-nav{
     flex-direction:row;
     flex-wrap:wrap;
+    flex:1 1 100%;
     gap:6px;
     margin:0;
     padding:0;
     border-bottom:none;
   }
   .desktop-primary-nav .primary-nav-btn{
-    flex:1 1 auto;
+    flex:1 1 calc(25% - 6px);
     justify-content:center;
-    min-height:44px;
+    min-height:42px;
+    padding:7px 8px;
+    flex-direction:row;
   }
+  .rail-tools-menu{flex:1 1 180px;}
+  .rail-tools-menu > .rail-group-toggle{justify-content:flex-start;padding:10px 12px;}
+  .rail-tools-menu > .rail-group-toggle::after{margin-left:auto;}
+  .backend-control-menu{margin-top:0;}
+  body.rail-collapsed .sec-nav details[open] .rail-tools-list{display:grid;}
+  body.rail-collapsed .desktop-primary-nav .primary-nav-btn strong{display:initial;}
+  body.rail-collapsed .desktop-primary-nav .primary-nav-btn{justify-content:center;padding:7px 8px;}
+  body.rail-collapsed .rail-menu-label{display:inline;}
+  body.rail-collapsed .rail-tools-menu > .rail-group-toggle{justify-content:flex-start;min-height:40px;padding:10px 12px;font-size:var(--fs-2xs);}
+  body.rail-collapsed .rail-tools-menu > .rail-group-toggle::after{display:inline;}
+}
+
+@media (max-width:520px){
+  .desktop-primary-nav .primary-nav-btn{flex:1 1 calc(50% - 6px);}
+  .rail-tools-menu{flex:1 1 100%;}
+  .rail-tools-menu[open] .rail-tools-list{grid-template-columns:1fr;}
+  .sec-nav .sec-btn{min-height:42px;}
 }
 
 /* was inline after: .sec-btn.active::after  —  @media (max-width:900px) */
@@ -208,6 +247,12 @@
    like exec-grid/row2), so it has more room before it actually needs to
    stack. */
 @media (max-width:640px){
+  .sim-vel-toolbar{grid-template-columns:1fr;gap:10px;padding:12px;}
+  .sim-vel-toolbar .sim-ctrl-row{grid-template-columns:auto minmax(60px,1fr) 48px;gap:8px;}
+  .sim-vol-side-grid{grid-template-columns:minmax(0,1fr);}
+  .sim-vol-band-section{padding:10px;}
+  .sim-vol-bar-row{grid-template-columns:44px minmax(20px,1fr) 42px 48px 30px;gap:5px;padding:5px 2px;}
+  .sim-vol-bar-oi{font-size:9px;}
   .decision-engine-evidence-columns{grid-template-columns:minmax(0,1fr);gap:8px;}
   .decision-engine-evidence-factors{padding:8px 0 0;border-left:0;border-top:1px solid var(--border-2);}
   .decision-engine-evidence{max-height:calc(100vh - 32px);overflow:auto;}

@@ -265,15 +265,29 @@
    the dashboard's CE/PE convention everywhere else (chain table, OI
    Butterfly Bars, etc). */
 
-.sdt-statbar{display:flex;border:1px solid var(--border);border-radius:8px;overflow:hidden;margin-bottom:10px;background:var(--bg1);}
+.sdt-report-body{display:flex!important;flex:1 1 auto;min-height:0;flex-direction:column;align-items:stretch;gap:0;padding:16px!important;overflow:auto;}
+.sdt-report-overview{display:grid;gap:14px;margin-bottom:14px;padding:16px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--bg-1);}
+.sdt-report-intro{display:flex;align-items:center;justify-content:space-between;gap:16px;}
+.sdt-report-kicker{display:block;color:var(--text-tertiary);font-size:var(--fs-2xs);font-weight:700;letter-spacing:.08em;text-transform:uppercase;}
+.sdt-report-intro h2,.sdt-table-titlebar h2{margin:4px 0 2px;color:var(--text-primary);font-size:var(--fs-lg);font-weight:700;}
+.sdt-report-intro p{margin:0;color:var(--text-secondary);font-size:var(--fs-sm);line-height:1.4;}
+.sdt-live-pill{display:inline-flex;align-items:center;gap:7px;flex:0 0 auto;padding:6px 9px;border:1px solid var(--border);border-radius:999px;color:var(--text-secondary);font-size:var(--fs-xs);white-space:nowrap;}
+.sdt-live-pill i{width:7px;height:7px;border-radius:50%;background:var(--green);box-shadow:0 0 0 3px color-mix(in srgb,var(--green) 14%,transparent);}
+.sdt-statbar{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));overflow:hidden;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-2);}
 
-.sdt-stat{flex:1;padding:8px 14px;border-right:1px solid var(--border);min-width:0;}
+.sdt-stat{padding:9px 12px;border-right:1px solid var(--border);min-width:0;}
 
 .sdt-stat:last-child{border-right:none;}
 
 .sdt-stat-label{font-size:var(--fs-2xs);font-weight:600;color:var(--txt3);text-transform:uppercase;letter-spacing:.07em;margin-bottom:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 
 .sdt-stat-value{font-family:var(--mono);font-size:var(--fs-base);font-weight:700;color:var(--txt);white-space:nowrap;}
+.sdt-qualification-note{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;padding-top:12px;border-top:1px solid var(--border);color:var(--text-tertiary);font-size:var(--fs-xs);line-height:1.4;}
+.sdt-qualification-note strong{margin-right:2px;color:var(--text-secondary);font-size:var(--fs-2xs);letter-spacing:.06em;text-transform:uppercase;}
+.sdt-qualification-note b{color:var(--text-primary);font-weight:650;}
+.sdt-table-titlebar{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;padding:2px 2px 0;margin:0 0 8px;}
+.sdt-table-wrap{width:100%;margin:0;}
+.sdt-table-titlebar>span{padding-bottom:3px;color:var(--text-tertiary);font-size:var(--fs-xs);}
 
 .sdt-head{display:grid;align-items:start;column-gap:10px;padding: var(--space-3) var(--space-4);border-bottom:1px solid var(--border);background:var(--bg1);}
 
@@ -297,6 +311,16 @@
 
 .sdt-row.atm-row{background:rgba(18,184,134,0.07);border-left:3px solid var(--green);padding-left:9px;}
 
+@media(max-width:760px){
+  .sdt-report-body{padding:12px!important;}
+  .sdt-report-overview{margin-bottom:10px;padding:12px;gap:10px;}
+  .sdt-report-intro{align-items:flex-start;flex-direction:column;}
+  .sdt-statbar{grid-template-columns:repeat(2,minmax(0,1fr));}
+  .sdt-stat:nth-child(2){border-right:0;}
+  .sdt-stat:nth-child(-n+2){border-bottom:1px solid var(--border);}
+  .sdt-table-titlebar{align-items:flex-start;flex-direction:column;gap:2px;}
+}
+
 .sdt-oi-cellwrap{display:grid;grid-template-columns:auto 1fr 1fr auto;align-items:center;gap:5px;min-width:0;}
 
 .sdt-oi-fig{font-family:var(--mono);font-size:var(--fs-sm);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
@@ -316,6 +340,7 @@
     110px
     minmax(280px,2fr)
     100px
+    82px
     80px
     90px
     180px

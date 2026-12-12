@@ -450,14 +450,15 @@ simRenderVolGrid(gexData, simVel) {
     return { ceRows: ceRows, peRows: peRows };
   }
 
-  function barRow(strike, val, max, color, oi, band) {
-    var pct = Math.min(Math.round((val / max) * 100), 100);
+  function barRow(strike, val, max, side, oi, band) {
+    var pct = Math.max(0, Math.min(Math.round((val / max) * 100), 100));
     var isBlock = val > INST_THRESHOLDS[band].blockVal;
-    return '<div class="sim-vol-bar-row">' +
-      '<span class="sim-vol-bar-label" style="color:var(--txt2);">' + fmtI(strike) + '</span>' +
-      '<div class="sim-vol-bar-track"><div class="sim-vol-bar-fill" style="width:' + pct + '%;background:' + color + ';"></div></div>' +
-      '<span class="sim-vol-bar-val" style="color:' + (isBlock ? 'var(--amber)' : 'var(--txt3)') + ';">' + fmtN(val, 2) + (isBlock ? ' &#9650;' : '') + '</span>' +
-      '<span class="sim-vol-bar-oi" style="color:var(--txt3);font-size:9px;margin-left:6px;white-space:nowrap;">OI ' + fmtK(oi) + '</span>' +
+    return '<div class="sim-vol-bar-row' + (isBlock ? ' is-flagged' : '') + '" title="' + side + ' ' + fmtI(strike) + ' · Vol/OI ' + fmtN(val, 2) + 'x · OI ' + fmtK(oi) + '">' +
+      '<span class="sim-vol-bar-label">' + fmtI(strike) + '</span>' +
+      '<div class="sim-vol-bar-track" role="meter" aria-label="' + side + ' Vol/OI ratio" aria-valuemin="0" aria-valuemax="' + fmtN(max, 2) + '" aria-valuenow="' + fmtN(val, 2) + '"><div class="sim-vol-bar-fill ' + side.toLowerCase() + '" style="width:' + pct + '%"></div></div>' +
+      '<span class="sim-vol-bar-val">' + fmtN(val, 2) + 'x</span>' +
+      '<span class="sim-vol-bar-oi">OI ' + fmtK(oi) + '</span>' +
+      (isBlock ? '<span class="sim-vol-flag" aria-label="High turnover">HIGH</span>' : '') +
       '</div>';
   }
 
@@ -468,17 +469,17 @@ simRenderVolGrid(gexData, simVel) {
     var maxPE = Math.max.apply(null, pool.peRows.map(function(r) { return r.val; }).concat([0.01]));
     var n = band === 'near' ? 5 : 4; // far band gets a slightly tighter top-N so it doesn't dwarf near
 
-    var ceHtml = '<div class="sim-vol-card"><div class="sim-vol-card-title" style="color:var(--ce);">CE Vol/OI Ratio</div>';
-    pool.ceRows.slice(0, n).forEach(function(r) { ceHtml += barRow(r.strike, r.val, maxCE, 'var(--ce)', r.oi, band); });
+    var ceHtml = '<div class="sim-vol-card ce"><div class="sim-vol-card-title">CALL <span>Vol/OI · ' + n + ' strikes</span></div>';
+    pool.ceRows.slice(0, n).forEach(function(r) { ceHtml += barRow(r.strike, r.val, maxCE, 'CE', r.oi, band); });
     ceHtml += '</div>';
 
-    var peHtml = '<div class="sim-vol-card"><div class="sim-vol-card-title" style="color:var(--pe);">PE Vol/OI Ratio</div>';
-    pool.peRows.slice(0, n).forEach(function(r) { peHtml += barRow(r.strike, r.val, maxPE, 'var(--pe)', r.oi, band); });
+    var peHtml = '<div class="sim-vol-card pe"><div class="sim-vol-card-title">PUT <span>Vol/OI · ' + n + ' strikes</span></div>';
+    pool.peRows.slice(0, n).forEach(function(r) { peHtml += barRow(r.strike, r.val, maxPE, 'PE', r.oi, band); });
     peHtml += '</div>';
 
-    return '<div class="sim-vol-band-section" style="margin-bottom:10px;width:100%;grid-column:1/-1;">' +
-      '<div style="font-size:9px;font-weight:700;color:var(--txt3);text-transform:uppercase;letter-spacing:.06em;margin-bottom:6px;">' + label + '</div>' +
-      '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start;width:100%;">' + ceHtml + peHtml + '</div>' +
+    return '<section class="sim-vol-band-section">' +
+      '<h3>' + label + '</h3>' +
+      '<div class="sim-vol-side-grid">' + ceHtml + peHtml + '</div>' +
       '</div>';
   }
 
@@ -505,15 +506,23 @@ simRenderVolGrid(gexData, simVel) {
     var flaggedAll = [];
     [['near', nearStrikes], ['far', farStrikes]].forEach(function(pair) {
       var band = pair[0], pool = buildPool(pair[1]);
-      pool.ceRows.forEach(function(r) { if (r.val > INST_THRESHOLDS[band].blockVal) flaggedAll.push({ strike: r.strike, side: 'CE', ratio: r.val / INST_THRESHOLDS[band].blockVal }); });
-      pool.peRows.forEach(function(r) { if (r.val > INST_THRESHOLDS[band].blockVal) flaggedAll.push({ strike: r.strike, side: 'PE', ratio: r.val / INST_THRESHOLDS[band].blockVal }); });
+      pool.ceRows.forEach(function(r) { if (r.val > INST_THRESHOLDS[band].blockVal) flaggedAll.push({ strike: r.strike, side: 'CE', value: r.val, ratio: r.val / INST_THRESHOLDS[band].blockVal, band: band }); });
+      pool.peRows.forEach(function(r) { if (r.val > INST_THRESHOLDS[band].blockVal) flaggedAll.push({ strike: r.strike, side: 'PE', value: r.val, ratio: r.val / INST_THRESHOLDS[band].blockVal, band: band }); });
     });
-    if (flaggedAll.length) {
-      var strongest = flaggedAll.slice().sort(function(a, b) { return b.ratio - a.ratio; })[0];
-      summaryEl.innerHTML = '<span style="color:var(--amber);font-weight:700;">' + flaggedAll.length + ' high Vol/OI flag' + (flaggedAll.length === 1 ? '' : 's') + '</span> \u2022 strongest ' + fmtI(strongest.strike) + ' ' + strongest.side;
-    } else {
-      summaryEl.innerHTML = 'No unusually high Vol/OI ratios detected right now.';
-    }
+    var callFlags = flaggedAll.filter(function(item) { return item.side === 'CE'; }).length;
+    var putFlags = flaggedAll.length - callFlags;
+    var strongest = flaggedAll.slice().sort(function(a, b) { return b.ratio - a.ratio; })[0];
+    var nearCount = flaggedAll.filter(function(item) { return item.band === 'near'; }).length;
+    var farCount = flaggedAll.length - nearCount;
+    var note = strongest
+      ? 'Strongest: ' + fmtI(strongest.strike) + ' ' + strongest.side + ' · ' + fmtN(strongest.value, 2) + 'x Vol/OI' + (strongest.band === 'near' ? ' · near ATM' : ' · far strike')
+      : 'No strikes currently exceed the unusual-turnover threshold.';
+    summaryEl.innerHTML = '<div class="voi-summary-stats">' +
+      '<span class="voi-stat is-alert"><small>High turnover</small><strong>' + flaggedAll.length + '</strong></span>' +
+      '<span class="voi-stat is-call"><small>Calls</small><strong>' + callFlags + '</strong></span>' +
+      '<span class="voi-stat is-put"><small>Puts</small><strong>' + putFlags + '</strong></span>' +
+      '</div><div class="voi-summary-note">' + note + '</div>' +
+      '<div class="voi-summary-split"><span>Near ATM <b>' + nearCount + '</b></span><span>Far strikes <b>' + farCount + '</b></span><span>Scale <b>' + fmtN(simVel, 1) + '×</b></span></div>';
   }
 }
 
@@ -539,7 +548,7 @@ simRenderVolGrid(gexData, simVel) {
       var g = greekByStrike[Number(r.strike)] || {};
       var rowIv = r.ceIV != null && r.peIV != null ? (Number(r.ceIV) + Number(r.peIV)) / 2
         : r.ceIV != null ? Number(r.ceIV) : r.peIV != null ? Number(r.peIV) : simIV;
-      return Object.assign({ strike:Number(r.strike), iv:rowIv, cDelta:null, pDelta:null }, g);
+      return Object.assign({ strike:Number(r.strike), iv:rowIv, cDelta:null, pDelta:null, footprintScore:r.footprintScore }, g);
     }).filter(function(g) { return Number.isFinite(g.strike); });
   }
   // Real per-strike open interest lives on the chain rows (ceOI/peOI), not
@@ -564,16 +573,22 @@ simRenderVolGrid(gexData, simVel) {
   //      near-band flags too easy or far-band flags nearly impossible.
   var nearAll = gexData.filter(function(g) { return instBandFor(g.strike, atm, step) === 'near'; });
   var farAll  = gexData.filter(function(g) { return instBandFor(g.strike, atm, step) === 'far'; });
+  // The report is a qualified shortlist, not a dump of every visible strike.
+  // Match the Crux's near threshold and require an even stronger footprint
+  // farther from ATM, where weak prints are noisier.
+  var qualifiedNear = nearAll.filter(function(g) { return Number(g.footprintScore) >= 70; });
+  var qualifiedNearCount = qualifiedNear.length;
+  qualifiedNear = qualifiedNear.slice().sort(function(a, b) { return Number(b.footprintScore) - Number(a.footprintScore); }).slice(0, 10);
+  var qualifiedFar = farAll.filter(function(g) { return Number(g.footprintScore) >= 80; });
+  var qualifiedFarCount = qualifiedFar.length;
 
-  nearAll.sort(function(a, b) { return b.strike - a.strike; });
-  // Far band can span the whole rest of the chain — cap to the 12 strikes
-  // with the largest resting OI so the far section stays a scan, not a
-  // scroll, then present those in strike order.
-  var farRanked = farAll.slice().sort(function(a, b) {
+  qualifiedNear.sort(function(a, b) { return b.strike - a.strike; });
+  // After qualification, cap far results to the 8 strongest OI strikes.
+  var farRanked = qualifiedFar.slice().sort(function(a, b) {
     var oa = oiByStrike[a.strike] || { ce: 0, pe: 0 };
     var ob = oiByStrike[b.strike] || { ce: 0, pe: 0 };
     return (ob.ce + ob.pe) - (oa.ce + oa.pe);
-  }).slice(0, 12);
+  }).slice(0, 8);
   farRanked.sort(function(a, b) { return b.strike - a.strike; });
 
   function medianOIOf(rows) {
@@ -585,7 +600,7 @@ simRenderVolGrid(gexData, simVel) {
   }
 
   // NEW (institutional strike-detail redesign): scaled against the rows
-  // actually rendered in each section (nearAll / farRanked), not the
+  // actually rendered in each section (qualifiedNear / farRanked), not the
   // whole far band, so the bar comparison stays meaningful for what's on
   // screen — same reasoning as maxOI in chain-view-models.js's
   // buildOiCombinedBarViewModel for the dense-chain expand panel.
@@ -611,9 +626,9 @@ simRenderVolGrid(gexData, simVel) {
 
   var nearMedianOI = medianOIOf(nearAll);
   var farMedianOI  = medianOIOf(farAll);
-  var nearMaxOI = maxOIOf(nearAll);
+  var nearMaxOI = maxOIOf(qualifiedNear);
   var farMaxOI  = maxOIOf(farRanked);
-  var nearMaxLegOI = maxLegOIOf(nearAll);
+  var nearMaxLegOI = maxLegOIOf(qualifiedNear);
   var farMaxLegOI  = maxLegOIOf(farRanked);
 
   
@@ -650,7 +665,7 @@ simRenderVolGrid(gexData, simVel) {
   var maxPainStrike = (_data && _data.maxPain != null) ? Number(_data.maxPain) : null;
   
   const nearStructure = marketStructureLabels(
-    nearAll,
+    qualifiedNear,
     atm,
     oiByStrike,
     maxPainStrike
@@ -706,6 +721,7 @@ return '<div class="sdt-row' +
         '<span style="width:6px;height:6px;border-radius:50%;flex:0 0 auto;background:' + (oiDominant === 'CE' ? 'var(--ce)' : 'var(--pe)') + ';" title="' + oiDominant + ' is the larger leg at this strike"></span>' +
         '<span style="font-family:var(--mono);color:' + chgClr + ';">' + (oiDomChg >= 0 ? '+' : '\u2212') + fmtK(Math.abs(oiDomChg)) + '</span>' +
       '</span>' +
+      '<span style="text-align:right;color:var(--txt2);font-family:var(--mono);">' + (hasRatioData ? fmtN(volRatio, 2) + 'x' : '—') + '</span>' +
       '<span style="text-align:right;color:var(--amber);font-family:var(--mono);">' + fmtN(g.iv || simIV, 1) + '%</span>' +
       '<span style="text-align:right;font-family:var(--mono);color:var(--txt);">' + fmtN(netDelta, 2) + '</span>' +
       '<span style="display:flex;align-items:center;gap:4px;white-space:nowrap;">' +
@@ -724,9 +740,9 @@ return '<div class="sdt-row' +
       body + '</div>';
   }
 
-  var html = sectionHtml('Near ATM (\u00B1' + INST_NEAR_BAND_STRIKES + ' strikes)', nearAll, 'near', nearMedianOI, nearMaxOI, nearMaxLegOI, nearStructure) +
-             sectionHtml('Far Strikes (beyond \u00B1' + INST_NEAR_BAND_STRIKES + ', top 12 by OI)', farRanked, 'far', farMedianOI, farMaxOI, farMaxLegOI, farStructure);
-  if (el) setHtmlIfChanged(el, html || '<div style="padding:12px;color:var(--txt3);font-size:11px;">No strike data available.</div>');
+  var html = sectionHtml('Qualified near ATM · score ≥70 · showing ' + qualifiedNear.length + ' of ' + qualifiedNearCount, qualifiedNear, 'near', nearMedianOI, nearMaxOI, nearMaxLegOI, nearStructure) +
+             sectionHtml('Qualified far · score ≥80 · showing ' + farRanked.length + ' of ' + qualifiedFarCount, farRanked, 'far', farMedianOI, farMaxOI, farMaxLegOI, farStructure);
+  if (el) setHtmlIfChanged(el, html || '<div style="padding:12px;color:var(--txt3);font-size:11px;">No strikes meet the current qualification rules.</div>');
 
   // ── Stat summary bar (ATM strike / spot / near-band total OI / near-band
   // PCR) — lives in the Strike Detail Report modal's header

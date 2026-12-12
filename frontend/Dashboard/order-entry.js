@@ -126,10 +126,14 @@ window.ptSetOrderSymbolFilter = ptSetOrderSymbolFilter;
 // Tracker (P&L, Fund, positions, trade log — portfolio-tracker.js).
 // toggleOrderPanel() (below) opens this panel next to its rail button.
 function ptMountOrderPanel(){
+  const depthWasOpen = Boolean(document.getElementById('pt-order-depth-panel') && !document.getElementById('pt-order-depth-panel').hidden);
+  document.getElementById('pt-order-panel')?.remove();
+  const existingDepthPanel = document.getElementById('pt-order-depth-panel');
+  if (existingDepthPanel) existingDepthPanel.hidden = !depthWasOpen;
   const orderPanel = document.createElement('div');
   orderPanel.id = 'pt-order-panel';
   orderPanel.innerHTML = `
-    <h4 class="pt-order-header"><span id="pt-panel-title">Order Entry</span> <span class="pt-mode-control"><span id="pt-mode-label" class="pt-mode-label">PAPER TRADING</span><button type="button" id="pt-mode-toggle" class="pt-mode-toggle paper" onclick="ptToggleLiveMode()" title="Enable live trading mode" aria-label="Switch to live trading">Switch to Live</button></span> <button type="button" class="pt-close" onclick="ptClosePanel('pt-order-panel','pt-order-toggle-btn')" aria-label="Close order panel">✕</button></h4>
+    <h4 class="pt-order-header"><span id="pt-panel-title">Order Entry</span> <button type="button" class="pt-order-depth-link" onclick="ptToggleOrderDepth()" aria-expanded="false" aria-controls="pt-order-depth-panel">Bid / Ask</button><span class="pt-mode-control"><span id="pt-mode-label" class="pt-mode-label">PAPER TRADING</span><button type="button" id="pt-mode-toggle" class="pt-mode-toggle paper" onclick="ptToggleLiveMode()" title="Enable live trading mode" aria-label="Switch to live trading">Switch to Live</button></span> <button type="button" class="pt-close" onclick="ptClosePanel('pt-order-panel','pt-order-toggle-btn')" aria-label="Close order panel">✕</button></h4>
     <div class="pt-mode-notice" id="pt-mode-notice" role="status">Paper trading · simulated orders only</div>
     <div class="pt-section pt-order-form">
       <div class="pt-symbol-filters" id="pt-symbol-filters" role="group" aria-label="Filter scripts">
@@ -203,6 +207,15 @@ function ptMountOrderPanel(){
     </div>
   `;
   document.body.appendChild(orderPanel);
+  let depthPanel = document.getElementById('pt-order-depth-panel');
+  if (!depthPanel) {
+    depthPanel = document.createElement('aside');
+    depthPanel.id = 'pt-order-depth-panel';
+    depthPanel.className = 'pt-order-depth-panel';
+    depthPanel.hidden = true;
+    depthPanel.setAttribute('aria-label', 'Bid and ask market depth');
+    document.body.appendChild(depthPanel);
+  }
 
   const initialCommodity = typeof window !== 'undefined' && window.dashboardInstrumentMode === 'commodity';
   const initialSymbol = initialCommodity
@@ -313,6 +326,7 @@ function ptMountOrderPanel(){
   $i('pt-instype').onchange = ptRefreshExpiryStrikeOptions;
   $i('pt-expiry').onchange  = ptRefreshStrikeOptions;
   $i('pt-strike').onchange  = ptUpdateLtpHint;
+  ['pt-symbol','pt-expiry','pt-strike','pt-instype'].forEach(id => $i(id)?.addEventListener('change', ptRefreshOrderDepthWindow));
   $i('pt-symbol').onchange  = ()=>{
     _ptSymbolTouched = true;
     _ptQuantityTouched = false;
@@ -409,11 +423,99 @@ function toggleOrderPanel(options){
 
     orderPanel.classList.add('trade-panel-foreground');
   } else {
+    ptToggleOrderDepth(false);
     orderPanel?.classList.remove('trade-panel-foreground');
     portfolioPanel?.classList.remove('trade-panel-background');
   }
 }
 window.toggleOrderPanel = toggleOrderPanel;
+
+function ptOrderDepthSnapshot(){
+  const symbol = String($i('pt-symbol')?.value || '').toUpperCase();
+  const expiry = String($i('pt-expiry')?.value || '');
+  const strike = Number($i('pt-strike')?.value);
+  const side = String($i('pt-instype')?.value || '').toUpperCase();
+  let rows = [];
+  if(ptIsCommoditySymbol(symbol)){
+    const cached = PT_MCX_DATA.get(symbol)?.chains || {};
+    const key = Object.keys(cached).find(value => value === expiry || ptNormalizeExpiry(value) === ptNormalizeExpiry(expiry));
+    rows = (key && cached[key]?.chain?.rows) || [];
+  } else {
+    const ctx = ptActiveChainContext();
+    const chains = ctx?.chains || {};
+    const key = Object.keys(chains).find(value => value === expiry || ptNormalizeExpiry(value) === ptNormalizeExpiry(expiry));
+    rows = (key && chains[key]) || ctx?.chain || [];
+  }
+  const row = Number.isFinite(strike) ? rows.find(item => Number(item.strike) === strike) : null;
+  let depth = row && (side === 'CE' || side === 'PE') ? ptResolveOptionDepth(row, side) : null;
+  if(!depth){
+    const ctx = ptActiveChainContext();
+    const quote = ptIsCommoditySymbol(symbol) ? PT_MCX_DATA.get(symbol)?.quotes?.[expiry] : null;
+    const raw = quote?.depth || quote?.Depth || ctx?.futureDepth || ctx?.depth;
+    if(raw) depth = ptNormalizeDepth(raw, raw);
+  }
+  return { symbol, expiry, strike, side, depth };
+}
+
+function ptPositionOrderDepthWindow(){
+  const panel = $i('pt-order-depth-panel');
+  const order = $i('pt-order-panel');
+  if(!panel || panel.hidden || !order) return;
+  const rect = order.getBoundingClientRect();
+  const width = Math.min(360, window.innerWidth - 24);
+  const gap = 10;
+  let left;
+  let top = Math.max(12, rect.top);
+  if(window.innerWidth <= 900){
+    left = 12;
+    top = Math.max(12, rect.top - Math.min(320, window.innerHeight * .38) - gap);
+    if(top + 120 > rect.top) top = 12;
+    panel.style.width = `calc(100vw - 24px)`;
+    panel.style.maxHeight = `min(38dvh, 320px)`;
+  } else {
+    left = rect.right + gap + width <= window.innerWidth - 8
+      ? rect.right + gap
+      : Math.max(8, rect.left - width - gap);
+    panel.style.width = `${width}px`;
+    panel.style.maxHeight = `calc(100dvh - ${Math.max(16, top + 16)}px)`;
+  }
+  panel.style.left = `${left}px`;
+  panel.style.top = `${top}px`;
+  panel.style.zIndex = '2147483000';
+}
+window.addEventListener('resize', ptPositionOrderDepthWindow);
+
+function ptRefreshOrderDepthWindow(){
+  const panel = $i('pt-order-depth-panel');
+  if(!panel || panel.hidden) return;
+  const { symbol, expiry, strike, side, depth } = ptOrderDepthSnapshot();
+  const title = [symbol, expiry, Number.isFinite(strike) ? fmtI(strike) : '', side].filter(Boolean).join(' · ');
+  panel.innerHTML = `<div class="pt-order-depth-header"><strong>Bid / Ask Depth</strong><span>${title || 'Select an option contract'}</span><button type="button" onclick="ptToggleOrderDepth(false)" aria-label="Close bid and ask depth">×</button></div>${depth ? ptRenderMarketDepthHtml(depth, { clickablePrices: true }) : '<div class="mt-depth-empty">Select a CE or PE contract with live chain data to view bid and ask levels.</div>'}`;
+  panel.querySelectorAll('[data-depth-price]').forEach(button => button.addEventListener('click', () => {
+    const price = $i('pt-limitprice');
+    const type = $i('pt-ordtype');
+    if(price){ price.value = button.dataset.depthPrice || ''; price.disabled = false; }
+    if(type){ type.value = 'LIMIT'; type.dispatchEvent(new Event('change')); }
+    document.querySelector('#pt-ordtype-toggle [data-value="LIMIT"]')?.click();
+  }));
+  panel.hidden = false;
+  panel.style.display = 'block';
+  ptPositionOrderDepthWindow();
+}
+
+function ptToggleOrderDepth(force){
+  const panel = $i('pt-order-depth-panel');
+  const button = document.querySelector('.pt-order-depth-link');
+  if(!panel) return;
+  const open = force == null ? panel.hidden : Boolean(force);
+  panel.hidden = !open;
+  panel.style.display = open ? 'block' : 'none';
+  if(open) panel.style.zIndex = '2147483000';
+  button?.setAttribute('aria-expanded', String(open));
+  if(open) ptRefreshOrderDepthWindow();
+}
+window.ptToggleOrderDepth = ptToggleOrderDepth;
+window.ptRefreshOrderDepthWindow = ptRefreshOrderDepthWindow;
 
 // Rebuilds the expiry <select> (and, via ptRefreshStrikeOptions, the
 // strike <select>) from live chain data instead of requiring manual
@@ -570,6 +672,7 @@ async function ptLoadMcxOrderData(symbol, requestedType = $i('pt-instype')?.valu
   }
   ptUpdateLotSizeHint();
   ptUpdateLtpHint();
+  ptRefreshOrderDepthWindow();
   if (PT_MCX_REFRESH_TIMER === null) {
     PT_MCX_REFRESH_TIMER = window.setInterval(async () => {
       const panel = $i('pt-order-panel');
@@ -1775,4 +1878,5 @@ function ptSyncFormFromWsState(wsState){
   }
   ptUpdateLotSizeHint();
   ptUpdateLtpHint();
+  ptRefreshOrderDepthWindow();
 }

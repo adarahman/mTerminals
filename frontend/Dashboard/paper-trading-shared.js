@@ -773,6 +773,7 @@ function ptClosePanel(panelId, btnId){
   const panel = $i(panelId);
   const wasOpen = Boolean(panel && panel.classList.contains('open'));
   if(panel) panel.classList.remove('open');
+  if(panelId === 'pt-order-panel') window.ptToggleOrderDepth?.(false);
   if(panelId === 'pt-portfolio-panel' && wasOpen){
     const orderPanel = $i('pt-order-panel');
     if(orderPanel && orderPanel.classList.contains('open')){
@@ -795,6 +796,20 @@ window.ptClosePanel = ptClosePanel;
 function ptPositionPanelNear(panelId, btnId){
   const el = $i(panelId);
   if(!el || !el.classList.contains('open')) return;
+  if(panelId === 'pt-order-panel' && typeof app !== 'undefined' && app.ui?.dashboardDestination === 'trade'){
+    if(window.innerWidth <= 900){
+      el.style.left = '12px';
+      el.style.right = '12px';
+      el.style.top = 'auto';
+      el.style.bottom = '12px';
+    }else{
+      el.style.left = 'auto';
+      el.style.right = '16px';
+      el.style.top = 'calc(var(--panel-top, 60px) + 10px)';
+      el.style.bottom = 'auto';
+    }
+    return;
+  }
   {
     const proxyBtn = $i(btnId);
     const btn = proxyBtn && proxyBtn.offsetParent ? proxyBtn : $i('rail-tools-toggle');

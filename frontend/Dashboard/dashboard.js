@@ -111,33 +111,6 @@ window.desktopPrimaryNav = function(name, button) {
 
     case 'market':
       app.ui.switchDashboardDestination('market', button);
-      requestAnimationFrame(() => {
-        const target = window.dashboardInstrumentMode === 'commodity'
-          ? (document.querySelector('#commodity-market-overview-host .market-overview')
-            || document.getElementById('commodity-option-chain'))
-          : (app.ui.marketSegment === 'pulse'
-            ? document.getElementById('zone-structure')
-            : document.getElementById('zone-market-snapshot'))
-            || document.querySelector('.market-overview');
-        if (target) {
-          const offset =
-            parseFloat(
-              getComputedStyle(document.documentElement)
-                .getPropertyValue('--panel-top')
-            ) || 60;
-
-          const y =
-            target.getBoundingClientRect().top +
-            window.scrollY -
-            offset -
-            8;
-
-          window.scrollTo({
-            top: Math.max(0, y),
-            behavior: 'smooth'
-          });
-        }
-      });
       break;
 
     case 'chain':
@@ -603,8 +576,8 @@ document.addEventListener('keydown', function(e){
     return;
   }
 
-  // Cross-destination or in-tab inline jumps (e.g. Home -> Strategy Payoff
-  // & Simulator) have no modal overlay of their own; Escape returns the user
+  // Cross-destination or in-tab inline jumps (e.g. Home -> Analytics
+  // Simulator) have no modal overlay of their own; Escape returns the user
   // to their prior position once any open modal is closed.
   const hasOpenModal = Boolean(
     document.querySelector('.oc-modal.open, .u-modal-overlay.open')
@@ -618,7 +591,7 @@ document.addEventListener('keydown', function(e){
       }
     }
     const simCard = document.getElementById('strategy-simulator-card');
-    if(simCard && simCard.open && (document.body.dataset.dashboardDestination || 'home') === 'home'){
+    if(simCard && simCard.open && (document.body.dataset.dashboardDestination || 'home') === 'analytics'){
       e.preventDefault();
       simCard.open = false;
       return;
@@ -650,14 +623,71 @@ window.addEventListener('DOMContentLoaded', function(){
   document.addEventListener('toggle', (event) => {
     if(app.ui._restoringUiState) return;
     const target = event.target;
+    const railMenus = ['rail-tools-menu', 'backend-control-menu']
+      .map((id) => document.getElementById(id))
+      .filter(Boolean);
+    if(target && railMenus.includes(target)){
+      const list = target.querySelector('.rail-tools-list')
+        || document.querySelector(`.rail-tools-popover[data-owner="${target.id}"]`);
+      const summary = target.querySelector(':scope > summary');
+      const shouldFloat = target.open && document.body.classList.contains('rail-collapsed')
+        && window.matchMedia('(min-width: 901px)').matches;
+      if(shouldFloat && list && summary){
+        railMenus.filter((menu) => menu !== target && menu.open).forEach((menu) => { menu.open = false; });
+        document.querySelectorAll('.rail-tools-popover').forEach((popover) => {
+          const owner = popover.dataset.owner;
+          const ownerMenu = document.getElementById(owner);
+          if(ownerMenu && ownerMenu !== target) ownerMenu.appendChild(popover);
+          popover.classList.remove('rail-tools-popover');
+          popover.style.removeProperty('top');
+          popover.style.removeProperty('left');
+          popover.style.removeProperty('max-height');
+          popover.removeAttribute('data-owner');
+        });
+        const anchor = summary.getBoundingClientRect();
+        list.dataset.owner = target.id;
+        document.body.appendChild(list);
+        list.classList.add('rail-tools-popover');
+        const maxHeight = Math.max(140, window.innerHeight - 16);
+        const height = Math.min(list.scrollHeight, maxHeight);
+        list.style.top = `${Math.max(8, Math.min(anchor.top, window.innerHeight - height - 8))}px`;
+        list.style.left = `${Math.min(anchor.right + 8, window.innerWidth - 218)}px`;
+        list.style.maxHeight = `${maxHeight}px`;
+      }else if(list && list.classList.contains('rail-tools-popover')){
+        target.appendChild(list);
+        list.classList.remove('rail-tools-popover');
+        list.style.removeProperty('top');
+        list.style.removeProperty('left');
+        list.style.removeProperty('max-height');
+        list.removeAttribute('data-owner');
+      }
+    }
     if(!target || target.tagName !== 'DETAILS' || !target.id) return;
     const dash = document.getElementById('dashboard');
-    if(!(dash && dash.contains(target)) && target.id !== 'rail-tools-menu') return;
-    const openDetails = Array.from(document.querySelectorAll('#dashboard details[id][open], #rail-tools-menu[open]'))
+    if(!(dash && dash.contains(target)) && !railMenus.includes(target)) return;
+    const openDetails = Array.from(document.querySelectorAll('#dashboard details[id][open], #rail-tools-menu[open], #backend-control-menu[open]'))
       .map((node) => node.id)
       .filter(Boolean);
     if(typeof saveDashboardUiState === 'function') saveDashboardUiState({ openDetails });
   }, true);
+  document.addEventListener('click', (event) => {
+    if(!document.body.classList.contains('rail-collapsed')) return;
+    ['rail-tools-menu', 'backend-control-menu'].forEach((id) => {
+      const menu = document.getElementById(id);
+      const popover = document.querySelector(`.rail-tools-popover[data-owner="${id}"]`);
+      if(menu?.open && !menu.contains(event.target) && !popover?.contains(event.target)) menu.open = false;
+    });
+  });
+  document.addEventListener('keydown', (event) => {
+    if(event.key !== 'Escape') return;
+    ['rail-tools-menu', 'backend-control-menu'].forEach((id) => {
+      const menu = document.getElementById(id);
+      if(menu?.open){
+        menu.open = false;
+        menu.querySelector(':scope > summary')?.focus({preventScroll:true});
+      }
+    });
+  });
   window.addEventListener('pagehide', () => {
     persistWindowScroll();
     const chainScroll = document.querySelector('#option-chain-table .oc-native-scroll');

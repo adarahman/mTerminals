@@ -39,7 +39,9 @@ class UiControls {
   this._restoringUiState = false;
   this.dashboardDestination = saved.destination || 'home';
   this.marketSegment = saved.marketSegment || 'snapshot';
-  this.analyticsSegment = saved.analyticsSegment || 'overview';
+  this.analyticsSegment = ['flow', 'institutional', 'advanced', 'validation'].includes(saved.analyticsSegment)
+    ? saved.analyticsSegment
+    : 'institutional';
   this.dashboardWorkspace = saved.dashboardWorkspace || 'positioning';
   this.marketAction = saved.marketAction || '';
   this._tradeReturnDestination = ['home', 'market', 'analytics'].includes(saved.tradeReturnDestination)
@@ -77,6 +79,11 @@ class UiControls {
   const saved = this._initialRestoreSnapshot || {};
   this._restoringUiState = true;
   try {
+    if(Array.isArray(saved.openDetails) && saved.openDetails.includes('strategy-simulator-card')){
+      this.dashboardDestination = 'analytics';
+      this.analyticsSegment = 'advanced';
+      this.dashboardWorkspace = 'advanced';
+    }
     if (saved.railCollapsed) {
       document.body.classList.add('rail-collapsed');
       const control = document.getElementById('rail-collapse-btn');
@@ -207,6 +214,11 @@ class UiControls {
   const topBarH = topBar ? topBar.getBoundingClientRect().height : 44;
   const panelTop = topBarTop + topBarH + STICKY_GAP;
   root.setProperty('--panel-top', panelTop + 'px');
+  const decisionPanel = document.getElementById('sec-decision');
+  const decisionPanelBottom = decisionPanel
+    ? decisionPanel.getBoundingClientRect().bottom + STICKY_GAP
+    : panelTop + STICKY_GAP;
+  root.setProperty('--trade-workspace-top', `${Math.max(panelTop + STICKY_GAP, decisionPanelBottom)}px`);
 
   // The old standalone `.head` bar above the chain table was removed
   // (see DashboardPro.html), so there is no local header height to add
@@ -299,7 +311,15 @@ class UiControls {
 
   this.dashboardDestination = next;
   document.body.dataset.dashboardDestination = next;
+  window.ptPlaceDecisionRiskPlanForDestination?.();
   this._persistNavState();
+
+  if(prevDestination === 'trade' && next !== 'trade'){
+    const portfolioPanel = $i('pt-portfolio-panel');
+    const orderPanel = $i('pt-order-panel');
+    if(portfolioPanel?.classList.contains('open')) ptClosePanel('pt-portfolio-panel', 'pt-toggle-btn');
+    else if(orderPanel?.classList.contains('open')) ptClosePanel('pt-order-panel', 'pt-order-toggle-btn');
+  }
 
   /*
    * Desktop information architecture
@@ -354,6 +374,12 @@ class UiControls {
     if(active) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   });
+  document.querySelectorAll('.analytics-research-nav [data-segment-key]').forEach(button=>{
+    const active = button.dataset.segmentKey === this.analyticsSegment;
+    button.classList.toggle('active', active);
+    if(active) button.setAttribute('aria-current', 'step');
+    else button.removeAttribute('aria-current');
+  });
 
   if(invoker) invoker.focus({preventScroll:true});
 
@@ -377,7 +403,7 @@ class UiControls {
       updateScenarioPnlChart(_data, true);
     }
 
-    if(next === 'home'){
+    if(next === 'analytics' && this.analyticsSegment === 'advanced'){
       const simCard = document.getElementById('strategy-simulator-card');
       if(simCard && simCard.open){
         if(window.renderStratPayoff) window.renderStratPayoff();
@@ -430,7 +456,7 @@ class UiControls {
 
   const next = allowed.has(name) ? name : 'positioning';
   this.dashboardWorkspace = next;
-  this.analyticsSegment = next === 'positioning' ? 'overview' : next;
+  if(next !== 'positioning') this.analyticsSegment = next;
   if(next === 'positioning' && (!this.marketSegment || this.marketSegment === 'overview')){
     this.marketSegment = 'snapshot';
   }
@@ -467,26 +493,24 @@ class UiControls {
   const prevInvoker = typeof document !== 'undefined' && document.activeElement && document.activeElement !== document.body
     ? document.activeElement
     : null;
-  const homeTargets = new Set(['strategy-simulator-card']);
   const marketSegmentByTarget = {
     'zone-structure':'pulse',
-    'zone-market-snapshot':'snapshot'
+    'zone-market-snapshot':'snapshot',
+    'commodity-market-pulse-section':'pulse',
+    'commodity-option-chain':'snapshot'
   };
   const workspaceByTarget = {
     'zone-capital-flow':'flow',
     'zone-institutional':'institutional',
     'zone-advanced-analytics':'advanced',
+    'strategy-simulator-card':'advanced',
     'zone-confirmation':'validation',
     'volatility-card':'validation',
     'scenario-analysis-card':'validation'
   };
   this._preservingJumpReturn = true;
   try {
-    if(homeTargets.has(id)){
-      if(this.dashboardDestination !== 'home'){
-        this.switchDashboardDestination('home');
-      }
-    } else if(marketSegmentByTarget[id]){
+    if(marketSegmentByTarget[id]){
       this.marketSegment = marketSegmentByTarget[id];
       this.marketAction = '';
       this.switchDashboardWorkspace('positioning');
@@ -500,14 +524,14 @@ class UiControls {
   const segmentNavSelector = marketSegmentByTarget[id]
     ? '.market-segment-nav'
     : workspaceByTarget[id]
-      ? '.analytics-segment-nav'
+      ? '.analytics-research-nav'
       : null;
   const activeSegmentKey = marketSegmentByTarget[id] || workspaceByTarget[id];
   if(segmentNavSelector){
     document.querySelectorAll(`${segmentNavSelector} [data-segment-key]`).forEach(button=>{
       const active = button.dataset.segmentKey === activeSegmentKey;
       button.classList.toggle('active', active);
-      if(active) button.setAttribute('aria-current', 'page');
+      if(active) button.setAttribute('aria-current', workspaceByTarget[id] ? 'step' : 'page');
       else button.removeAttribute('aria-current');
     });
   }
@@ -597,18 +621,20 @@ class UiControls {
   }
 
   this.dashboardWorkspace = ret.dashboardWorkspace || 'positioning';
-  this.analyticsSegment = ret.analyticsSegment || 'overview';
+  this.analyticsSegment = ['flow', 'institutional', 'advanced', 'validation'].includes(ret.analyticsSegment)
+    ? ret.analyticsSegment
+    : 'institutional';
   this.marketSegment = ret.marketSegment || 'snapshot';
   this.marketAction = ret.marketAction || '';
   if(this.dashboardDestination !== (ret.destination || 'home')){
     this.switchDashboardDestination(ret.destination || 'home');
   }
 
-  if(ret.destination === 'analytics' && ret.analyticsSegment){
-    document.querySelectorAll('.analytics-segment-nav [data-segment-key]').forEach(button=>{
+  if(ret.destination === 'analytics'){
+    document.querySelectorAll('.analytics-research-nav [data-segment-key]').forEach(button=>{
       const active = button.dataset.segmentKey === ret.analyticsSegment;
       button.classList.toggle('active', active);
-      if(active) button.setAttribute('aria-current', 'page');
+      if(active) button.setAttribute('aria-current', 'step');
       else button.removeAttribute('aria-current');
     });
   }

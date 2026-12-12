@@ -191,8 +191,10 @@ class CommodityPricesView {
     const futurePicker = document.getElementById('commodity-futures-expiry');
     const futureHolder = document.getElementById('commodity-futures-expiry-holder');
     if (futurePicker && futureHolder) futureHolder.appendChild(futurePicker);
-    // Return the stats card to its home inside the dashboard slot so the
-    // equity render doesn't inherit a stray #dashboard child.
+    this._placeInventoryOutlook();
+    // Return the quote card to its home inside the dashboard slot; it is
+    // retained as a hidden mode-specific source element, not shown above the
+    // shared top bar/decision stack.
     const priceCard = document.querySelector('.commodity-price-card:not(#equity-momentum-stats)');
     const pricesContent = document.querySelector('.commodity-prices-content');
     if (priceCard && pricesContent && !pricesContent.contains(priceCard)) {
@@ -852,7 +854,6 @@ class CommodityPricesView {
 
   _renderBenchmark(benchmarks) {
     if (typeof applyGlobalBenchmarksToTicker !== 'function') return;
-    applyGlobalBenchmarksToTicker(document.getElementById('commodity-benchmark-ticker'), benchmarks);
     applyGlobalBenchmarksToTicker(document.getElementById('index-ticker-bar'), benchmarks);
   }
 
@@ -1557,7 +1558,10 @@ class CommodityPricesView {
     // never be a real premium, so reject it even with no baseline.
     const spotBound = Number(this.latestQuote && this.latestQuote.LTP)
       || Number((payload.chain || {}).spot) || 0;
-    (rawChain.rows || []).forEach((contract) => {
+    const optionLegs = typeof normalizeOptionChainRows === 'function'
+      ? normalizeOptionChainRows(rawChain.rows)
+      : (Array.isArray(rawChain.rows) ? rawChain.rows : []);
+    optionLegs.forEach((contract) => {
       const row = rowsByStrike.get(Number(contract.strike)) || {
         strike: Number(contract.strike), ceOI: 0, peOI: 0,
         ceLTP: null, peLTP: null, ceVol: 0, peVol: 0,
@@ -1566,7 +1570,7 @@ class CommodityPricesView {
         cePremiumLocked: null, pePremiumLocked: null,
         ceVolChg: null, peVolChg: null,
       };
-      const side = contract.type === 'CE' ? 'ce' : 'pe';
+      const side = String(contract.type || '').toUpperCase() === 'CE' ? 'ce' : 'pe';
       row[`${side}OI`] = Number(contract.oi) || 0;
       const rawLtp = contract.ltp == null ? null : Number(contract.ltp);
       const premiumBound = side === 'ce'
@@ -2179,27 +2183,25 @@ class CommodityPricesView {
       const visibleWorkspaces = new Set(
         activeDest === 'analytics' && activeSeg !== 'overview' ? [activeSeg] : []
       );
-      const simCardHtml = typeof chainView.buildStrategySimulatorCardHtml === 'function'
-        ? chainView.buildStrategySimulatorCardHtml(data)
-        : '';
       dashboard.insertAdjacentHTML(
         'beforeend',
         chainView.buildAnalyticsWorkspacesHtml(data, {
           includeOverview: true,
           activeAnalyticsSegment: activeSeg,
           visibleWorkspaces,
-        }) + `<div id="decision-detail-dock" class="market-bottom-detail">${simCardHtml}</div>`
+        }) + '<div id="decision-detail-dock" class="market-bottom-detail"></div><div id="decision-risk-plan-dock"></div>'
       );
       if (typeof renderVelocity === 'function') renderVelocity(typeof _velWin !== 'undefined' ? _velWin : 5);
       if (typeof simInit === 'function' && document.getElementById('sim-gex-canvas')) simInit();
     } else {
       let simCard = document.getElementById('strategy-simulator-card');
-      const dockEl = document.getElementById('decision-detail-dock');
-      if (!simCard && dockEl && typeof chainView.buildStrategySimulatorCardHtml === 'function') {
+      const advancedWorkspace = document.getElementById('workspace-advanced');
+      if (!simCard && advancedWorkspace && typeof chainView.buildStrategySimulatorCardHtml === 'function') {
         const simCardHtml = chainView.buildStrategySimulatorCardHtml(data);
         if (simCardHtml) {
-          dockEl.insertAdjacentHTML('beforeend', simCardHtml);
+          advancedWorkspace.insertAdjacentHTML('beforeend', simCardHtml);
           simCard = document.getElementById('strategy-simulator-card');
+          if (typeof simInit === 'function' && document.getElementById('sim-gex-canvas')) simInit();
         }
       }
       const hasStratsUi = Boolean(document.getElementById('sec-strats'));
@@ -2240,6 +2242,7 @@ class CommodityPricesView {
     const legacyLoader = document.getElementById('loader');
     if (legacyLoader) legacyLoader.style.display = 'none';
     const data = this._projectSharedData(this._toSharedDashboardData());
+    chainView.patchTopBarDte?.(data);
     const existingTopBar = dashboard.querySelector('#sec-topbar');
     const hasCommodityTopBar = existingTopBar?.classList.contains('commodity-topbar');
     const existingDecision = dashboard.querySelector('#sec-decision');
@@ -2259,11 +2262,15 @@ class CommodityPricesView {
     // live quote DOM while rebuilding the decision view so a chain update
     // cannot reset the displayed price to the template's placeholder.
     if (hasCommodityTopBar) {
+      const decisionParts = chainView.splitDecisionBoxHtml(chainView.renderDecisionBoxHtml(data));
+      chainView.patchDecisionSupplementalDocks?.(decisionParts);
       if (existingDecision) {
-        existingDecision.outerHTML = chainView.renderDecisionBoxHtml(data);
+        existingDecision.outerHTML = decisionParts.supportingHtml;
       } else {
-        dashboard.insertAdjacentHTML('beforeend', chainView.renderDecisionBoxHtml(data));
+        dashboard.insertAdjacentHTML('beforeend', decisionParts.supportingHtml);
       }
+      const engineCard = dashboard.querySelector('#decision-engine-card');
+      if (engineCard && decisionParts.decisionEngineHtml) engineCard.outerHTML = decisionParts.decisionEngineHtml;
       // The top-bar (and its broker picker) stays mounted across polls, so
       // push live provider statuses into it when the WS snapshot's
       // dataSources actually change — otherwise the picker keeps whatever
@@ -2274,7 +2281,8 @@ class CommodityPricesView {
         chainView.patchDataSourcePicker(data);
       }
     } else {
-      dashboard.innerHTML = `${chainView.renderTopBarHtml(data, data.compositeBias === 'BEARISH')}${chainView.renderDecisionBoxHtml(data)}`;
+      const decisionParts = chainView.splitDecisionBoxHtml(chainView.renderDecisionBoxHtml(data));
+      dashboard.innerHTML = `${chainView.renderMarketHeaderHtml(data, data.compositeBias === 'BEARISH')}${decisionParts.supportingHtml}`;
       this._lastDataSources = data.dataSources;
     }
     slot.hidden = false;
@@ -2282,6 +2290,7 @@ class CommodityPricesView {
     if (marketOverview && typeof chainView.buildMarketOverviewHtml === 'function') {
       marketOverview.innerHTML = chainView.buildMarketOverviewHtml(
         (typeof app !== 'undefined' && app.ui && app.ui.marketSegment) || 'snapshot',
+        { pulse: 'commodity-market-pulse-section', snapshot: 'commodity-option-chain' },
       );
     }
     dashboard.append(slot);
@@ -2296,15 +2305,17 @@ class CommodityPricesView {
       if (oldDocked) oldDocked.replaceWith(decisionDetail);
       else decisionDetailDock.prepend(decisionDetail);
     }
-    // Pin the quote/stats card directly under the top bar (above the
-    // decision panel) — it ships inside the lower dashboard slot but is
-    // more useful at-a-glance up top. It's a #dashboard sibling, so the
-    // per-tick outerHTML swaps of #sec-topbar/#sec-decision don't touch it.
+    const riskPlan = dashboard.querySelector('#sec-decision [data-risk-plan]');
+    const riskPlanDock = document.getElementById('decision-risk-plan-dock');
+    if (riskPlanDock) riskPlanDock.replaceChildren(...(riskPlan ? [riskPlan] : []));
+    window.ptPlaceDecisionRiskPlanForDestination?.();
+    // The commodity quote is already displayed in the shared top bar. Keep
+    // the full MCX stats source card inside its dashboard slot so it cannot
+    // add an extra row above the shared decision panel.
     const priceCard = dashboard.querySelector('.commodity-price-card:not(#equity-momentum-stats)');
-    const decisionAnchor = dashboard.querySelector('#sec-decision');
-    if (priceCard && decisionAnchor && priceCard.nextElementSibling !== decisionAnchor) {
-      decisionAnchor.before(priceCard);
-    }
+    const priceCardHome = slot.querySelector('.commodity-prices-content');
+    if (priceCard && priceCardHome && !priceCardHome.contains(priceCard)) priceCardHome.prepend(priceCard);
+    this._placeInventoryOutlook();
     const expirySlot = document.getElementById('commodity-expiry-slot');
     if (expiryPicker && expirySlot) expirySlot.appendChild(expiryPicker);
     const futuresExpirySlot = document.getElementById('commodity-futures-expiry-slot');
@@ -2325,6 +2336,13 @@ class CommodityPricesView {
       }
     }
     this.refreshBenchmarks();
+  }
+
+  _placeInventoryOutlook() {
+    const card = document.getElementById('commodity-inventory-outlook');
+    if (!card) return;
+    const newsHeader = document.querySelector('.commodity-news .commodity-inventory-slot');
+    if (newsHeader && card.parentElement !== newsHeader) newsHeader.appendChild(card);
   }
 
   _renderShortHorizon(shortHorizon) {

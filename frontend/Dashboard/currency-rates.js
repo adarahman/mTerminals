@@ -103,18 +103,30 @@ class CurrencyRatesView {
   projectPayload(base = {}) {
     const quote = this.latestQuote || {};
     const chainData = this.latestChain?.chain || {};
-    const rows = Array.isArray(chainData.rows) ? chainData.rows : [];
+    const rows = typeof normalizeOptionChainRows === 'function'
+      ? normalizeOptionChainRows(chainData.rows)
+      : (Array.isArray(chainData.rows) ? chainData.rows : []);
     // CDS option strikes and the displayed currency price are referenced to
     // the selected futures contract; there is no separate spot quote here.
     const spot = Number(quote.LTP ?? chainData.spot);
     const finite = value => value === null || value === undefined || value === ''
       ? null
       : Number.isFinite(Number(value)) ? Number(value) : null;
-    const atm = rows.length && Number.isFinite(spot)
-      ? rows.reduce((best, row) => Math.abs(Number(row.strike) - spot) < Math.abs(Number(best.strike) - spot) ? row : best, rows[0])
+    const strikeRows = rows.filter(row => Number.isFinite(Number(row.strike)));
+    const atm = strikeRows.length && Number.isFinite(spot)
+      ? strikeRows.reduce((best, row) => Math.abs(Number(row.strike) - spot) < Math.abs(Number(best.strike) - spot) ? row : best, strikeRows[0])
       : null;
     const pct = finite(quote.PctChange);
-    const projectedChain = rows.map(row => {
+    const legsByStrike = new Map();
+    rows.forEach(row => {
+      const strike = Number(row.strike);
+      const side = String(row.type || '').toUpperCase();
+      if (!Number.isFinite(strike) || !['CE', 'PE'].includes(side)) return;
+      const legs = legsByStrike.get(strike) || { strike };
+      legs[side === 'CE' ? 'call' : 'put'] = row;
+      legsByStrike.set(strike, legs);
+    });
+    const projectedChain = Array.from(legsByStrike.values()).map(row => {
       const call = row.call || {};
       const put = row.put || {};
       const chainKey = `${this.symbol}|${this.futuresExpiry}|${chainData.expiry || this.expiry || ''}`;
@@ -142,8 +154,9 @@ class CurrencyRatesView {
         ceIV: null, peIV: null, ceSignal: '', peSignal: '',
       };
     });
-    const callPremium = finite(atm?.call?.ltp);
-    const putPremium = finite(atm?.put?.ltp);
+    const atmLegs = atm ? legsByStrike.get(Number(atm.strike)) : null;
+    const callPremium = finite(atmLegs?.call?.ltp);
+    const putPremium = finite(atmLegs?.put?.ltp);
     const expiry = chainData.expiry || this.expiry || '';
 
     // Start from the regular snapshot for fields the shared renderer expects,

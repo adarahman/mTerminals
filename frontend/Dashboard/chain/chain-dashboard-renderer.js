@@ -2,33 +2,70 @@
 
 ChainView.prototype.buildAnalyticsOverviewHtml = function(activeAnalyticsSegment = 'overview') {
   const segments = [
-    { key: 'flow', id: 'zone-capital-flow', number: '01', title: 'Participation', question: 'Where is options capital moving?', detail: 'Capital flow · turnover' },
-    { key: 'institutional', id: 'zone-institutional', number: '02', title: 'Institutional', question: 'Where is positioning concentrated?', detail: 'Footprint · concentration' },
-    { key: 'advanced', id: 'zone-advanced-analytics', number: '03', title: 'Advanced analysis', question: 'What regime and signals align?', detail: 'Regime · confirmation' },
-    { key: 'validation', id: 'zone-confirmation', number: '04', title: 'Risk validation', question: 'How could volatility change the view?', detail: 'Volatility · scenario risk' },
+    { key: 'flow', id: 'zone-capital-flow', number: '01', title: 'Participation', question: 'Where is options capital moving?' },
+    { key: 'institutional', id: 'zone-institutional', number: '02', title: 'Institutional', question: 'Where is positioning concentrated?' },
+    { key: 'advanced', id: 'zone-advanced-analytics', number: '03', title: 'Signal analysis', question: 'Which regimes and signals align?' },
+    { key: 'validation', id: 'zone-confirmation', number: '04', title: 'Risk validation', question: 'How could volatility change the view?' },
   ];
   return `<section class="workspace-overview analytics-overview" aria-label="Analytics research workspace">
     <div class="workspace-overview-copy"><span class="workspace-kicker">RESEARCH WORKSPACE</span><h1>Analytics</h1><p>Move from participation evidence through positioning and signal context to risk validation.</p></div>
-    <nav class="analytics-research-nav" aria-label="Research stages">
-      ${segments.map(segment => `<button type="button" data-segment-key="${segment.key}" class="analytics-research-step${activeAnalyticsSegment === segment.key ? ' active' : ''}"${activeAnalyticsSegment === segment.key ? ' aria-current="step"' : ''} onclick="secJump('${segment.id}')"><span class="analytics-research-step-number">${segment.number}</span><span class="analytics-research-step-copy"><strong>${segment.title}</strong><small>${segment.question}</small><em>${segment.detail}</em></span><span class="analytics-research-step-arrow" aria-hidden="true">↘</span></button>`).join('')}
+    <nav class="analytics-research-nav" aria-label="Analytics sections">
+      ${segments.map(segment => `<button type="button" data-segment-key="${segment.key}" class="analytics-research-step${activeAnalyticsSegment === segment.key ? ' active' : ''}"${activeAnalyticsSegment === segment.key ? ' aria-current="step"' : ''} onclick="secJump('${segment.id}')"><span class="analytics-research-step-number">${segment.number}</span><span class="analytics-research-step-copy"><strong>${segment.title}</strong><small>${segment.question}</small></span><span class="analytics-research-step-arrow" aria-hidden="true">↘</span></button>`).join('')}
     </nav>
   </section>`;
 };
 
-ChainView.prototype.buildMarketOverviewHtml = function(activeSegment = app.ui.marketSegment || 'snapshot') {
+ChainView.prototype.buildMarketOverviewHtml = function(activeSegment = app.ui.marketSegment || 'snapshot', targets = {}) {
+  const pulseTarget = targets.pulse || 'zone-structure';
+  const snapshotTarget = targets.snapshot || 'zone-market-snapshot';
   return `<div class="workspace-overview market-overview" aria-label="Market research overview">
     <div class="workspace-overview-copy"><h1>Market Research</h1></div>
     <nav class="workspace-segment-nav market-segment-nav" aria-label="Market segments">
-      <button type="button" data-market-key="pulse" data-segment-key="pulse" class="workspace-segment-link${activeSegment === 'pulse' ? ' active' : ''}"${activeSegment === 'pulse' ? ' aria-current="page"' : ''} onclick="secJump('zone-structure')"><span class="workspace-segment-index">01</span><span><strong>Market Pulse</strong></span><span class="workspace-segment-arrow">↘</span></button>
-      <button type="button" data-market-key="snapshot" data-segment-key="snapshot" class="workspace-segment-link${activeSegment === 'snapshot' ? ' active' : ''}"${activeSegment === 'snapshot' ? ' aria-current="page"' : ''} onclick="secJump('zone-market-snapshot')"><span class="workspace-segment-index">02</span><span><strong>Option Snapshot</strong></span><span class="workspace-segment-arrow">↘</span></button>
+      <button type="button" data-market-key="pulse" data-segment-key="pulse" class="workspace-segment-link${activeSegment === 'pulse' ? ' active' : ''}"${activeSegment === 'pulse' ? ' aria-current="page"' : ''} onclick="secJump('${pulseTarget}')"><span class="workspace-segment-index">01</span><span><strong>Market Pulse</strong></span><span class="workspace-segment-arrow">↘</span></button>
+      <button type="button" data-market-key="snapshot" data-segment-key="snapshot" class="workspace-segment-link${activeSegment === 'snapshot' ? ' active' : ''}"${activeSegment === 'snapshot' ? ' aria-current="page"' : ''} onclick="secJump('${snapshotTarget}')"><span class="workspace-segment-index">02</span><span><strong>Option Snapshot</strong></span><span class="workspace-segment-arrow">↘</span></button>
     </nav>
   </div>`;
 };
 
+ChainView.prototype.renderMarketHeaderHtml = function(d, isBear = isBearBias(d)) {
+  const decisionParts = this.splitDecisionBoxHtml(this.renderDecisionBoxHtml(d));
+  const topBarTemplate = document.createElement('template');
+  topBarTemplate.innerHTML = this.renderTopBarHtml(d, isBear);
+  const topBar = topBarTemplate.content.querySelector('#sec-topbar');
+  const tickerLine = topBar?.querySelector('.topbar-marketline');
+  tickerLine?.remove();
+  return `<div class="market-header-grid">
+    ${tickerLine ? tickerLine.outerHTML : ''}
+    <div class="market-header-instrument-row">
+      ${topBar ? topBar.outerHTML : this.renderTopBarHtml(d, isBear)}
+      ${decisionParts.decisionEngineHtml}
+      <div id="decision-detail-dock" class="market-bottom-detail"></div>
+    </div>
+    <div class="decision-secondary-grid">
+      <div id="decision-overview-dock">${decisionParts.overviewHtml}</div>
+      <div id="decision-strategy-dock">${decisionParts.strategyHtml}</div>
+    </div>
+  </div>`;
+};
+
+ChainView.prototype.patchDecisionSupplementalDocks = function(parts) {
+  if (!parts) return;
+  const overviewDock = document.getElementById('decision-overview-dock');
+  const strategyDock = document.getElementById('decision-strategy-dock');
+  if (overviewDock) overviewDock.innerHTML = parts.overviewHtml || '';
+  if (strategyDock) strategyDock.innerHTML = parts.strategyHtml || '';
+};
+
+
+ChainView.prototype.patchTopBarDte = function(d) {
+  const dte = document.getElementById('dte-display');
+  if (dte) dte.textContent = `${Math.max(0, Number(d?.dte) || 0)}d`;
+};
 
 ChainView.prototype.patchTopBarAndDecision = function(d) {
   if (!d) return;
   if (window.dashboardInstrumentMode === 'currency' && window.currencyRates) d = window.currencyRates.projectPayload(d);
+  this.patchTopBarDte(d);
   // MCX quotes and chain data arrive through the commodity instrument adapter.
   // Do not let the equity websocket repaint their shared dashboard components.
   if (window.dashboardInstrumentMode === 'commodity') return;
@@ -37,7 +74,14 @@ ChainView.prototype.patchTopBarAndDecision = function(d) {
   this._lastTopBarSymbol = d.symbol;
 
   if (symbolChanged) {
-    if (topBarEl) topBarEl.outerHTML = this.renderTopBarHtml(d);
+    const headerEl = topBarEl?.closest('.market-header-grid');
+    const detailCard = document.getElementById('decision-detail-card');
+    if (headerEl) {
+      headerEl.outerHTML = this.renderMarketHeaderHtml(d, isBearBias(d));
+      const detailDock = document.getElementById('decision-detail-dock');
+      if (detailCard && detailDock) detailDock.append(detailCard);
+    }
+    else if (topBarEl) topBarEl.outerHTML = this.renderTopBarHtml(d);
     // The expiry <select> is a persistent node re-parented into the fresh
     // top-bar's #expiry-slot — only needed right after a full rebuild.
     if (window.moveExpirySelectIntoTopBar) moveExpirySelectIntoTopBar();
@@ -92,8 +136,6 @@ ChainView.prototype.patchTopBarAndDecision = function(d) {
     }
     const futureEl = document.getElementById('topbar-future');
     if(futureEl) futureEl.textContent = Number(d.future)>0?fmtI(d.future):'—';
-    const basisEl = document.getElementById('topbar-basis');
-    if(basisEl) basisEl.textContent = `Basis ${Number(d.basis)>=0?'+':''}${fmtN(Number(d.basis)||0,1)}`;
     const futuresExpiryEl = document.getElementById('futuresExpirySelect');
     if(futuresExpiryEl && d.futuresExpiry) futuresExpiryEl.value = d.futuresExpiry;
     const futChgEl = document.getElementById('topbar-fut-chg');
@@ -130,10 +172,9 @@ ChainView.prototype.patchTopBarAndDecision = function(d) {
     if (typeof this.patchDataSourcePicker === 'function') this.patchDataSourcePicker(d);
   }
 
-  // #sec-decision wraps both the always-visible verdict card AND the
-  // Decision Detail Tier-3 <details> collapsible (see renderDecisionBoxHtml's
-  // single-root-wrapper comment) — this whole wrapper gets outerHTML-swapped
-  // on every live tick, several times a second. Restoring the `open`
+  // #sec-decision owns the supporting Decision Detail Tier-3 content; the
+  // always-visible verdict card is mounted beside the top bar. The detail
+  // wrapper gets outerHTML-swapped on live ticks. Restoring the `open`
   // attribute after the swap (the previous fix here) only patches the
   // "closes itself a moment after you open it" symptom. It doesn't fix the
   // other half of the same root cause: outerHTML tears down the existing
@@ -164,27 +205,39 @@ ChainView.prototype.refreshDecisionBoxGuarded = function(d) {
   if (!decEl) return;
 
   const detailNode = document.getElementById('decision-detail-card');
-  const riskPlanEditing = !!decEl.querySelector('[data-risk-plan]:focus-within');
+  const riskPlanEditing = !!document.querySelector('[data-risk-plan]:focus-within');
   if (riskPlanEditing) return;
-  const decisionHoverActive = !!decEl.querySelector('.decision-evidence-hover:hover, .decision-evidence-hover:focus-within, .verdict-reason-hover:hover, .verdict-reason-hover:focus-within, .verdict-reason-hover.evidence-open, [data-risk-plan] summary:hover');
+  const engineEl = document.getElementById('decision-engine-card');
+  const decisionHoverActive = !!(engineEl && engineEl.querySelector('.decision-evidence-hover:hover, .decision-evidence-hover:focus-within, .verdict-reason-hover:hover, .verdict-reason-hover:focus-within, .verdict-reason-hover.evidence-open'))
+    || !!decEl.querySelector('[data-risk-plan] summary:hover');
 
   // Build once, then refresh the docked supporting card independently from
   // the decision anchor so Active Signals stays current.
+  const decisionParts = this.splitDecisionBoxHtml(this.renderDecisionBoxHtml(d));
+  this.patchDecisionSupplementalDocks(decisionParts);
   const template = document.createElement('template');
-  template.innerHTML = this.renderDecisionBoxHtml(d);
+  template.innerHTML = decisionParts.supportingHtml;
+  const engineTemplate = document.createElement('template');
+  engineTemplate.innerHTML = decisionParts.decisionEngineHtml;
   const freshDecision = template.content.querySelector('#sec-decision');
   const freshDetail = template.content.querySelector('#decision-detail-card');
+  const freshEngineCard = engineTemplate.content.querySelector('#decision-engine-card');
   const detailDock = document.getElementById('decision-detail-dock');
+  const riskPlanDock = document.getElementById('decision-risk-plan-dock');
 
   // Keep the hovered/focused decision card stable, but refresh its evidence
   // popup from the newest snapshot. Previously the guard returned before
   // rendering anything, leaving the open popup stale until pointer exit.
   if (decisionHoverActive) {
-    const currentEvidence = decEl.querySelector('#decision-engine-evidence');
-    const freshEvidence = freshDecision && freshDecision.querySelector('#decision-engine-evidence');
+    const currentEvidence = engineEl && engineEl.querySelector('#decision-engine-evidence');
+    const freshEvidence = freshEngineCard && freshEngineCard.querySelector('#decision-engine-evidence');
     if (currentEvidence && freshEvidence) currentEvidence.replaceWith(freshEvidence);
     return;
   }
+
+  const liveEngineCard = document.getElementById('decision-engine-card');
+  if (freshEngineCard && liveEngineCard) liveEngineCard.replaceWith(freshEngineCard);
+  else freshEngineCard?.remove();
 
   // Preserve expanded observations and avoid replacing a summary while it
   // has focus or is being activated by a pointer or keyboard.
@@ -204,8 +257,8 @@ ChainView.prototype.refreshDecisionBoxGuarded = function(d) {
     // Keep the docked card outside #sec-decision when replacing the
     // decision anchor; it is updated independently below.
     if (freshDetail) freshDetail.remove();
-    const prevRiskPlan = decEl.querySelector('[data-risk-plan]');
     const freshRiskPlan = freshDecision.querySelector('[data-risk-plan]');
+    const prevRiskPlan = riskPlanDock?.querySelector('[data-risk-plan]') || decEl.querySelector('[data-risk-plan]');
     if (prevRiskPlan && freshRiskPlan) {
       const prevKey = prevRiskPlan.dataset?.riskPlanKey;
       const freshKey = freshRiskPlan.dataset?.riskPlanKey;
@@ -213,8 +266,10 @@ ChainView.prototype.refreshDecisionBoxGuarded = function(d) {
         freshRiskPlan.open = Boolean(prevRiskPlan.open);
       }
     }
+    if (freshRiskPlan) freshRiskPlan.remove();
     decEl.outerHTML = freshDecision.outerHTML;
     if (typeof this._bindDecisionDetailGuard === 'function') this._bindDecisionDetailGuard();
+    if (riskPlanDock) riskPlanDock.replaceChildren(...(freshRiskPlan ? [freshRiskPlan] : []));
   }
   if (detailDock && freshDetail && !detailInteractionActive) {
     const liveDetail = (detailNode && detailNode.isConnected)
@@ -246,7 +301,7 @@ ChainView.prototype._bindDecisionDetailGuard = function() {
     clearTimeout(safetyTimer);
   };
 
-  const riskDetails = document.querySelector('#sec-decision [data-risk-plan]');
+  const riskDetails = document.querySelector('[data-risk-plan]');
   const riskSummary = riskDetails?.querySelector('summary');
   if (riskSummary && riskSummary.dataset.guardBound !== '1') {
     riskSummary.dataset.guardBound = '1';
@@ -257,7 +312,7 @@ ChainView.prototype._bindDecisionDetailGuard = function() {
     riskDetails.addEventListener('toggle', clearPending);
   }
 
-  const evidenceTrigger = document.querySelector('#sec-decision .verdict-tradeability');
+  const evidenceTrigger = document.querySelector('#decision-engine-card .verdict-tradeability');
   const evidenceWrap = evidenceTrigger?.closest('.verdict-reason-hover');
   if (evidenceTrigger && evidenceWrap && evidenceTrigger.dataset.evidenceBound !== '1') {
     evidenceTrigger.dataset.evidenceBound = '1';
@@ -524,7 +579,10 @@ ChainView.prototype.buildAnalyticsWorkspacesHtml = function(d, options = {}) {
           <span class="section-title nav-card-header-label"><span class="section-icon">⚡</span>Vol/OI Velocity by Strike <span style="text-transform:none;font-weight:500;color:var(--text-tertiary);letter-spacing:0;">(Unusual Turnover)</span></span>
           <span class="nav-card-header-arrow" aria-hidden="true">↗</span>
         </button>
-        <div class="oi-flow-block-line" id="oi-flow-block-summary">Loading Vol/OI scan…</div>
+        <div class="voi-summary" id="oi-flow-block-summary" aria-live="polite">
+          <div class="voi-summary-stats"><span class="voi-stat"><small>High turnover</small><strong>—</strong></span><span class="voi-stat"><small>Calls</small><strong>—</strong></span><span class="voi-stat"><small>Puts</small><strong>—</strong></span></div>
+          <div class="voi-summary-note">Waiting for option chain data…</div>
+        </div>
       </div>
     </div>
   </div>
@@ -543,6 +601,7 @@ ChainView.prototype.buildAnalyticsWorkspacesHtml = function(d, options = {}) {
   h += `<section id="workspace-advanced" class="dashboard-workspace" data-dashboard-workspace="advanced"${workspaceVisible('advanced') ? '' : ' hidden'}>`;
   h += '<div id="zone-advanced-analytics" aria-hidden="true"></div>';
   h += this.buildAdvancedAnalyticsHtml(d);
+  h += this.buildStrategySimulatorCardHtml(d);
   h += '</section>';
 
   h += `<section id="workspace-validation" class="dashboard-workspace" data-dashboard-workspace="validation"${workspaceVisible('validation') ? '' : ' hidden'}>`;
@@ -609,13 +668,17 @@ ChainView.prototype.renderDashboard = function(d) {
   // Index ticker (fixed order NIFTY/BANKNIFTY/MIDCPNIFTY/SENSEX) is now
   // rendered inline inside renderTopBarHtml() itself, so no separate patch
   // call is needed here.
-  h+=this.renderTopBarHtml(d, isBear);
+  const decisionHtml = this.splitDecisionBoxHtml(this.renderDecisionBoxHtml(d));
+  h+=this.renderMarketHeaderHtml(d, isBear);
+  h+=decisionHtml.supportingHtml;
 
-  h+=this.renderDecisionBoxHtml(d);
+  // Keep destination-specific navigation below the stable top content. This
+  // prevents switching from Home to Market from inserting a header above the
+  // decision and shifting the decision/chart position.
 
-  // The decision stays visible as the dashboard's stable anchor. Everything
-  // below it is grouped into one workspace at a time so analysis no longer
-  // becomes one very long stack of equally-weighted cards.
+  // The decision stays visible on Home/Market as the stable anchor. Analytics
+  // intentionally presents its research sections together in one scrollable,
+  // single-column workspace so the full evidence path is visible in sequence.
   const activeWorkspace = app.ui.dashboardWorkspace || 'positioning';
   const activeDestination = app.ui.dashboardDestination || 'home';
   const activeAnalyticsSegment = app.ui.analyticsSegment || 'overview';
@@ -636,10 +699,6 @@ ChainView.prototype.renderDashboard = function(d) {
 
   // Workspace navigation belongs to the persistent product rail.
   // The old in-content workspace tab strip has been retired.
-
-  h += this.buildAnalyticsOverviewHtml(activeAnalyticsSegment);
-
-  h += this.buildMarketOverviewHtml(activeMarketSegment);
 
   h += `<section id="workspace-positioning" class="dashboard-workspace" data-dashboard-workspace="positioning"${workspaceVisible('positioning')?'':' hidden'}>`;
 
@@ -714,13 +773,14 @@ ChainView.prototype.renderDashboard = function(d) {
   // aren't surfaced anywhere on the dashboard anymore. #sec-tier3 itself
   // is gone along with its last card; nothing else rendered into it.
 
-  // Advanced Analytics (collapsed by default) and Strategy Payoff /
-  // Institutional F&O Simulator both moved to the Confirmation zone,
-  // appended at the end of this function (see "ZONE: CONFIRMATION"
-  // below) — they're Tier-3 exploration/scenario tooling (§3 of the IA
+  // Advanced Analytics and its Strategy Payoff / Institutional F&O
+  // Simulator stay together in the Analytics destination — they're
+  // exploration tools, not part of the Home decision overview.
   h += '</section>';
+  h += this.buildAnalyticsOverviewHtml(activeAnalyticsSegment);
+  h += this.buildMarketOverviewHtml(activeMarketSegment);
   h += this.buildAnalyticsWorkspacesHtml(d, { includeOverview: false, visibleWorkspaces });
-  h += `<div id="decision-detail-dock" class="market-bottom-detail">${this.buildStrategySimulatorCardHtml(d)}</div>`;
+  h += '<div id="decision-risk-plan-dock"></div>';
 
 
   // Risk Dashboard (Trade grade / IV regime / Trap warning / key levels)
@@ -758,7 +818,7 @@ ChainView.prototype.renderDashboard = function(d) {
   const _oldSimSection       = _keepInteractiveSubtrees ? document.getElementById('sec-simulator') : null;
   const _oldSimDetailSection = _keepInteractiveSubtrees ? document.getElementById('sdt-panel') : null;
   const _wasSimCardOpen = Boolean(document.getElementById('strategy-simulator-card')?.open);
-  const _prevRiskPlanEl = document.querySelector('#sec-decision [data-risk-plan]');
+  const _prevRiskPlanEl = document.querySelector('[data-risk-plan]');
   const _prevRiskPlanState = _prevRiskPlanEl
     ? { key: _prevRiskPlanEl.dataset?.riskPlanKey || '', open: Boolean(_prevRiskPlanEl.open) }
     : null;
@@ -797,10 +857,14 @@ ChainView.prototype.renderDashboard = function(d) {
   const decisionDetail = document.getElementById('decision-detail-card');
   const decisionDetailDock = document.getElementById('decision-detail-dock');
   if (decisionDetail && decisionDetailDock) decisionDetailDock.prepend(decisionDetail);
+  const riskPlan = document.querySelector('#sec-decision [data-risk-plan]');
+  const riskPlanDock = document.getElementById('decision-risk-plan-dock');
+  if (riskPlan && riskPlanDock) riskPlanDock.replaceChildren(riskPlan);
+  window.ptPlaceDecisionRiskPlanForDestination?.();
   const freshSimCard = document.getElementById('strategy-simulator-card');
   if (freshSimCard && _wasSimCardOpen) freshSimCard.open = true;
   if (_prevRiskPlanState) {
-    const freshRiskPlan = document.querySelector('#sec-decision [data-risk-plan]');
+    const freshRiskPlan = document.querySelector('#decision-risk-plan-dock [data-risk-plan], #trade-risk-plan-slot [data-risk-plan], #sec-decision [data-risk-plan]');
     if (freshRiskPlan && (!freshRiskPlan.dataset?.riskPlanKey || !_prevRiskPlanState.key || freshRiskPlan.dataset.riskPlanKey === _prevRiskPlanState.key)) {
       freshRiskPlan.open = _prevRiskPlanState.open;
     }
