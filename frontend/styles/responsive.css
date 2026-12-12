@@ -16,7 +16,6 @@
   .short-horizon-three-grid,
   body[data-dashboard-destination="analytics"] .short-horizon-three-grid{grid-template-columns:minmax(0,1fr);margin-left:0;margin-right:0;}
   .short-horizon-column{padding:12px;border:1px solid var(--border-2);}
-  .short-horizon-osc-column .short-horizon-osc-stats{grid-template-columns:repeat(3,minmax(0,1fr));}
   .short-horizon-context-column .short-horizon-glance{grid-template-columns:repeat(2,minmax(0,1fr));}
   .capital-flow-grid,
   .capital-flow-support-grid,
@@ -99,6 +98,13 @@
   .short-horizon-osc-stats>.short-horizon-metric:nth-child(3){
     padding-left:0;
     border-left:0;
+  }
+  .short-horizon-osc-column .short-horizon-osc-stats>.short-horizon-metric:nth-child(3){
+    padding:6px 8px;
+    border:1px solid var(--border-2);
+  }
+  .short-horizon-osc-column .short-horizon-osc-stats{
+    grid-template-columns:repeat(3,minmax(0,1fr));
   }
   .short-horizon-metric:nth-child(3){
     padding-left:0;
@@ -259,6 +265,9 @@
   .dd-grid{grid-template-columns:1fr;}
   .short-horizon-head{
     display:block;
+  }
+  .short-horizon-osc-column .short-horizon-osc-stats{
+    grid-template-columns:minmax(0,1fr);
   }
   .short-horizon-probability{
     margin-top:10px;

@@ -36,6 +36,19 @@ test('Home places Participation after structure metrics and Market Pulse has no 
       }],
       totalPCR:1.2,
       greeks:[{ strike:24800, cTheta:-1, pTheta:-1, netGEX:0 }],
+      decision:{
+        shortHorizon:{
+          oscillatingRange:{
+            status:'No established range',
+            lower:25921.8,
+            upper:25921.8,
+            rangePoints:0,
+            center:25921.8,
+            reversalCount:0,
+            durationMinutes:131,
+          },
+        },
+      },
       lastUpdated:new Date().toISOString(),
     }));
     window.AppState.feedState = {
@@ -45,6 +58,42 @@ test('Home places Participation after structure metrics and Market Pulse has no 
   });
   const glanceLabels = await page.locator('#decision-strategy-dock .glance-chip > span').allTextContents();
   expect(glanceLabels.indexOf('Participation')).toBeGreaterThan(glanceLabels.indexOf('PCR'));
+
+  const oscLayout = await page.evaluate(() => {
+    const kicker = document.querySelector('.short-horizon-osc-column .short-horizon-osc-kicker');
+    const status = document.querySelector('.short-horizon-osc-column .short-horizon-osc-status');
+    const info = document.querySelector('.short-horizon-osc-column .short-horizon-osc-head .advanced-analytics-info');
+    const metrics = [...document.querySelectorAll('.short-horizon-osc-column .short-horizon-osc-stats > .short-horizon-metric')];
+    const box = (el) => {
+      const r = el.getBoundingClientRect();
+      return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left) };
+    };
+    return {
+      kicker: box(kicker),
+      status: box(status),
+      info: box(info),
+      metrics: metrics.map((el) => {
+        const val = el.querySelector('strong');
+        return {
+          ...box(el),
+          truncated: val ? val.scrollWidth > val.clientWidth : false,
+        };
+      }),
+    };
+  });
+  // Single-line header: kicker, status, and info icon share one horizontal row.
+  expect(Math.abs(oscLayout.kicker.top - oscLayout.status.top)).toBeLessThanOrEqual(6);
+  expect(Math.abs(oscLayout.status.top - oscLayout.info.top)).toBeLessThanOrEqual(6);
+  expect(oscLayout.kicker.left).toBeLessThan(oscLayout.status.left);
+  expect(oscLayout.status.left).toBeLessThan(oscLayout.info.left);
+  // Three-column grid below header without truncating numeric values.
+  expect(oscLayout.metrics).toHaveLength(3);
+  expect(oscLayout.metrics[0].top).toBeGreaterThanOrEqual(oscLayout.status.bottom - 2);
+  expect(Math.abs(oscLayout.metrics[0].top - oscLayout.metrics[1].top)).toBeLessThanOrEqual(4);
+  expect(Math.abs(oscLayout.metrics[1].top - oscLayout.metrics[2].top)).toBeLessThanOrEqual(4);
+  expect(oscLayout.metrics[0].left).toBeLessThan(oscLayout.metrics[1].left);
+  expect(oscLayout.metrics[1].left).toBeLessThan(oscLayout.metrics[2].left);
+  expect(oscLayout.metrics.every((m) => !m.truncated)).toBe(true);
 
   await page.locator('button[data-primary-nav="market"]').click();
   await page.locator('.market-segment-nav [data-market-key="pulse"]').click();
