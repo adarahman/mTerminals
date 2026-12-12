@@ -43,7 +43,7 @@ test('Home places Participation after structure metrics and Market Pulse has no 
       lastMessageAt:Date.now(),
     };
   });
-  const glanceLabels = await page.locator('#sec-decision .short-horizon-glance .glance-chip > span').allTextContents();
+  const glanceLabels = await page.locator('#decision-strategy-dock .glance-chip > span').allTextContents();
   expect(glanceLabels.indexOf('Participation')).toBeGreaterThan(glanceLabels.indexOf('PCR'));
 
   await page.locator('button[data-primary-nav="market"]').click();
@@ -557,12 +557,13 @@ test('Escape returns to Home after jumping to Strategy Payoff & Simulator', asyn
     }));
   });
 
-  const detailCard = page.locator('#decision-detail-card');
-  const jumpBtn = detailCard.locator('.dd-strategy-jump');
-  await expect(jumpBtn).toBeVisible();
-  await jumpBtn.click();
+  const strategyDock = page.locator('#decision-strategy-dock');
+  await expect(strategyDock.locator('.dd-strategy-summary')).toHaveCount(0);
+  await expect(strategyDock.locator('.dd-strategy-jump')).toHaveCount(0);
+  await expect(strategyDock.locator('.glance-chip').first()).toBeVisible();
+  await page.evaluate(() => window.secJump('strategy-simulator-card'));
 
-  await expect(page.locator('body')).toHaveAttribute('data-dashboard-destination', 'home');
+  await expect(page.locator('body')).toHaveAttribute('data-dashboard-destination', 'analytics');
   const simCard = page.locator('#strategy-simulator-card');
   await expect(simCard).toBeVisible();
   await expect(simCard).toHaveAttribute('open', '');
@@ -576,15 +577,15 @@ test('Escape returns to Home after jumping to Strategy Payoff & Simulator', asyn
   await expect(page.locator('#strat-payoff-modal')).not.toHaveClass(/open/);
   await expect(simCard).toHaveAttribute('open', '');
 
-  // Second Escape collapses Strategy Payoff & Simulator back inside Home.
+  // Second Escape returns to Home and collapses Strategy Payoff & Simulator in Analytics.
   await page.keyboard.press('Escape');
   await expect(page.locator('body')).toHaveAttribute('data-dashboard-destination', 'home');
-  await expect(simCard).not.toHaveAttribute('open', '');
-  await expect(jumpBtn).toBeVisible();
+  await expect(simCard).toBeHidden();
+  await expect(strategyDock.locator('.glance-chip').first()).toBeVisible();
 
   // Analytics tab (Validation) does not contain Strategy Payoff & Simulator.
   await page.locator('button[data-primary-nav="analytics"]').click();
-  await page.locator('.analytics-segment-nav [data-segment-key="validation"]').click();
+  await page.locator('.analytics-research-nav [data-segment-key="validation"]').click();
   await expect(simCard).toBeHidden();
 });
 
@@ -1166,10 +1167,10 @@ test('commodity strategy and active signals remain visible across quote and chai
   });
 
   const detailCard = page.locator('#decision-detail-card');
-  const strategySummary = detailCard.locator('.dd-strategy-summary');
+  const strategyDock = page.locator('#decision-strategy-dock');
   const activeSignals = detailCard.locator('.dd-sig-list');
-  await expect(strategySummary).toBeVisible();
-  await expect(strategySummary).toContainText('Bull Call Spread');
+  await expect(strategyDock.locator('.dd-strategy-summary')).toHaveCount(0);
+  await expect(strategyDock.locator('.glance-chip').first()).toBeVisible();
   await expect(activeSignals).toBeVisible();
   await expect(activeSignals).toContainText('MCX futures regime: Long Build-up');
 
@@ -1187,13 +1188,14 @@ test('commodity strategy and active signals remain visible across quote and chai
     await window.commodityPrices._refreshOptionChain('CRUDEOIL');
   });
   await expect(page.locator('#commodity-price-ltp')).toContainText('6,018');
-  await expect(strategySummary).toBeVisible();
+  await expect(strategyDock.locator('.dd-strategy-summary')).toHaveCount(0);
+  await expect(strategyDock.locator('.glance-chip').first()).toBeVisible();
   await expect(activeSignals).toBeVisible();
 
-  await strategySummary.locator('.dd-strategy-jump').click();
+  await page.evaluate(() => window.secJump('strategy-simulator-card'));
   const simCard = page.locator('#strategy-simulator-card');
   const secStrats = page.locator('#sec-strats');
-  await expect(page.locator('body')).toHaveAttribute('data-dashboard-destination', 'home');
+  await expect(page.locator('body')).toHaveAttribute('data-dashboard-destination', 'analytics');
   await expect(simCard).toBeVisible();
   await expect(simCard).toHaveAttribute('open', '');
   await expect(secStrats).toBeVisible();
@@ -1211,9 +1213,10 @@ test('commodity strategy and active signals remain visible across quote and chai
   await expect(secStrats).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('body')).toHaveAttribute('data-dashboard-destination', 'home');
-  await expect(simCard).not.toHaveAttribute('open', '');
+  await expect(simCard).toBeHidden();
   await expect(secStrats).toBeHidden();
-  await expect(strategySummary).toBeVisible();
+  await expect(activeSignals).toBeVisible();
+  await expect(strategyDock.locator('.dd-strategy-summary')).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });
 
@@ -1451,13 +1454,14 @@ test('commodity supports Price Chart quick order, Order Entry, and Decision Stra
   await expect(page.locator('#pt-asset-toggle [data-value="EQ"]')).toBeDisabled();
   await page.locator('#pt-order-panel .pt-close').click();
   await page.locator('#pt-portfolio-panel .oc-modal-back').click();
-  await page.locator('button[data-primary-nav="home"]').evaluate((button) => button.click());
-
-  // 3. Decision Engine + Strategy Payoff allows risk-plan completion and Engine Pick execution
+  // 3. Risk-plan completion lives in Trade, and Analytics Simulator keeps Engine Pick execution
+  await page.locator('button[data-primary-nav="trade"]').evaluate((button) => button.click());
   await page.locator('.decision-risk-plan-example-btn').click();
   await expect(page.locator('.verdict-tradeability')).toContainText('PAPER READY');
-  await page.locator('#decision-detail-card .dd-strategy-jump').click();
+  await page.locator('button[data-primary-nav="analytics"]').evaluate((button) => button.click());
+  await page.locator('.analytics-research-nav [data-segment-key="advanced"]').evaluate((button) => button.click());
   const simCard = page.locator('#strategy-simulator-card');
+  await simCard.locator('summary').click();
   await expect(simCard).toBeVisible();
   await expect(simCard).toHaveAttribute('open', '');
   const execPickBtn = page.locator('#strat-legs-row button', { hasText: 'Execute Engine Pick' });

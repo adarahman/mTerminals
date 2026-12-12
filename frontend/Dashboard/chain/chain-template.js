@@ -192,9 +192,7 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
   const spotChartTitle = casTitle
     ? `${casTitle} · Click to open ${activeSymbol} live chart`
     : `Click to open ${activeSymbol} live chart`;
-  const spotChartTrigger = mode !== 'currency'
-    ? `role="button" tabindex="0" aria-label="Open ${escapeHtml(activeSymbol)} price chart" title="${escapeHtml(spotChartTitle)}" onclick="openPriceChartModal()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openPriceChartModal();}"`
-    : '';
+  const spotChartTrigger = `role="button" tabindex="0" aria-label="Open ${escapeHtml(activeSymbol)} price chart" title="${escapeHtml(spotChartTitle)}" onclick="openPriceChartModal()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openPriceChartModal();}"`;
   const dataSources = Array.isArray(d.dataSources) ? d.dataSources : [];
   const activeDataSource = dataSources.find(source => source.id === d.dataSource)
     || dataSources.find(source => source.active)
@@ -382,8 +380,13 @@ ChainView.prototype._buildMiniChartHtml = function(d) {
     const MINI_CHART_DRAW_POINTS = 150;
     const MINI_CHART_BUFFER_POINTS = 2500;
     const isCommodity = window.dashboardInstrumentMode === 'commodity';
-    const historyInstrument = isCommodity ? 'MCX_FUT' : 'EQ';
-    const historyExpiry = isCommodity ? String(d.futureExpiry || '').toUpperCase() : '';
+    const isCurrency = window.dashboardInstrumentMode === 'currency';
+    const historyInstrument = isCommodity ? 'MCX_FUT' : isCurrency ? 'CDS_FUT' : 'EQ';
+    const historyExpiry = isCommodity
+      ? String(d.futureExpiry || '').toUpperCase()
+      : isCurrency
+        ? String(d.futuresExpiry || 'NEAR').toUpperCase()
+        : '';
     const miniChartContextKey = `${d.symbol || ''}|${historyInstrument}|${historyExpiry}`;
     let chartPrefs = { range: '1m', windowKey: '1D', type: 'candle' };
     try {
@@ -1084,6 +1087,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
       ? `${fmtN(vixNum, 2)}${hasVixPct ? ` <em class="decision-vix-chg ${vixUp ? 'up' : 'down'}">${vixUp ? '▲' : '▼'}${Math.abs(vixPctNum).toFixed(2)}%</em>` : ''}`
       : escapeHtml(shortVal(vrd.vix));
     const isEquityDecision = !isCommodity && !d._currencyPayload && window.dashboardInstrumentMode !== 'commodity' && window.dashboardInstrumentMode !== 'currency';
+    const showRiskPlan = !d._currencyPayload && window.dashboardInstrumentMode !== 'currency' && !d.optionsUnavailable;
     const decisionEvidenceHtml = `<div class="decision-evidence-top"><div class="decision-flow-content">${heroWhyHtml}</div></div>`;
     const decisionEvidenceDetailsHtml = `<div id="decision-engine-evidence" class="decision-engine-evidence" role="tooltip">
         <div class="decision-engine-evidence-title">Decision Evidence · ${visibleContributors.length} factors</div>
@@ -1103,7 +1107,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
                 const state = passed ? 'Pass' : riskGate ? 'Required' : g.available === false ? 'Unavailable / required' : 'Check';
                 return `<div class="decision-engine-evidence-row"><span>${escapeHtml(g.label || g.key || 'Check')}<small>${escapeHtml(g.detail || '')}</small></span><strong>${state}</strong></div>`;
               }).join('')}</div>` : ''}
-            ${riskDraft.missing && riskDraft.missing.length ? `<div class="decision-engine-evidence-reason">Before entry, complete: ${riskDraft.missing.map(escapeHtml).join(', ')}. These are mandatory per-trade checks and are not part of the directional score.</div>` : ''}
+            ${riskDraft.missing && riskDraft.missing.length ? `<div class="decision-engine-evidence-reason">Before entry, complete: ${riskDraft.missing.map(escapeHtml).join(', ')}. These are mandatory per-trade checks and are not part of the directional score.${showRiskPlan ? ` <button type="button" class="decision-risk-plan-trade-link" onclick="desktopPrimaryNav('trade', document.querySelector('[data-primary-nav=&quot;trade&quot;]'))">Complete in Trade →</button>` : ''}</div>` : ''}
             <div class="decision-engine-evidence-execution"><span>Execution</span><strong>${confirmationLevels.belowSupport != null || confirmationLevels.aboveResistance != null
                   ? `${tradeability === 'NO_TRADE' ? 'Upgrade when' : 'Confirm at'} ${confirmationLevels.belowSupport != null ? `below ${fmtI(confirmationLevels.belowSupport)}` : ''}${confirmationLevels.belowSupport != null && confirmationLevels.aboveResistance != null ? ' · ' : ''}${confirmationLevels.aboveResistance != null ? `above ${fmtI(confirmationLevels.aboveResistance)}` : ''}`
                   : `ATM ${confirmationLevels.atm != null ? fmtI(confirmationLevels.atm) : '—'}`}</strong></div>
@@ -1296,90 +1300,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
     const shOscDetailNote = shOscHasRange
       ? `${shOsc.description || 'Multi-hour intraday price range.'} ${shOsc.reversalCount || 0} confirmed reversals over ${shOscDurationLabel}; observational context, not a breakout prediction.`
       : `${shOsc.description || 'Collecting intraday price history.'} Collected ${shOscDurationLabel} of minute history (${shOsc.sampleCount || 0} samples); at least one hour is required.`;
-    const strategiesList = Array.isArray(d.strategies) ? d.strategies : [];
     const autoStrategy = dec.autoStrategy && typeof dec.autoStrategy === 'object' ? dec.autoStrategy : {};
-    const autoStrategyLegs = Array.isArray(autoStrategy.legs) ? autoStrategy.legs : [];
-    const suggestedStrategyName = String(dec.suggestedStrategy || autoStrategy.name || '').trim();
-    const matchedStrategy = suggestedStrategyName
-      ? strategiesList.find(st => String((st && st.name) || '').trim().toLowerCase() === suggestedStrategyName.toLowerCase())
-      : strategiesList[0];
-    const legSig = legs => (Array.isArray(legs) ? legs : [])
-      .map(l => `${String(l && l.action || '').toUpperCase()}:${Number(l && l.strike)}:${String(l && l.type || '').toUpperCase()}`)
-      .sort()
-      .join('|');
-    const matchedLegs = matchedStrategy && Array.isArray(matchedStrategy.legs) ? matchedStrategy.legs : [];
-    const matchedLegsMatchAuto = !autoStrategyLegs.length || (matchedLegs.length === autoStrategyLegs.length && legSig(matchedLegs) === legSig(autoStrategyLegs));
-    const rawStrategyGrade = matchedStrategy && matchedStrategy.grade ? String(matchedStrategy.grade).trim() : '';
-    const strategyGrade = (rawStrategyGrade && rawStrategyGrade !== '—' && rawStrategyGrade !== '--')
-      ? rawStrategyGrade
-      : '';
-    const autoLegSummary = autoStrategyLegs.length
-      ? `${suggestedStrategyName || 'Suggested setup'} — ${autoStrategyLegs.map(leg => {
-          const act = String(leg && leg.action || '').toLowerCase();
-          const strike = leg && leg.strike != null ? fmtI(Number(leg.strike)) : '—';
-          const typ = String(leg && leg.type || '').toUpperCase();
-          const prem = leg && leg.ltp != null && Number.isFinite(Number(leg.ltp)) && Number(leg.ltp) > 0
-            ? ` ₹${fmtN(Number(leg.ltp), 1)}` : '';
-          return `${act} ${strike} ${typ}${prem}`;
-        }).join(', ')}${autoStrategy.netPremium != null && Number.isFinite(Number(autoStrategy.netPremium))
-          ? `. ${Number(autoStrategy.netPremium) >= 0 ? 'Net credit' : 'Net debit'} ₹${fmtN(Math.abs(Number(autoStrategy.netPremium)), 1)}.`
-          : '.'}`
-      : '';
-    const strategyRationale = String(
-      (matchedLegsMatchAuto && matchedStrategy && matchedStrategy.rationale)
-      || autoLegSummary
-      || dec.strategyCaution
-      || visibleTradeabilityReason
-      || ''
-    ).trim();
-    const strategyMetaItems = [];
-    if (autoStrategy.netPremium != null && Number.isFinite(Number(autoStrategy.netPremium))) {
-      const netPrem = Number(autoStrategy.netPremium);
-      strategyMetaItems.push(`${netPrem >= 0 ? 'Net credit' : 'Net debit'} ₹${fmtN(Math.abs(netPrem), 1)}`);
-    } else if (matchedStrategy && matchedStrategy.maxProfit) {
-      strategyMetaItems.push(`Max profit ${escapeHtml(String(matchedStrategy.maxProfit))}`);
-    }
-    if (autoStrategy.maxLoss != null && Number.isFinite(Number(autoStrategy.maxLoss))) {
-      strategyMetaItems.push(`Max loss ₹${fmtI(Math.round(Number(autoStrategy.maxLoss)))}`);
-    } else if (matchedStrategy && matchedStrategy.maxLoss) {
-      strategyMetaItems.push(`Max loss ${escapeHtml(String(matchedStrategy.maxLoss))}`);
-    }
-    if (autoStrategy.ivRegime) {
-      const ivRankText = autoStrategy.ivRank != null && Number.isFinite(Number(autoStrategy.ivRank))
-        ? ` (${fmtN(Number(autoStrategy.ivRank), 0)})`
-        : '';
-      strategyMetaItems.push(`IV ${escapeHtml(autoStrategy.ivRegime)}${ivRankText}`);
-    }
-    const strategyLegChips = autoStrategyLegs.map(leg => {
-      const action = String(leg && leg.action || '').toUpperCase();
-      const tone = action === 'BUY' ? 'buy' : 'sell';
-      const strike = leg && leg.strike != null ? fmtI(Number(leg.strike)) : '—';
-      const type = String(leg && leg.type || '').toUpperCase();
-      const ltpText = leg && leg.ltp != null && Number.isFinite(Number(leg.ltp)) && Number(leg.ltp) > 0
-        ? ` @ ₹${fmtN(Number(leg.ltp), 1)}`
-        : '';
-      return `<span class="dd-strategy-leg ${tone}"><strong>${escapeHtml(action)}</strong> ${escapeHtml(strike)} ${escapeHtml(type)}${ltpText}</span>`;
-    }).join('');
-    const showStrategySummary = !isCommodity || Boolean(suggestedStrategyName) || autoStrategyLegs.length > 0;
-    const strategySummaryHtml = showStrategySummary ? `
-      <div class="dd-strategy-summary" aria-label="Suggested strategy summary">
-        <div class="dd-strategy-head">
-          <div class="dd-strategy-title">
-            <span class="dd-strategy-kicker">Suggested Strategy</span>
-            <strong class="dd-strategy-name">${escapeHtml(suggestedStrategyName || (d.optionsUnavailable ? 'Unavailable (options offline)' : 'Wait — no directional setup'))}</strong>
-            ${strategyGrade ? `<span class="dd-strategy-grade">Grade ${escapeHtml(strategyGrade)}</span>` : ''}
-          </div>
-          ${(strategiesList.length || (Array.isArray(d.greeks) && d.greeks.length))
-            ? `<button type="button" class="dd-strategy-jump" onclick="secJump('strategy-simulator-card')">Payoff &amp; Simulator →</button>`
-            : ''}
-        </div>
-        ${(strategyLegChips || strategyMetaItems.length) ? `
-        <div class="dd-strategy-meta">
-          ${strategyLegChips}
-          ${strategyMetaItems.length ? `<span class="dd-strategy-stats">${strategyMetaItems.join(' · ')}</span>` : ''}
-        </div>` : ''}
-        ${strategyRationale ? `<div class="dd-strategy-rationale">${escapeHtml(strategyRationale)}</div>` : ''}
-      </div>` : '';
 
     const riskExample = window.ptComputeAutoRiskPlan ? window.ptComputeAutoRiskPlan(d, dec) : null;
     const fmtExampleLevel = (n) => Number(n).toLocaleString('en-IN', {
@@ -1421,7 +1342,6 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
 
     const shGlanceChips = this._buildGlanceChipsHtml(d);
 
-    const showRiskPlan = !d._currencyPayload && window.dashboardInstrumentMode !== 'currency' && !d.optionsUnavailable;
     const riskPlanHtml = showRiskPlan ? `
         <details class="decision-risk-plan" data-risk-plan data-risk-plan-key="${escapeHtml(riskPlanKey)}" data-risk-symbol="${escapeHtml(riskContext.symbol)}" data-risk-expiry="${escapeHtml(riskContext.expiry)}" data-execution-eligible="${dec.executionEligible === true}" data-blocking-reason="${escapeHtml(remainingBlocker || tradeabilityReason)}" aria-label="Per-trade risk plan" ${riskDraft.complete ? '' : 'open'}>
           <summary class="decision-risk-plan-heading"><strong>${riskDraft.complete ? 'Per-trade risk plan' : 'Before entry: complete your risk plan'}</strong><span class="decision-risk-plan-state">${riskDraft.complete ? (dec.executionEligible ? 'Complete' : 'Plan complete · setup blocked') : 'Required'}</span></summary>
@@ -1474,10 +1394,10 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
       <div class="verdict-decision-core">
         <div class="verdict-heading-row">
           <div class="verdict-label">Decision Engine</div>
-          <div class="verdict-reason-hover" tabindex="0" aria-describedby="decision-engine-evidence">
-            <div class="verdict-tradeability ${riskDraft.complete ? 'conditional' : tradeabilityCls}" data-default-label="${escapeHtml(tradeabilityLabel)}" data-default-class="${escapeHtml(tradeabilityCls)}" title="Hover or click for decision evidence and blockers">
+          <div class="verdict-reason-hover">
+            <button type="button" class="verdict-tradeability ${riskDraft.complete ? 'conditional' : tradeabilityCls}" data-default-label="${escapeHtml(tradeabilityLabel)}" data-default-class="${escapeHtml(tradeabilityCls)}" aria-expanded="false" aria-describedby="decision-engine-evidence" title="Hover or click for decision evidence and blockers">
               ${visibleTradeability}
-            </div>
+            </button>
             ${decisionEvidenceDetailsHtml}
           </div>
           <div class="verdict-confidence-chip" title="Decision confidence"><span>CONF</span><strong>${conf}%</strong></div>
@@ -1649,8 +1569,6 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
 
 
       </div>
-
-      ${strategySummaryHtml}
     </div>
   </section>
   ${riskPlanHtml}
@@ -1665,12 +1583,8 @@ ChainView.prototype.splitDecisionBoxHtml = function(html) {
   const core = card && card.querySelector('.verdict-decision-core');
   const miniChart = root && root.querySelector('.verdict-mini-chart');
   const keyLevels = root && root.querySelector('.verdict-key-levels');
-  const strategySummary = root && root.querySelector('#decision-detail-card .dd-strategy-summary');
   const glance = root && root.querySelector('.short-horizon-glance');
   const glanceChips = glance ? [...glance.querySelectorAll('.glance-chip')] : [];
-  const gexChip = glanceChips
-    .find(chip => chip.querySelector('span')?.textContent.trim() === 'GEX');
-  const contextColumn = root && root.querySelector('.short-horizon-context-column');
   let decisionEngineHtml = '';
   if (card && core) {
     const engineCard = card.cloneNode(false);
@@ -1687,16 +1601,14 @@ ChainView.prototype.splitDecisionBoxHtml = function(html) {
     : '';
   miniChart?.remove();
   keyLevels?.remove();
-  let strategyHtml = strategySummary?.outerHTML || '';
-  if (strategySummary && contextColumn && gexChip) {
-    gexChip.replaceWith(strategySummary);
+  let strategyHtml = '';
+  if (glanceChips.length) {
     const gexSupportGroup = document.createElement('div');
     gexSupportGroup.className = 'gex-support-group';
     glanceChips.forEach(chip => gexSupportGroup.append(chip));
     strategyHtml = gexSupportGroup.outerHTML;
-  } else {
-    strategySummary?.remove();
   }
+  glance?.remove();
   return { decisionEngineHtml, overviewHtml, strategyHtml, supportingHtml: root ? root.outerHTML : html };
 };
 

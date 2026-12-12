@@ -27,8 +27,8 @@ ChainView.prototype.buildMarketOverviewHtml = function(activeSegment = app.ui.ma
   </div>`;
 };
 
-ChainView.prototype.renderMarketHeaderHtml = function(d, isBear = isBearBias(d)) {
-  const decisionParts = this.splitDecisionBoxHtml(this.renderDecisionBoxHtml(d));
+ChainView.prototype.renderMarketHeaderHtml = function(d, isBear = isBearBias(d), precomputedParts = null) {
+  const decisionParts = precomputedParts || this.splitDecisionBoxHtml(this.renderDecisionBoxHtml(d));
   const topBarTemplate = document.createElement('template');
   topBarTemplate.innerHTML = this.renderTopBarHtml(d, isBear);
   const topBar = topBarTemplate.content.querySelector('#sec-topbar');
@@ -270,6 +270,7 @@ ChainView.prototype.refreshDecisionBoxGuarded = function(d) {
     decEl.outerHTML = freshDecision.outerHTML;
     if (typeof this._bindDecisionDetailGuard === 'function') this._bindDecisionDetailGuard();
     if (riskPlanDock) riskPlanDock.replaceChildren(...(freshRiskPlan ? [freshRiskPlan] : []));
+    window.ptPlaceDecisionRiskPlanForDestination?.();
   }
   if (detailDock && freshDetail && !detailInteractionActive) {
     const liveDetail = (detailNode && detailNode.isConnected)
@@ -316,16 +317,22 @@ ChainView.prototype._bindDecisionDetailGuard = function() {
   const evidenceWrap = evidenceTrigger?.closest('.verdict-reason-hover');
   if (evidenceTrigger && evidenceWrap && evidenceTrigger.dataset.evidenceBound !== '1') {
     evidenceTrigger.dataset.evidenceBound = '1';
+    const syncExpanded = () => {
+      evidenceTrigger.setAttribute('aria-expanded', evidenceWrap.classList.contains('evidence-open') ? 'true' : 'false');
+    };
     evidenceTrigger.addEventListener('click', (e) => {
       e.stopPropagation();
       evidenceWrap.classList.toggle('evidence-open');
+      syncExpanded();
     });
     evidenceTrigger.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
         evidenceWrap.classList.toggle('evidence-open');
+        syncExpanded();
       } else if (e.key === 'Escape') {
         evidenceWrap.classList.remove('evidence-open');
+        syncExpanded();
       }
     });
   }
@@ -669,7 +676,7 @@ ChainView.prototype.renderDashboard = function(d) {
   // rendered inline inside renderTopBarHtml() itself, so no separate patch
   // call is needed here.
   const decisionHtml = this.splitDecisionBoxHtml(this.renderDecisionBoxHtml(d));
-  h+=this.renderMarketHeaderHtml(d, isBear);
+  h+=this.renderMarketHeaderHtml(d, isBear, decisionHtml);
   h+=decisionHtml.supportingHtml;
 
   // Keep destination-specific navigation below the stable top content. This

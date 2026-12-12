@@ -68,12 +68,8 @@ const analyticsRenderer = fs.readFileSync(new URL('../Dashboard/chain/chain-anal
 const simulatorView = fs.readFileSync(new URL('../Dashboard/simulator-view.js', import.meta.url), 'utf8');
 const uiControls = fs.readFileSync(new URL('../Dashboard/ui-controls.js', import.meta.url), 'utf8');
 
-assert.match(source, /dd-strategy-summary/,
-  'decision detail card must surface suggested strategy summary');
-assert.match(source, /matchedLegsMatchAuto/,
-  'decision detail card must never render a strategy rationale whose legs contradict autoStrategy.legs');
-assert.match(source, /secJump\('strategy-simulator-card'\)/,
-  'decision detail strategy summary must jump to Strategy Payoff & Simulator');
+assert.doesNotMatch(source, /dd-strategy-summary|Suggested Strategy/,
+  'decision detail card and strategy dock must omit the Suggested Strategy summary card across all tabs');
 assert.match(source, /sh\.oscillatingRange[\s\S]*short-horizon-osc/,
   'short horizon on Home must surface intraday oscillation context compactly');
 assert.doesNotMatch(source, /render(?:NotableActivity|MixedSignals)Html/,
@@ -88,8 +84,6 @@ assert.match(panelsCss, /\.verdict:has\(\.short-horizon\)\{margin-bottom:0;paddi
   'intraday oscillation must not leave trailing verdict padding above Active Signals');
 assert.match(panelsCss, /#decision-detail-dock \.decision-detail-card \.detail-body\{padding-top:0;\}/,
   'docked Active Signals must not add top padding above its heading');
-assert.ok(source.indexOf('aria-label="Active Signals"') < source.indexOf('${strategySummaryHtml}'),
-  'Suggested Strategy must appear below Active Signals');
 assert.match(strategyView, /strategy-rationale/,
   'strategy panel must display strategy rationale text');
 assert.match(strategyView, /strategy-grade-badge/,
@@ -100,12 +94,12 @@ assert.match(simulatorView, /parentW <= 28/,
   'simulator GEX canvas must skip sizing when its disclosure card is collapsed');
 assert.match(analyticsRenderer, /card\.id === 'strategy-simulator-card'[\s\S]*renderStratPayoff\(\)[\s\S]*simUpdate\(\)/,
   'expanding strategy-simulator-card must redraw payoff and simulator charts');
-assert.match(uiControls, /homeTargets\s*=\s*new Set\(\['strategy-simulator-card'\]\)/,
-  'secJump must keep strategy-simulator-card within the Home tab');
+assert.match(uiControls, /'strategy-simulator-card'\s*:\s*'advanced'/,
+  'secJump must route strategy-simulator-card to Analytics Signal analysis');
 assert.doesNotMatch(uiControls, /'strategy-simulator-card'\s*:\s*'validation'/,
   'secJump must not route strategy-simulator-card to Analytics validation');
-assert.match(dashboardRenderer, /id="decision-detail-dock"[^>]*>\$\{this\.buildStrategySimulatorCardHtml\(d\)\}/,
-  'Strategy Payoff & Simulator card must render in Home decision-detail-dock');
+assert.match(dashboardRenderer, /id="workspace-advanced"[\s\S]*this\.buildStrategySimulatorCardHtml\(d\)/,
+  'Strategy Payoff & Simulator card must render inside Analytics Signal analysis workspace');
 const validationSectionMatch = dashboardRenderer.match(/<section id="workspace-validation"[\s\S]*?<\/section>/);
 assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strategy-simulator-card'),
   'Analytics validation workspace must not render strategy-simulator-card');
@@ -265,7 +259,7 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
     getBoundingClientRect: () => ({ top: 180 }),
   };
   const jumpButton = {
-    isConnected: true,
+    isConnected: false,
     focused: false,
     focus() { this.focused = true; },
   };
@@ -281,7 +275,7 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
       body: { dataset: {} },
       activeElement: jumpButton,
       getElementById: (id) => (id === 'strategy-simulator-card' ? simCard : null),
-      querySelector: (sel) => (sel === '.dd-strategy-jump' ? jumpButton : null),
+      querySelector: () => null,
       querySelectorAll: (sel) => (sel === '[data-dashboard-workspace]' ? workspaces : []),
     },
     window: {
@@ -298,13 +292,15 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
   const ui = new uiCtx.UiControls();
   assert.equal(ui.dashboardDestination, 'home');
 
+  jumpButton.isConnected = true;
   ui.secJump('strategy-simulator-card');
-  assert.equal(ui.dashboardDestination, 'home');
+  assert.equal(ui.dashboardDestination, 'analytics');
+  assert.equal(ui.analyticsSegment, 'advanced');
   assert.equal(simCard.open, true);
 
   // Live refresh re-applying current destination with _restoringUiState must preserve return state
   ui._restoringUiState = true;
-  ui.switchDashboardDestination('home');
+  ui.switchDashboardDestination('analytics');
   ui._restoringUiState = false;
 
   assert.equal(ui.returnFromSecJump(), true);
@@ -411,8 +407,8 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
     'Currency Home must not render an open equity/option risk-plan form');
   assert.doesNotMatch(currHtml, /<small>India VIX<\/small>/,
     'Currency Home Decision Evidence must omit Equity-only India VIX');
-  assert.doesNotMatch(currHtml, /dd-strategy-jump/,
-    'Currency Home must not show Payoff & Simulator jump button when simulator card is omitted');
+  assert.doesNotMatch(currHtml, /dd-strategy-jump|dd-strategy-summary|Suggested Strategy/,
+    'Currency Home must not show Suggested Strategy summary or Payoff & Simulator jump button');
 
   // Equity mode keeps risk-plan and India VIX, and formats mini-chart meta row cleanly
   tmplCtx.window.dashboardInstrumentMode = 'equity';
@@ -425,6 +421,8 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
     chain: [{ strike: 24800, ceOI: 1000, peOI: 1200, ceVol: 500, peVol: 600 }],
     decision: { bias: 'BULLISH', tradeability: 'CONDITIONAL', activeSignals: [] },
   });
+  assert.doesNotMatch(eqHtml, /dd-strategy-summary|Suggested Strategy/,
+    'Equity Home must omit the Suggested Strategy summary card');
   assert.match(eqHtml, /data-risk-plan/, 'Equity Home must render the per-trade risk plan');
   assert.match(eqHtml, /<small>India VIX<\/small>/, 'Equity Home Decision Evidence must render India VIX');
   assert.match(eqHtml, /verdict-mini-chart-meta/, 'Mini chart must render Vol/OI in .verdict-mini-chart-meta');

@@ -47,11 +47,10 @@ html{font-size:16px;}
 
 body{font-family:var(--font-sans);background:var(--bg-0);color:var(--text-primary);font-size:1.0062rem;line-height:1.5;}
 
-.db{padding:16px 24px 28px 104px;max-width:none;margin:0 auto;}
+.db{padding:38px 24px 28px 112px;max-width:none;margin:0 auto;}
 
-/* The dashboard is a sibling of .db (which only contains the fixed
-   Jumprail), so rail spacing must be reserved here rather than on .db. */
-#dashboard{box-sizing:border-box;padding:0 24px 28px 64px;}
+/* #dashboard lives inside .db, which reserves the left rail and top brand gutter. */
+#dashboard{box-sizing:border-box;padding:0;}
 
 /* NOTE: the old "METRICS GRID" block (.metrics-grid / .metric-card /
    .metric-label / .metric-val / .metric-sub) lived here and is gone —

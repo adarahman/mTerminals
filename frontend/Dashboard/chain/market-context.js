@@ -523,8 +523,8 @@ function patchIndexTicker(d) {
   const active = String(d.symbol || 'NIFTY').trim().toUpperCase();
   const indices = uniqueTickerIndices(d.allIndices)
     .filter((idx) => String(idx.BackendSymbol || idx.Symbol || '').trim().toUpperCase() !== active);
-  const sensexIdx = selectedNse === 'SENSEX' ? null : indices.find((idx) => isSensexIndex(idx));
   const selectedNse = getNseIndexPin(active, indices);
+  const sensexIdx = selectedNse === 'SENSEX' ? null : indices.find((idx) => isSensexIndex(idx));
   const selectedWorld = getWorldIndexPin();
   const selectedFx = getFxBenchmarkPin();
   const expected = getCommodityTickerPins().map(key => `BM:${key}`)

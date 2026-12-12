@@ -521,6 +521,7 @@ document.addEventListener('click', function(e){
   const openEvidence = document.querySelector('.verdict-reason-hover.evidence-open');
   if(openEvidence && !openEvidence.contains(e.target)){
     openEvidence.classList.remove('evidence-open');
+    openEvidence.querySelector('.verdict-tradeability')?.setAttribute('aria-expanded', 'false');
   }
 });
 
@@ -531,6 +532,7 @@ document.addEventListener('keydown', function(e){
   if(openEvidence){
     e.preventDefault();
     openEvidence.classList.remove('evidence-open');
+    openEvidence.querySelector('.verdict-tradeability')?.setAttribute('aria-expanded', 'false');
     return;
   }
 

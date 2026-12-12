@@ -73,20 +73,20 @@
      never overlaps the NIFTY/price/feed fields in the top bar. */
   .brand-logo {
     position: fixed;
-    top: 3px;
-    right: 9px;
-    width: 180px;
-    height: 33px;
+    top: 5px;
+    right: 24px;
+    width: 156px;
+    height: 28px;
     z-index: 1000;
     pointer-events: none;
     overflow: hidden;
   }
   .brand-logo img {
     display: block;
-    width: 180px;
-    height: 33px;
+    width: 156px;
+    height: 28px;
     object-fit: contain;
-    object-position: left center;
+    object-position: right center;
   }
   body.focus-workspace-open .brand-logo {
     display: none;
@@ -577,7 +577,7 @@
           <div class="sdt-stat"><div class="sdt-stat-label">Visible near-band PCR</div><div class="sdt-stat-value" id="sdt-stat-pcr">&mdash;</div></div>
         </div>
         <div class="sdt-qualification-note"><strong>Qualification rules</strong><span><b>Near ATM</b> score ≥70</span><span><b>Far strikes</b> score ≥80</span><span>Near ranked by footprint · far ranked by OI</span></div>
-      </div>
+      </section>
       <div class="sdt-table-titlebar"><div><span class="sdt-report-kicker">FILTERED RESULTS</span><h2>Qualified strikes</h2></div><span>Strike rows open the option chain</span></div>
       <div class="sdt-table-wrap">
         <div class="sdt-head">
@@ -761,6 +761,7 @@
      Surface → Simulator → Strategy, all built fresh into this container
      on every render by ChainView.renderDashboard(). -->
 <div id="dashboard" style="display: none;"></div>
+</div><!-- /.db -->
 
 <!-- Greeks-by-Moneyness legend + canvas now render inside the dashboard
      template, next to Institutional Activity Crux in the tier-2 row (see

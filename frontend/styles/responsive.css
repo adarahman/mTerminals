@@ -59,8 +59,8 @@
 /* was inline after: .db  —  @media (max-width:900px) */
 @media (max-width:900px){
   .brand-logo{display:none;}
-  .db{padding-left: var(--space-6);} /* vertical rail collapses/overlays on narrow screens, see .sec-nav */
-  #dashboard{padding:0 12px 24px;}
+  .db{padding:12px 12px 24px;} /* vertical rail collapses/overlays on narrow screens, see .sec-nav */
+  #dashboard{padding:0;}
   .market-header-grid{width:100%;}
   .market-header-instrument-row{grid-template-columns:minmax(0,1fr);}
   .market-header-instrument-row>.top-bar{grid-template-columns:minmax(0,1fr);width:auto;}

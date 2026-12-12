@@ -2189,7 +2189,7 @@ class CommodityPricesView {
           includeOverview: true,
           activeAnalyticsSegment: activeSeg,
           visibleWorkspaces,
-        }) + '<div id="decision-detail-dock" class="market-bottom-detail"></div><div id="decision-risk-plan-dock"></div>'
+        }) + (document.getElementById('decision-risk-plan-dock') ? '' : '<div id="decision-risk-plan-dock"></div>')
       );
       if (typeof renderVelocity === 'function') renderVelocity(typeof _velWin !== 'undefined' ? _velWin : 5);
       if (typeof simInit === 'function' && document.getElementById('sim-gex-canvas')) simInit();
@@ -2262,15 +2262,19 @@ class CommodityPricesView {
     // live quote DOM while rebuilding the decision view so a chain update
     // cannot reset the displayed price to the template's placeholder.
     if (hasCommodityTopBar) {
-      const decisionParts = chainView.splitDecisionBoxHtml(chainView.renderDecisionBoxHtml(data));
-      chainView.patchDecisionSupplementalDocks?.(decisionParts);
-      if (existingDecision) {
-        existingDecision.outerHTML = decisionParts.supportingHtml;
+      if (existingDecision && typeof chainView.refreshDecisionBoxGuarded === 'function') {
+        chainView.refreshDecisionBoxGuarded(data);
       } else {
-        dashboard.insertAdjacentHTML('beforeend', decisionParts.supportingHtml);
+        const decisionParts = chainView.splitDecisionBoxHtml(chainView.renderDecisionBoxHtml(data));
+        chainView.patchDecisionSupplementalDocks?.(decisionParts);
+        if (existingDecision) {
+          existingDecision.outerHTML = decisionParts.supportingHtml;
+        } else {
+          dashboard.insertAdjacentHTML('beforeend', decisionParts.supportingHtml);
+        }
+        const engineCard = dashboard.querySelector('#decision-engine-card');
+        if (engineCard && decisionParts.decisionEngineHtml) engineCard.outerHTML = decisionParts.decisionEngineHtml;
       }
-      const engineCard = dashboard.querySelector('#decision-engine-card');
-      if (engineCard && decisionParts.decisionEngineHtml) engineCard.outerHTML = decisionParts.decisionEngineHtml;
       // The top-bar (and its broker picker) stays mounted across polls, so
       // push live provider statuses into it when the WS snapshot's
       // dataSources actually change — otherwise the picker keeps whatever
@@ -2282,7 +2286,7 @@ class CommodityPricesView {
       }
     } else {
       const decisionParts = chainView.splitDecisionBoxHtml(chainView.renderDecisionBoxHtml(data));
-      dashboard.innerHTML = `${chainView.renderMarketHeaderHtml(data, data.compositeBias === 'BEARISH')}${decisionParts.supportingHtml}`;
+      dashboard.innerHTML = `${chainView.renderMarketHeaderHtml(data, data.compositeBias === 'BEARISH', decisionParts)}${decisionParts.supportingHtml}`;
       this._lastDataSources = data.dataSources;
     }
     slot.hidden = false;
@@ -2307,7 +2311,7 @@ class CommodityPricesView {
     }
     const riskPlan = dashboard.querySelector('#sec-decision [data-risk-plan]');
     const riskPlanDock = document.getElementById('decision-risk-plan-dock');
-    if (riskPlanDock) riskPlanDock.replaceChildren(...(riskPlan ? [riskPlan] : []));
+    if (riskPlan && riskPlanDock) riskPlanDock.replaceChildren(riskPlan);
     window.ptPlaceDecisionRiskPlanForDestination?.();
     // The commodity quote is already displayed in the shared top bar. Keep
     // the full MCX stats source card inside its dashboard slot so it cannot
