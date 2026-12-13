@@ -1044,13 +1044,6 @@
 }
 .legend-foot b{color:var(--text-secondary);font-family:var(--font-mono);}
 
-/* Scenario Analysis bar chart (scenario-analysis-view.js) — fixed-height
-   wrapper so the lazily-created Chart.js instance has a stable box to
-   measure against on first paint, same reasoning as
-   .greeks-moneyness-chart above but without the click-to-expand
-   affordance (no modal counterpart for this chart). */
-.scenario-pnl-chart-wrap{position:relative;width:100%;height:180px;min-height:180px;margin-bottom:10px;}
-.scenario-pnl-chart-wrap canvas{position:absolute;inset:0;width:100%!important;height:100%!important;}
 #scenario-analysis-card summary .card-head{overflow:visible;}
 .scenario-info-tip.info-tip[data-tip]::after{width:max-content;max-width:min(440px,80vw);white-space:normal;line-height:1.45;}
 .scenario-info-tip.info-tip[data-tip]:focus-visible::after{opacity:1;}

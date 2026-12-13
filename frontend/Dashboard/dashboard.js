@@ -132,16 +132,8 @@ window.desktopPrimaryNav = function(name, button) {
       app.ui.switchDashboardDestination('analytics', button);
 
       requestAnimationFrame(() => {
-        const targetBySegment = {
-          flow: document.getElementById('zone-capital-flow'),
-          institutional: document.getElementById('zone-institutional'),
-          advanced: document.getElementById('zone-advanced-analytics'),
-          validation: document.getElementById('zone-confirmation'),
-        };
-        const target = targetBySegment[app.ui.analyticsSegment]
-          || document.querySelector('.analytics-overview');
-
-        if (target) {
+        const overview = document.querySelector('.analytics-overview');
+        if (overview) {
           const offset =
             parseFloat(
               getComputedStyle(document.documentElement)
@@ -149,7 +141,7 @@ window.desktopPrimaryNav = function(name, button) {
             ) || 60;
 
           const y =
-            target.getBoundingClientRect().top +
+            overview.getBoundingClientRect().top +
             window.scrollY -
             offset -
             8;

@@ -656,10 +656,12 @@ test('Scenario P&L assumptions live in header hover info instead of card body', 
   });
 
   await page.locator('button[data-primary-nav="analytics"]').click();
-  await page.locator('.analytics-segment-nav [data-segment-key="validation"]').click();
+  await page.locator('.analytics-research-nav [data-segment-key="validation"]').click();
+  const volatilityCard = page.locator('#volatility-card');
   const scenarioCard = page.locator('#scenario-analysis-card');
+  await expect(volatilityCard).toHaveAttribute('open', '');
+  await expect(scenarioCard).toHaveAttribute('open', '');
   await expect(scenarioCard.locator('summary .card-head')).toContainText('Scenario P&L');
-  await scenarioCard.locator('summary').click();
   await expect(scenarioCard.locator('.scenario-pnl-card')).toBeVisible();
   await expect(scenarioCard.locator('.scenario-assumptions')).toHaveCount(0);
   await expect(scenarioCard.locator('.scenario-info-tip')).toHaveCount(1);
@@ -722,7 +724,7 @@ test('Option Chain strike opens dashboard-native Strike Detail', async ({ page }
 test('Institutional Activity Crux opens the full multi-strike report', async ({ page }) => {
   await openDashboard(page);
   await page.locator('button[data-primary-nav="analytics"]').click();
-  await page.locator('.analytics-segment-nav [data-segment-key="institutional"]').click();
+  await page.locator('.analytics-research-nav [data-segment-key="institutional"]').click();
   await page.getByRole('button', { name:'Open full multi-strike Institutional Activity report' }).click();
   const modal = page.locator('#strike-detail-report-modal');
   await expect(modal).toHaveClass(/open/);
@@ -1510,7 +1512,6 @@ test('commodity supports Price Chart quick order, Order Entry, and Decision Stra
   await page.locator('button[data-primary-nav="analytics"]').evaluate((button) => button.click());
   await page.locator('.analytics-research-nav [data-segment-key="advanced"]').evaluate((button) => button.click());
   const simCard = page.locator('#strategy-simulator-card');
-  await simCard.locator('summary').click();
   await expect(simCard).toBeVisible();
   await expect(simCard).toHaveAttribute('open', '');
   const execPickBtn = page.locator('#strat-legs-row button', { hasText: 'Execute Engine Pick' });

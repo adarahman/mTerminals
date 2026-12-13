@@ -410,11 +410,12 @@ ChainView.prototype.buildStratSimulatorHtml = function(d) {
   const flipStrike = flipRow ? flipRow.strike : 0;
   const vannaMultiplier = 1.0 + Math.abs(totalGEX) / 30;
 
+  const roundBound = spot > 0 && spot < 200 ? (v) => Number(v.toFixed(2)) : (v) => Math.round(v);
   const simRangeControls = [
     { id: 'spot', label: window.dashboardInstrumentMode === 'currency' ? 'Futures Price' : 'Spot Price',
-      min: Math.round(spot * 0.97), max: Math.round(spot * 1.03), step: step,
+      min: roundBound(spot * 0.97), max: roundBound(spot * 1.03), step: step,
       override: _simSpotOverride, overrideVar: '_simSpotOverride',
-      base: spot, clamp: true, fmt: v => (spot > 0 && spot < 200 ? fmtN(v, 2) : fmtI(Math.round(v))) },
+      base: spot, clamp: !(spot > 0 && spot < 200), fmt: v => (spot > 0 && spot < 200 ? fmtN(v, 2) : fmtI(Math.round(v))) },
     { id: 'iv', label: 'IV (%)',
       min: 8, max: 50, step: 0.5,
       override: _simIvOverride, overrideVar: '_simIvOverride',
@@ -548,7 +549,7 @@ ChainView.prototype.buildStrategySimulatorCardHtml = function(d) {
   if (!strats.length && !greeks.length) return '';
   const stratSimulatorHtml = this.buildStratSimulatorHtml(d);
   if (!stratSimulatorHtml) return '';
-  return `<details class="card" id="strategy-simulator-card">
+  return `<details class="card" id="strategy-simulator-card" open>
     <summary onclick="if(!this.parentElement.open)requestAnimationFrame(()=>app.ui.scrollExpandedCardIntoView(this.parentElement))">
       <div class="card-head"><span class="ic">🧪</span>${strats.length ? 'Strategy Payoff &amp; ' : ''}Institutional F&amp;O Simulator<span class="fill"></span></div>
       <span class="chev">▶</span>
@@ -613,8 +614,10 @@ ChainView.prototype.buildAnalyticsWorkspacesHtml = function(d, options = {}) {
 
   h += `<section id="workspace-validation" class="dashboard-workspace" data-dashboard-workspace="validation"${workspaceVisible('validation') ? '' : ' hidden'}>`;
   h += '<div id="zone-confirmation" class="zone-divider zone-divider--tertiary"><span class="zone-divider-title">Risk &amp; Validation</span><span class="zone-divider-subtitle">Volatility and scenario P&amp;L</span></div>';
-  h += this.buildVolatilityHtml(d);
-  h += this.buildScenarioAnalysisHtml(d);
+  h += `<div class="validation-research-grid">
+    ${this.buildVolatilityHtml(d)}
+    ${this.buildScenarioAnalysisHtml(d)}
+  </div>`;
   h += '</section>';
   return h;
 };
@@ -826,6 +829,12 @@ ChainView.prototype.renderDashboard = function(d) {
   const _oldSimSection       = _keepInteractiveSubtrees ? document.getElementById('sec-simulator') : null;
   const _oldSimDetailSection = _keepInteractiveSubtrees ? document.getElementById('sdt-panel') : null;
   const _wasSimCardOpen = Boolean(document.getElementById('strategy-simulator-card')?.open);
+  const _prevAnalyticsOpenState = {
+    'advanced-analytics-card': document.getElementById('advanced-analytics-card')?.open,
+    'volatility-card': document.getElementById('volatility-card')?.open,
+    'probability-card': document.getElementById('probability-card')?.open,
+    'scenario-analysis-card': document.getElementById('scenario-analysis-card')?.open,
+  };
   const _prevRiskPlanEl = document.querySelector('[data-risk-plan]');
   const _prevRiskPlanState = _prevRiskPlanEl
     ? { key: _prevRiskPlanEl.dataset?.riskPlanKey || '', open: Boolean(_prevRiskPlanEl.open) }
@@ -862,11 +871,6 @@ ChainView.prototype.renderDashboard = function(d) {
     renderedChainTable._syncedPayload = d;
     renderedChainTable._syncedRange = typeof _chainRange !== 'undefined' ? _chainRange : '';
   }
-  // Analytics opens on institutional positioning, then participant flow,
-  // before the deeper validation workspace.
-  const institutionalWorkspace = document.getElementById('workspace-institutional');
-  const flowWorkspace = document.getElementById('workspace-flow');
-  if (institutionalWorkspace && flowWorkspace) institutionalWorkspace.before(flowWorkspace);
   const decisionDetail = document.getElementById('decision-detail-card');
   const decisionDetailDock = document.getElementById('decision-detail-dock');
   if (decisionDetail && decisionDetailDock) decisionDetailDock.prepend(decisionDetail);
@@ -876,6 +880,11 @@ ChainView.prototype.renderDashboard = function(d) {
   window.ptPlaceDecisionRiskPlanForDestination?.();
   const freshSimCard = document.getElementById('strategy-simulator-card');
   if (freshSimCard && _wasSimCardOpen) freshSimCard.open = true;
+  Object.entries(_prevAnalyticsOpenState).forEach(([cardId, wasOpen]) => {
+    if (typeof wasOpen !== 'boolean') return;
+    const cardEl = document.getElementById(cardId);
+    if (cardEl && cardEl.tagName === 'DETAILS') cardEl.open = wasOpen;
+  });
   if (_prevRiskPlanState) {
     const freshRiskPlan = document.querySelector('#decision-risk-plan-dock [data-risk-plan], #trade-risk-plan-slot [data-risk-plan], #sec-decision [data-risk-plan]');
     if (freshRiskPlan && (!freshRiskPlan.dataset?.riskPlanKey || !_prevRiskPlanState.key || freshRiskPlan.dataset.riskPlanKey === _prevRiskPlanState.key)) {
@@ -1015,15 +1024,6 @@ ChainView.prototype.renderDashboard = function(d) {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if(window.updateGreeksMoneynessChart) window.updateGreeksMoneynessChart(d, true);
     if(window.resizeGreeksMoneynessChart) window.resizeGreeksMoneynessChart('greeksChart');
-    // Scenario P&L bar chart (scenario-analysis-view.js) — same
-    // full-rebuild hook as Greeks by Moneyness above, `force:true` since
-    // this is a fresh canvas from the full-page renderDashboard() pass.
-    if(window.updateScenarioPnlChart) window.updateScenarioPnlChart(d, true);
-    // Card is collapsed <details> by default, so also (re)bind the
-    // open-toggle resize listener — a fresh canvas from this full rebuild
-    // has no listener attached yet, and without it the chart stays stuck
-    // at whatever 0×0 box it first measured while the card was closed.
-    if(window.bindScenarioPnlChartToggle) window.bindScenarioPnlChartToggle();
   }));
   if(typeof app !== 'undefined' && app.ui && typeof app.ui.restoreAfterInitialRender === 'function'){
     app.ui.restoreAfterInitialRender();

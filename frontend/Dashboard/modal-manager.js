@@ -1110,7 +1110,8 @@ class ModalManager {
   if(!modal) return;
   this._openModal(modal, () => this.closeVolOiVelocityModal());
   document.addEventListener('keydown', _volOiVelocityEscHandler);
-  if(window.simUpdate) simUpdate();
+  if(window.simInit) simInit();
+  else if(window.simUpdate) simUpdate();
 }
 
   closeVolOiVelocityModal(){
@@ -1157,7 +1158,8 @@ class ModalManager {
   var modal = document.getElementById('strike-detail-report-modal');
   if(!modal) return false;
   this._openModal(modal, () => this.closeInstitutionalStrikeReportModal());
-  if(window.simUpdate) simUpdate();
+  if(window.simInit) simInit();
+  else if(window.simUpdate) simUpdate();
   return true;
 }
 

@@ -105,7 +105,7 @@ function _aaCapitalConfirmationHtml(d) {
   };
 
   const body = `
-    <div style="font-size:14px;font-weight:700;color:${confColor};margin-bottom:8px;">${c.confirmation}</div>
+    <div style="font-size:14px;font-weight:700;color:${confColor};margin-bottom:8px;">${escapeHtml(c.confirmation)}</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;">
       ${voteChip('Options Capital', c.capitalVote)}
       ${voteChip('Regime', c.regimeVote)}
@@ -139,7 +139,7 @@ function _aaFuturesOptionsDivergenceHtml(d) {
 
   const body = `
     <div style="display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:${statusColor};margin-bottom:8px;">
-      <span>${fo.status}</span>
+      <span>${escapeHtml(fo.status)}</span>
       <span tabindex="0" role="img" aria-label="${escapeHtml(fo.description || 'Opposing futures and options direction may indicate a trap or hedging, rather than fresh conviction.')}" title="${escapeHtml(fo.description || 'Opposing futures and options direction may indicate a trap or hedging, rather than fresh conviction.')}" style="display:inline-grid;place-items:center;width:15px;height:15px;border:1px solid var(--border-2);border-radius:50%;font-size:10px;color:var(--txt3);cursor:help;">i</span>
     </div>
     <div style="display:flex;gap:8px;margin-bottom:8px;">
@@ -157,9 +157,9 @@ function _aaFuturesOptionsDivergenceHtml(d) {
 // always-visible Decision/Executive/Chain Snapshot cards above it.
 ChainView.prototype.buildAdvancedAnalyticsHtml = function(d) {
   return `
-  <details class="card" id="advanced-analytics-card">
+  <details class="card" id="advanced-analytics-card" open>
     <summary onclick="if(!this.parentElement.open)requestAnimationFrame(()=>app.ui.scrollExpandedCardIntoView(this.parentElement))">
-      <div class="card-head"><span class="ic">\ud83d\udd2c</span>Advanced Analytics<span class="advanced-analytics-info" tabindex="0" role="img" aria-label="Market regime and futures-options evidence, followed by capital confirmation and conviction" title="Review regime and futures-options evidence first; capital confirmation and conviction sit together">i</span><span class="fill"></span></div>
+      <div class="card-head"><span class="ic">\ud83d\udd2c</span>Advanced Analytics<span class="advanced-analytics-info" role="img" aria-label="Market regime and futures-options evidence, followed by capital confirmation and conviction" title="Review regime and futures-options evidence first; capital confirmation and conviction sit together">i</span><span class="fill"></span></div>
       <span class="chev">\u25b6</span>
     </summary>
     <div class="detail-body">

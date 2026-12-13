@@ -478,4 +478,169 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
   delete globalThis.document;
 }
 
+// Analytics tab contracts: Conviction Gauge raw chain adaptation, Vol/OI summary without slider,
+// Analytics in-tab scroll & reload persistence, and non-equity FII/DII & volatility formatting.
+{
+  const convictionSrc = fs.readFileSync(new URL('../Dashboard/conviction-gauge.js', import.meta.url), 'utf8');
+  const chainViewModelsSrc = fs.readFileSync(new URL('../Dashboard/chain/chain-view-models.js', import.meta.url), 'utf8');
+  const simulatorSrc = fs.readFileSync(new URL('../Dashboard/simulator-view.js', import.meta.url), 'utf8');
+  const volatilitySrc = fs.readFileSync(new URL('../Dashboard/volatility-view.js', import.meta.url), 'utf8');
+
+  // 1. Conviction Gauge Pillar 3 reads raw d.chain fields (ceOI/peOI/ceSignal/peSignal)
+  const cgCtx = vm.createContext({
+    ...formattersMod,
+    chainCombinedSignal: () => ({ cls: '', label: '' }),
+    spClass: () => '',
+    activeAtm: (d) => d.atm || 0,
+    getFilteredChain: (d) => d.chain || [],
+    getVisibleRangeGreeks: (d) => d.greeks || [],
+    computeGammaFlip: () => null,
+  });
+  vm.runInContext(`${chainViewModelsSrc}\n${convictionSrc}\nthis.computeConvictionGauge = computeConvictionGauge;`, cgCtx);
+  const gauge = cgCtx.computeConvictionGauge({
+    spot: 24500,
+    atm: 24500,
+    totalPCR: 1.1,
+    oiChgPCR: 1.1,
+    greeks: [],
+    chain: [
+      { strike: 24500, ceOI: 100, peOI: 500, ceSignal: 'Writing BuildUp', peSignal: 'Put Buying' },
+      { strike: 24550, ceOI: 100, peOI: 500, ceSignal: 'Writing BuildUp', peSignal: 'Put Buying' },
+    ],
+  });
+  assert.equal(gauge.pillars[2].vote, -1,
+    'Smart Money Lean pillar must read ceOI/peOI/ceSignal/peSignal from raw chain rows');
+
+  // 2. SimulatorView updates #oi-flow-block-summary even when #sim-spot-slider and greeks are absent
+  const summaryNode = { innerHTML: '' };
+  const voiGridNode = { innerHTML: '' };
+  const simCtx = vm.createContext({
+    ...formattersMod,
+    INST_NEAR_BAND_STRIKES: 4,
+    INST_THRESHOLDS: {
+      near: { oiMult: 1.5, volRatioMax: 20, blockVal: 1.5 },
+      far: { oiMult: 2.0, volRatioMax: 25, blockVal: 2.0 },
+    },
+    instBandFor: () => 'near',
+    marketStructureLabels: () => [],
+    smartMoneyBadge: () => ({ dot: '', label: 'RETAIL', color: '' }),
+    setHtmlIfChanged: (el, html) => { el.innerHTML = html; },
+    _data: {
+      symbol: 'USDINR',
+      spot: 86.42,
+      atm: 86.5,
+      strikeStep: 0.25,
+      greeks: [],
+      volOiRatios: { '86.5': { ce: 2.1, pe: 0.4 } },
+      chain: [{ strike: 86.5, ceOI: 10000, peOI: 8000 }],
+    },
+    document: {
+      hidden: false,
+      getElementById: (id) => (
+        id === 'oi-flow-block-summary' ? summaryNode : id === 'sdt-voi-grid' ? voiGridNode : null
+      ),
+    },
+    requestAnimationFrame: (fn) => fn(),
+    setTimeout: (fn) => fn(),
+  });
+  vm.runInContext(`${simulatorSrc}\nthis.SimulatorView = SimulatorView;`, simCtx);
+  const sim = new simCtx.SimulatorView();
+  sim.simInit();
+  assert.match(summaryNode.innerHTML, /High turnover<\/small><strong>1<\/strong>/,
+    'Vol/OI summary must update from chain rows when simulator slider and greeks are absent');
+
+  // 3. Analytics reload does not hijack Home, and in-tab segment switch does not scroll overview off-screen
+  const scrollLog = [];
+  const zones = {
+    'zone-capital-flow': { id: 'zone-capital-flow', tagName: 'DIV', style: {}, closest: () => null, getBoundingClientRect: () => ({ top: 180 }) },
+    'zone-institutional': { id: 'zone-institutional', tagName: 'DIV', style: {}, closest: () => null, getBoundingClientRect: () => ({ top: 180 }) },
+  };
+  const workspaces = ['flow', 'institutional', 'advanced', 'validation'].map((k) => ({
+    dataset: { dashboardWorkspace: k },
+    hidden: true,
+  }));
+  const uiCtx = vm.createContext({
+    URLSearchParams,
+    loadDashboardUiState: () => ({ destination: 'home', analyticsSegment: 'flow', openDetails: ['strategy-simulator-card'] }),
+    saveDashboardUiState: () => {},
+    document: {
+      documentElement: {},
+      body: { dataset: {}, classList: { add() {}, toggle() {} } },
+      activeElement: null,
+      getElementById: (id) => zones[id] || null,
+      querySelector: () => null,
+      querySelectorAll: (sel) => (sel === '[data-dashboard-workspace]' ? workspaces : []),
+    },
+    window: { location: { search: '' }, scrollY: 0, scrollTo(opts) { scrollLog.push(opts); } },
+    getComputedStyle: () => ({ getPropertyValue: () => '60' }),
+    requestAnimationFrame: (fn) => fn(),
+    setTimeout: () => {},
+    updateStickyOffsets: () => {},
+  });
+  vm.runInContext(`${uiControls}\nthis.UiControls = UiControls;`, uiCtx);
+  const ui = new uiCtx.UiControls();
+  ui.applyPersistedNavBeforeData();
+  assert.equal(ui.dashboardDestination, 'home',
+    'open strategy-simulator-card in saved.openDetails must not hijack destination from home on reload');
+  ui.switchDashboardDestination('analytics');
+  scrollLog.length = 0;
+  ui.secJump('zone-institutional');
+  assert.equal(ui.analyticsSegment, 'institutional');
+  assert.equal(scrollLog.length, 0,
+    'switching Analytics segments in-place must not scroll .analytics-overview off-screen');
+
+  // 4. Non-equity FII/DII copy and missing Volatility metric formatting
+  const execCtx = vm.createContext({
+    ...formattersMod,
+    signColor: () => 'var(--text-tertiary)',
+    window: { dashboardInstrumentMode: 'commodity' },
+  });
+  vm.runInContext(`${execView}\nthis.ExecView = ExecView;`, execCtx);
+  const fiiHtml = new execCtx.ExecView().buildFiiDiiSummaryCard({ instrumentMode: 'commodity', fiiDiiBias: {} });
+  assert.match(fiiHtml, /Equity only/, 'commodity Analytics must mark FII/DII as Equity only');
+  assert.doesNotMatch(fiiHtml, /openFiiDiiModal|Tier 3/, 'commodity Analytics must not link equity FII/DII modal or leak Tier 3');
+
+  const volCtx = vm.createContext({
+    ...formattersMod,
+    ChainView: function ChainView() {},
+  });
+  vm.runInContext(`${volatilitySrc}\nthis.ChainView = ChainView;`, volCtx);
+  const volHtml = new volCtx.ChainView().buildVolatilityHtml({});
+  assert.doesNotMatch(volHtml, /—%/, 'missing IV/HV/Skew metrics must render "—" rather than "—%"');
+  assert.match(volHtml, /<details class="card" id="volatility-card" open>/, 'Volatility card must open by default');
+
+  const scenarioSrc = fs.readFileSync(new URL('../Dashboard/scenario-analysis-view.js', import.meta.url), 'utf8');
+  assert.match(scenarioSrc, /<details class="card" id="scenario-analysis-card" open>/, 'Scenario P&L card must open by default');
+  assert.match(dashboardRenderer, /id="workspace-validation"[\s\S]*class="validation-research-grid"[\s\S]*buildVolatilityHtml[\s\S]*buildScenarioAnalysisHtml/,
+    'Risk validation workspace must group Volatility and Scenario P&L in a two-column grid');
+
+  // 5. Clicking Risk validation expands both Volatility and Scenario P&L cards even if collapsed
+  const volCardMock = { id: 'volatility-card', tagName: 'DETAILS', open: false };
+  const scenCardMock = { id: 'scenario-analysis-card', tagName: 'DETAILS', open: false };
+  const valZoneMock = { id: 'zone-confirmation', tagName: 'DIV', style: {}, closest: () => null, getBoundingClientRect: () => ({ top: 180 }) };
+  const origGetById = uiCtx.document.getElementById;
+  uiCtx.document.getElementById = (id) => (
+    id === 'zone-confirmation' ? valZoneMock
+      : id === 'volatility-card' ? volCardMock
+      : id === 'scenario-analysis-card' ? scenCardMock
+      : origGetById(id)
+  );
+  ui.secJump('zone-confirmation');
+  assert.equal(volCardMock.open, true, 'Risk validation jump must expand Volatility card');
+  assert.equal(scenCardMock.open, true, 'Risk validation jump must expand Scenario P&L card');
+
+  const advCardMock2 = { id: 'advanced-analytics-card', tagName: 'DETAILS', open: false };
+  const simCardMock2 = { id: 'strategy-simulator-card', tagName: 'DETAILS', open: false };
+  const advZoneMock2 = { id: 'zone-advanced-analytics', tagName: 'DIV', style: {}, closest: () => null, getBoundingClientRect: () => ({ top: 180 }) };
+  uiCtx.document.getElementById = (id) => (
+    id === 'zone-advanced-analytics' ? advZoneMock2
+      : id === 'advanced-analytics-card' ? advCardMock2
+      : id === 'strategy-simulator-card' ? simCardMock2
+      : origGetById(id)
+  );
+  ui.secJump('zone-advanced-analytics');
+  assert.equal(advCardMock2.open, true, 'Signal analysis jump must expand Advanced Analytics card');
+  assert.equal(simCardMock2.open, true, 'Signal analysis jump must expand Strategy Payoff & Simulator card');
+}
+
 console.log('Decision contracts passed');

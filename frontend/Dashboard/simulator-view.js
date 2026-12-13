@@ -30,8 +30,10 @@ class SimulatorView {
   this.simState.atm = d.atm || ctx.atm || 0;
   this.simState.spot = d.spot || ctx.spot || 0;
   this.simState.iv = parseFloat(d.atmIV || ctx.baseIv || 15);
-  this.simState.step = this.simState.greeks.length > 1 ?
-    (this.simState.greeks[1].strike - this.simState.greeks[0].strike) : 50;
+  const chainStrikes = Array.isArray(d.chain) ? d.chain : [];
+  this.simState.step = this.simState.greeks.length > 1
+    ? (Math.abs(this.simState.greeks[1].strike - this.simState.greeks[0].strike) || 50)
+    : (Number(d.strikeStep || d.step) || (chainStrikes.length > 1 ? Math.abs(chainStrikes[1].strike - chainStrikes[0].strike) : 50) || 50);
   this.simState.volOiRatios = d.volOiRatios || {};
   this._syncPristineControlsToLive();
   this.simUpdate();
@@ -47,8 +49,11 @@ class SimulatorView {
   var velEl = document.getElementById('sim-vel-slider');
   if (spotEl && this.simSpotOverride == null) {
     if (this.simState.spot > 0) {
-      spotEl.min = Math.round(this.simState.spot * 0.97);
-      spotEl.max = Math.round(this.simState.spot * 1.03);
+      const roundBound = this.simState.spot < 200
+        ? (v) => Number(v.toFixed(2))
+        : (v) => Math.round(v);
+      spotEl.min = roundBound(this.simState.spot * 0.97);
+      spotEl.max = roundBound(this.simState.spot * 1.03);
       spotEl.step = this.simState.step || 50;
     }
     var spot = Math.min(parseFloat(spotEl.max), Math.max(parseFloat(spotEl.min), this.simState.spot));
@@ -99,37 +104,22 @@ class SimulatorView {
   var ivEl   = document.getElementById('sim-iv-slider');
   var velEl  = document.getElementById('sim-vel-slider');
   var selEl  = document.getElementById('sim-dealer-sel');
-  if (!spotEl) return;
 
   // Fall back to last-known simState values (rather than throwing) if a
   // scenario-control element is missing from the current template — a
-  // dropped control (e.g. the Vol/OI Velocity slider) should degrade that
-  // one control, not blank the entire chart/vol-grid/table render.
-  var simSpot = (this.simSpotOverride == null && !this.gexScenarioDirty && this.simState.spot > 0)
-    ? this.simState.spot
-    : parseFloat(spotEl.value);
-  var simIV   = ivEl  ? parseFloat(ivEl.value)  : (this.simState.iv  || 15);
-  var simVel  = velEl ? parseFloat(velEl.value) : (this.simState.vel || 1.2);
-  var simBias = selEl ? parseFloat(selEl.value) : (this.simState.dealerBias || 0);
+  // dropped control or an omitted simulator card still updates the
+  // Participation Vol/OI summary and Institutional/Velocity modals.
+  var simSpot = (spotEl && (this.simSpotOverride != null || this.gexScenarioDirty || !(this.simState.spot > 0)))
+    ? parseFloat(spotEl.value)
+    : (this.simSpotOverride != null ? parseFloat(this.simSpotOverride) : (this.simState.spot || 0));
+  var simIV   = ivEl  ? parseFloat(ivEl.value)  : (this.simIvOverride != null ? parseFloat(this.simIvOverride) : (this.simState.iv  || 15));
+  var simVel  = velEl ? parseFloat(velEl.value) : (this.simVelOverride != null ? parseFloat(this.simVelOverride) : (this.simState.vel || 1.2));
+  var simBias = selEl ? parseFloat(selEl.value) : (this.simDealerOverride != null ? parseFloat(this.simDealerOverride) : (this.simState.dealerBias || 0));
   // Track intent explicitly. Rendering can quantize a live value to the
   // slider step, but that must not turn the untouched live chart into a
   // scenario. Only a user edit marks GEX as scenario-adjusted.
   var isLiveBaseline = !this.gexScenarioDirty;
 
-  var setText = function(id, value) {
-    var node = document.getElementById(id);
-    if (node) node.textContent = value;
-  };
-  setText('sim-gex-title', isLiveBaseline ? 'Live Net GEX Profile ($B)' : 'Scenario-Adjusted Net GEX Profile ($B)');
-  setText('sim-gex-scope', isLiveBaseline ? '(Live Baseline)' : '(Scenario-Adjusted)');
-  setText('sim-regime-label', isLiveBaseline ? 'Live Dealer Regime' : 'Scenario Dealer Regime');
-  setText('sim-stat-gex-label', isLiveBaseline ? 'Live Net GEX ($B)' : 'Scenario Net GEX ($B)');
-  setText('sim-stat-flip-label', isLiveBaseline ? 'Live Gamma Flip' : 'Scenario-Adjusted Gamma Flip');
-
-  var spotValEl = document.getElementById('sim-spot-val');
-  if (spotValEl) spotValEl.textContent = fmtI(Math.round(simSpot));
-  var ivValEl = document.getElementById('sim-iv-val');
-  if (ivValEl) ivValEl.textContent = fmtN(simIV, 1);
   var velValEl = document.getElementById('sim-vel-val');
   if (velValEl) velValEl.textContent = fmtN(simVel, 1);
 
@@ -146,43 +136,61 @@ class SimulatorView {
     return { strike: g.strike, netGEX: adjGex, iv: ivPct, cDelta: g.cDelta, pDelta: g.pDelta, cGamma: g.cGamma };
   });
 
-  // computeNetGEX/computeGammaFlip (metrics.js, IA redesign step 6) —
-  // simGEX is the slider-adjusted array (Scenario-Adjusted scope, see
-  // metrics.js's own doc comment), a legitimately different input from
-  // the live-figure call sites elsewhere, not a duplicate of them.
-  var totalGEX = computeNetGEX(simGEX);
-  var vannaMultiplier = 1.0 + Math.abs(totalGEX) / (30 * ivRatio);
-  var flipRow = computeGammaFlip(simGEX, simSpot);
+  if (spotEl) {
+    var setText = function(id, value) {
+      var node = document.getElementById(id);
+      if (node) node.textContent = value;
+    };
+    setText('sim-gex-title', isLiveBaseline ? 'Live Net GEX Profile ($B)' : 'Scenario-Adjusted Net GEX Profile ($B)');
+    setText('sim-gex-scope', isLiveBaseline ? '(Live Baseline)' : '(Scenario-Adjusted)');
+    setText('sim-regime-label', isLiveBaseline ? 'Live Dealer Regime' : 'Scenario Dealer Regime');
+    setText('sim-stat-gex-label', isLiveBaseline ? 'Live Net GEX ($B)' : 'Scenario Net GEX ($B)');
+    setText('sim-stat-flip-label', isLiveBaseline ? 'Live Gamma Flip' : 'Scenario-Adjusted Gamma Flip');
 
-  var gexEl = document.getElementById('sim-stat-gex');
-  if (gexEl) {
-    gexEl.textContent = fmtN(totalGEX, 2);
-    gexEl.style.color = totalGEX >= 0 ? 'var(--blue)' : 'var(--red)';
-    var sub = gexEl.nextElementSibling;
-    if (sub) sub.textContent = (isLiveBaseline ? 'Live: ' : 'Scenario: ')
-      + (totalGEX >= 0 ? 'long gamma (dampens)' : 'short gamma (amplifies)');
+    var spotValEl = document.getElementById('sim-spot-val');
+    if (spotValEl) spotValEl.textContent = simSpot > 0 && simSpot < 200 ? fmtN(simSpot, 2) : fmtI(Math.round(simSpot));
+    var ivValEl = document.getElementById('sim-iv-val');
+    if (ivValEl) ivValEl.textContent = fmtN(simIV, 1);
+
+    // computeNetGEX/computeGammaFlip (metrics.js, IA redesign step 6) —
+    // simGEX is the slider-adjusted array (Scenario-Adjusted scope, see
+    // metrics.js's own doc comment), a legitimately different input from
+    // the live-figure call sites elsewhere, not a duplicate of them.
+    var totalGEX = computeNetGEX(simGEX);
+    var vannaMultiplier = 1.0 + Math.abs(totalGEX) / (30 * ivRatio);
+    var flipRow = computeGammaFlip(simGEX, simSpot);
+
+    var gexEl = document.getElementById('sim-stat-gex');
+    if (gexEl) {
+      gexEl.textContent = fmtN(totalGEX, 2);
+      gexEl.style.color = totalGEX >= 0 ? 'var(--blue)' : 'var(--red)';
+      var sub = gexEl.nextElementSibling;
+      if (sub) sub.textContent = (isLiveBaseline ? 'Live: ' : 'Scenario: ')
+        + (totalGEX >= 0 ? 'long gamma (dampens)' : 'short gamma (amplifies)');
+    }
+    var vannaEl = document.getElementById('sim-stat-vanna');
+    if (vannaEl) vannaEl.textContent = fmtN(vannaMultiplier, 2);
+    var flipEl = document.getElementById('sim-stat-flip');
+    if (flipEl) flipEl.textContent = flipRow ? fmtI(flipRow.strike) : '--';
+
+    var needlePct = Math.max(0, Math.min(100, 50 + (totalGEX / 25) * 50));
+    var needle = document.getElementById('sim-regime-needle');
+    if (needle) needle.style.left = needlePct.toFixed(1) + '%';
+    var regimeVal = document.getElementById('sim-regime-val');
+    if (regimeVal) {
+      var label, color;
+      if      (totalGEX >  10) { label = 'Long Gamma';  color = 'var(--green)'; }
+      else if (totalGEX < -10) { label = 'Short Gamma'; color = 'var(--red)'; }
+      else if (totalGEX >   2) { label = 'Mild Long';   color = 'var(--blue)'; }
+      else if (totalGEX <  -2) { label = 'Mild Short';  color = 'var(--amber)'; }
+      else                     { label = 'Balanced';     color = 'var(--txt2)'; }
+      regimeVal.textContent = label;
+      regimeVal.style.color = color;
+    }
+
+    this.simRenderGEXChart(simGEX, simSpot, flipRow ? flipRow.strike : 0);
   }
-  var vannaEl = document.getElementById('sim-stat-vanna');
-  if (vannaEl) vannaEl.textContent = fmtN(vannaMultiplier, 2);
-  var flipEl = document.getElementById('sim-stat-flip');
-  if (flipEl) flipEl.textContent = flipRow ? fmtI(flipRow.strike) : '--';
 
-  var needlePct = Math.max(0, Math.min(100, 50 + (totalGEX / 25) * 50));
-  var needle = document.getElementById('sim-regime-needle');
-  if (needle) needle.style.left = needlePct.toFixed(1) + '%';
-  var regimeVal = document.getElementById('sim-regime-val');
-  if (regimeVal) {
-    var label, color;
-    if      (totalGEX >  10) { label = 'Long Gamma';  color = 'var(--green)'; }
-    else if (totalGEX < -10) { label = 'Short Gamma'; color = 'var(--red)'; }
-    else if (totalGEX >   2) { label = 'Mild Long';   color = 'var(--blue)'; }
-    else if (totalGEX <  -2) { label = 'Mild Short';  color = 'var(--amber)'; }
-    else                     { label = 'Balanced';     color = 'var(--txt2)'; }
-    regimeVal.textContent = label;
-    regimeVal.style.color = color;
-  }
-
-  this.simRenderGEXChart(simGEX, simSpot, flipRow ? flipRow.strike : 0);
   this.simRenderVolGrid(simGEX, simVel);
   // The multi-strike report is live/canonical. Greeks enrich its IV/Delta
   // columns, but chain rows remain the authoritative strike/OI universe.
@@ -416,7 +424,14 @@ class SimulatorView {
 
 simRenderVolGrid(gexData, simVel) {
   var el = document.getElementById('sdt-voi-grid');
-  if (!el) return;
+  var summaryEl = document.getElementById('oi-flow-block-summary');
+  if (!el && !summaryEl) return;
+  if ((!gexData || !gexData.length) && typeof _data !== 'undefined' && _data && Array.isArray(_data.chain) && _data.chain.length) {
+    gexData = _data.chain
+      .map(function(r) { return { strike: Number(r.strike) }; })
+      .filter(function(g) { return Number.isFinite(g.strike); });
+  }
+  gexData = gexData || [];
   var ratios = this.simState.volOiRatios || {};
   var atm = this.simState.atm;
   var step = this.simState.step || 50;
@@ -489,7 +504,9 @@ simRenderVolGrid(gexData, simVel) {
   var html = buildSection('Near ATM (\u00B1' + INST_NEAR_BAND_STRIKES + ' strikes)', nearStrikes, 'near') +
              buildSection('Far Strikes (beyond \u00B1' + INST_NEAR_BAND_STRIKES + ')', farStrikes, 'far');
 
-  setHtmlIfChanged(el, html || '<div style="padding:8px;color:var(--txt3);font-size:11px;">No strike data available.</div>');
+  if (el) {
+    setHtmlIfChanged(el, html || '<div style="padding:8px;color:var(--txt3);font-size:11px;">No strike data available.</div>');
+  }
 
   // ── Summary line (always visible, above the click-to-open chart) ──
   // Same "count + strongest" rollup shape as the Institutional Activity
@@ -501,7 +518,6 @@ simRenderVolGrid(gexData, simVel) {
   // Writes into #oi-flow-block-summary inside the Vol/OI Velocity card.
   // High Vol/OI flags are a velocity-derived result, so the summary stays with
   // the control that owns the scan instead of the general Capital Flow card.
-  var summaryEl = document.getElementById('oi-flow-block-summary');
   if (summaryEl) {
     var flaggedAll = [];
     [['near', nearStrikes], ['far', farStrikes]].forEach(function(pair) {

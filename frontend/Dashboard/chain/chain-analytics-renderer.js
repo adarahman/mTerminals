@@ -499,9 +499,16 @@ ChainView.prototype._rerenderChainPanels = function() {
     }
   });
 
+  const isVisibleAnalyticsEl = (id) => {
+    const el = document.getElementById(id);
+    return Boolean(el && !el.closest?.('[hidden]'));
+  };
+
   // Capital Concentration now lives with the Institutional workspace and
   // refreshes independently from Capital Flow in Option Snapshot.
-  patchOuterHtmlIfChanged('capital-concentration-card', () => app.exec.buildCapitalConcentrationCard(_data));
+  if (isVisibleAnalyticsEl('capital-concentration-card')) {
+    patchOuterHtmlIfChanged('capital-concentration-card', () => app.exec.buildCapitalConcentrationCard(_data));
+  }
 
   // 4b-ii. FII/DII Sentiment card — now rendered inside the Capital Flow
   // zone (see the h += oi-flow-section block in renderDashboard above),
@@ -511,9 +518,11 @@ ChainView.prototype._rerenderChainPanels = function() {
   // this incremental refresh function entirely) — it needs the same
   // per-tick treatment as its neighboring cards or it would visibly lag
   // behind them between full rebuilds.
-  patchOuterHtmlIfChanged('fiidii-summary-card', () => buildFiiDiiSummaryCard(_data), {
-    guardKey: 'fiiDiiSummary', bindGuard: true
-  });
+  if (isVisibleAnalyticsEl('fiidii-summary-card')) {
+    patchOuterHtmlIfChanged('fiidii-summary-card', () => buildFiiDiiSummaryCard(_data), {
+      guardKey: 'fiiDiiSummary', bindGuard: true
+    });
+  }
 
   // 4c. Institutional Activity Crux — same outerHTML-diff treatment; without
   // this it would only ever refresh on a full renderDashboard() rebuild,
@@ -523,14 +532,16 @@ ChainView.prototype._rerenderChainPanels = function() {
   // card's "Strike Detail Report →" button was being destroyed mid-click
   // by the unconditional outerHTML swap on every tick. guardKey skips the
   // rebuild while a click here is in flight.
-  patchOuterHtmlIfChanged('inst-activity-summary-card', () => app.exec.buildInstitutionalActivitySummaryCard(_data), {
-    guardKey: 'instActivity', bindGuard: true,
-    preserveState: (card) => Boolean(card.querySelector('.oic-ledger-wrap')?.open),
-    restoreState: (fresh, wasOpen) => {
-      const ledger = fresh.querySelector('.oic-ledger-wrap');
-      if(ledger) ledger.open = Boolean(wasOpen);
-    }
-  });
+  if (isVisibleAnalyticsEl('inst-activity-summary-card')) {
+    patchOuterHtmlIfChanged('inst-activity-summary-card', () => app.exec.buildInstitutionalActivitySummaryCard(_data), {
+      guardKey: 'instActivity', bindGuard: true,
+      preserveState: (card) => Boolean(card.querySelector('.oic-ledger-wrap')?.open),
+      restoreState: (fresh, wasOpen) => {
+        const ledger = fresh.querySelector('.oic-ledger-wrap');
+        if(ledger) ledger.open = Boolean(wasOpen);
+      }
+    });
+  }
 
   // NOTE: the old IV Surface, iv-hv-skew-detail-card, and Greeks Alerts
   // exec cards are gone; Market Pulse now surfaces PCR/Net GEX/Theta and
@@ -542,54 +553,49 @@ ChainView.prototype._rerenderChainPanels = function() {
   // open-state preservation as its siblings so an expanded panel
   // survives a tick refresh instead of collapsing out from under the
   // user.
-  patchOuterHtmlIfChanged('volatility-card', () => app.chain.buildVolatilityHtml(_data), {
-    shouldSkip: (el) => !el.open,
-    preserveState: (el) => el.hasAttribute('open'),
-    restoreState: (fresh, wasOpen) => { if(wasOpen) fresh.setAttribute('open',''); }
-  });
+  if (isVisibleAnalyticsEl('volatility-card')) {
+    patchOuterHtmlIfChanged('volatility-card', () => app.chain.buildVolatilityHtml(_data), {
+      shouldSkip: (el) => !el.open,
+      preserveState: (el) => el.hasAttribute('open'),
+      restoreState: (fresh, wasOpen) => { fresh.toggleAttribute('open', Boolean(wasOpen)); }
+    });
+  }
 
   // Probability — second standalone Tier-3-style collapsible extracted
   // out of Advanced Analytics (IA redesign step 7, second pass — see
   // probability-view.js), same open-state preservation as Volatility
   // above.
-  patchOuterHtmlIfChanged('probability-card', () => app.chain.buildProbabilityHtml(_data), {
-    shouldSkip: (el) => !el.open,
-    preserveState: (el) => el.hasAttribute('open'),
-    restoreState: (fresh, wasOpen) => { fresh.toggleAttribute('open', Boolean(wasOpen)); }
-  });
+  if (isVisibleAnalyticsEl('probability-card')) {
+    patchOuterHtmlIfChanged('probability-card', () => app.chain.buildProbabilityHtml(_data), {
+      shouldSkip: (el) => !el.open,
+      preserveState: (el) => el.hasAttribute('open'),
+      restoreState: (fresh, wasOpen) => { fresh.toggleAttribute('open', Boolean(wasOpen)); }
+    });
+  }
 
   // Scenario Analysis — third standalone Tier-3-style collapsible
   // extracted out of Advanced Analytics (IA redesign step 7, third pass
   // — see scenario-analysis-view.js), same open-state preservation as
   // Volatility/Probability above.
-  patchOuterHtmlIfChanged('scenario-analysis-card', () => app.chain.buildScenarioAnalysisHtml(_data), {
-    shouldSkip: (el) => !el.open,
-    preserveState: (el) => el.hasAttribute('open'),
-    restoreState: (fresh, wasOpen) => { if(wasOpen) fresh.setAttribute('open',''); }
-  });
-  // Scenario P&L bar chart — outerHTML swap above destroys the canvas
-  // whenever the card's HTML changed, so rebind/redraw the Chart.js
-  // instance same as updateGreeksMoneynessChart below. Safe to call even
-  // when the card didn't change this tick: the signature check inside
-  // updateScenarioPnlChart skips the redraw when the numbers are the same.
-  const scenarioCard = document.getElementById('scenario-analysis-card');
-  if (scenarioCard?.open && window.updateScenarioPnlChart) window.updateScenarioPnlChart(_data);
-  // Card is <details> collapsed-by-default (unlike Greeks by Moneyness,
-  // which is always visible), so also (re)bind the toggle listener that
-  // forces a resize + redraw once the person actually opens it — the
-  // outerHTML swap above just replaced the element, dropping any
-  // previously-bound listener. No-op if already bound this element.
-  if (scenarioCard?.open && window.bindScenarioPnlChartToggle) window.bindScenarioPnlChartToggle();
+  if (isVisibleAnalyticsEl('scenario-analysis-card')) {
+    patchOuterHtmlIfChanged('scenario-analysis-card', () => app.chain.buildScenarioAnalysisHtml(_data), {
+      shouldSkip: (el) => !el.open,
+      preserveState: (el) => el.hasAttribute('open'),
+      restoreState: (fresh, wasOpen) => { fresh.toggleAttribute('open', Boolean(wasOpen)); }
+    });
+  }
 
   // Advanced Analytics — fourth Tier-3-style collapsible, same open-state
   // preservation as its siblings above (it re-derives all remaining
   // sub-cards from live data every tick, so an open panel never goes
   // stale).
-  patchOuterHtmlIfChanged('advanced-analytics-card', () => app.chain.buildAdvancedAnalyticsHtml(_data), {
-    shouldSkip: (el) => !el.open,
-    preserveState: (el) => el.hasAttribute('open'),
-    restoreState: (fresh, wasOpen) => { if(wasOpen) fresh.setAttribute('open',''); }
-  });
+  if (isVisibleAnalyticsEl('advanced-analytics-card')) {
+    patchOuterHtmlIfChanged('advanced-analytics-card', () => app.chain.buildAdvancedAnalyticsHtml(_data), {
+      shouldSkip: (el) => !el.open,
+      preserveState: (el) => el.hasAttribute('open'),
+      restoreState: (fresh, wasOpen) => { fresh.toggleAttribute('open', Boolean(wasOpen)); }
+    });
+  }
 
   // ── 7. Greeks & GEX panels ───────────────────────────────────────────────
   if(isModalOpen('greeks-dashboard-modal')) renderGreeksGex(_grkView);
@@ -612,10 +618,16 @@ ChainView.prototype._rerenderChainPanels = function() {
   // Control sliders had no visible effect until the next full page reload.
   const simActive = Boolean(
     document.getElementById('strategy-simulator-card')?.open
-    || document.getElementById('simulator-focus-modal')?.classList.contains('open')
-    || document.getElementById('sim-gex-modal')?.classList.contains('open')
+    || isModalOpen('simulator-focus-modal')
+    || isModalOpen('sim-gex-modal')
   );
-  if (simActive && document.getElementById('sim-gex-canvas')) simInit();
+  const voiSummaryEl = document.getElementById('oi-flow-block-summary');
+  const voiSummaryVisible = Boolean(voiSummaryEl && !voiSummaryEl.closest?.('[hidden]'));
+  const analyticsModalsOpen = isModalOpen('vol-oi-velocity-modal') || isModalOpen('strike-detail-report-modal');
+  if (((simActive && document.getElementById('sim-gex-canvas')) || voiSummaryVisible || analyticsModalsOpen)
+      && typeof simInit === 'function') {
+    simInit();
+  }
   // Keep an open PDS-03 report current from the canonical payload tick,
   // independently of whether the simulator panel exists or is active.
   if (app.strikeDetail) app.strikeDetail.refresh();
@@ -678,13 +690,6 @@ function _refreshOpenedAnalyticsCard(card) {
     preserveState: (element) => element.open,
     restoreState: (fresh, wasOpen) => { fresh.open = Boolean(wasOpen); },
   });
-  if (card.id === 'scenario-analysis-card') {
-    if (window.updateScenarioPnlChart) window.updateScenarioPnlChart(_data, true);
-    if (window.bindScenarioPnlChartToggle) window.bindScenarioPnlChartToggle();
-  } else if (card.id === 'volatility-card') {
-    if (window.updateIvTermChart) window.updateIvTermChart(_data, true);
-    if (window.bindIvTermChartToggle) window.bindIvTermChartToggle();
-  }
 }
 
 document.addEventListener('toggle', (event) => {

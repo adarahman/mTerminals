@@ -176,17 +176,18 @@ const checks = [
     };
   });
   const uiCtx = vm.createContext({
+    URLSearchParams,
     document: {
       documentElement: {},
       body: { dataset: {} },
       getElementById: (id) => zones[id] || null,
       querySelectorAll: (sel) => {
         if (sel === '[data-dashboard-workspace]') return workspaces;
-        if (sel === '.analytics-segment-nav [data-segment-key]') return segButtons;
+        if (sel === '.analytics-research-nav [data-segment-key]') return segButtons;
         return [];
       },
     },
-    window: { scrollY: 0, scrollTo() {} },
+    window: { location: { search: '' }, scrollY: 0, scrollTo() {} },
     getComputedStyle: () => ({ getPropertyValue: () => '60' }),
     requestAnimationFrame: () => {},
     setTimeout: () => {},
@@ -202,7 +203,7 @@ const checks = [
   ui.secJump('zone-advanced-analytics');
   const advOk = ui.analyticsSegment === 'advanced' && !workspaces[2].hidden && zones['advanced-analytics-card'].open === true;
   ui.secJump('zone-confirmation');
-  const valOk = ui.analyticsSegment === 'validation' && !workspaces[3].hidden && segButtons[3].attrs['aria-current'] === 'page';
+  const valOk = ui.analyticsSegment === 'validation' && !workspaces[3].hidden && segButtons[3].attrs['aria-current'] === 'step';
 
   checks.push([
     'analytics segment tabs switch workspaces via secJump without missing target map',

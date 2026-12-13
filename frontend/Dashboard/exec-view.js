@@ -194,7 +194,7 @@ class ExecView {
   <div class="exec-card c-blue">
     <div class="exec-title">🧭 ${sm ? 'Market Regime &amp; Smart Money' : 'Market Regime'}</div>
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
-      <span ${regimeTooltipAttrs} style="font-size:13px;font-weight:700;color:${regimeColor};">${regime}</span>
+      <span ${regimeTooltipAttrs} style="font-size:13px;font-weight:700;color:${regimeColor};">${escapeHtml(regime)}</span>
       ${hasRegime ? `<span style="font-size:10px;color:var(--txt3);">(${mr.confidence||0}% confidence)</span>` : ''}
     </div>
     ${hasRegime ? this.progress('Regime Confidence', mr.confidence||0, regimeColor) : ''}
@@ -210,10 +210,10 @@ class ExecView {
     </div>
     ${sm ? `<div style="margin-top:8px;padding-top:8px;border-top:1px solid var(--border);">
       <div style="display:flex;align-items:center;justify-content:space-between;">
-        <span style="font-size:12px;font-weight:700;color:${biasColor};">${sm.bias || 'Neutral'}</span>
+        <span style="font-size:12px;font-weight:700;color:${biasColor};">${escapeHtml(sm.bias || 'Neutral')}</span>
         <span style="font-size:10px;color:${confirmColor};">${confirmTxt}</span>
       </div>
-      ${showSmartMoneySummary ? `<div class="story" style="margin-top:4px;">${smartMoneySummary}</div>` : ''}
+      ${showSmartMoneySummary ? `<div class="story" style="margin-top:4px;">${escapeHtml(smartMoneySummary)}</div>` : ''}
     </div>` : ''}
   </div>`;
 }
@@ -340,6 +340,19 @@ class ExecView {
 }
 
   buildFiiDiiSummaryCard(d){
+  const mode = (d && (d.instrumentMode === 'commodity' ? 'commodity' : d._currencyPayload ? 'currency' : ''))
+    || (typeof window !== 'undefined' ? window.dashboardInstrumentMode : '');
+  if (mode === 'commodity' || mode === 'currency') {
+    const scopeLabel = mode === 'commodity' ? 'MCX commodities' : 'CDS currency contracts';
+    return `
+  <div class="section-card sc-neutral" id="fiidii-summary-card" style="min-width:0;">
+    <div class="section-header">
+      <span class="section-title"><span class="section-icon">🏦</span>FII / DII Cash Flow <span class="section-sub">Cash market</span></span>
+      <span style="font-size:10px;color:var(--txt3);">Equity only</span>
+    </div>
+    <div class="dd-empty">NSE cash-market and participant F&amp;O flow apply to equity indices, not ${scopeLabel}.</div>
+  </div>`;
+  }
   const bias = d.fiiDiiBias || {};
   const cash = bias.cash || {};
   const hasCash = !!cash.available;
@@ -353,10 +366,10 @@ class ExecView {
 
   return `
   <div class="section-card sc-green" id="fiidii-summary-card" style="min-width:0;">
-    <button class="section-header nav-card-header" onclick="openFiiDiiModal()"
+    <button type="button" class="section-header nav-card-header" onclick="openFiiDiiModal()"
        aria-label="Open FII/DII cash-flow and participant-positioning detail" title="Open full FII/DII report">
       <span class="section-title nav-card-header-label"><span class="section-icon">🏦</span>FII / DII Cash Flow <span class="section-sub">Cash market</span></span>
-      <span style="font-size:10px;color:var(--txt3);">${dateLabel}</span>
+      <span style="font-size:10px;color:var(--txt3);">${escapeHtml(dateLabel)}</span>
       <span class="nav-card-header-arrow" aria-hidden="true">↗</span>
     </button>
     ${hasCash ? `
@@ -364,9 +377,9 @@ class ExecView {
         <div class="fd-cash-cell"><span class="k">FII</span><span class="v" style="color:${signColor(cash.fiiLatest,'var(--txt3)')};">${cashVal(cash.fiiLatest)}</span></div>
         <div class="fd-cash-cell"><span class="k">DII</span><span class="v" style="color:${signColor(cash.diiLatest,'var(--txt3)')};">${cashVal(cash.diiLatest)}</span></div>
         <div class="fd-cash-cell"><span class="k">Combined</span><span class="v" style="color:${signColor(cash.netLatest,'var(--txt3)')};">${cashVal(cash.netLatest)}</span></div>
-        <div class="fd-cash-cell"><span class="k">Streak</span><span class="v">${cash.streakDays||0}d ${cash.streakDirection||'flat'}</span></div>
+        <div class="fd-cash-cell"><span class="k">Streak</span><span class="v">${cash.streakDays||0}d ${escapeHtml(cash.streakDirection||'flat')}</span></div>
       </div>
-      ${bias.overallLabel ? `<div class="legend-foot" style="margin-top:10px;"><b>Combined cash + F&amp;O context:</b> ${bias.overallLabel} · confidence ${fmtN(bias.overallConfidence||0,0)}%. Participant OI/divergence detail remains Tier 3.</div>` : `<div class="legend-foot" style="margin-top:10px;">Participant F&amp;O OI and divergence detail remain Tier 3.</div>`}
+      ${bias.overallLabel ? `<div class="legend-foot" style="margin-top:10px;"><b>Combined cash + F&amp;O context:</b> ${escapeHtml(bias.overallLabel)} · confidence ${fmtN(bias.overallConfidence||0,0)}%. Open the full report for participant F&amp;O OI and divergence detail.</div>` : `<div class="legend-foot" style="margin-top:10px;">Open the full report for participant F&amp;O OI and divergence detail.</div>`}
     ` : `<div class="dd-empty">Awaiting FII/DII cash-market flow history. Participant F&amp;O detail remains available in the full report when published.</div>`}
   </div>`;
 }

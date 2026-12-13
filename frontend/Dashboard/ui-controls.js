@@ -79,11 +79,6 @@ class UiControls {
   const saved = this._initialRestoreSnapshot || {};
   this._restoringUiState = true;
   try {
-    if(Array.isArray(saved.openDetails) && saved.openDetails.includes('strategy-simulator-card')){
-      this.dashboardDestination = 'analytics';
-      this.analyticsSegment = 'advanced';
-      this.dashboardWorkspace = 'advanced';
-    }
     if (saved.railCollapsed) {
       document.body.classList.add('rail-collapsed');
       const control = document.getElementById('rail-collapse-btn');
@@ -171,9 +166,6 @@ class UiControls {
           const el = id ? document.getElementById(id) : null;
           if (el && el.tagName === 'DETAILS') {
             el.open = true;
-            if (id === 'scenario-analysis-card' && typeof _data !== 'undefined' && window.updateScenarioPnlChart) {
-              requestAnimationFrame(() => window.updateScenarioPnlChart(_data, true));
-            }
           }
         });
       }
@@ -298,6 +290,18 @@ class UiControls {
   });
   }
 
+  _expandAnalyticsWorkspaceCards(segment) {
+  const cardsBySegment = {
+    institutional: ['probability-card'],
+    advanced: ['advanced-analytics-card', 'strategy-simulator-card'],
+    validation: ['volatility-card', 'scenario-analysis-card'],
+  };
+  (cardsBySegment[segment] || []).forEach((cardId) => {
+    const card = document.getElementById(cardId);
+    if (card && card.tagName === 'DETAILS') card.open = true;
+  });
+  }
+
   switchDashboardDestination(name, invoker){
   const allowed = new Set(['home','market','chain','analytics','trade']);
   const next = allowed.has(name) ? name : 'home';
@@ -380,6 +384,9 @@ class UiControls {
     if(active) button.setAttribute('aria-current', 'step');
     else button.removeAttribute('aria-current');
   });
+  if(next === 'analytics' && !this._restoringUiState && !this._preservingJumpReturn){
+    this._expandAnalyticsWorkspaceCards(this.analyticsSegment);
+  }
 
   if(invoker) invoker.focus({preventScroll:true});
 
@@ -398,18 +405,12 @@ class UiControls {
       resizeGreeksMoneynessChart('greeksChart');
     }
 
-    if(
-      visible.has('validation') &&
-      window.updateScenarioPnlChart
-    ){
-      updateScenarioPnlChart(_data, true);
-    }
-
     if(next === 'analytics' && this.analyticsSegment === 'advanced'){
       const simCard = document.getElementById('strategy-simulator-card');
       if(simCard && simCard.open){
         if(window.renderStratPayoff) window.renderStratPayoff();
-        if(window.simUpdate) window.simUpdate();
+        if(window.simInit) window.simInit();
+        else if(window.simUpdate) window.simUpdate();
       }
     }
 
@@ -556,11 +557,30 @@ class UiControls {
   // no visible content defeats the point of "jump to section". Force it
   // open first (covers both the target itself being a <details> and it
   // being nested inside one).
+  const analyticsSegmentTargets = new Set([
+    'zone-capital-flow',
+    'zone-institutional',
+    'zone-advanced-analytics',
+    'zone-confirmation'
+  ]);
   const detailsEl = el.tagName==='DETAILS'
     ? el
     : (el.closest('details') || (id === 'zone-advanced-analytics' ? document.getElementById('advanced-analytics-card') : null));
   const prevDetailsOpen = detailsEl ? Boolean(detailsEl.open) : null;
   if(detailsEl) detailsEl.open = true;
+  if(analyticsSegmentTargets.has(id) && !(prevDestination !== 'analytics' && id === 'zone-advanced-analytics')){
+    this._expandAnalyticsWorkspaceCards(workspaceByTarget[id]);
+  }
+
+  // Switching between Analytics sub-segments while already on Analytics
+  // swaps the visible workspace in place beneath .analytics-overview —
+  // scrolling past .analytics-overview would push the 01-04 step nav
+  // off-screen under the sticky topbar.
+  if(analyticsSegmentTargets.has(id) && prevDestination === 'analytics'){
+    this._jumpReturnState = null;
+    return;
+  }
+
   if(this.dashboardDestination !== prevDestination || (detailsEl && detailsEl.id === 'strategy-simulator-card')){
     const invokerSelector = id === 'strategy-simulator-card'
       ? '.dd-strategy-jump'

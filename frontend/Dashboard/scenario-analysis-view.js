@@ -62,7 +62,7 @@ ChainView.prototype.buildScenarioAnalysisHtml = function(d) {
     : 'Assumptions: held to expiry · intrinsic payoff only · excludes lot multiplier, brokerage, taxes, fees and slippage.';
   const scenarioEstimateNote = `Scenario estimate only — long ATM straddle payoff if held to expiry; not a live mark-to-market price or expected return. ${assumptionsNote}`;
   return `
-  <details class="card" id="scenario-analysis-card">
+  <details class="card" id="scenario-analysis-card" open>
     <summary onclick="if(!this.parentElement.open)requestAnimationFrame(()=>app.ui.scrollExpandedCardIntoView(this.parentElement))">
       <div class="card-head"><span class="ic">\ud83c\udfaf</span>Scenario P&amp;L<span class="advanced-analytics-info info-tip scenario-info-tip" tabindex="0" role="img" aria-label="${scenarioEstimateNote}" data-tip="${scenarioEstimateNote}" onclick="event.preventDefault();event.stopPropagation()">i</span><span class="fill"></span></div>
       <span class="chev">\u25b6</span>

@@ -2197,7 +2197,11 @@ class CommodityPricesView {
         }) + (document.getElementById('decision-risk-plan-dock') ? '' : '<div id="decision-risk-plan-dock"></div>')
       );
       if (typeof renderVelocity === 'function') renderVelocity(typeof _velWin !== 'undefined' ? _velWin : 5);
-      if (typeof simInit === 'function' && document.getElementById('sim-gex-canvas')) simInit();
+      if (typeof bindCardClickGuard === 'function') {
+        bindCardClickGuard(document.getElementById('fiidii-summary-card'), 'fiiDiiSummary');
+        bindCardClickGuard(document.getElementById('inst-activity-summary-card'), 'instActivity');
+      }
+      if (typeof simInit === 'function') simInit();
     } else {
       let simCard = document.getElementById('strategy-simulator-card');
       const advancedWorkspace = document.getElementById('workspace-advanced');

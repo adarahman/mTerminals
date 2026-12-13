@@ -127,7 +127,14 @@ function _convictionPillarSmartMoneyLean(chain, greeks) {
   let totalScore = 0;
   chain.forEach(r => {
     const g = greeks.find(x => x.strike === r.strike) || {};
-    totalScore += buildInstitutionalView(r, g).score;
+    const rowModel = (r && r.ce && r.pe)
+      ? r
+      : {
+          strike: r.strike,
+          ce: { oi: r.ceOI || 0, oiChange: r.ceChgOI || 0, signal: r.ceSignal || '' },
+          pe: { oi: r.peOI || 0, oiChange: r.peChgOI || 0, signal: r.peSignal || '' },
+        };
+    totalScore += buildInstitutionalView(rowModel, g).score;
   });
   const avgScore = totalScore / chain.length;
   if (avgScore >= 0.5) {
