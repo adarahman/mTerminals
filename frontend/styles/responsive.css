@@ -120,6 +120,9 @@
   .top-bar-left{width:100%;}
   .top-bar-left .index-ticker{display:flex;max-width:100%;}
   .expiry-strip{margin-left:auto;flex:0 0 auto;max-width:100%;}
+  .greeks-moneyness-summary{flex-wrap:wrap;gap:8px;}
+  .greeks-moneyness-summary>.atm-greeks-summary{order:3;flex:1 0 100%;margin-left:0;}
+  .greeks-moneyness-details-link{margin-left:auto;}
 }
 
 @media (max-width:820px){
@@ -149,9 +152,6 @@
   body[data-dashboard-destination="analytics"] .zone-divider-subtitle{width:100%;}
   .decision-detail-summary{gap:8px;padding:10px 12px!important;}
   .decision-detail-crux{max-width:42vw;}
-  .greeks-moneyness-summary{flex-wrap:wrap;gap:8px;}
-  .greeks-moneyness-summary>.atm-greeks-summary{order:3;flex:1 0 100%;margin-left:0;}
-  .greeks-moneyness-details-link{margin-left:auto;}
 }
 
 @media (max-width:390px){

@@ -186,6 +186,8 @@ class ChainView {
           .find((row) => row.dataset.strike === focusedStrike)?.classList.add('focused');
       }
       currentTable.replaceWith(freshTable);
+      freshTable._syncedPayload = _data;
+      freshTable._syncedRange = typeof _chainRange !== 'undefined' ? _chainRange : '';
       requestAnimationFrame(() => {
         this.sizeAndScrollChain(null);
         const newScroll = freshTable.querySelector('.oc-native-scroll');

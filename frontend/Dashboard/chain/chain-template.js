@@ -1616,87 +1616,10 @@ ChainView.prototype.splitDecisionBoxHtml = function(html) {
   // boxes and OI Flow (see renderDashboard below). This was previously
   // the canonical Option Chain surface. It deliberately uses only red for
   // CE and green for PE; strike links open the dashboard-native detail view.
-ChainView.prototype.buildChainSummaryHtml = function(d) {
+ChainView.prototype.buildChainSummaryCardsHtml = function(d, chainInput = null) {
   const disclosureState = window._marketDisclosureState || (window._marketDisclosureState = {});
-  const chain = getFilteredChainForRange(d, _summaryRange);
-  const ledgerChain = getFilteredChain(d);
-  // The summary can be rendered off-cycle (for example while the dashboard
-  // mode is switching). Use the payload's instrument identity so an equity
-  // websocket tick cannot change commodity summary formatting.
-  const isCommodity = d.instrumentMode === 'commodity'
-    || window.dashboardInstrumentMode === 'commodity';
-  const tableOpen = this.chainTableOpen === true;
-  const ledgerView = this.chainLedgerView || 'positioning';
-  const greeksByStrike = new Map((d.greeks || []).map(g => [Number(g.strike), g]));
-  const structureOi = {};
-  chain.forEach(r => {
-    structureOi[Number(r.strike)] = {
-      ce: Number(r.ceOI) || 0,
-      pe: Number(r.peOI) || 0,
-      ceChg: Number(r.ceChgOI) || 0,
-      peChg: Number(r.peChgOI) || 0,
-    };
-  });
-  const structureByStrike = typeof marketStructureLabels === 'function'
-    ? marketStructureLabels(chain, activeAtm(d), structureOi, Number(d.maxPain))
-    : {};
-
-  if(!chain.length){
-    return `
-  <div class="section-card sc-green" id="chain-summary-card">
-    <div class="section-header oi-snap-toolbar">
-      <div class="oi-snap-title-group">
-        <span class="section-title nav-card-header-label"><span class="section-icon">📊</span>Option Snapshot</span>
-      </div>
-      <div class="oi-snap-header-actions">
-        <label class="oi-snap-range"><span>Range</span><select data-summary-range-select onchange="switchSummaryRange(Number(this.value),this)" aria-label="Summary strike range">${typeof buildRangeSelectOptionsHtml === 'function' ? buildRangeSelectOptionsHtml(_summaryRange) : ''}</select></label>
-      </div>
-    </div>
-    <div class="dd-empty">Awaiting chain data…</div>
-  </div>`;
-  }
-
-  // Unit-aware K/L/Cr formatting comes from shared/utils/formatters.js.
+  const chain = chainInput || getFilteredChainForRange(d, _summaryRange);
   const signedFmt = (v) => (v>0?'+':'') + fmtCrLK(v);
-  const formatLtpAmount = change => {
-    if (change == null || !Number.isFinite(Number(change))) return '—';
-    const amount = Number(change);
-    return `${amount > 0 ? '+' : amount < 0 ? '−' : ''}${fmtN(Math.abs(amount), 2)}`;
-  };
-  const formatLtpPercent = pctChange => {
-    if (pctChange == null || !Number.isFinite(Number(pctChange))) return 'Percent change unavailable';
-    const percent = Number(pctChange);
-    return `${percent > 0 ? '+' : percent < 0 ? '−' : ''}${fmtN(Math.abs(percent), 2)}%`;
-  };
-  const deriveLtpPercent = (ltp, change) => {
-    const currentLtp = Number(ltp);
-    const priceChange = Number(change);
-    const previousLtp = currentLtp - priceChange;
-    if (!Number.isFinite(currentLtp) || !Number.isFinite(priceChange)
-        || !Number.isFinite(previousLtp) || previousLtp <= 0) return null;
-    return (priceChange / previousLtp) * 100;
-  };
-  const changeClass = value => Number(value) > 0 ? 'up' : Number(value) < 0 ? 'down' : '';
-  const fmtCapital = (v) => {
-    if (v == null || isNaN(v)) return '—';
-    const a = Math.abs(v), sign = v > 0 ? '+' : v < 0 ? '-' : '';
-    if (a >= 1e12) return sign + '₹' + (a / 1e12).toFixed(2) + ' lakh Cr';
-    if (a >= 1e7) return sign + '₹' + (a / 1e7).toFixed(2) + 'Cr';
-    if (a >= 1e5) return sign + '₹' + (a / 1e5).toFixed(2) + 'L';
-    if (a >= 1e3) return sign + '₹' + (a / 1e3).toFixed(1) + 'K';
-    return sign + '₹' + Math.round(a);
-  };
-  const rowCapitalFlow = (chgRaw, ltpRaw, fallback) => {
-    const chg = chgRaw == null || chgRaw === '' ? NaN : Number(chgRaw);
-    const ltp = ltpRaw == null || ltpRaw === '' ? NaN : Number(ltpRaw);
-    if (Number.isFinite(chg) && Number.isFinite(ltp)) return chg * ltp;
-    return fallback;
-  };
-  // signColor()'s default neutral is already --text-primary, matching the
-  // reference mockup's "0 stays bold/white, not greyed out" behavior.
-  // PCR movement is a ratio delta, not an OI quantity. Formatting it with
-  // fmtCrLK rounded almost every meaningful move to 0, since that formatter
-  // intentionally has no decimal precision below one thousand contracts.
   const signedPcrDelta = (v) => v == null || !Number.isFinite(Number(v))
     ? '—'
     : `${v > 0 ? '+' : v < 0 ? '−' : ''}${fmtN(Math.abs(v), 3)}`;
@@ -1751,68 +1674,8 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
   // their rolling baselines are still warming up.
   const hasOiChangeDetails = chain.length > 0;
   const fmtNetOiVelocity = (v) => v==null || !Number.isFinite(v) ? '—' : `${v>0?'+':''}${fmtK(v)}`;
-  const fmtDepthCell = (row, side) => {
-    const p = side === 'pe' ? 'pe' : 'ce';
-    const totB = row[p + 'TotalBidQty'], totA = row[p + 'TotalAskQty'];
-    return `${totB != null ? fmtCrLK(totB) : '—'} / ${totA != null ? fmtCrLK(totA) : '—'}`;
-  };
-  const ceWallStrike = Number(d.ceWall) || 0;
-  const peWallStrike = Number(d.peWall) || 0;
-  const maxPainStrike = Number(d.maxPain) || 0;
-  const spotPrice = Number(d.spot) || 0;
-  const atmStrikeVal = activeAtm(d);
-  const symEsc = escapeHtml(d.symbol || 'NIFTY');
-  const expEsc = escapeHtml(d.expiry || '');
-  const maxLedgerOi = Math.max(1, ...ledgerChain.map(r => Math.max(Number(r.ceOI) || 0, Number(r.peOI) || 0)));
-  const maxLedgerChgOi = Math.max(1, ...ledgerChain.map(r => Math.max(Math.abs(Number(r.ceChgOI) || 0), Math.abs(Number(r.peChgOI) || 0))));
-  const barPct = (val, maxVal) => maxVal > 0 && Number.isFinite(Number(val))
-    ? Math.min(100, Math.max(0, Math.round((Math.abs(Number(val)) / maxVal) * 100)))
-    : 0;
-  const renderLtpCell = (side, r) => {
-    const isCe = side === 'ce';
-    const sideLabel = isCe ? 'CE' : 'PE';
-    const ltp = r[side + 'LTP'];
-    const chg = r[side + 'Chg'];
-    const chgPct = r[side + 'ChgPct'];
-    const strike = Number(r.strike);
-    const ltpArg = ltp == null ? 'null' : Number(ltp);
-    const chgArg = chg == null ? 'null' : Number(chg);
-    const pctArg = chgPct == null ? 'null' : Number(chgPct);
-    const chartCall = `openOptionChartModal('${symEsc}','${expEsc}',${strike},'${sideLabel}',${ltpArg},${chgArg},${pctArg})`;
-    const percentValue = chgPct != null && Number.isFinite(Number(chgPct))
-      ? Number(chgPct)
-      : deriveLtpPercent(ltp, chg);
-    const percentChange = formatLtpPercent(percentValue);
-    const percentSuffix = percentChange === 'Percent change unavailable' ? '' : ` (${percentChange})`;
-    const changeHtml = chg == null
-      ? '<small>—</small>'
-      : `<small class="${changeClass(chg)}" title="${percentChange}">${isCommodity ? formatLtpAmount(chg) : signedFmt(chg)}${percentSuffix}</small>`;
-    const primaryClick = `ptOpenQuickOrder(event,${strike},'${sideLabel}',${ltpArg})`;
-    const primaryLabel = `Buy or sell ${fmtI(strike)} ${sideLabel}`;
-    return `<td class="ltp ${side}"><div class="oc-ltp-cell"><button type="button" class="pt-ltp-click" onclick="event.stopPropagation();${primaryClick}" aria-label="${primaryLabel}"><strong>${fmtN(ltp, 2)}</strong>${changeHtml}</button><span role="button" tabindex="0" class="oc-ltp-chart-btn" onclick="event.stopPropagation();${chartCall}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();${chartCall}}" aria-label="Open ${fmtI(strike)} ${sideLabel} live chart" title="Open ${fmtI(strike)} ${sideLabel} chart">📈</span></div></td>`;
-  };
 
   return `
-  <div class="section-card sc-green" id="chain-summary-card">
-    <div class="section-header oi-snap-toolbar">
-      <div class="oi-snap-title-group">
-        <span class="oi-snap-heading nav-card-header-label">
-          <svg width="20" height="16" viewBox="0 0 20 16" fill="none"><rect x="1" y="5" width="7" height="11" rx="1" fill="var(--ce)"/><rect x="12" y="1" width="7" height="15" rx="1" fill="var(--pe)"/></svg>
-          Option Snapshot
-        </span>
-      </div>
-      <nav class="oi-snap-center-actions" aria-label="Option Snapshot tools">
-        <button type="button" onclick="app.ui.markMarketAction('option-chain');openOptionChainModal()" aria-label="Open the full Option Chain">Option Chain <span aria-hidden="true">↗</span></button>
-        <button type="button" onclick="app.ui.markMarketAction('oi-flow');app.oiFlow.nativeChartMode='chg';openOIDashboardModal()" aria-label="Open the OI change summary">OI Flow <span aria-hidden="true">↗</span></button>
-      </nav>
-      <div class="oi-snap-header-actions">
-        <label class="oi-snap-range"><span>Range</span><select data-summary-range-select onchange="switchSummaryRange(Number(this.value),this)" aria-label="Summary strike range">${typeof buildRangeSelectOptionsHtml === 'function' ? buildRangeSelectOptionsHtml(_summaryRange) : ''}</select></label>
-      </div>
-    </div>
-
-    <div class="oi-snap-content">
-
-
     <div class="oi-snap-grid">
 
       <${hasOiSummaryData?'details':'div'} class="oi-snap-card pos${hasOiSummaryData?'':' oi-snap-card--empty'}" ${hasOiSummaryData?`${disclosureState.oiSummary?'open':''} ontoggle="window._marketDisclosureState.oiSummary=this.open;document.querySelectorAll('#chain-summary-card details.oi-snap-card:not(.oi-snap-card--empty)').forEach(card=>{if(card!==this&&card.open!==this.open)card.open=this.open})"`:''}>
@@ -1876,10 +1739,110 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
 
       ${app.oiFlow.buildCapitalFlowSnapshotHtml(chain,d,disclosureState.oiSummary)}
 
-    </div>
+    </div>`;
+};
 
+ChainView.prototype.buildOptionChainTableHtml = function(d, tableOpen = this.chainTableOpen === true) {
+  const chain = getFilteredChainForRange(d, _summaryRange);
+  const ledgerChain = getFilteredChain(d);
+  // The summary can be rendered off-cycle (for example while the dashboard
+  // mode is switching). Use the payload's instrument identity so an equity
+  // websocket tick cannot change commodity summary formatting.
+  const isCommodity = d.instrumentMode === 'commodity'
+    || window.dashboardInstrumentMode === 'commodity';
+  const ledgerView = this.chainLedgerView || 'positioning';
+  const greeksByStrike = new Map((d.greeks || []).map(g => [Number(g.strike), g]));
+  const structureOi = {};
+  chain.forEach(r => {
+    structureOi[Number(r.strike)] = {
+      ce: Number(r.ceOI) || 0,
+      pe: Number(r.peOI) || 0,
+      ceChg: Number(r.ceChgOI) || 0,
+      peChg: Number(r.peChgOI) || 0,
+    };
+  });
+  const structureByStrike = typeof marketStructureLabels === 'function'
+    ? marketStructureLabels(chain, activeAtm(d), structureOi, Number(d.maxPain))
+    : {};
 
-
+  // Unit-aware K/L/Cr formatting comes from shared/utils/formatters.js.
+  const signedFmt = (v) => (v>0?'+':'') + fmtCrLK(v);
+  const formatLtpAmount = change => {
+    if (change == null || !Number.isFinite(Number(change))) return '—';
+    const amount = Number(change);
+    return `${amount > 0 ? '+' : amount < 0 ? '−' : ''}${fmtN(Math.abs(amount), 2)}`;
+  };
+  const formatLtpPercent = pctChange => {
+    if (pctChange == null || !Number.isFinite(Number(pctChange))) return 'Percent change unavailable';
+    const percent = Number(pctChange);
+    return `${percent > 0 ? '+' : percent < 0 ? '−' : ''}${fmtN(Math.abs(percent), 2)}%`;
+  };
+  const deriveLtpPercent = (ltp, change) => {
+    const currentLtp = Number(ltp);
+    const priceChange = Number(change);
+    const previousLtp = currentLtp - priceChange;
+    if (!Number.isFinite(currentLtp) || !Number.isFinite(priceChange)
+        || !Number.isFinite(previousLtp) || previousLtp <= 0) return null;
+    return (priceChange / previousLtp) * 100;
+  };
+  const changeClass = value => Number(value) > 0 ? 'up' : Number(value) < 0 ? 'down' : '';
+  const fmtCapital = (v) => {
+    if (v == null || isNaN(v)) return '—';
+    const a = Math.abs(v), sign = v > 0 ? '+' : v < 0 ? '-' : '';
+    if (a >= 1e12) return sign + '₹' + (a / 1e12).toFixed(2) + ' lakh Cr';
+    if (a >= 1e7) return sign + '₹' + (a / 1e7).toFixed(2) + 'Cr';
+    if (a >= 1e5) return sign + '₹' + (a / 1e5).toFixed(2) + 'L';
+    if (a >= 1e3) return sign + '₹' + (a / 1e3).toFixed(1) + 'K';
+    return sign + '₹' + Math.round(a);
+  };
+  const rowCapitalFlow = (chgRaw, ltpRaw, fallback) => {
+    const chg = chgRaw == null || chgRaw === '' ? NaN : Number(chgRaw);
+    const ltp = ltpRaw == null || ltpRaw === '' ? NaN : Number(ltpRaw);
+    if (Number.isFinite(chg) && Number.isFinite(ltp)) return chg * ltp;
+    return fallback;
+  };
+  const hasOiChangeData = chain.some(r=>r.ceChgOI!=null||r.peChgOI!=null);
+  const fmtDepthCell = (row, side) => {
+    const p = side === 'pe' ? 'pe' : 'ce';
+    const totB = row[p + 'TotalBidQty'], totA = row[p + 'TotalAskQty'];
+    return `${totB != null ? fmtCrLK(totB) : '—'} / ${totA != null ? fmtCrLK(totA) : '—'}`;
+  };
+  const ceWallStrike = Number(d.ceWall) || 0;
+  const peWallStrike = Number(d.peWall) || 0;
+  const maxPainStrike = Number(d.maxPain) || 0;
+  const spotPrice = Number(d.spot) || 0;
+  const atmStrikeVal = activeAtm(d);
+  const symEsc = escapeHtml(d.symbol || 'NIFTY');
+  const expEsc = escapeHtml(d.expiry || '');
+  const maxLedgerOi = Math.max(1, ...ledgerChain.map(r => Math.max(Number(r.ceOI) || 0, Number(r.peOI) || 0)));
+  const maxLedgerChgOi = Math.max(1, ...ledgerChain.map(r => Math.max(Math.abs(Number(r.ceChgOI) || 0), Math.abs(Number(r.peChgOI) || 0))));
+  const barPct = (val, maxVal) => maxVal > 0 && Number.isFinite(Number(val))
+    ? Math.min(100, Math.max(0, Math.round((Math.abs(Number(val)) / maxVal) * 100)))
+    : 0;
+  const renderLtpCell = (side, r) => {
+    const isCe = side === 'ce';
+    const sideLabel = isCe ? 'CE' : 'PE';
+    const ltp = r[side + 'LTP'];
+    const chg = r[side + 'Chg'];
+    const chgPct = r[side + 'ChgPct'];
+    const strike = Number(r.strike);
+    const ltpArg = ltp == null ? 'null' : Number(ltp);
+    const chgArg = chg == null ? 'null' : Number(chg);
+    const pctArg = chgPct == null ? 'null' : Number(chgPct);
+    const chartCall = `openOptionChartModal('${symEsc}','${expEsc}',${strike},'${sideLabel}',${ltpArg},${chgArg},${pctArg})`;
+    const percentValue = chgPct != null && Number.isFinite(Number(chgPct))
+      ? Number(chgPct)
+      : deriveLtpPercent(ltp, chg);
+    const percentChange = formatLtpPercent(percentValue);
+    const percentSuffix = percentChange === 'Percent change unavailable' ? '' : ` (${percentChange})`;
+    const changeHtml = chg == null
+      ? '<small>—</small>'
+      : `<small class="${changeClass(chg)}" title="${percentChange}">${isCommodity ? formatLtpAmount(chg) : signedFmt(chg)}${percentSuffix}</small>`;
+    const primaryClick = `ptOpenQuickOrder(event,${strike},'${sideLabel}',${ltpArg})`;
+    const primaryLabel = `Buy or sell ${fmtI(strike)} ${sideLabel}`;
+    return `<td class="ltp ${side}"><div class="oc-ltp-cell"><button type="button" class="pt-ltp-click" onclick="event.stopPropagation();${primaryClick}" aria-label="${primaryLabel}"><strong>${fmtN(ltp, 2)}</strong>${changeHtml}</button><span role="button" tabindex="0" class="oc-ltp-chart-btn" onclick="event.stopPropagation();${chartCall}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();event.stopPropagation();${chartCall}}" aria-label="Open ${fmtI(strike)} ${sideLabel} live chart" title="Open ${fmtI(strike)} ${sideLabel} chart">📈</span></div></td>`;
+  };
+  return `
     <div class="oc-native-chain" id="option-chain-table" ${tableOpen?'':'hidden'}>
       <div class="oc-native-scroll">
         <table class="oc-ledger-table" data-view="${ledgerView}" aria-label="Option Chain ledger by strike">
@@ -1931,7 +1894,64 @@ ChainView.prototype.buildChainSummaryHtml = function(d) {
           </tbody>
         </table>
       </div>
+    </div>`;
+};
+
+ChainView.prototype.syncOptionChainTable = function(d) {
+  const currentTable = document.getElementById('option-chain-table');
+  if (!currentTable || !d) return false;
+  const range = typeof _chainRange !== 'undefined' ? _chainRange : '';
+  if (currentTable._syncedPayload === d && currentTable._syncedRange === range) return false;
+  const template = document.createElement('template');
+  template.innerHTML = this.buildOptionChainTableHtml(d, !currentTable.hidden).trim();
+  const freshTable = template.content.firstElementChild;
+  if (!freshTable) return false;
+  if (typeof _patchExpandedLedgerRows === 'function') {
+    _patchExpandedLedgerRows(currentTable, freshTable);
+  }
+  currentTable._syncedPayload = d;
+  currentTable._syncedRange = range;
+  return true;
+};
+
+ChainView.prototype.buildChainSummaryHtml = function(d) {
+  const chain = getFilteredChainForRange(d, _summaryRange);
+  if(!chain.length){
+    return `
+  <div class="section-card sc-green" id="chain-summary-card">
+    <div class="section-header oi-snap-toolbar">
+      <div class="oi-snap-title-group">
+        <span class="section-title nav-card-header-label"><span class="section-icon">📊</span>Option Snapshot</span>
+      </div>
+      <div class="oi-snap-header-actions">
+        <label class="oi-snap-range"><span>Range</span><select data-summary-range-select onchange="switchSummaryRange(Number(this.value),this)" aria-label="Summary strike range">${typeof buildRangeSelectOptionsHtml === 'function' ? buildRangeSelectOptionsHtml(_summaryRange) : ''}</select></label>
+      </div>
     </div>
+    <div class="dd-empty">Awaiting chain data…</div>
+  </div>`;
+  }
+
+  return `
+  <div class="section-card sc-green" id="chain-summary-card">
+    <div class="section-header oi-snap-toolbar">
+      <div class="oi-snap-title-group">
+        <span class="oi-snap-heading nav-card-header-label">
+          <svg width="20" height="16" viewBox="0 0 20 16" fill="none"><rect x="1" y="5" width="7" height="11" rx="1" fill="var(--ce)"/><rect x="12" y="1" width="7" height="15" rx="1" fill="var(--pe)"/></svg>
+          Option Snapshot
+        </span>
+      </div>
+      <nav class="oi-snap-center-actions" aria-label="Option Snapshot tools">
+        <button type="button" onclick="app.ui.markMarketAction('option-chain');openOptionChainModal()" aria-label="Open the full Option Chain">Option Chain <span aria-hidden="true">↗</span></button>
+        <button type="button" onclick="app.ui.markMarketAction('oi-flow');app.oiFlow.nativeChartMode='chg';openOIDashboardModal()" aria-label="Open the OI change summary">OI Flow <span aria-hidden="true">↗</span></button>
+      </nav>
+      <div class="oi-snap-header-actions">
+        <label class="oi-snap-range"><span>Range</span><select data-summary-range-select onchange="switchSummaryRange(Number(this.value),this)" aria-label="Summary strike range">${typeof buildRangeSelectOptionsHtml === 'function' ? buildRangeSelectOptionsHtml(_summaryRange) : ''}</select></label>
+      </div>
+    </div>
+
+    <div class="oi-snap-content">
+    ${this.buildChainSummaryCardsHtml(d, chain)}
+    ${this.buildOptionChainTableHtml(d, this.chainTableOpen === true)}
     </div>
   </div>`;
 };

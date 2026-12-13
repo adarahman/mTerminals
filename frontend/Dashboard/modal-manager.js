@@ -307,7 +307,12 @@ class ModalManager {
   if(!modal || !host || !table) return;
   table.hidden = false;
   host.appendChild(table);
-  if(typeof app !== 'undefined' && app.chain) app.chain.chainTableOpen = true;
+  if(typeof app !== 'undefined' && app.chain) {
+    app.chain.chainTableOpen = true;
+    if(typeof app.chain.syncOptionChainTable === 'function' && typeof _data !== 'undefined' && _data){
+      app.chain.syncOptionChainTable(_data);
+    }
+  }
   if(typeof setOptionChainLedgerView === 'function' && typeof app !== 'undefined' && app.chain){
     setOptionChainLedgerView(app.chain.chainLedgerView || 'positioning');
   }

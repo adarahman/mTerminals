@@ -391,6 +391,8 @@ class UiControls {
 
     if(
       visible.has('positioning') &&
+      this.marketSegment === 'pulse' &&
+      document.getElementById('sec-greeks-moneyness')?.open &&
       window.resizeGreeksMoneynessChart
     ){
       resizeGreeksMoneynessChart('greeksChart');
@@ -539,6 +541,14 @@ class UiControls {
     || document.getElementById(id.replace(/-static$/,''))
     || document.getElementById(id+'-static');
   if(!el) return;
+
+  // Switching between Market sub-segments (Market Pulse / Option Snapshot)
+  // while already on the Market destination swaps the visible panel in place
+  // beneath .market-overview — scrolling past .market-overview would push the
+  // segment tabs themselves off-screen under the sticky topbar.
+  if(marketSegmentByTarget[id] && prevDestination === 'market'){
+    return;
+  }
   
   const resolvedId=el.id;
   // Tier-3 targets (e.g. iv-hv-skew-detail-card) are <details class="card">

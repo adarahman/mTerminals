@@ -1464,22 +1464,27 @@ class CommodityPricesView {
   _renderSharedMarketPulse(data = this._toSharedDashboardData()) {
     if (window.dashboardInstrumentMode !== 'commodity') return;
     if (typeof isCardClickPending === 'function' && isCardClickPending('greeksMoneyness')) return;
-    const pulseSection = document.querySelector('#commodity-dashboard-slot [data-market-segment="pulse"]');
-    if (pulseSection) pulseSection.id = 'zone-structure';
     const host = document.getElementById('commodity-market-pulse-shared');
     const chainView = typeof app !== 'undefined' && app.chain;
     if (!host || !chainView || typeof chainView.buildGreeksMoneynessHtml !== 'function') return;
     const existingGreeks = host.querySelector('#sec-greeks-moneyness');
-    const greeksOpen = Boolean(existingGreeks && existingGreeks.open);
-    const greeksHtml = chainView.buildGreeksMoneynessHtml(data);
-    host.innerHTML = greeksHtml;
+    if (existingGreeks) {
+      if (host.closest?.('[hidden]')) return;
+      if (typeof chainView.patchGreeksMoneynessSummary === 'function') {
+        chainView.patchGreeksMoneynessSummary(data, host);
+      }
+      if (window.updateGreeksMoneynessChart) {
+        window.updateGreeksMoneynessChart(data);
+      }
+      return;
+    }
+    host.innerHTML = chainView.buildGreeksMoneynessHtml(data);
     const refreshedGreeks = host.querySelector('#sec-greeks-moneyness');
-    if (refreshedGreeks && greeksOpen) refreshedGreeks.open = true;
     if (typeof bindCardClickGuard === 'function' && refreshedGreeks) {
       bindCardClickGuard(refreshedGreeks, 'greeksMoneyness');
     }
     if (window.updateGreeksMoneynessChart) {
-      window.updateGreeksMoneynessChart(data, true);
+      window.updateGreeksMoneynessChart(data);
     }
   }
 

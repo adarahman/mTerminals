@@ -29,6 +29,7 @@ class CurrencyRatesView {
     this.quoteError = '';
     this.chainError = '';
     this._renderedTopBarKey = '';
+    this._dataVersion = 0;
   }
 
   open(symbol = this.symbol) {
@@ -68,6 +69,7 @@ class CurrencyRatesView {
     this.previousChainOi = null;
     this.quoteError = '';
     this.chainError = '';
+    this._dataVersion += 1;
     try { localStorage.setItem('dashboard.currencySymbol', this.symbol); } catch (_) {}
     this.refresh();
     this.refreshChain();
@@ -95,6 +97,7 @@ class CurrencyRatesView {
     this.previousChainOi = null;
     this.quoteError = '';
     this.chainError = '';
+    this._dataVersion += 1;
     this.refresh();
     this.refreshChain();
     this.refreshDashboard();
@@ -277,9 +280,6 @@ class CurrencyRatesView {
       if (typeof app.chain.patchTopBarAndDecision === 'function') {
         app.chain.patchTopBarAndDecision(projected);
       }
-      if (typeof app.chain.patchCurrencyOptionChain === 'function') {
-        app.chain.patchCurrencyOptionChain(projected);
-      }
       return;
     }
     app.chain.renderDashboard(current);
@@ -299,6 +299,7 @@ class CurrencyRatesView {
       if (requestSymbol !== this.symbol || requestExpiry !== this.futuresExpiry) return;
       this.latestQuote = payload.quote || null;
       this.quoteError = '';
+      this._dataVersion += 1;
       const ltp = Number(this.latestQuote?.LTP);
       const chartContext = {
         symbol: this.symbol,
@@ -322,6 +323,7 @@ class CurrencyRatesView {
       console.warn('[currency] quote refresh failed:', error?.message || error);
       if (requestSymbol === this.symbol && requestExpiry === this.futuresExpiry) {
         this.quoteError = error?.message || 'Currency quote unavailable';
+        this._dataVersion += 1;
         this.refreshDashboard();
       }
     } finally { this.loading = false; }
@@ -356,6 +358,7 @@ class CurrencyRatesView {
       this.latestChain = payload;
       this.expiry = payload.chain?.expiry || this.expiry;
       this.chainError = '';
+      this._dataVersion += 1;
       // Chain values update at a slower cadence than the live futures quote.
       // Rebuild the chain once per chain response; quote ticks patch the price
       // nodes in place and do not repeatedly replace the snapshot table.
@@ -365,6 +368,7 @@ class CurrencyRatesView {
       if (requestSymbol === this.symbol && requestExpiry === this.expiry
           && requestFuturesExpiry === this.futuresExpiry) {
         this.chainError = error?.message || 'Currency option chain unavailable';
+        this._dataVersion += 1;
         this.refreshDashboard();
       }
     } finally { this.chainLoading = false; }

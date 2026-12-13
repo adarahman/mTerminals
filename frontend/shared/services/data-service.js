@@ -651,11 +651,20 @@ class DataService {
     // top bar stays on CDS while chain and Capital Flow fall back to NIFTY.
     if (window.dashboardInstrumentMode === 'currency') {
       const source = AppState.wsState;
-      const currencyData = window.currencyRates?.projectPayload(source);
-      if (!currencyData) return;
       const sourceSymbolChanged = source.symbol && this.lastRenderedSymbol
         && source.symbol !== this.lastRenderedSymbol;
+      const currencyVersion = window.currencyRates?._dataVersion ?? 0;
+      const unchangedCurrencyTick = !notYetBuilt && !sourceSymbolChanged
+        && this._lastCurrencyDataVersion === currencyVersion
+        && this._lastCurrencyDataSources === source.dataSources
+        && this._lastCurrencyRefreshTime === (source.refreshTime || '');
+      if (unchangedCurrencyTick) return;
+      const currencyData = window.currencyRates?.projectPayload(source);
+      if (!currencyData) return;
       this.lastRenderedSymbol = source.symbol || this.lastRenderedSymbol;
+      this._lastCurrencyDataVersion = currencyVersion;
+      this._lastCurrencyDataSources = source.dataSources;
+      this._lastCurrencyRefreshTime = source.refreshTime || '';
       if (notYetBuilt || sourceSymbolChanged) {
         this.renderPayload(currencyData);
         if (app.chainDense && typeof app.chainDense.refreshView === 'function') {

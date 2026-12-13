@@ -13,9 +13,10 @@
   // axis — but the tooltip should show the real Greek value the person is
   // actually hovering over, not the normalized fraction it's plotted at.
   let rawByDatasetIndex = [emptyData(), emptyData(), emptyData(), emptyData()];
-  let lastGreeksSignature = null;
-  let lastMainCanvas = null;
-  let lastModalCanvas = null;
+  let latestGreeksPayload = null;
+  let latestPayloadSignature = null;
+  const lastSigByCanvas = {};
+  const lastCanvasElById = {};
 
   // The canvas now lives inside the dashboard's innerHTML template (next to
   // Strategy Payoff), which gets fully rebuilt on every live tick — so the
@@ -36,6 +37,29 @@
   // _draw*OnCanvas(id) helpers being called once per canvas id every
   // render pass.
   const charts = {}; // canvasId -> Chart.js instance
+
+  function isGreeksCanvasVisible(canvasId) {
+    const canvasEl = document.getElementById(canvasId);
+    if (!canvasEl) return false;
+    if (canvasId === 'greeksChart-modal') {
+      const modal = document.getElementById('greeks-chart-modal');
+      return Boolean(modal && modal.classList.contains('open'));
+    }
+    if (canvasId === 'greeksChart') {
+      const card = document.getElementById('sec-greeks-moneyness');
+      if (card) return Boolean(card.open && !card.closest?.('[hidden]'));
+    }
+    return !canvasEl.closest?.('[hidden]');
+  }
+
+  function computeGreeksSignature(atm, rows) {
+    let sig = `${atm}|`;
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      sig += `${r.strike}:${r.cDelta}:${r.cGamma}:${r.cTheta}:${r.cVega};`;
+    }
+    return sig;
+  }
 
   function ensureGreeksChart(canvasId) {
     canvasId = canvasId || 'greeksChart';
@@ -126,8 +150,13 @@
   // otherwise an unchanged data signature can leave a valid chart instance
   // painted as an empty black panel on first open.
   window.resizeGreeksMoneynessChart = function(canvasId) {
-    const chart = ensureGreeksChart(canvasId || 'greeksChart-modal');
+    canvasId = canvasId || 'greeksChart-modal';
+    if (!isGreeksCanvasVisible(canvasId)) return;
+    const chart = ensureGreeksChart(canvasId);
     if (!chart) return;
+    if (latestGreeksPayload && (lastSigByCanvas[canvasId] !== latestPayloadSignature || lastCanvasElById[canvasId] !== chart.canvas)) {
+      window.updateGreeksMoneynessChart(latestGreeksPayload, true);
+    }
     chart.resize();
     chart.update('none');
   };
@@ -144,30 +173,32 @@
   // side/lower strikes for a call). Strikes beyond ±3 steps fold into the
   // Deep OTM / Deep ITM buckets and are averaged together.
   window.updateGreeksMoneynessChart = function(payload, force) {
-    // Update every canvas that currently has a live Chart.js instance —
-    // the inline card (#greeksChart, always present) and the expand
-    // modal's copy (#greeksChart-modal, present once DOM has loaded,
-    // whether or not the modal is currently open). Both stay in lockstep
-    // on every tick, same guarantee _drawPayoffOnCanvas/_drawGexOnCanvas
-    // give the Strategy Payoff / Net GEX expand modals — so opening
-    // either one never shows a stale or empty chart.
-    const mainChart = ensureGreeksChart('greeksChart');
-    const modalChart = ensureGreeksChart('greeksChart-modal');
-    if (!mainChart && !modalChart) return;
     const rows = payload && payload.greeks;
-    const atm  = payload && payload.atm;
+    const atm = payload && payload.atm;
     if (!Array.isArray(rows) || rows.length === 0 || !atm) return;
 
-    // Live payloads contain many fields that do not affect this chart. Skip
-    // Chart.js work entirely when ATM + call Greeks are unchanged.
-    const signature = `${atm}|${rows.map(r => [r.strike,r.cDelta,r.cGamma,r.cTheta,r.cVega].join(':')).join(';')}`;
-    const mainCanvas = mainChart ? mainChart.canvas : null;
-    const modalCanvas = modalChart ? modalChart.canvas : null;
-    const canvasChanged = mainCanvas !== lastMainCanvas || modalCanvas !== lastModalCanvas;
-    if(!force && signature === lastGreeksSignature && !canvasChanged) return;
-    lastGreeksSignature = signature;
-    lastMainCanvas = mainCanvas;
-    lastModalCanvas = modalCanvas;
+    latestGreeksPayload = payload;
+    latestPayloadSignature = null;
+
+    const mainVisible = isGreeksCanvasVisible('greeksChart');
+    const modalVisible = isGreeksCanvasVisible('greeksChart-modal');
+    if (!mainVisible && !modalVisible) return;
+
+    const mainChart = mainVisible ? ensureGreeksChart('greeksChart') : null;
+    const modalChart = modalVisible ? ensureGreeksChart('greeksChart-modal') : null;
+    if (!mainChart && !modalChart) return;
+
+    const signature = computeGreeksSignature(atm, rows);
+    latestPayloadSignature = signature;
+
+    const targets = [];
+    if (mainChart && (force || lastSigByCanvas.greeksChart !== signature || lastCanvasElById.greeksChart !== mainChart.canvas)) {
+      targets.push(['greeksChart', mainChart]);
+    }
+    if (modalChart && (force || lastSigByCanvas['greeksChart-modal'] !== signature || lastCanvasElById['greeksChart-modal'] !== modalChart.canvas)) {
+      targets.push(['greeksChart-modal', modalChart]);
+    }
+    if (!targets.length) return;
 
     const strikes = [...new Set(rows.map(r => r.strike))].sort((a, b) => a - b);
     let step = Infinity;
@@ -242,14 +273,15 @@
     };
     const gammaN = norm(gamma), thetaN = norm(theta), vegaN = norm(vega);
 
-    [mainChart, modalChart].forEach(chart => {
-      if (!chart) return;
+    targets.forEach(([id, chart]) => {
       chart.data.labels = labels;
       chart.data.datasets[0].data = delta;
       chart.data.datasets[1].data = gammaN;
       chart.data.datasets[2].data = thetaN;
       chart.data.datasets[3].data = vegaN;
       chart.update('none'); // 'none' = no re-animation on every tick
+      lastSigByCanvas[id] = signature;
+      lastCanvasElById[id] = chart.canvas;
     });
   };
 })();

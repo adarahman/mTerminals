@@ -180,6 +180,37 @@ function _replaceSnapshotCard(targetCard, html, selector = null) {
   return Boolean(freshCard);
 }
 
+function _syncOpenSnapshotCardBodies(container, d, chainInput = null) {
+  if (!container || !d || !app?.chain?.buildChainSummaryCardsHtml) return;
+  const chain = chainInput || getFilteredChainForRange(d, _summaryRange);
+  const template = document.createElement('template');
+  template.innerHTML = app.chain.buildChainSummaryCardsHtml(d, chain).trim();
+  const selectors = ['.oi-snap-card.pos', '.oi-snap-card--change', '.capital-flow-snap'];
+  selectors.forEach((selector) => {
+    const current = container.querySelector(selector);
+    const fresh = template.content.querySelector(selector);
+    if (!current || !fresh) return;
+    if (current.tagName !== fresh.tagName) {
+      const wasOpen = Boolean(current.open);
+      if (fresh.tagName === 'DETAILS') fresh.open = wasOpen;
+      current.replaceWith(fresh);
+      return;
+    }
+    const isChangeSplitMismatch = selector === '.oi-snap-card--change'
+      && Boolean(current.querySelector('.oi-snap-balance')) !== Boolean(fresh.querySelector('.oi-snap-balance'));
+    if (!current.open && !isChangeSplitMismatch) return;
+    const curBody = current.querySelector('.oi-snap-details-body');
+    const freshBody = fresh.querySelector('.oi-snap-details-body');
+    if (curBody && freshBody && curBody.innerHTML !== freshBody.innerHTML) {
+      curBody.innerHTML = freshBody.innerHTML;
+    }
+    current.className = fresh.className;
+    if (fresh.hasAttribute('data-capital-flow-available')) {
+      current.dataset.capitalFlowAvailable = fresh.dataset.capitalFlowAvailable;
+    }
+  });
+}
+
 function patchChainSummaryHeadlines(card, chain) {
   if (!card) return;
   const totals = computeRangeChainTotals(chain);
@@ -200,7 +231,7 @@ function patchChainSummaryHeadlines(card, chain) {
   const oiSummaryCard = card.querySelector('.oi-snap-card.pos');
   const hadOiData = !(oiSummaryCard?.classList.contains('oi-snap-card--empty') ?? false);
   if (oiSummaryCard && hadOiData !== hasOi && _data) {
-    _replaceSnapshotCard(oiSummaryCard, app.chain.buildChainSummaryHtml(_data), '.oi-snap-card.pos');
+    _replaceSnapshotCard(oiSummaryCard, app.chain.buildChainSummaryCardsHtml(_data, chain), '.oi-snap-card.pos');
   } else {
     const pcrEl = card.querySelector('[data-live-chain-pcr]');
     if (pcrEl) pcrEl.textContent = fmtN(pcr, 2);
@@ -267,17 +298,23 @@ function patchChainSummaryHeadlines(card, chain) {
     capitalCard.querySelectorAll('.oi-snap-title, .oi-snap-head-net').forEach((el) => {
       el.title = capital.flowScopeTitle;
     });
-    const contextMini = capitalCard.querySelector('.capital-context-mini');
-    if (contextMini && typeof app.oiFlow.buildCapitalFlowSnapshotHtml === 'function') {
-      const tpl = document.createElement('template');
-      tpl.innerHTML = app.oiFlow.buildCapitalFlowSnapshotHtml(chain, _data, false).trim();
-      const freshContext = tpl.content.querySelector('.capital-context-mini');
-      if (freshContext && freshContext.innerHTML !== contextMini.innerHTML) {
-        contextMini.innerHTML = freshContext.innerHTML;
+    if (!capital.hasData) {
+      const contextMini = capitalCard.querySelector('.capital-context-mini');
+      if (contextMini && typeof app.oiFlow.buildCapitalFlowSnapshotHtml === 'function') {
+        const tpl = document.createElement('template');
+        tpl.innerHTML = app.oiFlow.buildCapitalFlowSnapshotHtml(chain, _data, false).trim();
+        const freshContext = tpl.content.querySelector('.capital-context-mini');
+        if (freshContext && freshContext.innerHTML !== contextMini.innerHTML) {
+          contextMini.innerHTML = freshContext.innerHTML;
+        }
       }
     }
   }
-  card.querySelectorAll('.oi-snap-card[open]').forEach(_refreshOpenedSnapshotCard);
+  const oiChangeCard = card.querySelector('.oi-snap-card--change');
+  const hadChangeSplit = Boolean(oiChangeCard?.querySelector('.oi-snap-balance'));
+  if (_data && (card.querySelector('.oi-snap-card[open]') || (oiChangeCard && hadChangeSplit !== hasOiChange))) {
+    _syncOpenSnapshotCardBodies(card, _data, chain);
+  }
 }
 
 ChainView.prototype._rerenderChainPanels = function() {
@@ -298,30 +335,27 @@ ChainView.prototype._rerenderChainPanels = function() {
   if(!_data) return;
   if(app.modal && typeof app.modal._updateOptionChainContext === 'function') app.modal._updateOptionChainContext();
 
-  const chain          = getFilteredChain(_data);
-  const atm            = activeAtm(_data);
-  // getVisibleRangeGreeks (metrics.js, IA redesign step 6) — same
-  // visible-range filter as renderDashboard's `greeks`.
-  const greeks         = getVisibleRangeGreeks(_data, chain);
-  const greeksByStrike = new Map();
-  greeks.forEach(row=>{ if(!greeksByStrike.has(row.strike)) greeksByStrike.set(row.strike,row); });
-  const velBlock       = (_data.oiVelocity||[]).find(b=>b.window===_velWin)||(_data.oiVelocity||[])[0];
-  const velByStrike    = {};
-  let velMax=1;
-  if(velBlock&&velBlock.rows) velBlock.rows.forEach(vr=>{
-    velByStrike[vr.strike]=vr;
-  });
-  const oiAnnot        = (_data.decision&&_data.decision.oiAnnotations)||{};
-  for(const r of chain){
-    const ceVel=velByStrike[r.strike]||{};
-    const ceVelocity=Math.abs(ceVel.ceDOI||0), peVelocity=Math.abs(ceVel.peDOI||0);
-    if(ceVelocity>velMax) velMax=ceVelocity;
-    if(peVelocity>velMax) velMax=peVelocity;
-  }
-
   // ── 1. Chain table body ───────────────────────────────────────────────────
   const chainEl = document.getElementById('chain-body');
   if(chainEl){
+    const chain          = getFilteredChain(_data);
+    const atm            = activeAtm(_data);
+    const greeks         = getVisibleRangeGreeks(_data, chain);
+    const greeksByStrike = new Map();
+    greeks.forEach(row=>{ if(!greeksByStrike.has(row.strike)) greeksByStrike.set(row.strike,row); });
+    const velBlock       = (_data.oiVelocity||[]).find(b=>b.window===_velWin)||(_data.oiVelocity||[])[0];
+    const velByStrike    = {};
+    let velMax=1;
+    if(velBlock&&velBlock.rows) velBlock.rows.forEach(vr=>{
+      velByStrike[vr.strike]=vr;
+    });
+    const oiAnnot        = (_data.decision&&_data.decision.oiAnnotations)||{};
+    for(const r of chain){
+      const ceVel=velByStrike[r.strike]||{};
+      const ceVelocity=Math.abs(ceVel.ceDOI||0), peVelocity=Math.abs(ceVel.peDOI||0);
+      if(ceVelocity>velMax) velMax=ceVelocity;
+      if(peVelocity>velMax) velMax=peVelocity;
+    }
     const chainWrap = $i('chain-scroll');
     const previousChainScrollTop = chainWrap ? chainWrap.scrollTop : null;
     const chainViewportKey = `${_data.symbol || ''}|${_data.expiry || ''}|${typeof _chainRange !== 'undefined' ? _chainRange : ''}`;
@@ -405,43 +439,24 @@ ChainView.prototype._rerenderChainPanels = function() {
   const chainSummaryCard = document.getElementById('chain-summary-card');
   const chainSummaryVisible = Boolean(chainSummaryCard && !chainSummaryCard.closest?.('[hidden]'));
   const expandedChain = document.getElementById('option-chain-table');
-  const snapshotDetailsOpen = chainSummaryCard?.querySelector('.oi-snap-card[open]');
+  const summaryChain = chainSummaryVisible ? getFilteredChainForRange(_data, _summaryRange) : null;
   if(chainSummaryVisible && expandedChain && !expandedChain.hidden){
     // Never replace the physical scroll container while it is expanded.
     // A wheel/trackpad gesture targets that exact DOM node; outerHTML
     // replacement detaches it mid-gesture and makes scrolling appear
     // completely broken even when scrollTop is restored afterward.
-    const freshHtml = app.chain.buildChainSummaryHtml(_data);
-    const template = document.createElement('template');
-    template.innerHTML = freshHtml.trim();
-    const freshCard = template.content.firstElementChild;
-    const copyInner = (selector) => {
-      const current = chainSummaryCard.querySelector(selector);
-      const fresh = freshCard && freshCard.querySelector(selector);
-      if(current && fresh) current.innerHTML = fresh.innerHTML;
-    };
-    // Keep the summary and expanded ledger current. During trackpad/wheel
-    // momentum, leave every physical row and its contents untouched; once
-    // the gesture settles, patch values inside the already-mounted rows.
-    // This preserves scrolling without freezing market ticks until close.
-    copyInner('.oi-snap-overview');
-    copyInner('.oi-snap-grid');
-    _bindChainLedgerScrollGuard(expandedChain);
-    if(Date.now() >= _chainLedgerScrollState.activeUntil){
-      _patchExpandedLedgerRows(
-        expandedChain,
-        freshCard && freshCard.querySelector('#option-chain-table'),
-      );
+    if (chainSummaryCard.querySelector('.oi-snap-grid') && summaryChain.length > 0) {
+      patchChainSummaryHeadlines(chainSummaryCard, summaryChain);
     }
-    const currentBadge = chainSummaryCard.querySelector('.oi-snap-badge');
-    const freshBadge = freshCard && freshCard.querySelector('.oi-snap-badge');
-    if(currentBadge && freshBadge) currentBadge.textContent = freshBadge.textContent;
-    chainSummaryCard.dataset.lastHtml = freshHtml;
-  } else if (chainSummaryVisible && !snapshotDetailsOpen && chainSummaryCard.querySelector('.oi-snap-grid')) {
-    // The compact Option Snapshot headlines change on every tick. Update
-    // those values directly and defer the full summary template until its
-    // expandable detail rows or chain table are open.
-    patchChainSummaryHeadlines(chainSummaryCard, getFilteredChainForRange(_data, _summaryRange));
+    _bindChainLedgerScrollGuard(expandedChain);
+    if(Date.now() >= _chainLedgerScrollState.activeUntil && typeof app.chain.syncOptionChainTable === 'function'){
+      app.chain.syncOptionChainTable(_data);
+    }
+  } else if (chainSummaryVisible && chainSummaryCard.querySelector('.oi-snap-grid') && summaryChain.length > 0) {
+    // Patch Option Snapshot headlines and any open detail bodies in place
+    // without replacing #chain-summary-card's outerHTML or rebuilding the
+    // hidden #option-chain-table rows on every tick.
+    patchChainSummaryHeadlines(chainSummaryCard, summaryChain);
   } else patchOuterHtmlIfChanged('chain-summary-card', () => app.chain.buildChainSummaryHtml(_data), {
     guardKey: 'chainSummary',
     bindGuard: true,
@@ -607,19 +622,26 @@ ChainView.prototype._rerenderChainPanels = function() {
 
   const greeksMoneynessCard = document.getElementById('sec-greeks-moneyness');
   if (greeksMoneynessCard && !greeksMoneynessCard.closest?.('[hidden]')) {
+    this.patchGreeksMoneynessSummary(_data, greeksMoneynessCard);
     if (window.updateGreeksMoneynessChart) window.updateGreeksMoneynessChart(_data);
-    const atmGreekText = {
-      'atm-greeks-heading': `ATM ${fmtI(_data.atm)}`,
-      'atm-greek-delta': fmtN(_data.atmDelta,4),
-      'atm-greek-gamma': fmtN(_data.atmGamma,4),
-      'atm-greek-theta': fmtN(_data.atmTheta,2),
-      'atm-greek-vega': fmtN(_data.atmVega,2)
-    };
-    Object.entries(atmGreekText).forEach(([id,value]) => {
-      const el = document.getElementById(id);
-      if(el) el.textContent = value;
-    });
   }
+};
+
+ChainView.prototype.patchGreeksMoneynessSummary = function(d, root = document) {
+  if (!d || !root) return;
+  const atmHeading = root.querySelector?.('.atm-greeks-summary');
+  if (atmHeading) atmHeading.setAttribute('aria-label', `ATM Greeks at ${fmtI(d.atm)}`);
+  const atmGreekText = {
+    'atm-greeks-heading': `ATM ${fmtI(d.atm)}`,
+    'atm-greek-delta': fmtN(d.atmDelta, 4),
+    'atm-greek-gamma': fmtN(d.atmGamma, 4),
+    'atm-greek-theta': fmtN(d.atmTheta, 2),
+    'atm-greek-vega': fmtN(d.atmVega, 2),
+  };
+  Object.entries(atmGreekText).forEach(([id, value]) => {
+    const el = root.querySelector ? (root.querySelector(`#${id}`) || document.getElementById(id)) : document.getElementById(id);
+    if (el && el.textContent !== value) el.textContent = value;
+  });
 };
 
 // These detailed analytics sections are collapsed by default. Don't build
@@ -632,32 +654,6 @@ const _lazyAnalyticsCards = {
   'advanced-analytics-card': () => app.chain.buildAdvancedAnalyticsHtml(_data),
 };
 
-function _refreshOpenedSnapshotCard(card) {
-  if (!card || !card.open || !_data) return;
-  const selector = card.classList.contains('capital-flow-snap')
-    ? '.capital-flow-snap'
-    : card.classList.contains('info') ? '.oi-snap-card--change' : '.oi-snap-card.pos';
-  const template = document.createElement('template');
-  template.innerHTML = app.chain.buildChainSummaryHtml(_data).trim();
-  const freshCard = template.content.querySelector(selector);
-  if (!freshCard) return;
-
-  const wasOpen = card.open;
-  if (card.tagName !== freshCard.tagName) {
-    freshCard.open = wasOpen;
-    card.replaceWith(freshCard);
-    return;
-  }
-  card.className = freshCard.className;
-  card.innerHTML = freshCard.innerHTML;
-  if (freshCard.hasAttribute('data-capital-flow-available')) {
-    card.dataset.capitalFlowAvailable = freshCard.dataset.capitalFlowAvailable;
-  }
-  if (freshCard.hasAttribute('ontoggle')) card.setAttribute('ontoggle', freshCard.getAttribute('ontoggle'));
-  else card.removeAttribute('ontoggle');
-  card.open = wasOpen;
-}
-
 let _snapshotToggleRefreshScheduled = false;
 document.addEventListener('toggle', (event) => {
   const card = event.target;
@@ -667,8 +663,10 @@ document.addEventListener('toggle', (event) => {
   _snapshotToggleRefreshScheduled = true;
   requestAnimationFrame(() => {
     _snapshotToggleRefreshScheduled = false;
-    document.querySelectorAll('#chain-summary-card .oi-snap-card[open]')
-      .forEach(_refreshOpenedSnapshotCard);
+    const summaryCard = document.getElementById('chain-summary-card');
+    if (summaryCard && _data) {
+      _syncOpenSnapshotCardBodies(summaryCard, _data);
+    }
   });
 }, true);
 

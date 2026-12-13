@@ -707,6 +707,8 @@ ChainView.prototype.renderDashboard = function(d) {
   // Workspace navigation belongs to the persistent product rail.
   // The old in-content workspace tab strip has been retired.
 
+  h += this.buildMarketOverviewHtml(activeMarketSegment);
+
   h += `<section id="workspace-positioning" class="dashboard-workspace" data-dashboard-workspace="positioning"${workspaceVisible('positioning')?'':' hidden'}>`;
 
   // NOTE: Conviction Multiplier Gauge moved into Advanced Analytics
@@ -785,7 +787,6 @@ ChainView.prototype.renderDashboard = function(d) {
   // exploration tools, not part of the Home decision overview.
   h += '</section>';
   h += this.buildAnalyticsOverviewHtml(activeAnalyticsSegment);
-  h += this.buildMarketOverviewHtml(activeMarketSegment);
   h += this.buildAnalyticsWorkspacesHtml(d, { includeOverview: false, visibleWorkspaces });
   h += '<div id="decision-risk-plan-dock"></div>';
 
@@ -856,6 +857,11 @@ ChainView.prototype.renderDashboard = function(d) {
   }
   
   $i('dashboard').innerHTML = h;
+  const renderedChainTable = document.getElementById('option-chain-table');
+  if (renderedChainTable) {
+    renderedChainTable._syncedPayload = d;
+    renderedChainTable._syncedRange = typeof _chainRange !== 'undefined' ? _chainRange : '';
+  }
   // Analytics opens on institutional positioning, then participant flow,
   // before the deeper validation workspace.
   const institutionalWorkspace = document.getElementById('workspace-institutional');
