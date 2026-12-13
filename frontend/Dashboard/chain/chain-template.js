@@ -1178,27 +1178,85 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
     const wallRow = strike => wallChain.find(row => Number(row.strike) === Number(strike));
     const ceWallStrike = Number(d.ceWall) || null;
     const peWallStrike = Number(d.peWall) || null;
-    const ceWallRow = ceWallStrike == null ? null : wallRow(ceWallStrike);
-    const peWallRow = peWallStrike == null ? null : wallRow(peWallStrike);
     // A keyed delta can briefly leave the authoritative wall outside the
     // currently filtered rows. Missing is not zero OI: keep the last valid
     // value for that same side/strike until a positive replacement arrives.
     // Keying by strike prevents an old wall's OI leaking into a new wall.
     this._wallOiCache = this._wallOiCache || { ce: new Map(), pe: new Map() };
-    const stableWallOi = (side, strike, row, field) => {
-      if(strike == null) return null;
-      const current = row ? Number(row[field]) : NaN;
-      if(Number.isFinite(current) && current > 0){
-        this._wallOiCache[side].set(strike, current);
+    this._wallPremCache = this._wallPremCache || { ce: new Map(), pe: new Map() };
+    const stableWallMetric = (cache, side, strike, value) => {
+      if (strike == null) return null;
+      const current = Number(value);
+      if (Number.isFinite(current) && current > 0) {
+        cache[side].set(strike, current);
         return current;
       }
-      return this._wallOiCache[side].get(strike) ?? null;
+      return cache[side].get(strike) ?? null;
     };
+    const rowSidePremium = (row, side) => {
+      if (!row) return null;
+      const lockedField = side === 'ce' ? 'cePremiumLocked' : 'pePremiumLocked';
+      const lockedVal = Number(row[lockedField]);
+      if (Number.isFinite(lockedVal) && lockedVal >= 0) return lockedVal;
+      const oiVal = Number(row[side === 'ce' ? 'ceOI' : 'peOI']);
+      const ltpVal = Number(row[side === 'ce' ? 'ceLTP' : 'peLTP']);
+      if (Number.isFinite(oiVal) && oiVal > 0 && Number.isFinite(ltpVal) && ltpVal >= 0) {
+        return oiVal * ltpVal;
+      }
+      return null;
+    };
+    const resolveCapitalWallStrike = (side, explicitStrike) => {
+      const explicit = Number(explicitStrike);
+      if (Number.isFinite(explicit) && explicit > 0) return explicit;
+      let bestStrike = null, bestPrem = -1;
+      const refSpot = Number(d.spot);
+      wallChain.forEach(row => {
+        const k = Number(row && row.strike);
+        if (!Number.isFinite(k)) return;
+        if (Number.isFinite(refSpot) && refSpot > 0) {
+          if (side === 'ce' && k < refSpot) return;
+          if (side === 'pe' && k > refSpot) return;
+        }
+        const prem = rowSidePremium(row, side);
+        if (prem != null && prem > bestPrem) {
+          bestPrem = prem;
+          bestStrike = k;
+        }
+      });
+      return bestStrike;
+    };
+    const buildWallSide = (side, oiStrikeRaw, capStrikeExplicit) => {
+      const oiStrike = Number(oiStrikeRaw) || null;
+      const capStrike = resolveCapitalWallStrike(side, capStrikeExplicit);
+      const oiRow = oiStrike == null ? null : wallRow(oiStrike);
+      const capRow = capStrike == null ? null : wallRow(capStrike);
+      const oiField = side === 'ce' ? 'ceOI' : 'peOI';
+      const oiVal = stableWallMetric(this._wallOiCache, side, oiStrike, oiRow ? oiRow[oiField] : null);
+      const oiPrem = stableWallMetric(this._wallPremCache, side, oiStrike, rowSidePremium(oiRow, side));
+      const capPrem = stableWallMetric(this._wallPremCache, side, capStrike, rowSidePremium(capRow, side));
+      let sideTotalPrem = 0, hasPrem = false;
+      wallChain.forEach(row => {
+        const p = rowSidePremium(row, side);
+        if (p != null) { sideTotalPrem += p; hasPrem = true; }
+      });
+      return {
+        oiStrike,
+        oiVal,
+        oiPrem,
+        capStrike,
+        capPrem,
+        sideTotalPrem: hasPrem && sideTotalPrem > 0 ? sideTotalPrem : null,
+      };
+    };
+    const ceWallData = buildWallSide('ce', ceWallStrike, d.capitalCeWallStrike);
+    const peWallData = buildWallSide('pe', peWallStrike, d.capitalPeWallStrike);
     const wallBuild = {
-      ceStrike: ceWallStrike,
-      ceVal: stableWallOi('ce', ceWallStrike, ceWallRow, 'ceOI'),
-      peStrike: peWallStrike,
-      peVal: stableWallOi('pe', peWallStrike, peWallRow, 'peOI'),
+      ceStrike: ceWallData.oiStrike,
+      ceVal: ceWallData.oiVal,
+      peStrike: peWallData.oiStrike,
+      peVal: peWallData.oiVal,
+      ce: ceWallData,
+      pe: peWallData,
     };
 
     // ── SHORT HORIZON ─────────────────────────────────────────
@@ -1426,21 +1484,135 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
           <button type="button" class="decision-confirmation-chip decision-confirmation-chip--${confirmationTone}" onclick="secJump('zone-advanced-analytics')" title="${escapeHtml(confirmationTitle)}" aria-label="Confirmation: ${escapeHtml(confirmationStatus)}. Open Advanced Analytics"><span>Confirmation</span><strong>${escapeHtml(confirmationStatus)}</strong></button>
         </div>
         <div class="decision-flow-level-grid">
-          <div class="decision-flow-level-max-pain"><span>Max Pain</span><strong>${d.maxPain!=null?fmtI(d.maxPain):'—'}</strong></div>
-          <div><span>ATM</span><strong>${atm?fmtI(atm):'—'}</strong></div>
+          ${(() => {
+            const mpVal = d.maxPain != null ? Number(d.maxPain) : null;
+            const mpDetails = d.maxPainDetails && typeof d.maxPainDetails === 'object' ? d.maxPainDetails : null;
+            let ceWorthZero = mpDetails ? Number(mpDetails.ceWorthlessAbove) : NaN;
+            let peWorthZero = mpDetails ? Number(mpDetails.peWorthlessBelow) : NaN;
+            let isPremiumAdjusted = Boolean(mpDetails && mpDetails.premiumAdjusted);
+            if ((!Number.isFinite(ceWorthZero) || !Number.isFinite(peWorthZero)) && mpVal != null && Array.isArray(d.chain)) {
+              ceWorthZero = 0;
+              peWorthZero = 0;
+              d.chain.forEach(row => {
+                const k = Number(row && row.strike);
+                if (!Number.isFinite(k)) return;
+                const cOi = Math.max(0, Number(row.ceOI) || 0);
+                const pOi = Math.max(0, Number(row.peOI) || 0);
+                const cLtp = Math.max(0, Number(row.ceLTP) || 0);
+                const pLtp = Math.max(0, Number(row.peLTP) || 0);
+                if (cLtp > 0 || pLtp > 0) isPremiumAdjusted = true;
+                if (k >= mpVal) ceWorthZero += cOi * cLtp;
+                if (k <= mpVal) peWorthZero += pOi * pLtp;
+              });
+            }
+            const totalWorthZero = (Number.isFinite(ceWorthZero) ? ceWorthZero : 0) + (Number.isFinite(peWorthZero) ? peWorthZero : 0);
+            const hasWorthZero = mpVal != null && totalWorthZero > 0;
+            const aboveMaxWorthZero = hasWorthZero && ceWorthZero > peWorthZero;
+            const mpDirHtml = hasWorthZero
+              ? `<span class="max-pain-dir ${aboveMaxWorthZero ? 'up' : 'down'}" aria-label="${aboveMaxWorthZero ? 'Above max worth zero' : 'Below max worth zero'}">${aboveMaxWorthZero ? '▲' : '▼'}</span>`
+              : '';
+            const mpStrikeLabel = mpVal != null ? fmtI(mpVal) : '—';
+            const popoverHtml = mpVal != null ? `
+              <div id="max-pain-breakdown" class="max-pain-popover" role="tooltip">
+                <div class="max-pain-popover-head">
+                  <span class="max-pain-popover-title">Max Pain · ${mpStrikeLabel}</span>
+                  <span class="max-pain-popover-badge">${isPremiumAdjusted ? 'Premium-adjusted' : 'OI-only'}</span>
+                </div>
+                ${hasWorthZero ? `
+                <div class="max-pain-popover-rows">
+                  <div class="max-pain-popover-row">
+                    <span class="max-pain-popover-label">Above (≥ ${mpStrikeLabel})</span>
+                    <strong class="max-pain-popover-val ce">₹${fmtCrLK(ceWorthZero)}</strong>
+                    <small>CE worth zero</small>
+                  </div>
+                  <div class="max-pain-popover-row">
+                    <span class="max-pain-popover-label">Below (≤ ${mpStrikeLabel})</span>
+                    <strong class="max-pain-popover-val pe">₹${fmtCrLK(peWorthZero)}</strong>
+                    <small>PE worth zero</small>
+                  </div>
+                  <div class="max-pain-popover-row max-pain-popover-row--total">
+                    <span class="max-pain-popover-label">Total worth zero</span>
+                    <strong class="max-pain-popover-val">₹${fmtCrLK(totalWorthZero)}</strong>
+                    <small>at expiry</small>
+                  </div>
+                </div>` : `
+                <div class="max-pain-popover-note">Breakeven-adjusted expiry level (premiums unavailable for breakdown).</div>`}
+              </div>` : '';
+            const mpValueHtml = mpVal != null
+              ? `<button type="button" class="strike-link max-pain-strike-link" onclick="event.stopPropagation();openOptionChainAtStrike(${mpVal})" title="Investigate ${mpStrikeLabel} strike" aria-label="Investigate Max Pain strike ${mpStrikeLabel}">${mpStrikeLabel}</button>${mpDirHtml}`
+              : mpStrikeLabel;
+            return `<div class="decision-flow-level-max-pain${mpVal != null ? ' max-pain-hover' : ''}"${mpVal != null ? ' tabindex="0" aria-expanded="false" aria-describedby="max-pain-breakdown"' : ''}><span class="${mpVal != null ? 'info-tip-label' : ''}">Max Pain</span><strong>${mpValueHtml}</strong>${popoverHtml}</div>`;
+          })()}
+          <div class="decision-flow-level-atm"><span>ATM</span><strong>${atm?fmtI(atm):'—'}</strong></div>
         </div>
         <div class="oic-tile decision-flow-walls">
-          ${wallBuild.ceStrike!==null ? `
-          <div class="oic-build-row">
-            <span>CE Wall</span>
-            <span><button class="strike-link ce" onclick="event.stopPropagation();openOptionChainAtStrike(${wallBuild.ceStrike})">${fmtI(wallBuild.ceStrike)}</button><span class="delta up">${wallBuild.ceVal == null ? '—' : `▲${fmtK(wallBuild.ceVal)}`}</span></span>
-          </div>` : ''}
-          ${wallBuild.peStrike!==null ? `
-          <div class="oic-build-row">
-            <span>PE Wall</span>
-            <span><button class="strike-link pe" onclick="event.stopPropagation();openOptionChainAtStrike(${wallBuild.peStrike})">${fmtI(wallBuild.peStrike)}</button><span class="delta up">${wallBuild.peVal == null ? '—' : `▲${fmtK(wallBuild.peVal)}`}</span></span>
-          </div>` : ''}
-          ${wallBuild.ceStrike===null && wallBuild.peStrike===null ? '<div class="oic-empty">—</div>' : ''}
+          ${(() => {
+            const spotRef = Number(d.spot);
+            const renderWallTile = (side, label, wall) => {
+              const primaryStrike = wall.oiStrike ?? wall.capStrike;
+              if (primaryStrike == null) return '';
+              const sideUpper = side.toUpperCase();
+              const isSplit = wall.capStrike != null && wall.oiStrike != null && wall.capStrike !== wall.oiStrike;
+              const aligned = wall.capStrike != null && wall.oiStrike != null && wall.capStrike === wall.oiStrike;
+              const capStrike = wall.capStrike ?? wall.oiStrike;
+              const capPremVal = wall.capPrem ?? wall.oiPrem;
+              const capSharePct = (wall.capPrem != null && wall.sideTotalPrem > 0)
+                ? (wall.capPrem / wall.sideTotalPrem) * 100
+                : null;
+              const refStrike = wall.capStrike ?? wall.oiStrike;
+              const distPts = (Number.isFinite(spotRef) && spotRef > 0 && refStrike != null)
+                ? (refStrike - spotRef)
+                : null;
+              const distPct = (distPts != null && spotRef > 0) ? (distPts / spotRef) * 100 : null;
+              const distLabel = distPts == null
+                ? '—'
+                : `${distPts >= 0 ? '+' : '−'}${Math.round(Math.abs(distPts)).toLocaleString('en-IN')} pts (${distPct >= 0 ? '+' : '−'}${Math.abs(distPct).toFixed(1)}%)`;
+              const badgeText = aligned ? 'OI + Capital aligned' : isSplit ? 'OI vs Capital' : 'OI Wall';
+              const popoverId = `${side}-wall-breakdown`;
+              const roleLabel = side === 'ce' ? 'Resistance' : 'Support';
+              return `
+          <div class="oic-build-row oic-build-row--${side} max-pain-hover" tabindex="0" aria-expanded="false" aria-describedby="${popoverId}">
+            <span class="wall-side-label info-tip-label">${label}</span>
+            <span class="wall-stack wall-stack--oi">
+              <button class="strike-link ${side}" onclick="event.stopPropagation();openOptionChainAtStrike(${primaryStrike})">${fmtI(primaryStrike)}</button>
+              <span class="delta up">${wall.oiVal == null ? '—' : `▲${fmtK(wall.oiVal)}`}</span>
+            </span>
+            <span class="wall-stack wall-stack--cap">
+              <span class="wall-cap-line"><span class="wall-cap-tag">Cap</span>${capStrike != null ? `<button class="strike-link ${side}" onclick="event.stopPropagation();openOptionChainAtStrike(${capStrike})">${fmtI(capStrike)}</button>` : '<span>—</span>'}</span>
+              <span class="wall-cap-val">${capPremVal != null ? `₹${fmtCrLK(capPremVal)}` : '—'}</span>
+            </span>
+            <div id="${popoverId}" class="max-pain-popover wall-popover wall-popover--${side}" role="tooltip">
+              <div class="max-pain-popover-head">
+                <span class="max-pain-popover-title">${label} · ${roleLabel}</span>
+                <span class="wall-popover-head-actions">
+                  <span class="max-pain-popover-badge">${badgeText}</span>
+                  <button type="button" class="wall-popover-close" aria-label="Close ${label} breakdown">×</button>
+                </span>
+              </div>
+              <div class="max-pain-popover-rows">
+                <div class="max-pain-popover-row">
+                  <span class="max-pain-popover-label">OI Wall · ${wall.oiStrike != null ? fmtI(wall.oiStrike) : '—'}</span>
+                  <strong class="max-pain-popover-val ${side}">${wall.oiVal == null ? '—' : `${fmtK(wall.oiVal)} OI`}</strong>
+                  <small>${wall.oiPrem != null ? `₹${fmtCrLK(wall.oiPrem)}` : 'no LTP'}</small>
+                </div>
+                <div class="max-pain-popover-row">
+                  <span class="max-pain-popover-label">Cap Wall · ${wall.capStrike != null ? fmtI(wall.capStrike) : '—'}</span>
+                  <strong class="max-pain-popover-val ${side}">${wall.capPrem != null ? `₹${fmtCrLK(wall.capPrem)}` : '—'}</strong>
+                  <small>${capSharePct != null ? `${capSharePct.toFixed(1)}% of ${sideUpper}` : 'premium'}</small>
+                </div>
+                <div class="max-pain-popover-row max-pain-popover-row--total">
+                  <span class="max-pain-popover-label">From Spot · ${distLabel}</span>
+                  <strong class="max-pain-popover-val">${wall.sideTotalPrem != null ? `₹${fmtCrLK(wall.sideTotalPrem)}` : '—'}</strong>
+                  <small>total ${sideUpper}</small>
+                </div>
+              </div>
+            </div>
+          </div>`;
+            };
+            const ceHtml = renderWallTile('ce', 'CE Wall', wallBuild.ce);
+            const peHtml = renderWallTile('pe', 'PE Wall', wallBuild.pe);
+            return (ceHtml || peHtml) ? `${ceHtml}${peHtml}` : '<div class="oic-empty">—</div>';
+          })()}
         </div>
       </section>
     </div>
@@ -2139,15 +2311,11 @@ ChainView.prototype._buildGlanceChipsHtml = function(d) {
     ? `<button type="button" class="glance-chip glance-chip--link" onclick="openGreeksModal()" title="Open the per-strike Greeks &amp; Net GEX table"><span>Chart</span><strong>Greeks / GEX ↗</strong></button>`
     : '';
 
-  const fallbackChain = !finite(d.totalPCR) && Array.isArray(d.chain) && d.chain.length
-    && typeof getFilteredChain === 'function' && typeof computeRangeChainTotals === 'function'
-    ? computeRangeChainTotals(getFilteredChain(d))
-    : null;
-  const resolvedPcr = finite(d.totalPCR) ? Number(d.totalPCR)
-    : (fallbackChain && finite(fallbackChain.pcr) ? Number(fallbackChain.pcr) : null);
-  if (resolvedPcr != null) {
-    const doi = finite(d.oiChgPCR) ? ` · ΔOI ${fmtN(d.oiChgPCR, 2)}` : '';
-    chip('PCR', `${fmtN(resolvedPcr, 2)}${doi}`, '', 'Put/Call open-interest ratio across visible strikes');
+  const theta = typeof getThetaDecayMetric === 'function' ? getThetaDecayMetric(greeks, atm, d) : null;
+  if (theta && theta.available) {
+    const fast = theta.thetaPct > (typeof THETA_DECAY_ALERT_THRESHOLD_PCT === 'number' ? THETA_DECAY_ALERT_THRESHOLD_PCT : Infinity);
+    chip('Theta', `${fmtN(theta.thetaPct, 1)}%/day${fast ? ' · fast decay' : ''}`,
+      fast ? 'caution' : '', 'Estimated daily theta decay at the ATM strike');
   }
 
   const netGex = greeks.length && !d.optionsUnavailable && typeof computeNetGEX === 'function'
@@ -2155,16 +2323,39 @@ ChainView.prototype._buildGlanceChipsHtml = function(d) {
     : NaN;
   if (Number.isFinite(netGex)) {
     const flip = typeof computeGammaFlip === 'function' ? computeGammaFlip(greeks, atm) : null;
-    const flipText = flip ? ` · Flip ${fmtI(flip.strike)}` : '';
-    chip('GEX', `${netGex < 0 ? 'Short gamma' : 'Long gamma'} · ${fmtN(netGex, 2)}B${flipText}`,
+    const flipHtml = flip ? `<small class="glance-chip-sub">Flip ${fmtI(flip.strike)}</small>` : '';
+    chip('GEX', `${netGex < 0 ? 'Short gamma' : 'Long gamma'} · ${fmtN(netGex, 2)}B${flipHtml}`,
       netGex < 0 ? 'caution' : 'positive', 'Net gamma exposure across visible strikes');
   }
 
-  const theta = typeof getThetaDecayMetric === 'function' ? getThetaDecayMetric(greeks, atm, d) : null;
-  if (theta && theta.available) {
-    const fast = theta.thetaPct > (typeof THETA_DECAY_ALERT_THRESHOLD_PCT === 'number' ? THETA_DECAY_ALERT_THRESHOLD_PCT : Infinity);
-    chip('Theta', `${fmtN(theta.thetaPct, 1)}%/day${fast ? ' · fast decay' : ''}`,
-      fast ? 'caution' : '', 'Estimated daily theta decay at the ATM strike');
+  const pcrChain = typeof getFilteredChain === 'function' ? getFilteredChain(d) : (Array.isArray(d.chain) ? d.chain : []);
+  const fallbackChain = !finite(d.totalPCR) && Array.isArray(pcrChain) && pcrChain.length
+    && typeof computeRangeChainTotals === 'function'
+    ? computeRangeChainTotals(pcrChain)
+    : null;
+  const resolvedPcr = finite(d.totalPCR) ? Number(d.totalPCR)
+    : (fallbackChain && finite(fallbackChain.pcr) ? Number(fallbackChain.pcr) : null);
+  if (resolvedPcr != null) {
+    const chgRows = Array.isArray(d.chain) && d.chain.length ? d.chain : pcrChain;
+    const hasOiChg = Array.isArray(chgRows) && chgRows.some(r => finite(r.ceChgOI) || finite(r.peChgOI));
+    let pcrShift = null;
+    if (hasOiChg) {
+      const sumCe = chgRows.reduce((s, r) => s + (Number(r.ceOI) || 0), 0);
+      const sumPe = chgRows.reduce((s, r) => s + (Number(r.peOI) || 0), 0);
+      const sumCeChg = chgRows.reduce((s, r) => s + (Number(r.ceChgOI) || 0), 0);
+      const sumPeChg = chgRows.reduce((s, r) => s + (Number(r.peChgOI) || 0), 0);
+      const prevCe = sumCe - sumCeChg;
+      const prevPe = sumPe - sumPeChg;
+      if (sumCe > 0 && prevCe > 0) {
+        pcrShift = (sumPe / sumCe) - (prevPe / prevCe);
+      }
+    }
+    const shiftCls = pcrShift > 0 ? 'up' : pcrShift < 0 ? 'down' : 'flat';
+    const shiftHtml = pcrShift != null && Number.isFinite(pcrShift)
+      ? ` <em class="glance-pcr-shift ${shiftCls}">${pcrShift >= 0 ? '▲' : '▼'}${fmtN(Math.abs(pcrShift), 2)}</em>`
+      : '';
+    const doi = finite(d.oiChgPCR) ? ` · ΔOI ${fmtN(d.oiChgPCR, 2)}` : '';
+    chip('PCR', `${fmtN(resolvedPcr, 2)}${shiftHtml}${doi}`, '', 'Put/Call open-interest ratio and PCR change across visible strikes');
   }
 
   const vel5 = (d.oiVelocity || []).find(b => Number(b.window) === 5);

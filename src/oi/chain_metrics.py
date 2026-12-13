@@ -28,6 +28,8 @@ from oi.pricing import (
 __all__ = [
     "_atm_window",
     "compute_max_pain",
+    "compute_max_pain_details",
+    "compute_max_pain_details_from_oi",
     "compute_max_pain_from_oi",
     "compute_total_pcr",
     "compute_oi_change_pcr",
@@ -76,24 +78,94 @@ def _atm_window(df: pd.DataFrame, atm: float, strike_step: int,
 # O(n^2) calculation existed only inside oi_flow.py, used locally there)
 # ===========================================================================
 
-def compute_max_pain_from_oi(strikes, ce_oi: dict, pe_oi: dict):
-    """Canonical O(n^2) max-pain strike calculation shared across segments."""
-    if not strikes:
-        return None
+def _nonneg_float(value) -> float:
+    """Parse value as a non-negative finite float, defaulting to 0.0."""
+    parsed = _safe_num(value, 0.0)
+    return parsed if math.isfinite(parsed) and parsed > 0.0 else 0.0
+
+
+def compute_max_pain_details_from_oi(
+    strikes,
+    ce_oi: dict,
+    pe_oi: dict,
+    ce_ltp: dict | None = None,
+    pe_ltp: dict | None = None,
+) -> dict:
+    """Compute Max Pain strike and worthless-premium breakdown at expiry.
+
+    When option premiums (``ce_ltp`` / ``pe_ltp``) are provided, each strike's
+    net seller pain beyond collected premium is:
+    - Calls at strike ``K``: ``CE_OI * max(0, (S - K) - CE_LTP)``
+    - Puts at strike ``K``: ``PE_OI * max(0, (K - S) - PE_LTP)``
+    If ``ce_ltp`` and ``pe_ltp`` are omitted (or zero), this reduces to the
+    classic intrinsic OI max-pain formulation.
+    """
+    strikes_list = [k for k in (strikes or []) if k is not None]
+    if not strikes_list:
+        return {
+            "strike": None,
+            "ce_worthless_above": 0.0,
+            "pe_worthless_below": 0.0,
+            "total_worthless": 0.0,
+            "premium_adjusted": False,
+        }
+    ce_ltp_map = ce_ltp or {}
+    pe_ltp_map = pe_ltp or {}
+    rows = [
+        (
+            k,
+            _nonneg_float(ce_oi.get(k, 0)),
+            _nonneg_float(pe_oi.get(k, 0)),
+            _nonneg_float(ce_ltp_map.get(k, 0)),
+            _nonneg_float(pe_ltp_map.get(k, 0)),
+        )
+        for k in strikes_list
+    ]
+    premium_adjusted = any(c_prem > 0.0 or p_prem > 0.0 for _, _, _, c_prem, p_prem in rows)
     best_strike, best_loss = None, None
-    for candidate in strikes:
+    for candidate in strikes_list:
         loss = 0.0
-        for k in strikes:
+        for k, c_oi, p_oi, c_prem, p_prem in rows:
             if candidate > k:
-                loss += ce_oi.get(k, 0) * (candidate - k)
+                net_call = (candidate - k) - c_prem
+                if net_call > 0.0:
+                    loss += c_oi * net_call
             elif candidate < k:
-                loss += pe_oi.get(k, 0) * (k - candidate)
+                net_put = (k - candidate) - p_prem
+                if net_put > 0.0:
+                    loss += p_oi * net_put
         if best_loss is None or loss < best_loss:
             best_loss, best_strike = loss, candidate
-    return best_strike
+    ce_worthless_above = sum(
+        c_oi * c_prem for k, c_oi, _, c_prem, _ in rows if k >= best_strike
+    )
+    pe_worthless_below = sum(
+        p_oi * p_prem for k, _, p_oi, _, p_prem in rows if k <= best_strike
+    )
+    return {
+        "strike": best_strike,
+        "ce_worthless_above": round(ce_worthless_above, 2),
+        "pe_worthless_below": round(pe_worthless_below, 2),
+        "total_worthless": round(ce_worthless_above + pe_worthless_below, 2),
+        "premium_adjusted": premium_adjusted,
+    }
 
 
-def compute_max_pain(df: pd.DataFrame) -> float:
+def compute_max_pain_from_oi(
+    strikes,
+    ce_oi: dict,
+    pe_oi: dict,
+    ce_ltp: dict | None = None,
+    pe_ltp: dict | None = None,
+):
+    """Canonical O(n^2) max-pain strike calculation shared across segments."""
+    return compute_max_pain_details_from_oi(
+        strikes, ce_oi, pe_oi, ce_ltp=ce_ltp, pe_ltp=pe_ltp
+    )["strike"]
+
+
+def compute_max_pain_details(df: pd.DataFrame) -> dict:
+    """Compute Max Pain strike and worthless-premium breakdown from a chain DataFrame."""
     chain = df.dropna(subset=['StrikePrice']).copy()
     chain['CE_OI'] = chain['CE_OI'].fillna(0)
     chain['PE_OI'] = chain['PE_OI'].fillna(0)
@@ -101,7 +173,23 @@ def compute_max_pain(df: pd.DataFrame) -> float:
     strikes = chain['StrikePrice'].tolist()
     ce_oi = dict(zip(chain['StrikePrice'], chain['CE_OI']))
     pe_oi = dict(zip(chain['StrikePrice'], chain['PE_OI']))
-    return compute_max_pain_from_oi(strikes, ce_oi, pe_oi)
+    ce_ltp = (
+        dict(zip(chain['StrikePrice'], chain['CE_LTP'].fillna(0)))
+        if 'CE_LTP' in chain.columns
+        else None
+    )
+    pe_ltp = (
+        dict(zip(chain['StrikePrice'], chain['PE_LTP'].fillna(0)))
+        if 'PE_LTP' in chain.columns
+        else None
+    )
+    return compute_max_pain_details_from_oi(
+        strikes, ce_oi, pe_oi, ce_ltp=ce_ltp, pe_ltp=pe_ltp
+    )
+
+
+def compute_max_pain(df: pd.DataFrame) -> float:
+    return compute_max_pain_details(df)["strike"]
 
 
 def compute_oi_change_pcr(df: pd.DataFrame) -> float:

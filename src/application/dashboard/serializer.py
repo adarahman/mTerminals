@@ -379,6 +379,13 @@ def export_dashboard_json(
 
         "maxPain":       _to_int(ctx_dict.get("max_pain",      0)),
         "maxPainDist":   _r(ctx_dict.get("max_pain_dist",      0), 2),
+        "maxPainDetails": (lambda _mp: {
+            "strike": _to_int(_mp.get("strike")) if _mp.get("strike") is not None else _to_int(ctx_dict.get("max_pain", 0)),
+            "ceWorthlessAbove": _r(_mp.get("ce_worthless_above", 0.0), 2),
+            "peWorthlessBelow": _r(_mp.get("pe_worthless_below", 0.0), 2),
+            "totalWorthless": _r(_mp.get("total_worthless", 0.0), 2),
+            "premiumAdjusted": bool(_mp.get("premium_adjusted", False)),
+        } if _mp else None)(ctx_dict.get("max_pain_details") or {}),
         "ceWall":        _to_int(ctx_dict.get("ce_wall",        0)),
         "peWall":        _to_int(ctx_dict.get("pe_wall",        0)),
 

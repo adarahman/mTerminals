@@ -509,16 +509,64 @@ document.addEventListener('DOMContentLoaded', function(){
 // Escape closes the topmost non-modal popup/panel. Full-screen modals own
 // Escape inside ModalManager and mark that event handled, preventing one
 // keypress from also closing a panel underneath the modal.
+function _closeLevelPopovers() {
+  document.querySelectorAll('.max-pain-hover.popover-open').forEach((node) => {
+    node.classList.remove('popover-open');
+    node.setAttribute('aria-expanded', 'false');
+  });
+}
+
+function _toggleLevelPopover(levelWrap) {
+  const willOpen = !levelWrap.classList.contains('popover-open');
+  _closeLevelPopovers();
+  if (willOpen) {
+    levelWrap.classList.add('popover-open');
+    levelWrap.setAttribute('aria-expanded', 'true');
+  }
+}
+
 document.addEventListener('click', function(e){
   const openEvidence = document.querySelector('.verdict-reason-hover.evidence-open');
   if(openEvidence && !openEvidence.contains(e.target)){
     openEvidence.classList.remove('evidence-open');
     openEvidence.querySelector('.verdict-tradeability')?.setAttribute('aria-expanded', 'false');
   }
+
+  const target = e.target instanceof Element ? e.target : null;
+  if (target && target.closest('.wall-popover-close')) {
+    _closeLevelPopovers();
+    return;
+  }
+  const levelWrap = target ? target.closest('.max-pain-hover') : null;
+  if (levelWrap) {
+    if (target.closest('.strike-link, .max-pain-popover')) return;
+    _toggleLevelPopover(levelWrap);
+    return;
+  }
+
+  _closeLevelPopovers();
 });
 
 document.addEventListener('keydown', function(e){
-  if(e.key !== 'Escape' || e.defaultPrevented) return;
+  if (e.defaultPrevented) return;
+
+  if (e.key === 'Enter' || e.key === ' ') {
+    const target = e.target instanceof Element ? e.target : null;
+    const levelWrap = target && target.classList.contains('max-pain-hover') ? target : null;
+    if (levelWrap) {
+      e.preventDefault();
+      _toggleLevelPopover(levelWrap);
+      return;
+    }
+  }
+
+  if (e.key !== 'Escape') return;
+
+  if (document.querySelector('.max-pain-hover.popover-open')) {
+    e.preventDefault();
+    _closeLevelPopovers();
+    return;
+  }
 
   const openEvidence = document.querySelector('.verdict-reason-hover.evidence-open');
   if(openEvidence){

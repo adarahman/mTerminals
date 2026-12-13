@@ -52,7 +52,17 @@ ChainView.prototype.patchDecisionSupplementalDocks = function(parts) {
   if (!parts) return;
   const overviewDock = document.getElementById('decision-overview-dock');
   const strategyDock = document.getElementById('decision-strategy-dock');
-  if (overviewDock) overviewDock.innerHTML = parts.overviewHtml || '';
+  if (overviewDock) {
+    const openPopoverId = overviewDock.querySelector('.max-pain-hover.popover-open .max-pain-popover')?.id || null;
+    overviewDock.innerHTML = parts.overviewHtml || '';
+    if (openPopoverId) {
+      const reopened = overviewDock.querySelector(`#${openPopoverId}`)?.closest('.max-pain-hover');
+      if (reopened) {
+        reopened.classList.add('popover-open');
+        reopened.setAttribute('aria-expanded', 'true');
+      }
+    }
+  }
   if (strategyDock) strategyDock.innerHTML = parts.strategyHtml || '';
 };
 

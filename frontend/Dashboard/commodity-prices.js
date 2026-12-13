@@ -2111,6 +2111,7 @@ class CommodityPricesView {
       compositeBias: bias,
       optionsUnavailable,
       maxPain: analysis.visible_window_max_pain,
+      maxPainDetails: analysis.visible_window_max_pain_details || null,
       ceWall: analysis.call_oi_wall,
       peWall: analysis.put_oi_wall,
       risk: {

@@ -36,6 +36,16 @@ assert.match(source, /decision-engine-evidence-columns">\s*<section class="decis
   'decision evidence popup must render factor elements on the left and context on the right');
 assert.doesNotMatch(source, /<div class="decision-engine-evidence-title">Factors<\/div>/,
   'decision evidence popup must omit the redundant Factors section heading');
+assert.match(panelsCss, /\.decision-flow-level-grid>div,\.decision-flow-walls>\.oic-build-row\{[^}]*padding:7px 10px;/,
+  'Key Levels items (Max Pain, ATM, CE Wall, PE Wall) must share uniform boxed tile formatting');
+assert.match(panelsCss, /\.max-pain-hover\.popover-open>\.max-pain-popover\{opacity:1;visibility:visible;pointer-events:auto;/,
+  'Max Pain and CE/PE Wall popovers must open only when toggled via click (.popover-open)');
+assert.match(panelsCss, /\.decision-flow-level-max-pain>\.max-pain-popover\{[^}]*width:100%;[^}]*min-height:104px;/,
+  'Max Pain popover must span the full Key Levels width to cover CE/PE Wall rows cleanly');
+assert.match(panelsCss, /\.wall-popover\{top:0;left:84px;right:0;width:auto;[^}]*min-height:100%;/,
+  'CE/PE Wall click popovers must leave CE/PE Wall labels uncovered on the left while covering the right numbers region');
+assert.doesNotMatch(panelsCss, /\.max-pain-hover:hover>\.max-pain-popover/,
+  'Max Pain and CE/PE Wall popovers must not open on hover');
 assert.match(panelsCss, /\.decision-engine-evidence-columns\{display:grid;grid-template-columns:minmax\(0,1\.08fr\) minmax\(0,\.92fr\)/,
   'decision evidence popup grid must allocate the left column to factors');
 assert.match(panelsCss, /\.decision-engine-evidence-context\{padding-left:12px;border-left:1px solid var\(--border-2\);\}/,
@@ -467,6 +477,74 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
   );
   assert.match(eqHtml, /verdict-mini-chart-meta/, 'Mini chart must render Vol/OI in .verdict-mini-chart-meta');
 
+  // Key Levels Max Pain tile exposes above/below worth-zero premium summary tooltip
+  const mpHtml = cv.renderDecisionBoxHtml({
+    symbol: 'NIFTY',
+    spot: 24800,
+    atm: 24800,
+    maxPain: 24800,
+    maxPainDetails: {
+      strike: 24800,
+      ceWorthlessAbove: 14200000,
+      peWorthlessBelow: 18600000,
+      totalWorthless: 32800000,
+      premiumAdjusted: true,
+    },
+    chain: [{ strike: 24800, ceOI: 1000, peOI: 1200, ceVol: 500, peVol: 600 }],
+    decision: { bias: 'BULLISH', tradeability: 'CONDITIONAL', activeSignals: [] },
+  });
+  assert.match(mpHtml, /id="max-pain-breakdown" class="max-pain-popover" role="tooltip"/,
+    'Max Pain tile must render a structured breakdown popover');
+  assert.match(mpHtml, /<strong><button type="button" class="strike-link max-pain-strike-link" onclick="event\.stopPropagation\(\);openOptionChainAtStrike\(24800\)"[^>]*>24,800\.00<\/button><span class="max-pain-dir down"[^>]*>▼<\/span><\/strong>/,
+    'Max Pain strike must open strike investigation while preserving downward ▼ sign');
+  assert.match(mpHtml, /Max Pain · 24,800\.00[\s\S]*Premium-adjusted[\s\S]*Above \(≥ 24,800\.00\)[\s\S]*₹1\.42Cr[\s\S]*CE worth zero[\s\S]*Below \(≤ 24,800\.00\)[\s\S]*₹1\.86Cr[\s\S]*PE worth zero[\s\S]*Total worth zero[\s\S]*₹3\.28Cr/,
+    'Max Pain structured popover must align Above/Below/Total worth-zero premium rows cleanly');
+  const mpAboveHtml = cv.renderDecisionBoxHtml({
+    symbol: 'NIFTY',
+    spot: 24800,
+    atm: 24800,
+    maxPain: 24800,
+    maxPainDetails: {
+      strike: 24800,
+      ceWorthlessAbove: 21000000,
+      peWorthlessBelow: 12000000,
+      totalWorthless: 33000000,
+      premiumAdjusted: true,
+    },
+    chain: [{ strike: 24800, ceOI: 1000, peOI: 1200, ceVol: 500, peVol: 600 }],
+    decision: { bias: 'BULLISH', tradeability: 'CONDITIONAL', activeSignals: [] },
+  });
+  assert.match(mpAboveHtml, /<strong><button type="button" class="strike-link max-pain-strike-link" onclick="event\.stopPropagation\(\);openOptionChainAtStrike\(24800\)"[^>]*>24,800\.00<\/button><span class="max-pain-dir up"[^>]*>▲<\/span><\/strong>/,
+    'Max Pain value must show upward ▲ sign when above worth-zero premium is max');
+
+  // Key Levels CE/PE walls surface capital-premium walls alongside OI walls
+  const wallsHtml = cv.renderDecisionBoxHtml({
+    symbol: 'NIFTY',
+    spot: 24800,
+    atm: 24800,
+    ceWall: 25000,
+    peWall: 24600,
+    capitalCeWallStrike: 24900,
+    capitalPeWallStrike: 24700,
+    chain: [
+      { strike: 24600, ceOI: 10000, peOI: 1500000, ceLTP: 240, peLTP: 40, cePremiumLocked: 2400000, pePremiumLocked: 60000000 },
+      { strike: 24700, ceOI: 20000, peOI: 900000, ceLTP: 180, peLTP: 110, cePremiumLocked: 3600000, pePremiumLocked: 99000000 },
+      { strike: 24900, ceOI: 800000, peOI: 20000, ceLTP: 120, peLTP: 190, cePremiumLocked: 96000000, pePremiumLocked: 3800000 },
+      { strike: 25000, ceOI: 1200000, peOI: 10000, ceLTP: 45, peLTP: 260, cePremiumLocked: 54000000, pePremiumLocked: 2600000 },
+    ],
+    decision: { bias: 'BULLISH', tradeability: 'CONDITIONAL', activeSignals: [] },
+  });
+  assert.match(wallsHtml, /class="wall-side-label info-tip-label">CE Wall<\/span>[\s\S]*class="wall-stack wall-stack--oi">[\s\S]*25,000\.00[\s\S]*▲12\.00L[\s\S]*class="wall-stack wall-stack--cap">[\s\S]*Cap<\/span><button[^>]*>24,900\.00<\/button>[\s\S]*₹9\.60Cr/,
+    'CE Wall tile must stack OI strike/▲OI and Cap strike/₹premium in aligned columns');
+  assert.match(wallsHtml, /class="wall-side-label info-tip-label">PE Wall<\/span>[\s\S]*class="wall-stack wall-stack--oi">[\s\S]*24,600\.00[\s\S]*▲15\.00L[\s\S]*class="wall-stack wall-stack--cap">[\s\S]*Cap<\/span><button[^>]*>24,700\.00<\/button>[\s\S]*₹9\.90Cr/,
+    'PE Wall tile must stack OI strike/▲OI and Cap strike/₹premium in aligned columns');
+  assert.match(wallsHtml, /id="ce-wall-breakdown" class="max-pain-popover wall-popover wall-popover--ce"[\s\S]*CE Wall · Resistance[\s\S]*OI vs Capital[\s\S]*OI Wall · 25,000\.00[\s\S]*12\.00L OI[\s\S]*₹5\.40Cr[\s\S]*Cap Wall · 24,900\.00[\s\S]*₹9\.60Cr/,
+    'CE Wall click popover must cover full Key Levels width and display only CE details');
+  assert.doesNotMatch(wallsHtml.match(/id="ce-wall-breakdown"[\s\S]*?<\/div>\s*<\/div>\s*<\/div>/)?.[0] || '', /PE Wall|Support|24,600\.00|24,700\.00/,
+    'CE Wall popover must not mix PE Wall figures');
+  assert.match(wallsHtml, /id="pe-wall-breakdown" class="max-pain-popover wall-popover wall-popover--pe"[\s\S]*PE Wall · Support[\s\S]*OI vs Capital[\s\S]*OI Wall · 24,600\.00[\s\S]*15\.00L OI[\s\S]*₹6\.00Cr[\s\S]*Cap Wall · 24,700\.00[\s\S]*₹9\.90Cr/,
+    'PE Wall click popover must cover full Key Levels width and display only PE details');
+
   // Mini chart right axis margin stays compact (36px) and symmetrically centered
   cv._miniChartHistory = [
     { t: Date.now() - 120000, o: 24790, h: 24810, l: 24785, c: 24800, p: 24800 },
@@ -503,6 +581,37 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
     'glance chips must omit the GEX chip when greeks are empty or optionsUnavailable');
   assert.doesNotMatch(noGreeksChips, /glance-chip--link/,
     'glance chips must hide the Greeks/GEX chart link when greeks are empty');
+
+  // Glance chips put Theta above PCR and PCR to the left of Participation, with single-line Chart header
+  const savedNetGex = tmplCtx.computeNetGEX;
+  const savedTheta = tmplCtx.getThetaDecayMetric;
+  const savedGreeks = tmplCtx.getVisibleRangeGreeks;
+  tmplCtx.getVisibleRangeGreeks = () => [{ strike: 24800, cGamma: 0.001, pGamma: 0.001 }];
+  tmplCtx.computeNetGEX = () => 1.25;
+  tmplCtx.getThetaDecayMetric = () => ({ available: true, thetaPct: 0.8 });
+  const orderedChips = cv._buildGlanceChipsHtml({
+    symbol: 'NIFTY',
+    spot: 24800,
+    atm: 24800,
+    totalPCR: 1.15,
+    oiChgPCR: 1.32,
+    chain: [{ strike: 24800, ceOI: 100, peOI: 115, ceChgOI: 10, peChgOI: 25, ceVolChg: 10, peVolChg: 20 }],
+    decision: { bias: 'BULLISH', confidence: 72, tradeability: 'CONDITIONAL' },
+  });
+  tmplCtx.computeNetGEX = savedNetGex;
+  tmplCtx.getThetaDecayMetric = savedTheta;
+  tmplCtx.getVisibleRangeGreeks = savedGreeks;
+  const chipLabels = [...orderedChips.matchAll(/<div class="glance-chip[^"]*"[^>]*><span>([^<]+)<\/span>|<button type="button" class="glance-chip[^"]*"[^>]*><span>([^<]+)<\/span>/g)]
+    .map(m => m[1] || m[2]);
+  assert.deepEqual(chipLabels, ['Chart', 'Theta', 'GEX', 'PCR', 'Participation'],
+    'Glance chips must place Chart header first, Theta above, and PCR left of Participation');
+  assert.match(orderedChips, /<span>PCR<\/span><strong>1\.15 <em class="glance-pcr-shift up">▲0\.15<\/em> · ΔOI 1\.32<\/strong>/,
+    'PCR badge must include directional PCR shift alongside PCR and ΔOI');
+  const navCss = fs.readFileSync(new URL('../styles/navigation.css', import.meta.url), 'utf8');
+  assert.match(navCss, /\.glance-chip--link\{[^}]*flex-direction:row;[^}]*justify-content:space-between;/,
+    'Chart and Greeks / GEX link header must sit on a single horizontal row');
+  assert.match(navCss, /\.gex-support-group\{[^}]*border:1px solid var\(--border\);[^}]*background:var\(--bg-1\);/,
+    'Glance chips container must share the outer card frame of Key Levels');
 
   // activeMarketSegment defaults to 'snapshot' instead of 'overview'
   const marketOverviewNoSeg = cv.buildMarketOverviewHtml();

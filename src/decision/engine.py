@@ -68,6 +68,7 @@ from oi.chain_metrics import (
     _compute_iv_rank_hv30,
     _summarize_gex,
     compute_max_pain,
+    compute_max_pain_details,
     compute_total_pcr,
     compute_oi_change_pcr,
 )
@@ -350,6 +351,7 @@ class EngineResult:
     fut_chg_pct: float = 0.0
     fut_ltp: float = 0.0
     fut_depth: "dict | None" = None
+    max_pain_details: dict = field(default_factory=dict)
     # Canonical chain rows for contract-specific quality checks in the
     # decision layer. Kept optional for legacy callers and replay fixtures.
     chain_rows: list[dict] = field(default_factory=list)
@@ -367,6 +369,7 @@ class EngineResult:
             "ce_wall": self.ce_wall, "pe_wall": self.pe_wall,
             "total_pcr": self.total_pcr, "oi_chg_pcr": self.oi_chg_pcr,
             "max_pain": self.max_pain, "max_pain_dist": self.max_pain_dist,
+            "max_pain_details": self.max_pain_details,
             "atm_delta": self.atm_delta, "atm_theta": self.atm_theta,
             "atm_gamma": self.atm_gamma, "atm_vega": self.atm_vega,
             "basis": self.basis, "india_vix": self.india_vix,
@@ -508,7 +511,8 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
 
     # BUG FIX: max_pain was previously hardcoded to `atm` in option_chain.py's
     # ctx_dict; now computed for real, once, here.
-    max_pain = compute_max_pain(df_clean)
+    max_pain_details = compute_max_pain_details(df_clean)
+    max_pain = max_pain_details["strike"]
     max_pain_dist = abs(spot - max_pain)
 
     # ── futures basis ───────────────────────────────────────────────────
@@ -731,4 +735,5 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
         fut_change=fut_change, fut_chg_pct=fut_chg_pct,
         fut_ltp=float(futures_ltp or 0.0),
         fut_depth=_fut_depth,
+        max_pain_details=max_pain_details,
     )

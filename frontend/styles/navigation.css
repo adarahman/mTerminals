@@ -283,10 +283,11 @@
 .decision-overview-pair>.verdict-mini-chart{align-self:stretch;padding:4px 8px 8px;}
 .decision-overview-pair>.verdict-key-levels{padding:4px 8px 8px;border:1px solid var(--border);border-radius:var(--radius-sm,6px);background:var(--bg-1);}
 .decision-secondary-grid .dd-strategy-summary{height:auto;box-sizing:border-box;margin:0;padding:8px 10px;}
-.gex-support-group{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-content:stretch;flex:1;gap:8px;width:100%;box-sizing:border-box;}
+.gex-support-group{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));grid-auto-rows:1fr;align-content:stretch;flex:1;gap:6px;width:100%;padding:6px 8px 8px;border:1px solid var(--border);border-radius:var(--radius-sm,6px);background:var(--bg-1);box-sizing:border-box;}
+.gex-support-group:has(>.glance-chip--link){grid-template-rows:auto;}
 .gex-support-group>.dd-strategy-summary{grid-column:1/-1;}
 .gex-support-group>.glance-chip{width:100%;height:100%;box-sizing:border-box;}
-.gex-support-group>.glance-chip--link{grid-column:1/-1;}
+.gex-support-group>.glance-chip--link{grid-column:1/-1;height:auto;}
 /* Analytics keeps the same upper and lower three-column tracks as Home/Market. */
 body[data-dashboard-destination="analytics"] .decision-secondary-grid{grid-template-columns:repeat(3,minmax(0,1fr));column-gap:4px;}
 body[data-dashboard-destination="analytics"] .short-horizon-three-grid{grid-template-columns:repeat(3,minmax(0,1fr));column-gap:4px;}
@@ -988,49 +989,85 @@ body[data-dashboard-destination="trade"] .decision-secondary-grid{display:none!i
   display:flex;
   flex-direction:column;
   align-items:flex-start;
-  justify-content:center;
+  justify-content:space-between;
   gap:4px;
   min-width:0;
-  min-height:54px;
-  padding:8px 10px;
-  border:1px solid var(--border);
-  border-radius:10px;
-  background:linear-gradient(135deg,color-mix(in srgb, var(--bg-2) 72%, transparent),var(--bg-1));
+  min-height:0;
+  padding:7px 10px;
+  border:1px solid color-mix(in srgb,var(--border-2) 70%,transparent);
+  border-radius:var(--radius-sm,6px);
+  background:var(--bg-2);
   text-align:left;
+  transition:border-color .15s ease,background .15s ease;
 }
 .glance-chip>span{
-  font-size:10px;
-  font-weight:700;
-  letter-spacing:.08em;
+  font-size:var(--fs-2xs);
+  font-weight:800;
+  letter-spacing:.06em;
   text-transform:uppercase;
   color:var(--text-tertiary);
   white-space:nowrap;
 }
 .glance-chip>strong{
-  font-size:var(--fs-xs);
-  line-height:1.35;
+  font-family:var(--font-mono);
+  font-size:var(--fs-sm);
+  font-weight:700;
+  line-height:1.25;
   color:var(--text-primary);
+  font-variant-numeric:tabular-nums;
   white-space:normal;
   overflow-wrap:anywhere;
 }
+.glance-chip-sub{
+  display:block;
+  margin-top:2px;
+  font-size:var(--fs-2xs);
+  font-weight:600;
+  color:var(--text-secondary);
+  white-space:nowrap;
+}
+.glance-chip--positive{background:color-mix(in srgb,var(--pos) 6%,var(--bg-1));}
 .glance-chip--positive>strong{color:var(--pos);}
+.glance-chip--negative{background:color-mix(in srgb,var(--neg) 6%,var(--bg-1));}
 .glance-chip--negative>strong{color:var(--neg);}
+.glance-chip--caution{background:color-mix(in srgb,var(--warn) 6%,var(--bg-1));}
 .glance-chip--caution>strong{color:var(--warn);}
+.glance-pcr-shift{font-style:normal;font-family:var(--font-mono);font-size:var(--fs-2xs);font-weight:700;font-variant-numeric:tabular-nums;}
+.glance-pcr-shift.up{color:var(--pos);}
+.glance-pcr-shift.down{color:var(--neg);}
+.glance-pcr-shift.flat{color:var(--text-tertiary);}
 .glance-chip--link{
+  flex-direction:row;
+  align-items:center;
+  justify-content:space-between;
+  min-height:0;
+  padding:2px 2px 6px;
+  border:0;
+  border-bottom:1px solid var(--border-2);
+  border-radius:0;
+  background:transparent;
   cursor:pointer;
   font:inherit;
   color:var(--info);
-  border-color:color-mix(in srgb, var(--info) 32%, var(--border));
 }
-.glance-chip--link>strong{color:var(--info);}
+.glance-chip--link>span{color:var(--text-tertiary);font-weight:700;letter-spacing:.08em;}
+.glance-chip--link>strong{font-family:var(--font-sans);font-size:var(--fs-xs);font-weight:700;color:var(--info);}
+.glance-chip--link:hover>strong,.glance-chip--link:focus-visible>strong{text-decoration:underline;}
+.glance-chip--link:focus-visible{outline:2px solid var(--info);outline-offset:2px;border-radius:var(--radius-sm,6px);}
 .glance-chip--action{
   cursor:pointer;
   font:inherit;
   color:var(--info);
-  border-color:color-mix(in srgb, var(--info) 32%, var(--border));
+  background:color-mix(in srgb,var(--info) 5%,var(--bg-1));
+}
+.glance-chip--action:hover,.glance-chip--action:focus-visible{
+  border-color:color-mix(in srgb,var(--info) 38%,var(--border));
+  background:color-mix(in srgb,var(--info) 9%,var(--bg-1));
+  outline:none;
 }
 .glance-chip--action>strong{color:var(--info);}
-.glance-chip--unavailable{cursor:default;}
+.glance-chip--unavailable{cursor:default;background:var(--bg-2);}
+.glance-chip--unavailable:hover{border-color:color-mix(in srgb,var(--border-2) 70%,transparent);background:var(--bg-2);}
 .glance-chip--unavailable>strong{color:var(--text-tertiary);}
 
 /* Chain uses the existing authoritative Option Chain modal/surface.

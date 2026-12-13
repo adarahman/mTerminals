@@ -19,7 +19,7 @@ from decision.evidence import (
 )
 from decision.short_horizon import detect_short_horizon
 from decision.signal_builder import score_capital_flow, score_max_pain, score_oi_velocity
-from oi.chain_metrics import compute_max_pain_from_oi
+from oi.chain_metrics import compute_max_pain_details_from_oi, compute_max_pain_from_oi
 from oi.oi_analysis import classify_buildup, combined_view, signal_strength
 
 _HISTORY_WINDOW_SECONDS = 300
@@ -68,21 +68,35 @@ def normalize_option_chain_rows(rows) -> list[dict]:
     return normalized
 
 
-def _max_pain(rows):
+def _max_pain_details(rows):
     strikes = sorted({_number(row.get("strike")) for row in rows} - {None})
     if len(strikes) < 2:
         return None
-    calls, puts = {}, {}
+    calls, puts, ce_ltp, pe_ltp = {}, {}, {}, {}
     for row in rows:
         strike, oi = _number(row.get("strike")), _number(row.get("oi"))
         if strike is None or oi is None:
             continue
-        target = calls if row.get("type") == "CE" else puts if row.get("type") == "PE" else None
-        if target is not None:
-            target[strike] = target.get(strike, 0) + oi
+        side = row.get("type")
+        ltp = _number(row.get("ltp"))
+        if side == "CE":
+            calls[strike] = calls.get(strike, 0) + oi
+            if ltp is not None:
+                ce_ltp[strike] = ltp
+        elif side == "PE":
+            puts[strike] = puts.get(strike, 0) + oi
+            if ltp is not None:
+                pe_ltp[strike] = ltp
     if not any(calls.values()) or not any(puts.values()):
         return None
-    return compute_max_pain_from_oi(strikes, calls, puts)
+    return compute_max_pain_details_from_oi(
+        strikes, calls, puts, ce_ltp=ce_ltp or None, pe_ltp=pe_ltp or None
+    )
+
+
+def _max_pain(rows):
+    details = _max_pain_details(rows)
+    return details["strike"] if details else None
 
 
 def _history_scores(chain, previous_rows, elapsed_seconds):
@@ -271,7 +285,8 @@ def analyze_option_chain(chain: dict, *, previous_rows=None, elapsed_seconds=Non
     pcr_score = score_pcr(raw_pcr) if raw_pcr is not None else 0.0
     fut_score = score_engine_bias("Bullish" if fut_change is not None and fut_change > 0
         else "Bearish" if fut_change is not None and fut_change < 0 else "Neutral")
-    pain = _max_pain(rows)
+    pain_details = _max_pain_details(rows)
+    pain = pain_details["strike"] if pain_details else None
     spot, dte = _number(chain.get("spot")), _expiry_dte(chain.get("expiry"))
     pain_score = 0.0
     if pain is not None and spot is not None and spot > 0:
@@ -381,6 +396,13 @@ def analyze_option_chain(chain: dict, *, previous_rows=None, elapsed_seconds=Non
         "put_oi": put_oi, "call_volume": call_vol, "put_volume": put_vol,
         "call_oi_wall": wall(calls), "put_oi_wall": wall(puts),
         "futures_change_pct": fut_change, "visible_window_max_pain": pain,
+        "visible_window_max_pain_details": {
+            "strike": pain,
+            "ceWorthlessAbove": pain_details["ce_worthless_above"],
+            "peWorthlessBelow": pain_details["pe_worthless_below"],
+            "totalWorthless": pain_details["total_worthless"],
+            "premiumAdjusted": pain_details["premium_adjusted"],
+        } if pain_details else None,
         "price_move_5m_pct": price_move_5m, "momentum_conflict": momentum_conflict,
         "oi_velocity_window_seconds": _HISTORY_WINDOW_SECONDS if vel_ok else None,
         "capital_flow_window_seconds": _HISTORY_WINDOW_SECONDS if flow_ok else None,
