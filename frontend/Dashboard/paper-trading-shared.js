@@ -692,6 +692,11 @@ function ptToggleLiveMode(){
       ptToast('Live orders are disabled by the server. Enable LIVE_TRADING_ENABLED and restart the trading service.', 'err');
       return;
     }
+    if(serverStatus && (serverStatus.killSwitchActive || serverStatus.accountGuard?.tripped)){
+      const reason = serverStatus.accountGuard?.trip_reason || 'kill switch is active';
+      ptToast('Live mode blocked — ' + reason, 'err');
+      return;
+    }
   }
   _ptLiveMode = !_ptLiveMode;
   const pills = [$i('pt-mode-toggle'), $i('pt-qp-mode-toggle')].filter(Boolean);
@@ -704,7 +709,7 @@ function ptToggleLiveMode(){
     pill.classList.toggle('paper', !_ptLiveMode);
   }
   const title = $i('pt-panel-title');
-  if(title) title.textContent = _ptLiveMode ? 'Live Trading' : 'Paper Trading';
+  if(title) title.textContent = _ptLiveMode ? 'Order Entry · Live' : 'Order Entry';
   const label = $i('pt-mode-label');
   if(label) label.textContent = _ptLiveMode ? 'LIVE TRADING' : 'PAPER TRADING';
   const quickLabel = $i('pt-qp-mode-label');
@@ -753,7 +758,7 @@ window.ptToggleLiveMode = ptToggleLiveMode;
 // free, no new CSS needed, as long as they carry the shared .sec-btn class
 // (see DashboardPro.html; they're documented as sec-btns in #sec-nav-bar).
 function ptSyncToggleBtnActive(panelId, btnId){
-  const panel = $i(panelId), btn = $i(btnId);
+  const panel = $i(panelId), btn = btnId ? $i(btnId) : null;
   if(panel && btn) btn.classList.toggle('active', panel.classList.contains('open'));
   if(typeof saveDashboardUiState === 'function' && !(typeof app !== 'undefined' && app.ui?._restoringUiState)){
     saveDashboardUiState({
@@ -860,9 +865,11 @@ function ptHandleOrderResult(result){
   if(!clientOrderId) return;
   const pending = _ptPending.find(order => String(order.client_order_id || order.id) === clientOrderId);
   if(!pending) return;
+  const isLive = Boolean(pending.live || clientOrderId.startsWith('l'));
   const status = String(result.status || 'failed').toUpperCase();
   const reason = String(result.reason || result.message || 'The broker did not accept the order');
   pending.status = status;
+  pending.resolved = true;
   if(status === 'REJECTED' || status === 'FAILED'){
     pending.reason = reason;
     const error = $i('pt-err');
@@ -870,10 +877,21 @@ function ptHandleOrderResult(result){
       error.style.color = 'var(--neg,#e74c3c)';
       error.textContent = `Order not executed: ${reason}`;
     }
-    ptToast(`Order not executed: ${reason}`, 'err');
+    ptToast(`${isLive ? 'Live order' : 'Paper order'} not executed: ${reason}`, 'err');
+    if(isLive){
+      _ptPending = _ptPending.filter(order => order !== pending);
+    }
   } else if(status === 'PLACED' || status === 'FILLED' || status === 'PENDING'){
     const orderId = result.order_id ? ` · ${result.order_id}` : '';
-    ptToast(`Broker accepted order${orderId}`, 'ok');
+    if(isLive){
+      ptToast(`Broker accepted order${orderId}`, 'ok');
+      _ptPending = _ptPending.filter(order => order !== pending);
+      if(typeof window.ptRefreshLiveView === 'function'){
+        window.setTimeout(() => window.ptRefreshLiveView(), 600);
+      }
+    } else {
+      ptToast(`Paper order ${status.toLowerCase()}${orderId}`, 'ok');
+    }
   }
   if(AppState.wsState && typeof renderPaperTradingPanel === 'function'){
     renderPaperTradingPanel(AppState.wsState);
@@ -945,6 +963,8 @@ function _ptSendOrderNow(payload, errEl, btn){
       if(row){
         if(ptFindMatchingConfirmedOrder(row, (AppState.wsState && AppState.wsState.orders) || [])){
           _ptPending = _ptPending.filter(p=>p.id!==pending.id);
+        } else if(row.resolved){
+          if(row.live) _ptPending = _ptPending.filter(p=>p.id!==pending.id);
         } else if(row.order_type === 'LIMIT'){
           row.status = 'PENDING';
         } else {
@@ -1025,7 +1045,7 @@ function ptDispatchOrder(payload, errEl, btn){
       'Qty: <b>' + (totalUnits == null ? 'unresolved' : totalUnits + ' units') + '</b>' +
       (totalUnits == null ? '' : ' · <b>' + payload.qty_lots + ' lot' + (payload.qty_lots===1?'':'s') + '</b>') + '<br>' +
       'Lot size: <b>' + (lotSize == null ? 'unresolved' : lotSize) + '</b><br>' +
-      'Type: <b>' + payload.order_type + '</b> &nbsp; Price: <b>' + priceBit + '</b><br>' +
+      'Type: <b>' + ptEscAttr(payload.order_type) + '</b> &nbsp; Price: <b>' + ptEscAttr(priceBit) + '</b><br>' +
       'Estimated value: <b>' + (estimatedValue == null ? 'unavailable' : '₹' + ptFmtN(estimatedValue,2)) + '</b><br>' +
       '<span style="opacity:.7;font-size:11px;">This will place a REAL order on your ' + ptEscAttr(typeof ptActiveBrokerLabel === 'function' ? ptActiveBrokerLabel() : 'broker') + ' account.</span>';
   }
@@ -1041,11 +1061,17 @@ function ptDispatchOrder(payload, errEl, btn){
     return false;
   }
 
+  const prevFocus = document.activeElement && document.activeElement !== document.body
+    ? document.activeElement : null;
   const cleanup = () => {
     overlay.classList.remove('open');
     overlay.style.display = 'none';
     yesBtn.onclick = null;
     noBtn.onclick = null;
+    overlay.onkeydown = null;
+    if(prevFocus && typeof prevFocus.focus === 'function' && prevFocus.isConnected){
+      prevFocus.focus({ preventScroll: true });
+    }
   };
 
   yesBtn.onclick = () => {
@@ -1059,13 +1085,20 @@ function ptDispatchOrder(payload, errEl, btn){
     cleanup();
     ptToast('Live order cancelled — nothing sent', 'ok');
   };
+  overlay.onkeydown = (event) => {
+    if(event.key !== 'Tab') return;
+    event.preventDefault();
+    const target = document.activeElement === noBtn ? yesBtn : noBtn;
+    target.focus();
+  };
 
   overlay.classList.add('open');
   // Explicitly set the display as well as the state class so the live
   // checkpoint remains visible if stylesheet caching or an older rule
   // overrides the overlay's `.open` selector.
   overlay.style.display = 'flex';
-  overlay.style.zIndex = '2147483647';
+  overlay.style.removeProperty('z-index');
+  noBtn.focus({ preventScroll: true });
   return true; // modal shown; actual send is deferred to the confirm click
 }
 
@@ -1110,12 +1143,12 @@ function ptMountSharedHosts(){
   const liveOverlay = document.createElement('div');
   liveOverlay.id = 'pt-live-confirm-overlay';
   liveOverlay.innerHTML = `
-    <div id="pt-live-confirm-box">
-      <h5>⚠ Confirm LIVE Order</h5>
+    <div id="pt-live-confirm-box" role="alertdialog" aria-modal="true" aria-labelledby="pt-live-confirm-title">
+      <h5 id="pt-live-confirm-title">⚠ Confirm LIVE Order</h5>
       <div id="pt-live-confirm-body"></div>
       <div id="pt-live-confirm-btns">
-        <button id="pt-live-confirm-no">Cancel</button>
-        <button id="pt-live-confirm-yes">Place Real Order</button>
+        <button type="button" id="pt-live-confirm-no">Cancel</button>
+        <button type="button" id="pt-live-confirm-yes">Place Real Order</button>
       </div>
     </div>
   `;

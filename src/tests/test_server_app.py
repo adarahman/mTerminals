@@ -284,7 +284,23 @@ def test_broker_orders_excludes_unsubmitted_placeholder_rows(monkeypatch):
                 "ordertype": "LIMIT",
                 "orderstatus": "open",
                 "status": "open",
+                "text": "",
                 "updatetime": "10-Dec-2026 22:01:48",
+            },
+            {
+                "orderid": "261210001518999",
+                "tradingsymbol": "NATURALGAS23DEC26380CE",
+                "exchange": "MCX",
+                "producttype": "INTRADAY",
+                "transactiontype": "BUY",
+                "quantity": "1250",
+                "price": 18.0,
+                "averageprice": 0.0,
+                "ordertype": "LIMIT",
+                "orderstatus": "rejected",
+                "status": "rejected",
+                "text": "Insufficient margin",
+                "updatetime": "10-Dec-2026 22:02:00",
             },
         ],
     )
@@ -306,4 +322,6 @@ def test_broker_orders_excludes_unsubmitted_placeholder_rows(monkeypatch):
     assert [o["order_id"] for o in body["orders"]] == [
         "261210001441386",
         "261210001518975",
+        "261210001518999",
     ]
+    assert body["orders"][2]["reason"] == "Insufficient margin"

@@ -433,6 +433,12 @@ class HttpRouteHandlers:
                 ),
                 "order_type": row.get("ordertype") or "",
                 "status": status,
+                "reason": str(
+                    row.get("text")
+                    or row.get("rejectionreason")
+                    or row.get("message")
+                    or ""
+                ).strip(),
                 "time": (
                     row.get("updatetime") or row.get("exchtime")
                     or row.get("ordertime") or ""

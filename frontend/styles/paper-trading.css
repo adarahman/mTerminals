@@ -59,7 +59,7 @@
 #pt-order-panel .pt-order-header{margin:-4px -2px 10px;padding:4px 2px 11px;border-bottom:1px solid rgba(151,117,250,.25);color:#f1ecff;letter-spacing:.02em;}
 #pt-order-panel .pt-order-depth-link{padding:3px 7px;border:1px solid rgba(151,117,250,.36);border-radius:5px;background:rgba(151,117,250,.1);color:#d9ccff;font-size:10px;font-weight:750;cursor:pointer;}
 #pt-order-panel .pt-order-depth-link:hover,#pt-order-panel .pt-order-depth-link[aria-expanded="true"]{border-color:#9775fa;background:rgba(151,117,250,.22);color:#fff;}
-#pt-order-depth-panel{position:fixed;z-index:2147483000!important;overflow:auto;box-sizing:border-box;padding:12px;border:1px solid rgba(151,117,250,.72);border-radius:12px;background:#11121b!important;box-shadow:0 18px 52px rgba(0,0,0,.7);color:#ede9f7;pointer-events:auto;}
+#pt-order-depth-panel{position:fixed;z-index:calc(var(--z-modal) + 2);overflow:auto;box-sizing:border-box;padding:12px;border:1px solid rgba(151,117,250,.72);border-radius:12px;background:#11121b!important;box-shadow:0 18px 52px rgba(0,0,0,.7);color:#ede9f7;pointer-events:auto;}
 #pt-order-depth-panel[hidden]{display:none;}
 #pt-order-depth-panel:not([hidden]){display:block!important;}
 .pt-order-depth-header{display:grid;grid-template-columns:1fr auto;gap:3px 8px;align-items:center;margin-bottom:10px;}
@@ -434,22 +434,21 @@ body[data-dashboard-destination="trade"] #pt-order-panel.open{
 }
 #pt-order-toggle-btn.active::after{background:#8b5cf6;}
 
-#pt-toggle-btn.active{
-  background:linear-gradient(135deg, rgba(91,192,174,.24), rgba(91,192,174,.08));
-  color:#5bc0ae; border-color:#5bc0ae; font-weight:700;
-  box-shadow:0 2px 16px rgba(91,192,174,.28);
-}
-#pt-toggle-btn.active::after{background:#5bc0ae;}
-
 /* Trade panel stacking
    Order Entry is launched from the Portfolio panel and therefore must
-   explicitly sit above Portfolio while both are open. */
+   sit above Portfolio while both are open, while staying below
+   --z-toast (1100) and --z-critical-modal (10000). */
 #pt-portfolio-panel.trade-panel-background{
-  z-index:10020 !important;
+  z-index:calc(var(--z-sticky) - 1);
+}
+@media(max-width:900px){
+  #pt-portfolio-panel.trade-panel-background{
+    z-index:var(--z-modal);
+  }
 }
 
 #pt-order-panel.trade-panel-foreground{
-  z-index:10040 !important;
+  z-index:calc(var(--z-modal) + 1) !important;
 }
 
 #pt-order-panel.open{

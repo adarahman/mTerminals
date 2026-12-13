@@ -542,6 +542,13 @@ document.addEventListener('keydown', function(e){
     return;
   }
 
+  const orderDepth = document.getElementById('pt-order-depth-panel');
+  if(orderDepth && !orderDepth.hidden && typeof ptToggleOrderDepth === 'function'){
+    e.preventDefault();
+    ptToggleOrderDepth(false);
+    return;
+  }
+
   const dismissers = [
     ['algo-panel', () => document.getElementById('algo-panel')?.classList.remove('open')],
     ['ctrl-sidebar', () => document.getElementById('ctrl-sidebar')?.classList.remove('open')],

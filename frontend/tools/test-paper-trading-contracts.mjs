@@ -173,4 +173,28 @@ assert.match(strikeDetail, /Market Depth[\s\S]*_depthLeg\('CALL', row, 'ce'\)/,
   assert.equal(ctx.ptUnitsPerLot('FINNIFTY', 'INDEX'), 1);
 }
 
+// Trade Tab audit invariants:
+assert.doesNotMatch(paperTradingCss, /10020|10040|2147483/,
+  'Trade panels must use semantic z-index tokens so toasts and critical dialogs are never buried');
+assert.doesNotMatch(shared, /2147483647/,
+  'live confirm overlay must rely on --z-critical-modal instead of inline max z-index');
+assert.match(shared, /Paper order \$\{status\.toLowerCase\(\)\}/,
+  'paper order results must not claim broker acceptance');
+assert.match(shared, /else if\(row\.resolved\)/,
+  'already-resolved orders must not flip to TIMEOUT after 10s');
+assert.match(tracker, /\.filter\(p=>!p\.live && p\.ts >= _ptOrdersResetAt\*1000\)/,
+  'live orders must never appear in the Paper Book pending rows');
+assert.match(tracker, /\(_ptBrokerRealisedTotal\|\|0\)\+\(_ptBrokerUnrealisedTotal\|\|0\)-\(_ptBrokerEstimatedCharges\|\|0\)/,
+  'Live Positions Net P&L header must include both realised and unrealised P&L minus charges');
+assert.match(tracker, /const orderCharge = isCompleted\s*\?\s*_ptBrokerTradeCharge/,
+  'Live Orders table must only compute charges on completed orders');
+assert.match(tracker, /step > 1 && quantity % step !== 0/,
+  'live broker order modification must validate lot-size alignment');
+assert.doesNotMatch(orderEntry, /onclick="ptQuickSubmit/,
+  'quick-order popover must attach handlers safely without inline JS interpolation');
+assert.match(orderEntry, /_ptMcxLoadSeq/,
+  'MCX order-entry loader must discard stale out-of-order responses');
+assert.match(orderEntry, /!Number\.isFinite\(limit_price\)\s*\|\|\s*limit_price\s*<=\s*0/,
+  'LIMIT orders must reject non-positive limit prices client-side');
+
 console.log('Paper trading contracts passed');

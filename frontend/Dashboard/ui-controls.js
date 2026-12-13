@@ -97,9 +97,9 @@ class UiControls {
       const panel = $i('pt-portfolio-panel');
       if (panel && !panel.classList.contains('open')) togglePortfolioPanel();
     }
-    if (saved.tradePanels?.orderOpen && typeof ptTogglePanelNear === 'function') {
+    if (saved.tradePanels?.orderOpen && typeof toggleOrderPanel === 'function') {
       const panel = $i('pt-order-panel');
-      if (panel && !panel.classList.contains('open')) ptTogglePanelNear('pt-order-panel', 'pt-order-toggle-btn');
+      if (panel && !panel.classList.contains('open')) toggleOrderPanel({ preserveForm: true });
     }
   } finally {
     this._restoringUiState = false;

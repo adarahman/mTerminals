@@ -59,7 +59,7 @@ function ptMountPortfolioPanel(){
           <span style="font-size:12px;font-weight:700;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.05em;">Positions (live) · P&amp;L</span>
           <span>
           <span class="pt-section-count">Open <b id="pt-live-pos-count-header">—</b></span>
-          <span class="pt-section-count">Net P&amp;L <b id="pt-live-net-pnl-header">—</b></span>
+          <span class="pt-section-count" title="Realised + Unrealised − Est. trade charges">Net P&amp;L <b id="pt-live-net-pnl-header">—</b></span>
           <span class="pt-section-count">Realised <b id="pt-live-realised-header">—</b></span>
           <span class="pt-section-count" title="Total estimated charges across the executed trades returned by the broker, including brokerage once per order.">Est. trade charges <b id="pt-live-charges-header">—</b></span>
           <span class="pt-section-count">Unrealised <b id="pt-live-pnl-header">—</b></span>
@@ -227,12 +227,6 @@ function ptMountPortfolioPanel(){
   }
   _ptSyncOrderFilterButtons();
 
-  // Escape collapses whichever live section is expanded — quick way out
-  // without scrolling back to the header.
-  document.addEventListener('keydown', (e)=>{
-    if(e.key === 'Escape') ptSetLiveSection(null, false);
-  });
-
   // Tap-to-reveal for rejected orders' reason (see .pt-status-tap CSS note
   // in styles/paper-trading.css) — delegated once on the table body since
   // rows are rebuilt on every re-render. Lives here — that's where the
@@ -253,7 +247,19 @@ function ptMountPortfolioPanel(){
       const row = liveModifyButton.closest('tr');
       const quantity = Number(row && row.querySelector('[data-live-quantity]')?.value);
       const price = Number(row && row.querySelector('[data-live-price]')?.value);
-      ptModifyBrokerOrder(liveModifyButton.dataset.liveModifyId, quantity, price);
+      const step = Number(liveModifyButton.dataset.liveStep) || 1;
+      ptModifyBrokerOrder(liveModifyButton.dataset.liveModifyId, quantity, price, step);
+      return;
+    }
+    const paperExitButton = e.target.closest('[data-paper-exit-index]');
+    if(paperExitButton){
+      const p = _ptPaperPositionsCache[Number(paperExitButton.dataset.paperExitIndex)];
+      if(p) ptSquareOffPosition(p.symbol, p.expiry || '', p.strike == null ? null : p.strike, p.instrument_type, p.net_qty_lots);
+      return;
+    }
+    const paperCancelButton = e.target.closest('[data-cancel-order-id]');
+    if(paperCancelButton){
+      ptCancelOrder(paperCancelButton.dataset.cancelOrderId);
       return;
     }
     const liveOrderPlaceBtn = e.target.closest('[data-live-order-place-index]');
@@ -308,12 +314,12 @@ function togglePortfolioPanel(){
   if(!panel) return;
   const opening = !panel.classList.contains('open');
   if(!opening){
-    ptClosePanel('pt-portfolio-panel', 'pt-toggle-btn');
+    ptClosePanel('pt-portfolio-panel', null);
     return;
   }
   panel.classList.add('open');
   ptPlaceDecisionRiskPlanForDestination();
-  ptSyncToggleBtnActive('pt-portfolio-panel', 'pt-toggle-btn');
+  ptSyncToggleBtnActive('pt-portfolio-panel', null);
   document.body.classList.add('focus-workspace-open');
   if(_ptPortfolioView === 'live') ptRefreshLiveView();
   else ptRefreshBrokerPositions();
@@ -588,8 +594,7 @@ function ptRenderPositionsTable(view){
     const expCell = hasExpiry ? ptFmtExpiry(p.expiry) : '—';
     const orderBtn = '<button type="button" data-paper-pos-order-index="'+index+'" class="pt-row-order-btn" '
       + 'title="Open Order Entry prefilled for this contract">Order</button>';
-    const exitBtn = '<button type="button" '+(_ptLiveMode?'disabled ':'')+'onclick="ptSquareOffPosition(\''+p.symbol+'\',\''+(p.expiry||'')+'\','
-      + (p.strike==null?'null':p.strike) + ',\''+p.instrument_type+'\','+p.net_qty_lots+')" '
+    const exitBtn = '<button type="button" '+(_ptLiveMode?'disabled ':'')+'data-paper-exit-index="'+index+'" '
       + 'title="'+(_ptLiveMode?'Disabled: this is a paper position, not a broker position':'Exit this paper position (opposite-side MARKET order)')+'" '
       + 'style="cursor:pointer;font-size:11px;font-weight:800;padding:3px 8px;border-radius:4px;'
       + 'background:var(--neg,#e74c3c);color:#fff;border:0;opacity:'+(_ptLiveMode?'.35':'1')+';" aria-label="Exit this position">✕</button>';
@@ -601,7 +606,7 @@ function ptRenderPositionsTable(view){
     const lotsSub = (lotSize != null && lotSize > 1)
       ? ' <span style="font-size:11px;opacity:.68;">('+absLots+'L)</span>'
       : '';
-    return '<tr><td>'+p.symbol+'</td><td title="'+(p.expiry||'')+'">'+expCell+'</td><td>'+label+'</td><td title="'+qtyTitle+'">'+netUnits+lotsSub+'</td>'
+    return '<tr><td>'+ptEscAttr(p.symbol)+'</td><td title="'+ptEscAttr(p.expiry||'')+'">'+ptEscAttr(expCell)+'</td><td>'+ptEscAttr(label)+'</td><td title="'+ptEscAttr(qtyTitle)+'">'+ptEscAttr(netUnits)+lotsSub+'</td>'
       + '<td>'+ptFmtN(p.avg_price)+'</td><td>'+ptFmtN(p.last_price)+(p._live?' <span title="live" style="color:var(--pos,#2ecc71);">●</span>':(p._brokerLtp?' <span title="Broker position LTP" style="opacity:.6;">●</span>':''))+'</td>'
       + '<td class="'+ptPnlClass(p.unrealized_pnl)+'">'+ptFmtN(p.unrealized_pnl)+'</td>'
       + '<td><div class="pt-row-action-group">'+orderBtn+exitBtn+'</div></td></tr>';
@@ -645,15 +650,15 @@ function ptRenderOrdersTable(view, wsState){
     const isPending = String(o.status||'').toUpperCase()==='PENDING';
     const orderId = o.id || o.order_id || o.client_order_id;
 
-    const displayStatus = isFilled ? 'SIM FILLED' : o.status;
+    const displayStatus = isFilled ? 'SIM FILLED' : ptEscAttr(o.status);
     let statusTd = '<td title="Paper lifecycle: Submitted → '+displayStatus+' → Position/Closed">'+displayStatus+'</td>';
     if(isRejected){
       statusTd = '<td class="pt-neg pt-status-tap" data-reason="'+ptEscAttr(statusReason || 'No reason provided by engine')+'" title="Paper simulation rejected — tap for reason">SIM REJECTED</td>';
     } else if(isPending){
-      const cancelBtn = '<button type="button" onclick="ptCancelOrder(\''+o.id+'\')" title="Cancel this pending order" '
+      const cancelBtn = '<button type="button" data-cancel-order-id="'+ptEscAttr(o.id)+'" title="Cancel this pending order" '
         + 'style="cursor:pointer;margin-left:6px;font-size:9px;font-weight:800;padding:1px 4px;border-radius:3px;'
         + 'background:var(--neg,#e74c3c);color:#fff;border:0;" aria-label="Cancel this pending order">✕</button>';
-      statusTd = '<td>'+o.status + cancelBtn + '</td>';
+      statusTd = '<td>'+ptEscAttr(o.status) + cancelBtn + '</td>';
     }
     const repeatTd = orderId && !isPending
       ? '<td><button type="button" class="pt-repeat-order-btn" data-repeat-order-id="'+ptEscAttr(orderId)+'" title="Copy this order to Order Entry for review">Repeat</button></td>'
@@ -685,9 +690,9 @@ function ptRenderOrdersTable(view, wsState){
     const lotSize = ptUnitsPerLot(o.symbol, o.instrument_type, o.lot_size);
     if(lotSize == null) ptWarnUnresolvedLot(o.symbol);
     const quantityUnits = lotSize == null ? '—' : Number(o.qty_lots) * lotSize;
-    return '<tr><td title="'+symText+'">'+symText+'</td><td title="'+(o.expiry||'')+'">'+expCell+'</td>'
-      + '<td><span class="pt-side-badge '+sideCls+'">'+o.side+'</span></td><td title="'+(lotSize == null ? 'Lot size unresolved' : o.qty_lots+' lots')+'">'+quantityUnits+'</td>'
-      + '<td>'+o.order_type+'</td><td>'+ptFmtN(priceVal, 2)+'</td>' + chargesTd
+    return '<tr><td title="'+ptEscAttr(symText)+'">'+ptEscAttr(symText)+'</td><td title="'+ptEscAttr(o.expiry||'')+'">'+ptEscAttr(expCell)+'</td>'
+      + '<td><span class="pt-side-badge '+sideCls+'">'+ptEscAttr(o.side)+'</span></td><td title="'+ptEscAttr(lotSize == null ? 'Lot size unresolved' : o.qty_lots+' lots')+'">'+ptEscAttr(quantityUnits)+'</td>'
+      + '<td>'+ptEscAttr(o.order_type)+'</td><td>'+ptFmtN(priceVal, 2)+'</td>' + chargesTd
       + statusTd + '<td>'+(tsVal ? new Date(tsVal*1000).toLocaleString('en-IN', {
   day: '2-digit', month: 'short', year: '2-digit',
   hour: '2-digit', minute: '2-digit', second: '2-digit',
@@ -695,7 +700,7 @@ function ptRenderOrdersTable(view, wsState){
 }) : '—')+'</td>' + modifyTd + '</tr>';
   });
   const rowsPending = _ptPending
-    .filter(p=>p.ts >= _ptOrdersResetAt*1000)
+    .filter(p=>!p.live && p.ts >= _ptOrdersResetAt*1000)
     // A pending row whose matching confirmed order has already arrived
     // (FILLED or REJECTED, now visible in rowsAll above) doesn't need to
     // keep showing separately — this used to only get cleaned up at the
@@ -710,16 +715,16 @@ function ptRenderOrdersTable(view, wsState){
     const isTimeout = p.status === 'TIMEOUT';
     const statusTd = isTimeout
       ? '<td class="pt-neg pt-status-tap" data-reason="'+ptEscAttr('No confirmation received from the server for this order — it may not have been processed (e.g. an order type the backend doesn\'t support yet), or the response was lost. It was NOT necessarily filled; check Positions before assuming otherwise.')+'" title="Tap for details">No response</td>'
-      : '<td>'+p.status+'…</td>';
+      : '<td>'+ptEscAttr(p.status)+'…</td>';
     const modifyTd = !isTimeout && !p.live && p.order_type === 'LIMIT'
       ? '<td><button type="button" class="pt-modify-order-btn" data-modify-order-id="'+ptEscAttr(p.client_order_id || p.id)+'" title="Modify this pending paper LIMIT order">Modify</button></td>'
       : '<td></td>';
     const lotSize = ptUnitsPerLot(p.symbol, p.instrument_type);
     if(lotSize == null) ptWarnUnresolvedLot(p.symbol);
     const quantityUnits = lotSize == null ? '—' : Number(p.qty_lots) * lotSize;
-    return '<tr style="opacity:'+(isTimeout?'1':'.7')+';"><td title="'+symText+'">'+symText+'</td><td title="'+(p.expiry||'')+'">'+expCell+'</td>'
-      + '<td><span class="pt-side-badge '+sideCls+'">'+p.side+'</span></td><td title="'+(lotSize == null ? 'Lot size unresolved' : p.qty_lots+' lots')+'">'+quantityUnits+'</td>'
-      + '<td>'+p.order_type+'</td><td>'+ptFmtN(p.limit_price, 2)+'</td><td style="opacity:.4;">—</td>'
+    return '<tr style="opacity:'+(isTimeout?'1':'.7')+';"><td title="'+ptEscAttr(symText)+'">'+ptEscAttr(symText)+'</td><td title="'+ptEscAttr(p.expiry||'')+'">'+ptEscAttr(expCell)+'</td>'
+      + '<td><span class="pt-side-badge '+sideCls+'">'+ptEscAttr(p.side)+'</span></td><td title="'+ptEscAttr(lotSize == null ? 'Lot size unresolved' : p.qty_lots+' lots')+'">'+ptEscAttr(quantityUnits)+'</td>'
+      + '<td>'+ptEscAttr(p.order_type)+'</td><td>'+ptFmtN(p.limit_price, 2)+'</td><td style="opacity:.4;">—</td>'
       + statusTd + '<td>'+new Date(p.ts).toLocaleTimeString()+'</td>'+modifyTd+'</tr>';
   });
   const ordRows = (rowsPending.join('') + rowsAll.join(''))
@@ -812,6 +817,11 @@ window.ptToggleLiveSection = ptToggleLiveSection;
 window.ptCollapseLiveSection = ptCollapseLiveSection;
 
 async function ptRefreshLiveView(){
+  if(document.hidden || !_ptLivePanelOpen()) return;
+  if(_ptPortfolioView === 'paper'){
+    ptRefreshBrokerPositions();
+    return;
+  }
   ptRefreshBrokerAccount();
   ptRefreshBrokerPositions();
   ptRefreshBrokerOrders();
@@ -1156,38 +1166,32 @@ function ptRenderBrokerPositions(positions, realisedTotal){
   const notional = openList.reduce((sum,p)=>sum+Math.abs(Number(p.qty)||0)*(Number(p.ltp)||0),0);
   const notionalEl=$i('pt-live-notional-header');
   if(notionalEl) notionalEl.textContent=notional>0?'₹'+ptFmtN(notional,0):'—';
-  const countEl = $i('pt-live-pos-count');
-  if(countEl) countEl.textContent = String(openList.length);
   const countHeaderEl = $i('pt-live-pos-count-header');
   if(countHeaderEl) countHeaderEl.textContent = String(openList.length);
-  ptUpdateLiveNetPnlHeader();
-  const pnlEl = $i('pt-live-pnl');
   const total = openList.reduce((s,p)=>s+(p.pnl==null?0:Number(p.pnl)||0),0);
   const any = openList.some(p=>p.pnl!=null);
-  if(pnlEl){
-    pnlEl.textContent = any ? ptFmtN(total,2) : '—';
-    pnlEl.className = any ? (total>=0?'pt-pos':'pt-neg') : '';
-  }
+  _ptBrokerUnrealisedTotal = any ? total : null;
   const pnlHeader=$i('pt-live-pnl-header');
   if(pnlHeader){pnlHeader.textContent=any?ptFmtN(total,2):'—';pnlHeader.className=any?(total>=0?'pt-pos':'pt-neg'):'';}
-  const realisedEl = $i('pt-live-realised');
   if(realisedTotal != null){
     const realisedText=ptFmtN(realisedTotal,2);
     const realisedClass=Number(realisedTotal)>=0?'pt-pos':'pt-neg';
-    if(realisedEl){realisedEl.textContent=realisedText;realisedEl.className=realisedClass;}
     const realisedHeader=$i('pt-live-realised-header');
     if(realisedHeader){realisedHeader.textContent=realisedText;realisedHeader.className=realisedClass;}
   }
+  ptUpdateLiveNetPnlHeader();
 }
 window.ptRenderBrokerPositions = ptRenderBrokerPositions;
 
 let _ptBrokerRealisedTotal = null;
+let _ptBrokerUnrealisedTotal = null;
 let _ptBrokerEstimatedCharges = null;
 function ptUpdateLiveNetPnlHeader(){
   const el=$i('pt-live-net-pnl-header');
   if(!el) return;
-  if(_ptBrokerRealisedTotal==null||_ptBrokerEstimatedCharges==null){el.textContent='—';el.className='';return;}
-  const net=_ptBrokerRealisedTotal-_ptBrokerEstimatedCharges;
+  if(_ptBrokerRealisedTotal==null && _ptBrokerUnrealisedTotal==null){el.textContent='—';el.className='';return;}
+  if(_ptBrokerEstimatedCharges==null && _ptBrokerRealisedTotal==null){el.textContent='—';el.className='';return;}
+  const net=(_ptBrokerRealisedTotal||0)+(_ptBrokerUnrealisedTotal||0)-(_ptBrokerEstimatedCharges||0);
   el.textContent=ptFmtN(net,2);
   el.className=net>=0?'pt-pos':'pt-neg';
 }
@@ -1262,8 +1266,6 @@ function ptRenderBrokerOrders(orders, canManage){
     });
   }
   const all = _ptBrokerOrdersCache;
-  const countEl = $i('pt-live-order-count');
-  if(countEl) countEl.textContent = String(all.length);
   const headerCountEl = $i('pt-live-order-count-header');
   if(headerCountEl) headerCountEl.textContent = String(all.length);
   const turnoverEl = $i('pt-live-order-turnover-header');
@@ -1307,14 +1309,29 @@ function ptRenderBrokerOrders(orders, canManage){
     list.sort((a,b)=>Number(_PT_LIVE_ORDER_OPEN.has(String(b.status || '').toUpperCase()))-Number(_PT_LIVE_ORDER_OPEN.has(String(a.status || '').toUpperCase())));
   }
   _ptSyncSortHeaders(table, 'data-live-order-sort', _ptLiveOrderSort);
+  if(tbody.querySelector('details.pt-live-modify[open]') && tbody.contains(document.activeElement)){
+    return;
+  }
+  const openModifyState = new Map();
+  tbody.querySelectorAll('details.pt-live-modify[open]').forEach(details => {
+    const id = details.querySelector('[data-live-modify-id]')?.dataset.liveModifyId;
+    if(!id) return;
+    openModifyState.set(id, {
+      qty: details.querySelector('[data-live-quantity]')?.value,
+      price: details.querySelector('[data-live-price]')?.value,
+    });
+  });
   const rows = list.map(o=>{
     const side = String(o.side || '').toUpperCase();
     const sideCls = side === 'BUY' ? 'pt-side-buy' : 'pt-side-sell';
     const status = String(o.status || '').toUpperCase();
-    const statusCls = status === 'COMPLETE' || status === 'EXECUTED' ? 'pt-pos'
-      : (status === 'REJECTED' || status === 'CANCELLED' ? 'pt-neg' : '');
+    const isCompleted = _PT_LIVE_ORDER_COMPLETE.has(status);
+    const statusCls = isCompleted ? 'pt-pos'
+      : (status === 'REJECTED' || status === 'CANCELLED' || status === 'EXPIRED' ? 'pt-neg' : '');
     const timeText = String(o.time || '—');
-    const orderCharge = _ptBrokerTradeCharge({side, qty:Number(o.qty)||0, price:Number(o.price)||Number(o.limit_price)||0, product:o.product});
+    const orderCharge = isCompleted
+      ? _ptBrokerTradeCharge({side, qty:Number(o.qty)||0, price:Number(o.price)||Number(o.limit_price)||0, product:o.product})
+      : null;
     const orderChargeText = orderCharge ? '−'+ptFmtN(orderCharge.total,2) : '—';
     const orderId = String(o.order_id || '');
     const isOpen = _PT_LIVE_ORDER_OPEN.has(status);
@@ -1330,22 +1347,37 @@ function ptRenderBrokerOrders(orders, canManage){
     const manageBtns = _ptCanManageBrokerOrders && isOpen && orderId
       ? '<button type="button" data-live-cancel-id="'+ptEscAttr(orderId)+'" class="pt-live-order-action">Cancel</button>'
         +(String(o.order_type || '').toUpperCase() === 'LIMIT'
-          ? '<details class="pt-live-modify"><summary>Modify</summary><label>Qty <input data-live-quantity type="number" min="'+ptEscAttr(String(liveStep))+'" step="'+ptEscAttr(String(liveStep))+'" value="'+ptEscAttr(String(o.qty || liveStep))+'"></label><label>Limit <input data-live-price type="number" min="0.01" step="0.01" value="'+ptEscAttr(String(o.limit_price || o.price || ''))+'"></label><button type="button" data-live-modify-id="'+ptEscAttr(orderId)+'" class="pt-live-order-action">Save</button></details>'
+          ? '<details class="pt-live-modify"><summary>Modify</summary><label>Qty <input data-live-quantity type="number" min="'+ptEscAttr(String(liveStep))+'" step="'+ptEscAttr(String(liveStep))+'" value="'+ptEscAttr(String(o.qty || liveStep))+'"></label><label>Limit <input data-live-price type="number" min="0.01" step="0.01" value="'+ptEscAttr(String(o.limit_price || o.price || ''))+'"></label><button type="button" data-live-modify-id="'+ptEscAttr(orderId)+'" data-live-step="'+ptEscAttr(String(liveStep))+'" class="pt-live-order-action">Save</button></details>'
           : '')
       : '';
     const actions = (orderBtn || manageBtns)
       ? '<div class="pt-row-action-group">'+orderBtn+manageBtns+'</div>'
       : '—';
+    const statusTd = status === 'REJECTED'
+      ? '<td class="pt-neg pt-status-tap" data-reason="'+ptEscAttr(o.reason || 'No rejection reason provided by broker')+'" title="Tap for rejection reason">REJECTED</td>'
+      : '<td class="'+statusCls+'">'+ptEscAttr(status || '—')+'</td>';
     return '<tr><td class="pt-live-order-time" title="'+ptEscAttr(timeText)+'">'+ptEscAttr(timeText)+'</td>'
       +'<td class="pt-live-order-symbol-cell" title="'+ptEscAttr(String(o.symbol||''))+'"><span class="pt-live-order-symbol">'+ptEscAttr(String(o.symbol||'—'))+'</span>'
       +(o.exchange ? ' <span class="pt-live-order-exchange">'+ptEscAttr(String(o.exchange))+'</span>' : '')+'</td>'
       +'<td><span class="pt-side-badge '+sideCls+'">'+ptEscAttr(side || '—')+'</span></td>'
-      +'<td>'+ptFmtN(o.qty,0)+'</td><td>'+ptFmtN(o.price,2)+'</td><td class="pt-neg" title="Estimated charges for this order">'+orderChargeText+'</td>'
+      +'<td>'+ptFmtN(o.qty,0)+'</td><td>'+ptFmtN(o.price,2)+'</td><td class="'+(orderCharge ? 'pt-neg' : '')+'" title="'+(orderCharge ? 'Estimated charges for this order' : 'No charges on unexecuted orders')+'">'+orderChargeText+'</td>'
       +'<td>'+ptEscAttr(String(o.order_type || '—'))+'</td>'
-      +'<td class="'+statusCls+'">'+ptEscAttr(status || '—')+'</td><td>'+actions+'</td></tr>';
+      +statusTd+'<td>'+actions+'</td></tr>';
   }).join('') || '<tr><td colspan="9" style="text-align:center;opacity:.5">No '
     +(_ptLiveOrdersFilter === 'all' ? '' : _ptLiveOrdersFilter + ' ')+'orders</td></tr>';
   setHtmlIfChanged(tbody, rows);
+  if(openModifyState.size){
+    tbody.querySelectorAll('[data-live-modify-id]').forEach(btn => {
+      const saved = openModifyState.get(btn.dataset.liveModifyId);
+      const details = btn.closest('details.pt-live-modify');
+      if(!saved || !details) return;
+      details.open = true;
+      const qtyInput = details.querySelector('[data-live-quantity]');
+      const priceInput = details.querySelector('[data-live-price]');
+      if(qtyInput && saved.qty != null) qtyInput.value = saved.qty;
+      if(priceInput && saved.price != null) priceInput.value = saved.price;
+    });
+  }
 }
 window.ptRenderBrokerOrders = ptRenderBrokerOrders;
 
@@ -1366,10 +1398,14 @@ function ptCancelBrokerOrder(orderId){
   if(!orderId || !confirm('Cancel this live broker order?')) return;
   ptBrokerOrderAction({action:'cancel', order_id:orderId}, 'Cancel');
 }
-function ptModifyBrokerOrder(orderId, quantity, price){
+function ptModifyBrokerOrder(orderId, quantity, price, step = 1){
   if(!orderId) return;
   if(!Number.isInteger(quantity) || quantity <= 0 || !Number.isFinite(price) || price <= 0){
     ptToast('Enter a positive whole quantity and a positive limit price', 'err');
+    return;
+  }
+  if(step > 1 && quantity % step !== 0){
+    ptToast('Quantity must be a multiple of lot size ' + step + ' units', 'err');
     return;
   }
   if(!confirm('Modify this live order to '+quantity+' units at '+price+'?')) return;
@@ -1437,10 +1473,7 @@ function ptRenderBrokerTrades(trades){
     if(side==='BUY'){ buyQty += qty; buyTurnover += qty*price; buyCount++; }
     if(side==='SELL'){ sellQty += qty; sellCount++; sellTurnover += qty*price; }
   });
-  const buyEl=$i('pt-live-buy-flow'), sellEl=$i('pt-live-sell-flow');
   const avgBuyEl=$i('pt-live-avg-buy'), avgSellEl=$i('pt-live-avg-sell'), flowBiasEl=$i('pt-live-flow-bias');
-  if(buyEl) buyEl.textContent=buyCount+' · '+ptFmtN(buyQty,0);
-  if(sellEl) sellEl.textContent=sellCount+' · '+ptFmtN(sellQty,0);
   if(avgBuyEl) avgBuyEl.textContent=buyQty>0?'₹'+ptFmtN(buyTurnover/buyQty,2):'—';
   if(avgSellEl) avgSellEl.textContent=sellQty>0?'₹'+ptFmtN(sellTurnover/sellQty,2):'—';
   if(flowBiasEl){
@@ -1491,15 +1524,11 @@ function ptRenderBrokerTrades(trades){
   setHtmlIfChanged(tbody, rows);
   ptRestoreChargeDetails(tbody);
 
-  const countEl = $i('pt-live-trade-count');
-  if(countEl) countEl.textContent = String(list.length);
   const headerCountEl = $i('pt-live-trade-count-header');
   if(headerCountEl) headerCountEl.textContent = String(list.length);
   // Sum charges computed in THIS render only — _ptOrderCharges keeps
   // stale 'bt-' keys around across polls (index-based keys shift when
   // the trade book reorders), which made this total grow forever.
-  const chargesEl = $i('pt-live-charges');
-  if(chargesEl) chargesEl.textContent = chargesCount ? ('−' + ptFmtN(chargesSum,2)) : '—';
   const chargesHeader=$i('pt-live-charges-header');
   if(chargesHeader) chargesHeader.textContent=chargesCount?('−'+ptFmtN(chargesSum,2)):'—';
   _ptBrokerEstimatedCharges=chargesSum;
@@ -1525,11 +1554,27 @@ function ptMountPanel(){
         && !$i('pt-portfolio-panel')?.classList.contains('open')) togglePortfolioPanel();
     return; // already mounted, e.g. after bfcache-forced reload path
   }
+  const savedUi = typeof loadDashboardUiState === 'function' ? loadDashboardUiState() : {};
+  const savedTrade = savedUi && savedUi.tradePanels ? savedUi.tradePanels : {};
   ptMountSharedHosts();
   ptMountOrderPanel();
   ptMountPortfolioPanel();
   if(typeof ptRefreshLotSizes === 'function') ptRefreshLotSizes();
-  if(document.body.dataset.dashboardDestination === 'trade') togglePortfolioPanel();
+  const isTradeDest = document.body.dataset.dashboardDestination === 'trade';
+  if(isTradeDest || savedTrade.portfolioOpen || savedTrade.orderOpen){
+    const hadRestoring = typeof app !== 'undefined' && app.ui ? app.ui._restoringUiState : false;
+    if(typeof app !== 'undefined' && app.ui) app.ui._restoringUiState = true;
+    try{
+      if((isTradeDest || savedTrade.portfolioOpen) && !$i('pt-portfolio-panel')?.classList.contains('open')){
+        togglePortfolioPanel();
+      }
+      if(savedTrade.orderOpen && typeof toggleOrderPanel === 'function' && !$i('pt-order-panel')?.classList.contains('open')){
+        toggleOrderPanel({ preserveForm: true });
+      }
+    }finally{
+      if(typeof app !== 'undefined' && app.ui) app.ui._restoringUiState = hadRestoring;
+    }
+  }
   if(_ptBrokerTradesTimer === null){
     ptRefreshLiveView();
     _ptBrokerTradesTimer = window.setInterval(ptRefreshLiveView, 30000);

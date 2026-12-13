@@ -21,6 +21,8 @@ let _ptSymbolFilter = 'equity';
 let PT_COMMODITY_SYMBOLS = [];
 const PT_MCX_DATA = new Map();
 let PT_MCX_REFRESH_TIMER = null;
+let _ptMcxLoadSeq = 0;
+let _ptMcxPreferredOverride = null;
 
 function ptIsCommoditySymbol(symbol){
   const sym = String(symbol || '').trim().toUpperCase();
@@ -132,6 +134,8 @@ function ptMountOrderPanel(){
   if (existingDepthPanel) existingDepthPanel.hidden = !depthWasOpen;
   const orderPanel = document.createElement('div');
   orderPanel.id = 'pt-order-panel';
+  orderPanel.setAttribute('role', 'dialog');
+  orderPanel.setAttribute('aria-labelledby', 'pt-panel-title');
   orderPanel.innerHTML = `
     <h4 class="pt-order-header"><span id="pt-panel-title">Order Entry</span> <button type="button" class="pt-order-depth-link" onclick="ptToggleOrderDepth()" aria-expanded="false" aria-controls="pt-order-depth-panel">Bid / Ask</button><span class="pt-mode-control"><span id="pt-mode-label" class="pt-mode-label">PAPER TRADING</span><button type="button" id="pt-mode-toggle" class="pt-mode-toggle paper" onclick="ptToggleLiveMode()" title="Enable live trading mode" aria-label="Switch to live trading">Switch to Live</button></span> <button type="button" class="pt-close" onclick="ptClosePanel('pt-order-panel','pt-order-toggle-btn')" aria-label="Close order panel">✕</button></h4>
     <div class="pt-mode-notice" id="pt-mode-notice" role="status">Paper trading · simulated orders only</div>
@@ -182,22 +186,7 @@ function ptMountOrderPanel(){
         </select>
       </div>
       <div class="pt-row" id="pt-limitprice-row">
-        <input id="pt-limitprice" type="number" placeholder="Limit price" disabled>
-      </div>
-      <div class="pt-row" id="pt-trigger-row" style="display:none;">
-        <div class="pt-toggle-group" id="pt-trigger-mode-toggle" role="group" aria-label="Trigger mode" style="flex:0 0 auto;">
-          <button type="button" class="pt-toggle-btn active" data-value="abs" title="Enter trigger as an absolute price">₹</button>
-          <button type="button" class="pt-toggle-btn" data-value="pct" title="Enter trigger as % offset from current LTP">%</button>
-        </div>
-        <select id="pt-trigger-mode" style="display:none;"><option value="abs">abs</option><option value="pct">pct</option></select>
-        <input id="pt-trigger-price" type="number" placeholder="Trigger price">
-      </div>
-      <div id="pt-trigger-pct-hint" class="pt-order-hint" style="display:none;"></div>
-      <div class="pt-row" id="pt-trail-row" style="display:none;">
-        <input id="pt-trail-value" type="number" min="0.05" step="0.05" placeholder="Trail by (points)">
-      </div>
-      <div class="pt-row" id="pt-gtt-row" style="display:none;">
-        <input id="pt-gtt-expiry" type="number" min="1" value="30" placeholder="GTT valid for (days)">
+        <input id="pt-limitprice" type="number" min="0.05" step="0.05" placeholder="Limit price" disabled>
       </div>
       <div id="pt-ltp-hint" class="pt-order-hint pt-order-ltp">LTP: —</div>
       <div class="pt-row" id="pt-submit-row">
@@ -244,26 +233,10 @@ function ptMountOrderPanel(){
       }
     }).catch(() => {});
 
-  // Each order type needs a different subset of the four extra fields
-  // (limit price / trigger price / trail value / GTT expiry). Rather than
-  // one boolean (LIMIT vs not), map each type to exactly which rows it
-  // needs so adding a 5th type later is a one-line change here.
-  const PT_ORDTYPE_FIELDS = {
-    'MARKET': [],
-    'LIMIT':  ['limitprice'],
-    'SL':     ['trigger', 'limitprice'],   // stop-loss LIMIT: trigger fires, then rests as a limit order
-    'SL-M':   ['trigger'],                 // stop-loss MARKET: trigger fires, then fills at market
-    'TSL':    ['trail'],                   // trailing stop-loss: trigger recalculated server-side as price moves
-    'GTT':    ['trigger', 'limitprice', 'gtt'],
-  };
   function ptUpdateOrdTypeFields(){
-    const type = $i('pt-ordtype').value;
-    const need = PT_ORDTYPE_FIELDS[type] || [];
-    $i('pt-limitprice-row').style.display = need.includes('limitprice') ? '' : 'none';
-    $i('pt-trigger-row').style.display    = need.includes('trigger')    ? '' : 'none';
-    $i('pt-trail-row').style.display      = need.includes('trail')      ? '' : 'none';
-    $i('pt-gtt-row').style.display        = need.includes('gtt')        ? '' : 'none';
-    $i('pt-limitprice').disabled = !need.includes('limitprice');
+    const isLimit = $i('pt-ordtype').value === 'LIMIT';
+    $i('pt-limitprice-row').style.display = isLimit ? '' : 'none';
+    $i('pt-limitprice').disabled = !isLimit;
   }
   $i('pt-ordtype').onchange = ()=>{
     ptUpdateOrdTypeFields();
@@ -319,9 +292,6 @@ function ptMountOrderPanel(){
   ptWireToggleGroup('pt-asset-toggle', 'pt-asset-class');
   ptWireToggleGroup('pt-option-type-toggle', 'pt-instype');
   ptWireToggleGroup('pt-ordtype-toggle', 'pt-ordtype');
-  ptWireToggleGroup('pt-trigger-mode-toggle', 'pt-trigger-mode');
-  $i('pt-trigger-mode').onchange = ptUpdateTriggerModeUi;
-  $i('pt-trigger-price').addEventListener('input', ptUpdateTriggerPctHint);
   $i('pt-asset-class').onchange = ptUpdateAssetClassUi;
   $i('pt-instype').onchange = ptRefreshExpiryStrikeOptions;
   $i('pt-expiry').onchange  = ptRefreshStrikeOptions;
@@ -332,16 +302,15 @@ function ptMountOrderPanel(){
     _ptQuantityTouched = false;
     const symbol = $i('pt-symbol').value;
     ptUpdateAssetClassUi();
-    ptRefreshExpiryStrikeOptions();
     ptUpdateLotSizeHint();
-    if(ptIsCommoditySymbol(symbol)){
-      ptLoadMcxOrderData(symbol);
-    } else if(AppState.wsState && AppState.wsState.symbol !== symbol && typeof onSymbolPicked === 'function'){
-      const ltpHint = $i('pt-ltp-hint');
-      if(ltpHint) ltpHint.textContent = 'LTP: Loading ' + symbol + '…';
-      onSymbolPicked(symbol);
-    } else {
-      ptUpdateLtpHint();
+    if(!ptIsCommoditySymbol(symbol)){
+      if(AppState.wsState && AppState.wsState.symbol !== symbol && typeof onSymbolPicked === 'function'){
+        const ltpHint = $i('pt-ltp-hint');
+        if(ltpHint) ltpHint.textContent = 'LTP: Loading ' + symbol + '…';
+        onSymbolPicked(symbol);
+      } else {
+        ptUpdateLtpHint();
+      }
     }
   };
   $i('pt-qty').addEventListener('input', ()=>{
@@ -450,8 +419,9 @@ function ptOrderDepthSnapshot(){
   let depth = row && (side === 'CE' || side === 'PE') ? ptResolveOptionDepth(row, side) : null;
   if(!depth){
     const ctx = ptActiveChainContext();
+    const ctxSym = String(ctx?.symbol || '').toUpperCase();
     const quote = ptIsCommoditySymbol(symbol) ? PT_MCX_DATA.get(symbol)?.quotes?.[expiry] : null;
-    const raw = quote?.depth || quote?.Depth || ctx?.futureDepth || ctx?.depth;
+    const raw = quote?.depth || quote?.Depth || (ctxSym === symbol ? (ctx?.futureDepth || ctx?.depth) : null);
     if(raw) depth = ptNormalizeDepth(raw, raw);
   }
   return { symbol, expiry, strike, side, depth };
@@ -481,7 +451,6 @@ function ptPositionOrderDepthWindow(){
   }
   panel.style.left = `${left}px`;
   panel.style.top = `${top}px`;
-  panel.style.zIndex = '2147483000';
 }
 window.addEventListener('resize', ptPositionOrderDepthWindow);
 
@@ -490,14 +459,22 @@ function ptRefreshOrderDepthWindow(){
   if(!panel || panel.hidden) return;
   const { symbol, expiry, strike, side, depth } = ptOrderDepthSnapshot();
   const title = [symbol, expiry, Number.isFinite(strike) ? fmtI(strike) : '', side].filter(Boolean).join(' · ');
-  panel.innerHTML = `<div class="pt-order-depth-header"><strong>Bid / Ask Depth</strong><span>${title || 'Select an option contract'}</span><button type="button" onclick="ptToggleOrderDepth(false)" aria-label="Close bid and ask depth">×</button></div>${depth ? ptRenderMarketDepthHtml(depth, { clickablePrices: true }) : '<div class="mt-depth-empty">Select a CE or PE contract with live chain data to view bid and ask levels.</div>'}`;
-  panel.querySelectorAll('[data-depth-price]').forEach(button => button.addEventListener('click', () => {
-    const price = $i('pt-limitprice');
-    const type = $i('pt-ordtype');
-    if(price){ price.value = button.dataset.depthPrice || ''; price.disabled = false; }
-    if(type){ type.value = 'LIMIT'; type.dispatchEvent(new Event('change')); }
-    document.querySelector('#pt-ordtype-toggle [data-value="LIMIT"]')?.click();
-  }));
+  const safeTitle = typeof ptEscAttr === 'function' ? ptEscAttr(title) : String(title || '');
+  const nextHtml = `<div class="pt-order-depth-header"><strong>Bid / Ask Depth</strong><span>${safeTitle || 'Select an option contract'}</span><button type="button" onclick="ptToggleOrderDepth(false)" aria-label="Close bid and ask depth">×</button></div>${depth ? ptRenderMarketDepthHtml(depth, { clickablePrices: true }) : '<div class="mt-depth-empty">Select a CE or PE contract with live chain data to view bid and ask levels.</div>'}`;
+  if(panel.dataset.depthHtmlSig !== nextHtml){
+    panel.dataset.depthHtmlSig = nextHtml;
+    panel.innerHTML = nextHtml;
+    panel.querySelectorAll('[data-depth-price]').forEach(button => button.addEventListener('click', () => {
+      const price = $i('pt-limitprice');
+      if(price){ price.value = button.dataset.depthPrice || ''; price.disabled = false; }
+      const limitBtn = document.querySelector('#pt-ordtype-toggle [data-value="LIMIT"]');
+      if(limitBtn && !limitBtn.classList.contains('active')) limitBtn.click();
+      else if($i('pt-ordtype')){
+        $i('pt-ordtype').value = 'LIMIT';
+        $i('pt-ordtype').dispatchEvent(new Event('change'));
+      }
+    }));
+  }
   panel.hidden = false;
   panel.style.display = 'block';
   ptPositionOrderDepthWindow();
@@ -510,7 +487,6 @@ function ptToggleOrderDepth(force){
   const open = force == null ? panel.hidden : Boolean(force);
   panel.hidden = !open;
   panel.style.display = open ? 'block' : 'none';
-  if(open) panel.style.zIndex = '2147483000';
   button?.setAttribute('aria-expanded', String(open));
   if(open) ptRefreshOrderDepthWindow();
 }
@@ -588,12 +564,16 @@ function ptRefreshExpiryStrikeOptions(){
 
 async function ptLoadMcxOrderData(symbol, requestedType = $i('pt-instype')?.value){
   if (!symbol || !ptIsCommoditySymbol(symbol)) return;
+  const seq = ++_ptMcxLoadSeq;
+  const override = (_ptMcxPreferredOverride && _ptMcxPreferredOverride.symbol === symbol)
+    ? _ptMcxPreferredOverride
+    : null;
   const data = PT_MCX_DATA.get(symbol) || { quotes: {}, chains: {} };
   PT_MCX_DATA.set(symbol, data);
   const expirySelect = $i('pt-expiry');
   const strikeSelect = $i('pt-strike');
-  const prevExpiry = expirySelect ? expirySelect.value : '';
-  const prevStrike = strikeSelect ? strikeSelect.value : '';
+  const prevExpiry = override?.expiry || (expirySelect ? expirySelect.value : '');
+  const prevStrike = override?.strike != null ? String(override.strike) : (strikeSelect ? strikeSelect.value : '');
   const hint = $i('pt-ltp-hint');
   const activeMcxView = typeof window !== 'undefined' ? window.commodityPrices : null;
   if (activeMcxView && String(activeMcxView.symbol || '').toUpperCase() === symbol) {
@@ -619,11 +599,13 @@ async function ptLoadMcxOrderData(symbol, requestedType = $i('pt-instype')?.valu
       }
       return quote?.Expiry ? { expiry: quote.Expiry, which, quote } : null;
     }));
+    if (seq !== _ptMcxLoadSeq || $i('pt-symbol')?.value !== symbol) return;
     data.contracts = contracts.filter(Boolean);
     contracts.filter(Boolean).forEach(contract => { data.quotes[contract.expiry] = contract.quote; });
     let expiries = Array.from(new Set(contracts.filter(Boolean).map(contract => contract.expiry)));
     if (requestedType === 'CE' || requestedType === 'PE') {
       const response = await fetch(`/api/commodities/option-chain?symbol=${encodeURIComponent(symbol)}`, { cache: 'no-store' });
+      if (seq !== _ptMcxLoadSeq || $i('pt-symbol')?.value !== symbol) return;
       if (response.ok) {
         const firstChain = await response.json();
         expiries = firstChain.expiries || [];
@@ -631,6 +613,12 @@ async function ptLoadMcxOrderData(symbol, requestedType = $i('pt-instype')?.valu
         if (firstChain.chain?.lot_size && typeof ptSetAuthoritativeLotSize === 'function') {
           ptSetAuthoritativeLotSize(symbol, firstChain.chain.lot_size);
         }
+      }
+    }
+    if (override?.expiry && requestedType !== 'INDEX') {
+      const normOverExp = ptNormalizeExpiry(override.expiry);
+      if (!expiries.some(e => e === override.expiry || (normOverExp && ptNormalizeExpiry(e) === normOverExp))) {
+        expiries = [override.expiry, ...expiries];
       }
     }
     expirySelect.replaceChildren(...(requestedType === 'INDEX' ? [new Option('N/A','')] : expiries.map(expiry => new Option(expiry, expiry))));
@@ -649,10 +637,15 @@ async function ptLoadMcxOrderData(symbol, requestedType = $i('pt-instype')?.valu
       const expiry = expirySelect.value;
       if (expiry && !data.chains[expiry]) {
         const response = await fetch(`/api/commodities/option-chain?symbol=${encodeURIComponent(symbol)}&expiry=${encodeURIComponent(expiry)}`, { cache: 'no-store' });
+        if (seq !== _ptMcxLoadSeq || $i('pt-symbol')?.value !== symbol) return;
         if (response.ok) data.chains[expiry] = await response.json();
       }
       const rows = data.chains[expiry]?.chain?.rows || [];
       const strikes = Array.from(new Set(rows.map(row => Number(row.strike)).filter(Number.isFinite))).sort((a,b)=>a-b);
+      if (override?.strike != null && Number.isFinite(Number(override.strike)) && !strikes.includes(Number(override.strike))) {
+        strikes.push(Number(override.strike));
+        strikes.sort((a,b)=>a-b);
+      }
       strikeSelect.replaceChildren(...strikes.map(strike => new Option(String(strike), String(strike))));
       strikeSelect.disabled = !strikes.length;
       if (strikes.length) {
@@ -667,6 +660,7 @@ async function ptLoadMcxOrderData(symbol, requestedType = $i('pt-instype')?.valu
       strikeSelect.replaceChildren(new Option('N/A',''));
       strikeSelect.disabled = true;
     }
+    if (_ptMcxPreferredOverride === override) _ptMcxPreferredOverride = null;
   } catch (_) {
     if (hint) hint.textContent = `LTP: MCX data unavailable for ${symbol}`;
   }
@@ -896,57 +890,13 @@ function ptUpdateLtpHint(){
   if(hint) hint.textContent = 'LTP: ' + (ltp!=null ? ptFmtN(ltp,2) : '—');
   const priceInput = $i('pt-limitprice');
   const type = $i('pt-ordtype').value;
-  if(priceInput && ltp!=null && (type==='LIMIT' || type==='SL' || type==='GTT')){
+  if(priceInput && ltp!=null && type==='LIMIT'){
     const cur = priceInput.value;
     if(cur === '' || parseFloat(cur) === _ptLastAutoLimit){
       priceInput.value = ltp;
       _ptLastAutoLimit = ltp;
     }
   }
-  ptUpdateTriggerPctHint();
-}
-
-// Trigger price can be entered either as an absolute price (₹) or as a %
-// offset from the current LTP (e.g. -2 = 2% below LTP, useful for a long
-// SL, or +2 = 2% above, useful for a short SL) — SL, SL-M and GTT all share
-// the same pt-trigger-price input, just switching what its number means.
-// Swapping the placeholder/hint here, and resolving to an actual rupee
-// price in ptResolveTriggerPrice(), keeps the % option from requiring any
-// change to what gets sent to the backend (still a plain trigger_price).
-function ptUpdateTriggerModeUi(){
-  const mode = $i('pt-trigger-mode').value;
-  const input = $i('pt-trigger-price');
-  input.placeholder = mode === 'pct' ? '% offset from LTP (e.g. -2 or 2)' : 'Trigger price';
-  ptUpdateTriggerPctHint();
-}
-function ptUpdateTriggerPctHint(){
-  const mode = $i('pt-trigger-mode').value;
-  const hint = $i('pt-trigger-pct-hint');
-  if(mode !== 'pct'){ hint.style.display = 'none'; return; }
-  const pct = parseFloat($i('pt-trigger-price').value);
-  const ltp = ptFindLiveLtp();
-  if(isNaN(pct) || ltp == null){
-    hint.style.display = 'none';
-    return;
-  }
-  const price = ltp * (1 + pct / 100);
-  hint.textContent = '≈ ' + ptFmtN(price, 2) + ' (LTP ' + ptFmtN(ltp, 2) + ' ' + (pct >= 0 ? '+' : '') + pct + '%)';
-  hint.style.display = '';
-}
-// Resolves whatever's in pt-trigger-price to an absolute rupee price,
-// regardless of which mode (abs/pct) is currently selected. Returns null
-// if the value can't be resolved (empty, NaN, or % mode with no live LTP
-// yet) so callers can surface a clear validation error instead of sending
-// a bad/zero trigger.
-function ptResolveTriggerPrice(){
-  const raw = $i('pt-trigger-price').value;
-  if(raw === '') return null;
-  const val = parseFloat(raw);
-  if(isNaN(val)) return null;
-  if($i('pt-trigger-mode').value !== 'pct') return val;
-  const ltp = ptFindLiveLtp();
-  if(ltp == null) return null;
-  return Math.round(ltp * (1 + val / 100) * 100) / 100;
 }
 
 // Reads and validates the single-leg MARKET/LIMIT order form.
@@ -964,11 +914,6 @@ function ptGatherOrderFromForm(){
   const order_type = $i('pt-ordtype').value;
   const limitRaw = $i('pt-limitprice').value;
   const limit_price = limitRaw === '' ? null : parseFloat(limitRaw);
-  const trigger_price = ptResolveTriggerPrice();
-  const trailRaw = $i('pt-trail-value').value;
-  const trail_value = trailRaw === '' ? null : parseFloat(trailRaw);
-  const gttRaw = $i('pt-gtt-expiry').value;
-  const gtt_expiry_days = gttRaw === '' ? null : parseInt(gttRaw, 10);
 
   if((instrument_type === 'CE' || instrument_type === 'PE') && (!expiry || strike === null)){
     return { error: 'Expiry + strike required for CE/PE' };
@@ -983,8 +928,8 @@ function ptGatherOrderFromForm(){
     return { error: 'Quantity must be a multiple of ' + lotSize + ' units (one lot)' };
   }
   if(order_type === 'LIMIT'
-     && (limit_price === null || isNaN(limit_price))){
-    return { error: `Limit price required for ${order_type} orders` };
+     && (limit_price === null || !Number.isFinite(limit_price) || limit_price <= 0)){
+    return { error: 'Positive limit price required for LIMIT orders' };
   }
   if(order_type !== 'MARKET' && order_type !== 'LIMIT'){
     return { error: `${order_type} is not supported by the paper simulator` };
@@ -1075,15 +1020,21 @@ function ptOpenOrderFormForSpec(spec){
     }
     targetGroup.appendChild(new Option(symbol, symbol));
   }
-  symbolSelect.value = symbol;
-  _ptSymbolTouched = true;
-  symbolSelect.dispatchEvent(new Event('change'));
-
   const rawInst = String(spec.instrument_type || 'CE').trim().toUpperCase();
   const assetClass = (rawInst === 'INDEX' || rawInst === 'EQ') ? 'EQ'
     : (rawInst === 'FUT' ? 'FUT' : 'OPT');
   const resolvedInst = assetClass === 'EQ' ? 'INDEX'
     : (assetClass === 'FUT' ? 'FUT' : (rawInst === 'PE' ? 'PE' : 'CE'));
+  const targetExpiry = String(spec.expiry || '').trim();
+  if(isCommodity){
+    _ptMcxPreferredOverride = {
+      symbol,
+      expiry: targetExpiry,
+      strike: assetClass === 'OPT' && spec.strike != null && !isNaN(Number(spec.strike)) ? Number(spec.strike) : null,
+    };
+  }
+  symbolSelect.value = symbol;
+  _ptSymbolTouched = true;
   $i('pt-asset-class').value = assetClass;
   $i('pt-asset-toggle').querySelectorAll('.pt-toggle-btn').forEach(button => {
     button.classList.toggle('active', button.dataset.value === assetClass);
@@ -1093,11 +1044,20 @@ function ptOpenOrderFormForSpec(spec){
     $i('pt-option-type-toggle').querySelectorAll('.pt-toggle-btn').forEach(button => {
       button.classList.toggle('active', button.dataset.value === resolvedInst);
     });
+  } else {
+    $i('pt-instype').value = resolvedInst;
   }
-  $i('pt-instype').dispatchEvent(new Event('change'));
+  const eqBtn = $i('pt-asset-toggle')?.querySelector('[data-value="EQ"]');
+  if(eqBtn){
+    eqBtn.disabled = isCommodity;
+    eqBtn.title = isCommodity ? 'MCX commodities trade FUT and OPT contracts' : '';
+  }
+  const optionRow = $i('pt-option-type-row');
+  if(optionRow) optionRow.style.display = assetClass === 'OPT' ? '' : 'none';
+
+  symbolSelect.dispatchEvent(new Event('change'));
 
   const expirySelect = $i('pt-expiry');
-  const targetExpiry = String(spec.expiry || '').trim();
   if(targetExpiry && assetClass !== 'EQ'){
     const normTarget = typeof ptNormalizeExpiry === 'function' ? ptNormalizeExpiry(targetExpiry) : targetExpiry;
     const matchedExp = Array.from(expirySelect.options).find(option =>
@@ -1105,12 +1065,17 @@ function ptOpenOrderFormForSpec(spec){
     );
     if(matchedExp){
       expirySelect.value = matchedExp.value;
+      delete expirySelect.dataset.prefilled;
     } else {
       expirySelect.appendChild(new Option(targetExpiry, targetExpiry));
       expirySelect.value = targetExpiry;
+      expirySelect.dataset.prefilled = '1';
     }
+    expirySelect.disabled = false;
   }
-  expirySelect.dispatchEvent(new Event('change'));
+  if(!isCommodity){
+    ptRefreshStrikeOptions();
+  }
 
   const strikeSelect = $i('pt-strike');
   if(assetClass === 'OPT' && spec.strike != null && !isNaN(Number(spec.strike))){
@@ -1122,6 +1087,7 @@ function ptOpenOrderFormForSpec(spec){
       strikeSelect.appendChild(new Option(fmtI(strikeNum), String(strikeNum)));
       strikeSelect.value = String(strikeNum);
     }
+    strikeSelect.disabled = false;
   }
 
   const side = String(spec.side || 'BUY').toUpperCase() === 'SELL' ? 'SELL' : 'BUY';
@@ -1238,26 +1204,32 @@ function ptOpenQuickOrder(evt, strike, instrument_type, ltp){
   const depthSummaryText = ptFormatDepthSummary(quickDepth);
   const depthHtml = ptRenderMarketDepthHtml(quickDepth, { compact: true, clickablePrices: true });
   pop.innerHTML = `
-    <div class="pt-qp-hdr"><span>${esc(symbol)} ${fmtI(strike)} ${esc(instrument_type)}</span><div class="pt-qp-hdr-actions"><button type="button" class="pt-qp-chart" onclick="openOptionChartModal('${esc(symbol)}','${esc(expiry)}',${Number(strike)},'${esc(instrument_type)}',${ltp!=null?Number(ltp):'null'})" title="Open option price chart">📈 Chart</button><button type="button" class="pt-qp-close" onclick="$i('pt-quick-popover').style.display='none'" aria-label="Close quick order">✕</button></div></div>
+    <div class="pt-qp-hdr"><span>${esc(symbol)} ${fmtI(strike)} ${esc(instrument_type)}</span><div class="pt-qp-hdr-actions"><button type="button" class="pt-qp-chart" title="Open option price chart">📈 Chart</button><button type="button" class="pt-qp-close" onclick="$i('pt-quick-popover').style.display='none'" aria-label="Close quick order">✕</button></div></div>
     <div class="pt-qp-mode-row"><span id="pt-qp-mode-label">${liveMode ? 'LIVE TRADING' : 'PAPER TRADING'}</span><button type="button" id="pt-qp-mode-toggle" class="pt-mode-toggle ${liveMode ? 'live' : 'paper'}" onclick="ptToggleLiveMode()" title="${liveMode ? 'Switch back to paper trading' : 'Enable live trading mode'}" aria-label="${liveMode ? 'Switch to paper trading' : 'Switch to live trading'}">${liveMode ? 'Switch to Paper' : 'Switch to Live'}</button></div>
-    <div class="pt-qp-ltp">LTP: ${ltp!=null ? ptFmtN(ltp,2) : '—'} &nbsp;|&nbsp; ${expiry||'—'}</div>
+    <div class="pt-qp-ltp">LTP: ${ltp!=null ? ptFmtN(ltp,2) : '—'} &nbsp;|&nbsp; ${esc(expiry||'—')}</div>
     <div class="pt-qp-row">
       <input id="pt-qp-qty" type="number" min="1" step="1" value="1" placeholder="Units">
       <select id="pt-qp-ordtype"><option value="MARKET">MARKET</option><option value="LIMIT">LIMIT</option></select>
     </div>
     <div id="pt-qp-lotsize-hint" class="pt-qp-lotsize-hint"></div>
     <div class="pt-qp-row" id="pt-qp-pricerow" style="display:none;">
-      <input id="pt-qp-price" type="number" placeholder="Limit price" value="${ltp!=null?ltp:''}">
+      <input id="pt-qp-price" type="number" min="0.05" step="0.05" placeholder="Limit price" value="${ltp!=null?esc(ltp):''}">
     </div>
     <details class="pt-qp-depth">
       <summary>Market Depth <span class="pt-qp-depth-sum">${esc(depthSummaryText)}</span></summary>
       ${depthHtml}
     </details>
     <div class="pt-qp-btns">
-      <button class="pt-qp-buy" onclick="ptQuickSubmit('BUY',${strike},'${instrument_type}','${expiry}')">BUY</button>
-      <button class="pt-qp-sell" onclick="ptQuickSubmit('SELL',${strike},'${instrument_type}','${expiry}')">SELL</button>
+      <button type="button" class="pt-qp-buy">BUY</button>
+      <button type="button" class="pt-qp-sell">SELL</button>
     </div>
   `;
+  const chartBtn = pop.querySelector('.pt-qp-chart');
+  if (chartBtn) chartBtn.onclick = () => openOptionChartModal(symbol, expiry, Number(strike), instrument_type, ltp != null ? Number(ltp) : null);
+  const buyBtn = pop.querySelector('.pt-qp-buy');
+  if (buyBtn) buyBtn.onclick = () => ptQuickSubmit('BUY', strike, instrument_type, expiry);
+  const sellBtn = pop.querySelector('.pt-qp-sell');
+  if (sellBtn) sellBtn.onclick = () => ptQuickSubmit('SELL', strike, instrument_type, expiry);
   const priceRow = $i('pt-qp-pricerow');
   const priceInput = $i('pt-qp-price');
   // The common quick-order field rule sets width:0 for side-by-side fields.
@@ -1348,7 +1320,7 @@ function ptQuickSubmit(side, strike, instrument_type, expiry){
   if(!Number.isInteger(qty_units) || qty_units <= 0){ ptToast('Quantity must be a positive whole number of units', 'err'); return; }
   if(lotSize == null){ ptToast('Lot size is still resolving for this symbol', 'err'); return; }
   if(qty_lots == null){ ptToast('Quantity must be a multiple of lot size ' + lotSize + ' units', 'err'); return; }
-  if(order_type==='LIMIT' && (limit_price===null || isNaN(limit_price))){ ptToast('Limit price required', 'err'); return; }
+  if(order_type==='LIMIT' && (limit_price===null || !Number.isFinite(limit_price) || limit_price <= 0)){ ptToast('Positive limit price required', 'err'); return; }
   // Same guard as the main panel: don't send a MARKET order the backend
   // has no price to fill, re-checked live (not the possibly-stale LTP the
   // popover was opened with) since some time may have passed while typing.
@@ -1392,8 +1364,8 @@ window.pcPlaceOrder = function(payload){
     ptToast('No live option price yet — order not sent', 'err');
     return;
   }
-  if(payload.orderType === 'LIMIT' && !Number.isFinite(Number(limit_price))){
-    ptToast('Enter a valid option limit price', 'err');
+  if(payload.orderType === 'LIMIT' && (!Number.isFinite(Number(limit_price)) || Number(limit_price) <= 0)){
+    ptToast('Enter a positive option limit price', 'err');
     return;
   }
   ptDispatchOrder({
@@ -1873,8 +1845,19 @@ function ptSyncFormFromWsState(wsState){
     && typeof window !== 'undefined' && window.commodityPrices
     && String(window.commodityPrices.symbol || '').toUpperCase() === curSymbol
     && Boolean(window.commodityPrices.latestChainPayload || window.commodityPrices.latestQuote);
-  if(expSel && expSel.disabled && needsExpiryNow && (equityReady || commodityReady)){
+  if(expSel && (expSel.disabled || expSel.dataset.prefilled === '1') && needsExpiryNow && (equityReady || commodityReady)){
+    const keepExp = expSel.value;
+    const keepStrike = $i('pt-strike')?.value;
+    delete expSel.dataset.prefilled;
     ptRefreshExpiryStrikeOptions();
+    if(keepExp && Array.from(expSel.options).some(o => o.value === keepExp)){
+      expSel.value = keepExp;
+      ptRefreshStrikeOptions();
+    }
+    const strikeSel = $i('pt-strike');
+    if(strikeSel && keepStrike && Array.from(strikeSel.options).some(o => o.value === keepStrike)){
+      strikeSel.value = keepStrike;
+    }
   }
   ptUpdateLotSizeHint();
   ptUpdateLtpHint();
