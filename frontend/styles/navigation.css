@@ -383,7 +383,7 @@ body[data-dashboard-destination="analytics"] .short-horizon-three-grid{grid-temp
    small plain text tokens directly below it (reorganized per the top-bar
    spec; replaces the old inline ▲% badge next to the price). Order is
    change (points) first, %chg to its right. */
-.spot-block{display:inline-flex;flex-direction:column;align-items:flex-start;gap:2px;flex-shrink:0;}
+.spot-block{display:inline-flex;flex-direction:column;align-items:flex-start;gap:2px;flex:1 1 auto;min-width:0;}
 /* Price + day change on one baseline row — same arrangement as the
    commodity top-bar's .commodity-topbar-price-row (LTP · +chg (%)). */
 .spot-row{display:inline-flex;align-items:baseline;gap:8px;white-space:nowrap;}
@@ -398,10 +398,11 @@ body[data-dashboard-destination="analytics"] .short-horizon-three-grid{grid-temp
 /* Spot meta row — Lot size + FUT day change under the equity price,
    matching the commodity top-bar's contract row (contract + Lot size).
    Left-aligned like the rest of .spot-block. */
-.spot-meta-row{display:inline-flex;align-items:baseline;gap:10px;white-space:nowrap;}
+.spot-meta-row{display:inline-flex;flex-wrap:wrap;align-items:baseline;column-gap:10px;row-gap:2px;max-width:100%;}
 .spot-meta{color:var(--text-tertiary);font-size:var(--fs-xs);font-family:var(--font-mono);}
 .spot-meta b{color:var(--text-secondary);font-weight:600;}
 .spot-meta b.chg-pos,.spot-meta b.chg-neg{font-weight:700;}
+.spot-meta-vix{display:inline-flex;align-items:baseline;gap:4px;white-space:nowrap;}
 /* FUT contract segment inside the spot meta row — the NEAR/NEXT/FAR
    selector + price/change/basis moved here from the index ticker so the
    equity top-bar mirrors the commodity contract row (dropdown + facts). */

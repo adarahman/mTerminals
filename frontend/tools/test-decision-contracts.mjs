@@ -29,9 +29,17 @@ assert.match(source, /dec\.missingInputs/, 'decision view must expose missing in
 assert.match(source, /dec\.tradeability/, 'decision view must consume backend tradeability');
 assert.match(source, /dec\.tradeabilityReason/, 'decision view must consume backend tradeability reason');
 assert.match(source, /dec\.confirmationLevels/, 'decision view must consume backend confirmation levels');
-assert.match(source, /<small>India VIX<\/small><strong class="decision-vix-value">\$\{vixPopupHtml\}/,
-  'decision evidence popup must display India VIX value and change info with the summary metrics');
-assert.match(source, /d\.indiaVixChgPct/, 'decision evidence popup must read indiaVixChgPct');
+assert.match(source, /id="topbar-vix"[^>]*>India VIX <b class="decision-vix-value">/,
+  'top bar must display India VIX below the symbol price position');
+assert.match(source, /d\.indiaVixChgPct/, 'top-bar India VIX display must read indiaVixChgPct');
+assert.match(source, /decision-engine-evidence-columns">\s*<section class="decision-engine-evidence-factors"[\s\S]*<section class="decision-engine-evidence-context"/,
+  'decision evidence popup must render factor elements on the left and context on the right');
+assert.doesNotMatch(source, /<div class="decision-engine-evidence-title">Factors<\/div>/,
+  'decision evidence popup must omit the redundant Factors section heading');
+assert.match(panelsCss, /\.decision-engine-evidence-columns\{display:grid;grid-template-columns:minmax\(0,1\.08fr\) minmax\(0,\.92fr\)/,
+  'decision evidence popup grid must allocate the left column to factors');
+assert.match(panelsCss, /\.decision-engine-evidence-context\{padding-left:12px;border-left:1px solid var\(--border-2\);\}/,
+  'decision evidence popup must place the column divider on the right-hand context column');
 assert.doesNotMatch(dashboardRenderer, /renderDecisionActionBarHtml|decision-sticky-plan/, 'Home must not repeat the decision as a second summary block');
 assert.match(source, /cas-unavailable/, 'NIFTY CAS must remain visible when the indicative value is unavailable');
 assert.match(source, /casCoverageLabel/, 'unavailable CAS state must expose received constituent coverage');
@@ -390,10 +398,15 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
     robustPriceExtent: (vals) => ({ min: Math.min(...vals), max: Math.max(...vals) }),
     isBearBias: () => false,
     biasCls: () => '',
+    renderIndexTicker: () => '',
+    isFuturesReferenceVisible: () => false,
+    CURRENCY_SYMBOLS: ['USDINR', 'EURINR', 'GBPINR', 'JPYINR'],
     app: { ui: {} },
   });
   vm.runInContext(`${source}\n${dashboardRenderer}\nthis.ChainView = ChainView;`, tmplCtx);
   const cv = new tmplCtx.ChainView();
+  cv.renderSymbolOptions = () => '<option value="NIFTY">NIFTY</option>';
+  cv.renderDataSourceOptions = () => '<option value="NSE_BSE">NSE/BSE API</option>';
   assert.equal(cv.buildStrategySimulatorCardHtml({ strategies: [], greeks: [] }), '',
     'Home must omit Strategy Payoff & Simulator when both strategies and greeks are empty');
   const currHtml = cv.renderDecisionBoxHtml({
@@ -403,15 +416,37 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
     chain: [],
     decision: { bias: 'NEUTRAL', tradeability: 'NO_TRADE', activeSignals: [] },
   });
+  const currTopBarHtml = cv.renderTopBarHtml({
+    symbol: 'USDINR',
+    _currencyPayload: true,
+    spot: 86.42,
+    indiaVix: 14.25,
+    indiaVixChgPct: -2.1,
+  });
   assert.doesNotMatch(currHtml, /data-risk-plan/,
     'Currency Home must not render an open equity/option risk-plan form');
-  assert.doesNotMatch(currHtml, /<small>India VIX<\/small>/,
+  assert.doesNotMatch(currHtml, /id="decision-engine-evidence"[\s\S]*India VIX/,
     'Currency Home Decision Evidence must omit Equity-only India VIX');
+  assert.doesNotMatch(currTopBarHtml, /topbar-vix|India VIX/,
+    'Currency top bar must omit Equity-only India VIX');
   assert.doesNotMatch(currHtml, /dd-strategy-jump|dd-strategy-summary|Suggested Strategy/,
     'Currency Home must not show Suggested Strategy summary or Payoff & Simulator jump button');
 
-  // Equity mode keeps risk-plan and India VIX, and formats mini-chart meta row cleanly
+  // Equity mode keeps risk-plan, places India VIX below spot in top bar (not in popup),
+  // puts factor elements on the left of the popup, and formats mini-chart meta row cleanly
   tmplCtx.window.dashboardInstrumentMode = 'equity';
+  const eqTopBarHtml = cv.renderTopBarHtml({
+    symbol: 'NIFTY',
+    spot: 24800,
+    spotChange: 120,
+    spotChgPct: 0.49,
+    lotSize: 75,
+    indiaVix: 14.25,
+    indiaVixChgPct: -2.1,
+    decision: { verdicts: { vix: '14.25 — Calm volatility' } },
+  });
+  assert.match(eqTopBarHtml, /<span class="spot-block">[\s\S]*id="topbar-spot"[\s\S]*<span class="spot-meta-row">[\s\S]*id="topbar-vix"[^>]*>India VIX <b class="decision-vix-value">14\.25 <em class="decision-vix-chg down">▼2\.10%<\/em><\/b>/,
+    'Equity top bar must display India VIX inside .spot-meta-row below #topbar-spot');
   const eqHtml = cv.renderDecisionBoxHtml({
     symbol: 'NIFTY',
     spot: 24800,
@@ -424,8 +459,32 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
   assert.doesNotMatch(eqHtml, /dd-strategy-summary|Suggested Strategy/,
     'Equity Home must omit the Suggested Strategy summary card');
   assert.match(eqHtml, /data-risk-plan/, 'Equity Home must render the per-trade risk plan');
-  assert.match(eqHtml, /<small>India VIX<\/small>/, 'Equity Home Decision Evidence must render India VIX');
+  assert.doesNotMatch(eqHtml, /id="decision-engine-evidence"[\s\S]*India VIX/,
+    'Equity Decision Evidence popup must not render India VIX after moving it below symbol price');
+  assert.ok(
+    eqHtml.indexOf('class="decision-engine-evidence-factors"') < eqHtml.indexOf('class="decision-engine-evidence-context"'),
+    'Decision Evidence popup must place factor elements on the left before context',
+  );
   assert.match(eqHtml, /verdict-mini-chart-meta/, 'Mini chart must render Vol/OI in .verdict-mini-chart-meta');
+
+  // Mini chart right axis margin stays compact (36px) and symmetrically centered
+  cv._miniChartHistory = [
+    { t: Date.now() - 120000, o: 24790, h: 24810, l: 24785, c: 24800, p: 24800 },
+    { t: Date.now() - 60000, o: 24800, h: 24830, l: 24795, c: 24825, p: 24825 },
+  ];
+  cv._miniChartContextKey = 'NIFTY|EQ|';
+  cv._miniChartPrefsSignature = '1m|1D|candle';
+  const miniSvgHtml = cv._buildMiniChartHtml({
+    symbol: 'NIFTY',
+    spot: 24825,
+    chain: [{ strike: 24800, ceOI: 1000, peOI: 1200, ceVol: 500, peVol: 600 }],
+  });
+  assert.match(miniSvgHtml, /<line x1="244" y1="6" x2="244" y2="84"/,
+    'Mini chart axis divider must sit at PW=244 (36px right margin)');
+  assert.match(miniSvgHtml, /<rect x="246" y="[^"]+" width="32" height="13"/,
+    'Mini chart live price pill must be symmetrically inset inside the 36px right margin');
+  assert.match(miniSvgHtml, /<text x="262" y="13"[^>]*text-anchor="middle"/,
+    'Mini chart high/low axis labels must center on the right axis column');
 
   // Home glance chips: PCR falls back to filtered-chain totals when totalPCR
   // is omitted, and the GEX/chart-link chips stay hidden without greeks.

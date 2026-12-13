@@ -167,6 +167,25 @@ ChainView.prototype.patchDataSourcePicker = function(d) {
   }
 };
 
+ChainView.prototype._getIndiaVixDisplay = function(d) {
+  const vrd = (d && d.decision && d.decision.verdicts) || {};
+  const vixNum = Number(d && d.indiaVix);
+  const hasVix = Number.isFinite(vixNum) && vixNum > 0;
+  const vixPctNum = Number(d && d.indiaVixChgPct);
+  const hasVixPct = hasVix && Number.isFinite(vixPctNum);
+  const vixUp = vixPctNum >= 0;
+  const rawVerdict = String(vrd.vix || '').trim();
+  const dashIdx = rawVerdict.indexOf('—');
+  const shortVerdict = (dashIdx > -1 ? rawVerdict.slice(0, dashIdx) : rawVerdict).trim() || '—';
+  const title = rawVerdict && rawVerdict !== '—'
+    ? rawVerdict
+    : 'India VIX — market volatility index';
+  const valueHtml = hasVix
+    ? `${fmtN(vixNum, 2)}${hasVixPct ? ` <em class="decision-vix-chg ${vixUp ? 'up' : 'down'}">${vixUp ? '▲' : '▼'}${Math.abs(vixPctNum).toFixed(2)}%</em>` : ''}`
+    : escapeHtml(shortVerdict);
+  return { title, valueHtml };
+};
+
 ChainView.prototype.renderTopBarHtml = function(d, isBear) {
   const mode = window.dashboardInstrumentMode || 'equity';
   const activeSymbol = mode === 'commodity'
@@ -342,6 +361,10 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
             <b id="topbar-fut-chg" class="${futChgCls}">${futChgPctNum >= 0 ? '+' : ''}${futChgPctNum.toFixed(2)}%</b>`}
           </span>
           <span class="spot-meta">Lot <b id="topbar-lot-size">${d.lotSize ? Number(d.lotSize).toLocaleString('en-IN') : '—'}</b></span>
+          ${!isCurrency ? (() => {
+            const vixDisplay = this._getIndiaVixDisplay(d);
+            return `<span class="spot-meta spot-meta-vix" id="topbar-vix" title="${escapeHtml(vixDisplay.title)}">India VIX <b class="decision-vix-value">${vixDisplay.valueHtml}</b></span>`;
+          })() : ''}
           ${casUnavailable ? `<span class="spot-meta cas-unavailable" role="status" title="${escapeHtml(spotDisplay.cas?.reason || 'CAS indicative unavailable')}">CAS unavailable · ${escapeHtml(casCoverageLabel)}</span>` : ''}
           ${isCurrency ? `<span class="spot-meta" id="currency-quote-status" role="status" title="${escapeHtml(d.quoteError || 'Currency futures quote status')}">${d.quoteError ? 'CDS · unavailable' : d.quoteAvailable ? 'CDS · live' : 'CDS · connecting'}</span>` : ''}
         </span>
@@ -670,14 +693,30 @@ ChainView.prototype._buildMiniChartHtml = function(d) {
       const source = pts;
       pts = Array.from({length: drawLimit}, (_, i) => source[Math.round(i * (source.length - 1) / (drawLimit - 1))]);
     }
-    const W = 280, H = 90, PAD = 6, AXIS_R = 40;
-    const PW = W - PAD - AXIS_R;
+    const W = 280, H = 90, PAD = 6, AXIS_R = 36;
+    const PW = W - AXIS_R;
     const safeColor = (v, fallback) => /^#[0-9a-f]{6}$/i.test(v || '') ? v : fallback;
     const upColor = safeColor(chartPrefs.upColor, '#26A69A');
     const downColor = safeColor(chartPrefs.downColor, '#EF5350');
     const axisFmt = v => Number.isFinite(v)
       ? Number(v).toLocaleString('en-IN', { maximumFractionDigits: Math.abs(v) < 20 ? 3 : Math.abs(v) < 200 ? 2 : 0 })
       : '';
+    const buildAxisChrome = (yMin, yMax, keyPrice, liveY, liveColor) => {
+      const grid = [0.2, 0.5, 0.8].map((r) => {
+        const gy = (PAD + (H - PAD * 2) * r).toFixed(1);
+        return `<line x1="${PAD}" y1="${gy}" x2="${PW}" y2="${gy}" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>`;
+      }).join('');
+      const axisLine = `<line x1="${PW}" y1="${PAD}" x2="${PW}" y2="${H-PAD}" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>`;
+      const axisCx = PW + AXIS_R / 2;
+      const liveLabel = axisFmt(keyPrice);
+      const liveFontSize = liveLabel.length >= 7 ? 6.5 : 7.5;
+      const liveGuide = `<line x1="${PAD}" y1="${liveY.toFixed(1)}" x2="${PW}" y2="${liveY.toFixed(1)}" stroke="${liveColor}" stroke-width="0.9" stroke-dasharray="2,2"/><rect x="${PW+2}" y="${(liveY-6.5).toFixed(1)}" width="${AXIS_R-4}" height="13" rx="2" fill="${liveColor}"/><text x="${axisCx}" y="${(liveY+2.5).toFixed(1)}" fill="#fff" font-size="${liveFontSize}" font-weight="700" font-family="ui-monospace,monospace" text-anchor="middle">${liveLabel}</text>`;
+      const yMaxLabel = axisFmt(yMax);
+      const yMinLabel = axisFmt(yMin);
+      const edgeFontSize = (yMaxLabel.length >= 7 || yMinLabel.length >= 7) ? 6.2 : 7;
+      const edgeLabels = `<text x="${axisCx}" y="${PAD+7}" fill="#787B86" font-size="${edgeFontSize}" font-family="ui-monospace,monospace" text-anchor="middle">${yMaxLabel}</text><text x="${axisCx}" y="${H-PAD-2}" fill="#787B86" font-size="${edgeFontSize}" font-family="ui-monospace,monospace" text-anchor="middle">${yMinLabel}</text>`;
+      return { grid, axisLine, liveGuide, edgeLabels };
+    };
     let svgInner;
     if (pts.length < 2) {
       // Not enough ticks yet for a meaningful trace — flat placeholder
@@ -718,11 +757,6 @@ ChainView.prototype._buildMiniChartHtml = function(d) {
       const stepX = (PW - PAD) / drawLimit;
       const firstSlot = drawLimit - pts.length;
       const bodyW = Math.max(1.5, Math.min(4, stepX * 0.65));
-      const grid = [0.2, 0.5, 0.8].map((r) => {
-        const gy = (PAD + (H - PAD * 2) * r).toFixed(1);
-        return `<line x1="${PAD}" y1="${gy}" x2="${PW}" y2="${gy}" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>`;
-      }).join('');
-      const axisLine = `<line x1="${PW}" y1="${PAD}" x2="${PW}" y2="${H-PAD}" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>`;
       const barsSvg = pts.map((p, i) => {
         const o = value(p, 'o'), h = value(p, 'h'), l = value(p, 'l'), c = value(p, 'c');
         const x = PAD + (firstSlot + i + 0.5) * stepX;
@@ -733,8 +767,7 @@ ChainView.prototype._buildMiniChartHtml = function(d) {
       }).join('');
       const liveColor = keyC >= keyO ? upColor : downColor;
       const liveY = Math.max(PAD + 6, Math.min(H - PAD - 6, y(keyPrice)));
-      const liveGuide = `<line x1="${PAD}" y1="${liveY.toFixed(1)}" x2="${PW}" y2="${liveY.toFixed(1)}" stroke="${liveColor}" stroke-width="0.9" stroke-dasharray="2,2"/><rect x="${PW+2}" y="${(liveY-6.5).toFixed(1)}" width="${AXIS_R-4}" height="13" rx="2" fill="${liveColor}"/><text x="${PW+AXIS_R/2}" y="${(liveY+2.5).toFixed(1)}" fill="#fff" font-size="7.5" font-weight="700" font-family="ui-monospace,monospace" text-anchor="middle">${axisFmt(keyPrice)}</text>`;
-      const edgeLabels = `<text x="${PW+4}" y="${PAD+7}" fill="#787B86" font-size="7" font-family="ui-monospace,monospace">${axisFmt(yMax)}</text><text x="${PW+4}" y="${H-PAD-2}" fill="#787B86" font-size="7" font-family="ui-monospace,monospace">${axisFmt(yMin)}</text>`;
+      const { grid, axisLine, liveGuide, edgeLabels } = buildAxisChrome(yMin, yMax, keyPrice, liveY, liveColor);
       svgInner = `<rect x="0" y="0" width="${W}" height="${H}" fill="#131722" rx="4"/>${grid}${axisLine}${barsSvg}${edgeLabels}${liveGuide}`;
     } else {
       const vals = pts.map(p => p.p);
@@ -770,14 +803,8 @@ ChainView.prototype._buildMiniChartHtml = function(d) {
       });
       const coords = ptsXY.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(' ');
       const areaCoords = `${ptsXY[0][0].toFixed(1)},${H-PAD} ${coords} ${ptsXY[ptsXY.length-1][0].toFixed(1)},${H-PAD}`;
-      const grid = [0.2, 0.5, 0.8].map((r) => {
-        const gy = (PAD + (H - PAD * 2) * r).toFixed(1);
-        return `<line x1="${PAD}" y1="${gy}" x2="${PW}" y2="${gy}" stroke="rgba(255,255,255,0.06)" stroke-width="1"/>`;
-      }).join('');
-      const axisLine = `<line x1="${PW}" y1="${PAD}" x2="${PW}" y2="${H-PAD}" stroke="rgba(255,255,255,0.12)" stroke-width="1"/>`;
       const liveY = Math.max(PAD + 6, Math.min(H - PAD - 6, ptsXY[ptsXY.length - 1][1]));
-      const liveGuide = `<line x1="${PAD}" y1="${liveY.toFixed(1)}" x2="${PW}" y2="${liveY.toFixed(1)}" stroke="${color}" stroke-width="0.9" stroke-dasharray="2,2"/><rect x="${PW+2}" y="${(liveY-6.5).toFixed(1)}" width="${AXIS_R-4}" height="13" rx="2" fill="${color}"/><text x="${PW+AXIS_R/2}" y="${(liveY+2.5).toFixed(1)}" fill="#fff" font-size="7.5" font-weight="700" font-family="ui-monospace,monospace" text-anchor="middle">${axisFmt(keyPrice)}</text>`;
-      const edgeLabels = `<text x="${PW+4}" y="${PAD+7}" fill="#787B86" font-size="7" font-family="ui-monospace,monospace">${axisFmt(yMax)}</text><text x="${PW+4}" y="${H-PAD-2}" fill="#787B86" font-size="7" font-family="ui-monospace,monospace">${axisFmt(yMin)}</text>`;
+      const { grid, axisLine, liveGuide, edgeLabels } = buildAxisChrome(yMin, yMax, keyPrice, liveY, color);
       svgInner = `<defs><linearGradient id="mc-area-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="${color}" stop-opacity="0.28"/><stop offset="100%" stop-color="${color}" stop-opacity="0.0"/></linearGradient></defs><rect x="0" y="0" width="${W}" height="${H}" fill="#131722" rx="4"/>${grid}${axisLine}<polygon points="${areaCoords}" fill="url(#mc-area-grad)"/><polyline points="${coords}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>${edgeLabels}${liveGuide}`;
     }
 
@@ -1075,51 +1102,17 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
           </div>`;
         }).join('')
       : `<div class="decision-flow-line"><span class="decision-flow-dot">·</span><span>${explainVal(vrd.pcr) || explainVal(vrd.vix) || 'No strong confirming signal yet.'}</span></div>`;
-    const vixNum = Number(d.indiaVix);
-    const hasVix = Number.isFinite(vixNum) && vixNum > 0;
-    const vixPctNum = Number(d.indiaVixChgPct);
-    const hasVixPct = hasVix && Number.isFinite(vixPctNum);
-    const vixUp = vixPctNum >= 0;
-    const vixPopupTitle = vrd.vix && vrd.vix !== '—'
-      ? vrd.vix
-      : 'India VIX — market volatility index';
-    const vixPopupHtml = hasVix
-      ? `${fmtN(vixNum, 2)}${hasVixPct ? ` <em class="decision-vix-chg ${vixUp ? 'up' : 'down'}">${vixUp ? '▲' : '▼'}${Math.abs(vixPctNum).toFixed(2)}%</em>` : ''}`
-      : escapeHtml(shortVal(vrd.vix));
-    const isEquityDecision = !isCommodity && !d._currencyPayload && window.dashboardInstrumentMode !== 'commodity' && window.dashboardInstrumentMode !== 'currency';
     const showRiskPlan = !d._currencyPayload && window.dashboardInstrumentMode !== 'currency' && !d.optionsUnavailable;
     const decisionEvidenceHtml = `<div class="decision-evidence-top"><div class="decision-flow-content">${heroWhyHtml}</div></div>`;
     const decisionEvidenceDetailsHtml = `<div id="decision-engine-evidence" class="decision-engine-evidence" role="tooltip">
         <div class="decision-engine-evidence-title">Decision Evidence · ${visibleContributors.length} factors</div>
         <div class="decision-engine-evidence-summary">
           <span><small>Coverage</small><strong>${evidenceCoverage}%</strong></span>
-          ${isEquityDecision ? `<span title="${escapeHtml(vixPopupTitle)}"><small>India VIX</small><strong class="decision-vix-value">${vixPopupHtml}</strong></span>` : ''}
           <span><small>Grade</small><strong style="color:${gradeColor};">${risk.tradeGrade || '—'}</strong></span>
           <span><small>IV</small><strong style="color:${ivRgColor};">${risk.ivRegime || '—'}</strong></span>
         </div>
         <div class="decision-engine-evidence-columns">
-          <section class="decision-engine-evidence-context" aria-label="Decision context and readiness">
-            <div class="decision-engine-evidence-reason">${escapeHtml(visibleTradeabilityReason)}</div>
-            ${readinessGates.length ? `<div class="decision-engine-evidence-title">Readiness checks</div>
-              <div class="decision-engine-evidence-list">${readinessGates.map(g => {
-                const riskGate = Object.prototype.hasOwnProperty.call(riskGateFields, g.key);
-                const passed = riskGate ? riskGateFields[g.key] : g.passed === true;
-                const state = passed ? 'Pass' : riskGate ? 'Required' : g.available === false ? 'Unavailable / required' : 'Check';
-                return `<div class="decision-engine-evidence-row"><span>${escapeHtml(g.label || g.key || 'Check')}<small>${escapeHtml(g.detail || '')}</small></span><strong>${state}</strong></div>`;
-              }).join('')}</div>` : ''}
-            ${riskDraft.missing && riskDraft.missing.length ? `<div class="decision-engine-evidence-reason">Before entry, complete: ${riskDraft.missing.map(escapeHtml).join(', ')}. These are mandatory per-trade checks and are not part of the directional score.${showRiskPlan ? ` <button type="button" class="decision-risk-plan-trade-link" onclick="desktopPrimaryNav('trade', document.querySelector('[data-primary-nav=&quot;trade&quot;]'))">Complete in Trade →</button>` : ''}</div>` : ''}
-            <div class="decision-engine-evidence-execution"><span>Execution</span><strong>${confirmationLevels.belowSupport != null || confirmationLevels.aboveResistance != null
-                  ? `${tradeability === 'NO_TRADE' ? 'Upgrade when' : 'Confirm at'} ${confirmationLevels.belowSupport != null ? `below ${fmtI(confirmationLevels.belowSupport)}` : ''}${confirmationLevels.belowSupport != null && confirmationLevels.aboveResistance != null ? ' · ' : ''}${confirmationLevels.aboveResistance != null ? `above ${fmtI(confirmationLevels.aboveResistance)}` : ''}`
-                  : `ATM ${confirmationLevels.atm != null ? fmtI(confirmationLevels.atm) : '—'}`}</strong></div>
-            ${actionTip ? `<div class="decision-engine-evidence-reason">${escapeHtml(actionTip)}</div>` : ''}
-            <div class="decision-engine-evidence-footer">
-              <span>${sigs.length} signals · ${bullishSignalCount} bullish · ${bearishSignalCount} bearish</span>
-              <span>Feed ${escapeHtml(signalFreshness)} · observed ${escapeHtml(signalObservedLabel)}</span>
-            </div>
-            ${decisionMissing.length ? `<div class="decision-engine-evidence-missing">Missing inputs: ${decisionMissing.map(escapeHtml).join(', ')}</div>` : ''}
-          </section>
           <section class="decision-engine-evidence-factors" aria-label="Directional evidence factors">
-            <div class="decision-engine-evidence-title">Factors</div>
             <div class="decision-engine-evidence-factor-head"><span>Factor</span><span>Value</span><span>Weight</span></div>
             <div class="decision-engine-evidence-factor-list">
           ${visibleContributors.map(c => {
@@ -1146,6 +1139,26 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
             return `<div class="decision-engine-evidence-factor-row"${weightTitle}><span class="decision-engine-evidence-factor-name">${escapeHtml(c.label || c.key || 'Evidence')}</span><span class="decision-engine-evidence-factor-value" style="color:${color};">${value}</span><strong class="decision-engine-evidence-factor-weight">${weightPct}%</strong></div>`;
           }).join('')}
             </div>
+          </section>
+          <section class="decision-engine-evidence-context" aria-label="Decision context and readiness">
+            <div class="decision-engine-evidence-reason">${escapeHtml(visibleTradeabilityReason)}</div>
+            ${readinessGates.length ? `<div class="decision-engine-evidence-title">Readiness checks</div>
+              <div class="decision-engine-evidence-list">${readinessGates.map(g => {
+                const riskGate = Object.prototype.hasOwnProperty.call(riskGateFields, g.key);
+                const passed = riskGate ? riskGateFields[g.key] : g.passed === true;
+                const state = passed ? 'Pass' : riskGate ? 'Required' : g.available === false ? 'Unavailable / required' : 'Check';
+                return `<div class="decision-engine-evidence-row"><span>${escapeHtml(g.label || g.key || 'Check')}<small>${escapeHtml(g.detail || '')}</small></span><strong>${state}</strong></div>`;
+              }).join('')}</div>` : ''}
+            ${riskDraft.missing && riskDraft.missing.length ? `<div class="decision-engine-evidence-reason">Before entry, complete: ${riskDraft.missing.map(escapeHtml).join(', ')}. These are mandatory per-trade checks and are not part of the directional score.${showRiskPlan ? ` <button type="button" class="decision-risk-plan-trade-link" onclick="desktopPrimaryNav('trade', document.querySelector('[data-primary-nav=&quot;trade&quot;]'))">Complete in Trade →</button>` : ''}</div>` : ''}
+            <div class="decision-engine-evidence-execution"><span>Execution</span><strong>${confirmationLevels.belowSupport != null || confirmationLevels.aboveResistance != null
+                  ? `${tradeability === 'NO_TRADE' ? 'Upgrade when' : 'Confirm at'} ${confirmationLevels.belowSupport != null ? `below ${fmtI(confirmationLevels.belowSupport)}` : ''}${confirmationLevels.belowSupport != null && confirmationLevels.aboveResistance != null ? ' · ' : ''}${confirmationLevels.aboveResistance != null ? `above ${fmtI(confirmationLevels.aboveResistance)}` : ''}`
+                  : `ATM ${confirmationLevels.atm != null ? fmtI(confirmationLevels.atm) : '—'}`}</strong></div>
+            ${actionTip ? `<div class="decision-engine-evidence-reason">${escapeHtml(actionTip)}</div>` : ''}
+            <div class="decision-engine-evidence-footer">
+              <span>${sigs.length} signals · ${bullishSignalCount} bullish · ${bearishSignalCount} bearish</span>
+              <span>Feed ${escapeHtml(signalFreshness)} · observed ${escapeHtml(signalObservedLabel)}</span>
+            </div>
+            ${decisionMissing.length ? `<div class="decision-engine-evidence-missing">Missing inputs: ${decisionMissing.map(escapeHtml).join(', ')}</div>` : ''}
           </section>
         </div>
     </div>`;

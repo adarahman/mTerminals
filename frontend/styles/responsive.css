@@ -259,7 +259,7 @@
   .sim-vol-bar-row{grid-template-columns:44px minmax(20px,1fr) 42px 48px 30px;gap:5px;padding:5px 2px;}
   .sim-vol-bar-oi{font-size:9px;}
   .decision-engine-evidence-columns{grid-template-columns:minmax(0,1fr);gap:8px;}
-  .decision-engine-evidence-factors{padding:8px 0 0;border-left:0;border-top:1px solid var(--border-2);}
+  .decision-engine-evidence-context{padding:8px 0 0;border-left:0;border-top:1px solid var(--border-2);}
   .decision-engine-evidence{max-height:calc(100vh - 32px);overflow:auto;}
   .dd-grid{grid-template-columns:1fr;}
   .short-horizon-head{

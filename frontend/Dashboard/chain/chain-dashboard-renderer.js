@@ -151,6 +151,13 @@ ChainView.prototype.patchTopBarAndDecision = function(d) {
     }
     const lotEl = document.getElementById('topbar-lot-size');
     if (lotEl && d.lotSize) lotEl.textContent = Number(d.lotSize).toLocaleString('en-IN');
+    const vixEl = document.getElementById('topbar-vix');
+    if (vixEl && mode !== 'currency' && typeof this._getIndiaVixDisplay === 'function') {
+      const vixDisplay = this._getIndiaVixDisplay(d);
+      vixEl.title = vixDisplay.title;
+      const vixValEl = vixEl.querySelector('.decision-vix-value');
+      if (vixValEl) vixValEl.innerHTML = vixDisplay.valueHtml;
+    }
     const currencyStatusEl = document.getElementById('currency-quote-status');
     if (currencyStatusEl) {
       currencyStatusEl.textContent = d.quoteError ? 'CDS · unavailable' : d.quoteAvailable ? 'CDS · live' : 'CDS · connecting';
