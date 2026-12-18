@@ -21,6 +21,8 @@ class T:
     PCR_BULL          = 1.20
     PCR_BEAR          = 0.80
     PCR_BEAR_EXTREME  = 0.60   # very strong bearish
+    PCR_CONTRARIAN_HIGH = 1.65 # stretched bullish sentiment — contrarian pullback watch
+    PCR_CONTRARIAN_LOW  = 0.50 # stretched bearish sentiment — contrarian bounce watch
     PCR_NEUTRAL_HI    = 1.10
     PCR_NEUTRAL_LO    = 0.90
 
@@ -54,6 +56,10 @@ class T:
     # for most of the day and misses exactly this case.
     MOMENTUM_COUNTERTREND_PCT = 0.15
     MOMENTUM_LOOKBACK_MIN = 5
+    MOMENTUM_EXTENDED_PCT = 0.20
+    MOMENTUM_EXTENDED_LOOKBACK_MIN = 15
+    INTRADAY_REVERSAL_PCT = 0.35
+    INTRADAY_EXTREME_PULLBACK_MAX_PCT = 0.15
 
     # IV crush: a fast VIX drop from its recent peak while positions are
     # still open (buildup, not unwinding) — the classic post-event trap

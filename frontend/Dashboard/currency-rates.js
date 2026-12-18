@@ -218,7 +218,7 @@ class CurrencyRatesView {
       smartMoneySummary: { bias: 'Neutral', summary: '', capitalConfirms: null },
       risk: {},
       futuresPositioning: {},
-      allIndices: [],
+      allIndices: Array.isArray(base.allIndices) ? base.allIndices : [],
       indexQuotes: {},
       indiaVix: null,
       indiaVixChgPct: null,
@@ -231,7 +231,7 @@ class CurrencyRatesView {
         // CDS feed currently supplies live quotes but no minute-history
         // signal inputs, so report a neutral reading until those exist.
         shortHorizon: {
-          horizon: '2-3m', state: 'NEUTRAL', direction: 'NEUTRAL',
+          horizon: '5-15m', state: 'NEUTRAL', direction: 'NEUTRAL',
           probability: 0, probabilityCalibrated: false, score: 0,
           price: { move1mPct: 0, move2mPct: 0, move3mPct: 0,
             velocityPctPerMin: 0, accelerationPctPerMin2: 0 },
@@ -268,8 +268,12 @@ class CurrencyRatesView {
 
   refreshDashboard({ full = false } = {}) {
     if (window.dashboardInstrumentMode !== 'currency' || typeof app === 'undefined' || !app.chain) return;
-    const current = window.AppState?.wsState;
+    const current = window.AppState?.wsState || (this.latestQuote || this.latestChain || this.quoteError || this.chainError ? {} : null);
     if (!current) return;
+    const loader = document.getElementById('loader');
+    const dashboard = document.getElementById('dashboard');
+    if (loader) loader.style.display = 'none';
+    if (dashboard) dashboard.style.display = 'block';
     const projected = this.projectPayload(current);
     const topBar = document.getElementById('sec-topbar');
     const key = `${this.symbol}|${this.futuresExpiry}`;

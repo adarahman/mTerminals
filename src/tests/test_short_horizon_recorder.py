@@ -308,3 +308,57 @@ def test_calibration_stats_filters_by_symbol(tmp_path):
 
     all_stats = calibration_stats(db_path=db)
     assert all_stats["horizons"]["1m"]["calls"] == 2
+
+
+def test_resolves_5m_10m_15m_horizons_and_migrates_legacy_db(tmp_path):
+    import sqlite3
+    from backtest.short_horizon_recorder import _schema_ready_for
+
+    reset_spot_rsi_history()
+    db = str(tmp_path / "legacy.db")
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            """
+            CREATE TABLE short_horizon_observations (
+                observation_time TEXT NOT NULL,
+                observation_minute INTEGER NOT NULL,
+                symbol TEXT NOT NULL,
+                spot REAL NOT NULL,
+                direction TEXT NOT NULL,
+                state TEXT NOT NULL,
+                score REAL NOT NULL,
+                move_likelihood INTEGER NOT NULL,
+                velocity REAL NOT NULL,
+                acceleration REAL NOT NULL,
+                oi_score REAL NOT NULL,
+                futures_score REAL NOT NULL,
+                compression_active INTEGER NOT NULL,
+                outcome_1m_spot REAL, outcome_1m_pct REAL, outcome_1m_direction TEXT, hit_1m INTEGER,
+                outcome_2m_spot REAL, outcome_2m_pct REAL, outcome_2m_direction TEXT, hit_2m INTEGER,
+                outcome_3m_spot REAL, outcome_3m_pct REAL, outcome_3m_direction TEXT, hit_3m INTEGER,
+                resolved_1m INTEGER NOT NULL DEFAULT 0,
+                resolved_2m INTEGER NOT NULL DEFAULT 0,
+                resolved_3m INTEGER NOT NULL DEFAULT 0,
+                prediction_json TEXT NOT NULL,
+                UNIQUE(symbol, observation_minute)
+            )
+            """
+        )
+    _schema_ready_for.discard(db)
+
+    start = (
+        datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        - timedelta(minutes=20)
+    )
+    for offset in range(16):
+        update_spot_rsi(
+            "NIFTY",
+            24000 + offset * 5,
+            (start + timedelta(minutes=offset)).isoformat(),
+        )
+
+    record_short_horizon_observation(_engine(24000), _decision(start.isoformat()), db)
+    stats = calibration_stats("NIFTY", db_path=db)
+    for h in ("1m", "2m", "3m", "5m", "10m", "15m"):
+        assert stats["horizons"][h]["calls"] == 1
+        assert stats["horizons"][h]["hits"] == 1

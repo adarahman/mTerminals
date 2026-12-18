@@ -13,8 +13,6 @@
 /* PDS-01 Compact layout: below 1280px every multi-column Dashboard zone
    becomes a single-column stack while preserving DOM/source order. */
 @media (max-width:1279px){
-  .short-horizon-three-grid,
-  body[data-dashboard-destination="analytics"] .short-horizon-three-grid{grid-template-columns:minmax(0,1fr);margin-left:0;margin-right:0;}
   .short-horizon-column{padding:12px;border:1px solid var(--border-2);}
   .short-horizon-context-column .short-horizon-glance{grid-template-columns:repeat(2,minmax(0,1fr));}
   .capital-flow-grid,
@@ -46,9 +44,25 @@
 }
 
 @media (max-width:1024px){
+  .short-horizon-three-grid,
+  body[data-dashboard-destination="analytics"] .short-horizon-three-grid{grid-template-columns:minmax(0,1fr);margin-left:0;margin-right:0;}
   .market-header-instrument-row{grid-template-columns:minmax(0,1fr);}
-  .market-header-instrument-row>.top-bar{width:auto;}
-  .market-header-instrument-row>#decision-detail-dock{grid-column:1!important;grid-row:auto;}
+  .market-header-instrument-row .top-bar{width:auto;grid-column:1!important;grid-row:auto;}
+  .market-header-instrument-row #decision-engine-card,
+  #decision-short-horizon-dock,
+  #decision-overview-dock,
+  #decision-strategy-dock,
+  #decision-confirmation-dock{grid-column:1!important;grid-row:auto;}
+  .short-horizon-summary-bar{grid-template-columns:minmax(0,1fr);gap:8px;}
+  .short-horizon-details[open] .short-horizon-summary-primary,
+  .short-horizon-details[open] .short-horizon-summary-end{grid-column:1!important;}
+  .short-horizon-summary-mid,.short-horizon-summary-end{padding-left:0;border-left:0;padding-top:6px;border-top:1px solid var(--border-2);}
+  .market-header-instrument-row>#decision-detail-dock{grid-column:1!important;grid-row:auto;max-height:240px;}
+  .market-header-instrument-row>#decision-detail-dock .decision-detail-card,
+  .market-header-instrument-row>#decision-detail-dock .decision-detail-card .detail-body,
+  .market-header-instrument-row>#decision-detail-dock .decision-detail-card .dd-col{height:auto;}
+  .market-header-instrument-row>#decision-detail-dock .decision-detail-card .dd-grid.dd-grid-signals{display:block;flex:0 1 auto;}
+  .market-header-instrument-row>#decision-detail-dock .dd-sig-list{flex:0 1 auto;max-height:145px;}
   .decision-secondary-grid,
   body[data-dashboard-destination="analytics"] .decision-secondary-grid{grid-template-columns:minmax(0,1fr);}
   .decision-secondary-grid>#decision-overview-dock,.decision-secondary-grid>#decision-strategy-dock{grid-column:1;}
@@ -63,9 +77,9 @@
   #dashboard{padding:0;}
   .market-header-grid{width:100%;}
   .market-header-instrument-row{grid-template-columns:minmax(0,1fr);}
-  .market-header-instrument-row>.top-bar{grid-template-columns:minmax(0,1fr);width:auto;}
+  .market-header-instrument-row .top-bar{grid-template-columns:minmax(0,1fr);width:auto;}
   .decision-overview-pair{grid-template-columns:minmax(0,1fr);}
-  .market-header-instrument-row>.top-bar .expiry-strip{margin-left:0;justify-self:start;}
+  .market-header-instrument-row .top-bar .expiry-strip{margin-left:0;justify-self:start;}
   .topbar-marketline{flex-wrap:wrap;}
   .topbar-marketline .index-ticker{width:100%;padding:5px 0 0;border-left:0;border-top:1px solid var(--border);}
   .workspace-overview{grid-template-columns:1fr;gap:16px;padding:16px;}
@@ -77,8 +91,10 @@
   .zone-divider-title,.zone-divider-subtitle{width:100%;}
   .decision-flow{grid-template-columns:1fr;}
   .verdict-top{grid-template-columns:1fr;}
-  .verdict-reason-hover>.decision-engine-evidence{left:auto;right:0;max-width:calc(100vw - 24px);}
+  .market-header-instrument-row #decision-engine-card .verdict-reason-hover{position:static;}
+  .verdict-reason-hover>.decision-engine-evidence{left:0;right:0;width:auto;max-width:none;top:44px;}
   .verdict-top>.verdict-conf{grid-column:auto;justify-self:start;}
+  .short-horizon-summary-item{padding-left:0;border-left:0;}
   .short-horizon-head{
     gap:14px;
   }

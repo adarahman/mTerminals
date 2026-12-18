@@ -19,20 +19,30 @@ from analytics.capital_futures_confirmation import (
     detect_futures_options_divergence,
 )
 from analytics.market_regime import classify_market_regime
+from analytics.option_chain_analysis import _expiry_dte
 from analytics.smart_money_summary import compute_smart_money_summary
-from application.payload_builders.export_sections import build_vol_oi_ratios
+from application.payload_builders.export_sections import (
+    build_iv_term_structure,
+    build_vol_oi_ratios,
+    classify_pcr_contrarian,
+    format_iv_skew_metrics,
+    format_synthetic_future_details,
+)
 from application.payload_builders.strategies import (
     align_strategies_with_auto_strategy,
     build_strategies,
 )
 from decision.strategy_selection import suggest_strategy
+from decision.types import T as _DECISION_T
 from oi.capital_metrics import compute_capital_metrics, compute_chain_metrics
+from oi.chain_metrics import compute_iv_skew_metrics, compute_synthetic_future
 from oi.footprint_score import (
     compute_capital_concentration,
     compute_footprint_score,
     rank_footprint_strikes,
 )
 from oi.oi_analysis import classify_buildup
+from oi.pricing import DEFAULT_BASE_IV
 
 
 def _finite_float(value: Any, default: float | None = None) -> float | None:
@@ -59,6 +69,8 @@ def _build_commodity_active_signals(
     capital_confirmation: dict[str, Any],
     futures_options_divergence: dict[str, Any],
     atm_skew: float | None,
+    pcr_val: float | None = None,
+    pcr_contrarian: str = "Normal",
     analysis: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Build structured active_signals entries matching the equity signal format."""
@@ -92,12 +104,22 @@ def _build_commodity_active_signals(
         )
         _add(
             f"regime:{regime.lower()}",
-            f"MCX futures regime: {regime} ({market_regime.get('price_chg_pct', 0):+.2f}% price, {market_regime.get('fut_oi_chg_pct', 0):+.2f}% OI)",
+            f"Futures regime: {regime} ({market_regime.get('price_chg_pct', 0):+.2f}% price, {market_regime.get('fut_oi_chg_pct', 0):+.2f}% OI)",
             sev,
         )
 
     conf_label = str(capital_confirmation.get("confirmation") or "").strip()
-    if conf_label and conf_label not in {"Waiting for alignment"}:
+    div_status = str(futures_options_divergence.get("status") or "").strip()
+    has_divergence = bool(
+        div_status and div_status not in {"Aligned", "Insufficient Data"}
+    )
+    if has_divergence:
+        _add(
+            f"fut-opt-div:{div_status.lower()}",
+            f"Capital Flow diverges: {div_status}",
+            "warn",
+        )
+    elif conf_label and conf_label not in {"Waiting for alignment"}:
         conf_sev = (
             "warn"
             if "divergence" in conf_label.lower() or "conflict" in conf_label.lower()
@@ -105,42 +127,53 @@ def _build_commodity_active_signals(
             if "confirmed" in conf_label.lower() or "aligned" in conf_label.lower()
             else "info"
         )
-        _add(f"capital-conf:{conf_label.lower()}", f"Capital flow status: {conf_label}", conf_sev)
+        _add(f"capital-conf:{conf_label.lower()}", f"Capital Flow: {conf_label}", conf_sev)
 
-    div_status = str(futures_options_divergence.get("status") or "").strip()
-    if div_status and div_status not in {"Aligned", "Insufficient Data"}:
-        _add(f"fut-opt-div:{div_status.lower()}", f"Futures–Options divergence: {div_status}", "warn")
-
-    pcr = _finite_float(analysis_dict.get("put_call_oi_ratio"))
-    if pcr is not None:
-        if pcr >= 1.2:
-            _add("pcr:bull", f"PCR {pcr:.2f} — Put-heavy OI positioning", "ok")
-        elif pcr <= 0.8:
-            _add("pcr:bear", f"PCR {pcr:.2f} — Call-heavy OI positioning", "warn")
-        else:
-            _add("pcr:balanced", f"PCR {pcr:.2f} — Balanced option OI", "info")
-
-    call_wall = analysis_dict.get("call_oi_wall")
-    put_wall = analysis_dict.get("put_oi_wall")
-    if call_wall is not None or put_wall is not None:
-        walls = []
-        if put_wall is not None:
-            walls.append(f"PE wall {put_wall}")
-        if call_wall is not None:
-            walls.append(f"CE wall {call_wall}")
-        _add("oi-walls", f"OI boundaries: {' · '.join(walls)}", "info")
+    if pcr_contrarian == "Overbought" and pcr_val is not None:
+        _add(
+            "pcr:contrarian-high",
+            f"PCR {pcr_val:.2f} (≥{_DECISION_T.PCR_CONTRARIAN_HIGH:.2f}) — stretched sentiment · contrarian pullback risk",
+            "info",
+        )
+    elif pcr_contrarian == "Oversold" and pcr_val is not None:
+        _add(
+            "pcr:contrarian-low",
+            f"PCR {pcr_val:.2f} (≤{_DECISION_T.PCR_CONTRARIAN_LOW:.2f}) — stretched sentiment · contrarian short-covering watch",
+            "info",
+        )
+    else:
+        pcr = _finite_float(analysis_dict.get("put_call_oi_ratio"))
+        if pcr is not None:
+            if pcr >= 1.2:
+                _add("pcr:bull", f"PCR {pcr:.2f} — Put-heavy OI positioning", "ok")
+            elif pcr <= 0.8:
+                _add("pcr:bear", f"PCR {pcr:.2f} — Call-heavy OI positioning", "warn")
+            else:
+                _add("pcr:balanced", f"PCR {pcr:.2f} — Balanced option OI", "info")
 
     if atm_skew is not None:
         if atm_skew >= 2.0:
-            _add("iv-skew:put", f"Put IV skew elevated (+{atm_skew:.1f}%) — downside hedging bid", "warn")
+            _add("iv-skew:put", f"Put IV skew +{atm_skew:.1f}% — downside hedging bid", "warn")
         elif atm_skew <= -2.0:
-            _add("iv-skew:call", f"Call IV skew elevated ({atm_skew:.1f}%) — upside wing demand", "ok")
+            _add("iv-skew:call", f"Call IV skew {atm_skew:.1f}% — upside wing demand", "ok")
+
+    short_h = analysis_dict.get("short_horizon")
+    if isinstance(short_h, dict):
+        sh_dir = str(short_h.get("direction") or "").upper()
+        sh_state = str(short_h.get("state") or "").upper()
+        if sh_dir in {"UP", "DOWN"} and sh_state and sh_state != "NEUTRAL":
+            _add(
+                f"short-horizon:{sh_dir.lower()}",
+                f"Short horizon (5–15m) {sh_dir} ({sh_state.replace('_', ' ').title()})",
+                "ok" if sh_dir == "UP" else "warn",
+            )
 
     near_rows = list(grouped_rows)
     if atm_strike is not None and near_rows:
         near_rows.sort(key=lambda r: abs(float(r["strike"]) - atm_strike))
         near_rows = near_rows[:5]
 
+    strike_added = 0
     for row in near_rows:
         strike_key = str(row["strike"])
         sig_entry = row_signals.get(strike_key) or {}
@@ -162,25 +195,21 @@ def _build_commodity_active_signals(
                 sev = "warn" if is_pe else "ok"
                 desc = f"Strike {strike_key} {label_prefix} short covering"
             elif "unwinding" in low:
-                sev = "warn" if is_pe else "ok"
-                desc = f"Strike {strike_key} {label_prefix} unwinding"
+                if "long" in low:
+                    sev = "ok" if is_pe else "warn"
+                    desc = f"Strike {strike_key} {label_prefix} long unwinding"
+                else:
+                    sev = "warn" if is_pe else "ok"
+                    desc = f"Strike {strike_key} {label_prefix} unwinding"
             else:
                 sev = "info"
                 desc = f"Strike {strike_key} {label_prefix} {sig}"
+            before = len(signals)
             _add(f"strike:{strike_key}:{label_prefix.lower()}:{low}", desc, sev)
-            if len(signals) >= 10:
+            if len(signals) > before:
+                strike_added += 1
+            if strike_added >= 4 or len(signals) >= 10:
                 return signals
-
-    short_h = analysis_dict.get("short_horizon")
-    if isinstance(short_h, dict):
-        sh_dir = str(short_h.get("direction") or "").upper()
-        sh_state = str(short_h.get("state") or "").upper()
-        if sh_dir in {"UP", "DOWN"} and sh_state and sh_state != "NEUTRAL":
-            _add(
-                f"short-horizon:{sh_dir.lower()}",
-                f"Short horizon {sh_dir} ({sh_state.replace('_', ' ').title()})",
-                "ok" if sh_dir == "UP" else "warn",
-            )
 
     return signals
 
@@ -210,6 +239,10 @@ def _build_grouped_strike_rows(chain: dict) -> tuple[list[dict], dict[float, dic
                 "peChgOI": None,
                 "ceIV": None,
                 "peIV": None,
+                "ceBid": None,
+                "ceAsk": None,
+                "peBid": None,
+                "peAsk": None,
             },
         )
         oi_val = _finite_float(leg.get("oi"), 0.0) or 0.0
@@ -225,6 +258,10 @@ def _build_grouped_strike_rows(chain: dict) -> tuple[list[dict], dict[float, dic
         row[f"{side}Chg"] = chg_val
         row[f"{side}ChgOI"] = oi_chg_val
         row[f"{side}IV"] = iv_val
+        depth = leg.get("depth")
+        if isinstance(depth, dict):
+            row[f"{side}Bid"] = _finite_float(depth.get("bidPrice"))
+            row[f"{side}Ask"] = _finite_float(depth.get("askPrice"))
 
     greeks_by_strike: dict[float, dict] = {}
     for g in chain.get("greeks") or []:
@@ -246,14 +283,19 @@ def build_commodity_chain_analytics(
     bias: str = "NEUTRAL",
     bias_strength: str = "WEAK",
     analysis: dict[str, Any] | None = None,
+    iv_term_meta: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Derive canonical analytics fields for a normalized commodity chain dict."""
     spot = _finite_float(chain.get("spot"), 0.0) or 0.0
     lot_size_raw = _finite_float(chain.get("lot_size"), 1.0) or 1.0
     lot_size = max(1, int(round(lot_size_raw)))
     price_chg_pct = _finite_float(chain.get("future_change_pct"), 0.0) or 0.0
+    expiry_label = str(chain.get("expiry") or "")
+    dte = _expiry_dte(expiry_label) if expiry_label else 0
+    atm_strike = _finite_float(chain.get("atm_strike"))
 
     grouped_rows, greeks_by_strike = _build_grouped_strike_rows(chain)
+    greeks_rows = [greeks_by_strike[k] for k in sorted(greeks_by_strike)]
     vol_oi_ratios = build_vol_oi_ratios(grouped_rows, lot_size=lot_size) if grouped_rows else {}
 
     oi_chg_pct_val = fut_oi_chg_pct if (has_fut_oi and fut_oi_chg_pct is not None) else 0.0
@@ -265,6 +307,8 @@ def build_commodity_chain_analytics(
 
     capital_summary: dict[str, Any] = {}
     footprint_ranked: list[dict] = []
+    footprint_scores: dict[str, float] = {}
+    footprint_factors: dict[str, dict[str, float | None]] = {}
     capital_concentration: dict[str, Any] = {}
     volume_ratio: float | None = None
 
@@ -302,6 +346,26 @@ def build_commodity_chain_analytics(
         capital_summary = compute_chain_metrics(capital_df, spot=spot)
         footprint_df = compute_footprint_score(capital_df)
         footprint_ranked = rank_footprint_strikes(footprint_df, top_n=8)
+        if footprint_df is not None and not footprint_df.empty and "footprint_score" in footprint_df.columns:
+            factor_cols = (
+                ("capitalActivity", "footprint_pct_capital_activity"),
+                ("oiChangeActivity", "footprint_pct_oi_change_activity"),
+                ("turnoverActivity", "footprint_pct_turnover_activity"),
+                ("gammaActivity", "footprint_pct_gamma_activity"),
+                ("deltaActivity", "footprint_pct_delta_activity"),
+                ("writingActivity", "footprint_pct_writing_activity"),
+            )
+            for rec in footprint_df.to_dict("records"):
+                strike_val = _finite_float(rec.get("strike"))
+                score_val = _finite_float(rec.get("footprint_score"))
+                if strike_val is None or score_val is None:
+                    continue
+                strike_key = str(int(strike_val) if strike_val.is_integer() else strike_val)
+                footprint_scores[strike_key] = round(score_val, 1)
+                footprint_factors[strike_key] = {
+                    name: (round(val, 1) if (val := _finite_float(rec.get(col))) is not None else None)
+                    for name, col in factor_cols
+                }
         capital_concentration = compute_capital_concentration(capital_df, top_n=5)
 
         tot_vol = float(master_df["ce_volume"].sum(skipna=True) + master_df["pe_volume"].sum(skipna=True)) * lot_size
@@ -337,15 +401,79 @@ def build_commodity_chain_analytics(
         net_capital_flow=net_capital_flow,
     )
 
-    atm_skew: float | None = None
-    atm_strike = _finite_float(chain.get("atm_strike"))
+    nan = float("nan")
+    chain_df_records = []
+    for row in grouped_rows:
+        strike = row["strike"]
+        g = greeks_by_strike.get(strike) or {}
+        ce_iv = row["ceIV"] if row["ceIV"] is not None else _finite_float(g.get("ceIV"))
+        pe_iv = row["peIV"] if row["peIV"] is not None else _finite_float(g.get("peIV"))
+        chain_df_records.append(
+            {
+                "strike": strike,
+                "ceLTP": row["ceLTP"] if row["ceLTP"] is not None else nan,
+                "peLTP": row["peLTP"] if row["peLTP"] is not None else nan,
+                "ceBid": row.get("ceBid") if row.get("ceBid") is not None else nan,
+                "ceAsk": row.get("ceAsk") if row.get("ceAsk") is not None else nan,
+                "peBid": row.get("peBid") if row.get("peBid") is not None else nan,
+                "peAsk": row.get("peAsk") if row.get("peAsk") is not None else nan,
+                "ceIV": ce_iv if ce_iv is not None else nan,
+                "peIV": pe_iv if pe_iv is not None else nan,
+            }
+        )
+    chain_df = pd.DataFrame(chain_df_records) if chain_df_records else pd.DataFrame()
+    greeks_df = pd.DataFrame(greeks_rows) if greeks_rows else None
+
+    synthetic_future_raw = compute_synthetic_future(
+        chain_df,
+        spot=spot,
+        atm_strike=atm_strike,
+        dte=dte,
+    )
+    synthetic_future = _finite_float(synthetic_future_raw.get("price"))
+    synthetic_basis = _finite_float(synthetic_future_raw.get("basis"))
+    synthetic_future_details = format_synthetic_future_details(synthetic_future_raw)
+
+    iv_skew_raw = compute_iv_skew_metrics(
+        chain_df,
+        greeks_table=greeks_df,
+        spot=spot,
+        atm_strike=atm_strike,
+    )
+    iv_skew_metrics = format_iv_skew_metrics(iv_skew_raw)
+    atm_skew = _finite_float(iv_skew_raw.get("atm_iv_skew"))
+
+    atm_ce_iv = iv_skew_metrics.get("atmCeIv")
+    atm_pe_iv = iv_skew_metrics.get("atmPeIv")
+    atm_iv_val = _finite_float(chain.get("atm_iv"))
+    if atm_iv_val is None and atm_ce_iv is not None and atm_pe_iv is not None:
+        atm_iv_val = round((atm_ce_iv + atm_pe_iv) * 0.5, 2)
+    base_iv_dec = (atm_iv_val / 100.0) if (atm_iv_val is not None and atm_iv_val > 1.0) else (atm_iv_val or DEFAULT_BASE_IV)
+    straddle_val = None
     if atm_strike is not None and grouped_rows:
-        atm_row = min(grouped_rows, key=lambda r: abs(r["strike"] - atm_strike))
-        g_atm = greeks_by_strike.get(atm_row["strike"]) or {}
-        ce_iv_atm = atm_row["ceIV"] if atm_row["ceIV"] is not None else _finite_float(g_atm.get("ceIV"))
-        pe_iv_atm = atm_row["peIV"] if atm_row["peIV"] is not None else _finite_float(g_atm.get("peIV"))
-        if ce_iv_atm is not None and pe_iv_atm is not None:
-            atm_skew = round(pe_iv_atm - ce_iv_atm, 2)
+        atm_row_ref = min(grouped_rows, key=lambda r: abs(r["strike"] - atm_strike))
+        if atm_row_ref["ceLTP"] is not None and atm_row_ref["peLTP"] is not None:
+            straddle_val = round(float(atm_row_ref["ceLTP"]) + float(atm_row_ref["peLTP"]), 2)
+    iv_term_structure = build_iv_term_structure(
+        {
+            "expiry": expiry_label,
+            "dte": dte,
+            "atmIV": atm_iv_val,
+            "atmCeIV": atm_ce_iv,
+            "atmPeIV": atm_pe_iv,
+            "straddle": straddle_val,
+            "ivSkewMetrics": iv_skew_metrics,
+        },
+        iv_term_meta or {},
+    )
+
+    pcr_val = _finite_float((analysis or {}).get("put_call_oi_ratio"))
+    if pcr_val is None and grouped_rows:
+        tot_ce = sum(float(r["ceOI"] or 0.0) for r in grouped_rows)
+        tot_pe = sum(float(r["peOI"] or 0.0) for r in grouped_rows)
+        if tot_ce > 0:
+            pcr_val = round(tot_pe / tot_ce, 2)
+    pcr_contrarian = classify_pcr_contrarian(pcr_val)
 
     strategies: list[dict[str, Any]] = []
     suggested_strategy = ""
@@ -363,7 +491,6 @@ def build_commodity_chain_analytics(
         atm_int = int(round(atm_row_strat["strike"]))
         ce_atm_ltp = float(atm_row_strat["ceLTP"] or 0.0)
         pe_atm_ltp = float(atm_row_strat["peLTP"] or 0.0)
-        expiry_label = str(chain.get("expiry") or "")
         chain_rows_for_strat = [
             {
                 "strike": row["strike"],
@@ -377,6 +504,14 @@ def build_commodity_chain_analytics(
             for r in chain_rows_for_strat
         }
         primary_bias = str(bias or "NEUTRAL").upper()
+        greeks_ctx_for_strat = {
+            "greeks_rows": greeks_rows,
+            "spot": spot,
+            "dte": dte,
+            "base_iv": base_iv_dec,
+            "lot_size": lot_size,
+            "symbol": str(chain.get("symbol") or ""),
+        }
         seen_names: set[str] = set()
         for candidate_bias in (primary_bias, "BULLISH", "BEARISH", "NEUTRAL"):
             ctx_strat = {
@@ -388,8 +523,12 @@ def build_commodity_chain_analytics(
                 "pe_premium": pe_atm_ltp,
                 "lot_size": lot_size,
                 "expiry_label": expiry_label,
+                "spot": spot,
+                "dte": dte,
+                "base_iv": base_iv_dec,
+                "symbol": str(chain.get("symbol") or ""),
             }
-            for item in build_strategies(ctx_strat, chain_rows=chain_rows_for_strat):
+            for item in build_strategies(ctx_strat, chain_rows=chain_rows_for_strat, greeks_rows=greeks_rows):
                 name = str(item.get("name") or "")
                 if name and name not in seen_names:
                     seen_names.add(name)
@@ -418,6 +557,7 @@ def build_commodity_chain_analytics(
             strategies,
             auto_strategy,
             fallback_expiry=expiry_label,
+            greeks_context=greeks_ctx_for_strat,
         )
 
     active_signals = _build_commodity_active_signals(
@@ -428,12 +568,16 @@ def build_commodity_chain_analytics(
         capital_confirmation=capital_confirmation,
         futures_options_divergence=futures_options_divergence,
         atm_skew=atm_skew,
+        pcr_val=pcr_val,
+        pcr_contrarian=pcr_contrarian,
         analysis=analysis,
     )
 
     return {
         "vol_oi_ratios": vol_oi_ratios,
         "footprint_ranked": footprint_ranked,
+        "footprint_scores": footprint_scores,
+        "footprint_factors": footprint_factors,
         "capital_concentration": capital_concentration,
         "capital_ce_wall_strike": int(capital_summary["ce_capital_wall_strike"])
         if capital_summary.get("ce_capital_wall_strike")
@@ -445,7 +589,13 @@ def build_commodity_chain_analytics(
         "smart_money_summary": smart_money_summary,
         "capital_confirmation": capital_confirmation,
         "futures_options_divergence": futures_options_divergence,
+        "synthetic_future": synthetic_future,
+        "synthetic_basis": synthetic_basis,
+        "synthetic_future_details": synthetic_future_details,
         "atm_skew": atm_skew,
+        "iv_skew_metrics": iv_skew_metrics,
+        "iv_term_structure": iv_term_structure,
+        "pcr_contrarian": pcr_contrarian,
         "fut_oi": fut_oi,
         "fut_oi_chg": fut_oi_chg,
         "fut_oi_chg_pct": round(fut_oi_chg_pct, 2) if fut_oi_chg_pct is not None else None,

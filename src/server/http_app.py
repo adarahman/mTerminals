@@ -50,6 +50,7 @@ def same_origin_mutations(allowed_origins):
     protected_paths = {
         "/api/broker/orders/action",
         "/api/paper/import-broker",
+        "/api/broker/external-sync",
     }
 
     @web.middleware
@@ -130,6 +131,11 @@ def create_app(routes: ServerRoutes, config: ServerConfig) -> web.Application:
         app.router.add_get(
             "/api/short-horizon/calibration", routes.short_horizon_calibration
         )
+    if routes.chain_replay is not None:
+        app.router.add_get("/api/chain-replay", routes.chain_replay)
+    if routes.broker_external_sync is not None:
+        app.router.add_get("/api/broker/external-sync", routes.broker_external_sync)
+        app.router.add_post("/api/broker/external-sync", routes.broker_external_sync)
     app.router.add_static("/", path=config.frontend_dir, name="static")
     return app
 

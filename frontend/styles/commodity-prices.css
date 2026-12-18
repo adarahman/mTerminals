@@ -28,7 +28,7 @@ body.commodity-mode[data-dashboard-destination="analytics"] #dashboard .dashboar
 .instrument-picker-stack{display:flex;flex-direction:column;align-items:flex-start;align-self:flex-start;gap:3px;flex:0 0 auto;}
 .equity-topbar .instrument-picker-stack,.currency-topbar .instrument-picker-stack,.commodity-topbar .instrument-picker-stack{position:relative;padding-top:0;}
 .instrument-picker-stack .instrument-mode-switch{align-self:flex-start;}
-.instrument-picker-stack .active-symbol-pill{height:auto;min-height:46px;grid-template-rows:auto auto;gap:2px;padding:5px 10px;}
+.instrument-picker-stack .active-symbol-pill{height:auto;min-height:54px;grid-template-rows:auto auto;align-content:center;gap:2px;padding:5px 10px;}
 .instrument-picker-stack .symbol-select{font-size:var(--fs-sm);}
 .instrument-picker-stack .symbol-name{font-size:8px;}
 .currency-topbar .top-bar-left{align-items:flex-start;}
@@ -56,24 +56,21 @@ body.currency-mode #dashboard{display:block!important;}
 .currency-spot-block{display:inline-flex;flex-direction:column;align-items:flex-start;gap:2px;padding:0;}
 .instrument-mode-price{display:inline-flex;align-items:baseline;min-height:20px;padding-left:8px;font-family:var(--font-mono);font-size:var(--fs-base);font-weight:700;white-space:nowrap;}
 .instrument-mode-price .spot{font-size:var(--fs-base);}
-.commodity-topbar{padding:8px 12px;gap:6px;}
+.commodity-topbar{padding:8px 12px;gap:8px;}
 .commodity-topbar .commodity-topbar-quote{margin-left:0;}
 .commodity-topbar-quote{display:flex;flex:0 0 auto;flex-direction:column;align-items:flex-start;gap:2px;white-space:nowrap;}
 .commodity-topbar .commodity-topbar-quote{align-self:start;margin:0;}
 .equity-topbar .spot-block,.currency-topbar .spot-block{align-self:start;margin:0;}
-/* Keep the ticker's starting point and available width consistent between
-   Equity and Commodities. Both headline quote blocks reserve the same column. */
-.equity-topbar .spot-block,.commodity-topbar .commodity-topbar-quote{width:240px;min-width:240px;max-width:240px;flex:0 0 240px;box-sizing:border-box;}
-.commodity-topbar-price-row{display:flex;align-items:baseline;gap:9px;}
-.commodity-topbar-contract-row{display:flex;align-items:baseline;gap:6px;}
+/* Let the headline quote column flex to the active header track so VIX/lot
+   meta rows wrap inside the card at 1280px instead of clipping horizontally. */
+.equity-topbar .spot-block,.commodity-topbar .commodity-topbar-quote{width:auto;min-width:0;max-width:100%;flex:1 1 0%;box-sizing:border-box;}
+.commodity-topbar-price-row{display:flex;align-items:baseline;gap:8px;}
+.commodity-topbar-contract-row{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:10px;row-gap:2px;white-space:normal;max-width:100%;}
 .commodity-topbar-lot{color:var(--text-tertiary);font-size:var(--fs-2xs);white-space:nowrap;flex:0 0 auto;}
 .commodity-topbar-lot b{color:var(--text-secondary);font-family:var(--font-mono);}
 .commodity-ticker-pins{display:inline-flex;flex:0 0 auto;align-items:center;gap:4px;white-space:nowrap;}
 .commodity-topbar .commodity-expiry-strip{gap:4px;padding:3px 5px 3px 2px;}
 .commodity-topbar .commodity-expiry-strip .expiry-pill{padding:3px 5px;}
-.commodity-topbar .commodity-option-expiry-pill{min-width:96px;padding-left:7px;}
-.commodity-topbar .commodity-option-expiry-pill #commodity-expiry-slot{max-width:118px;}
-.commodity-topbar .commodity-option-expiry-pill #commodity-expiry{max-width:118px;}
 .commodity-topbar .data-source-select{max-width:110px;text-overflow:ellipsis;}
 @media (max-width:1380px){
   .commodity-topbar .active-symbol-pill .symbol-select{width:11ch;min-width:11ch;max-width:11ch;}
@@ -86,14 +83,10 @@ body.currency-mode #dashboard{display:block!important;}
 .benchmark-switch-btn{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 9px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-1);color:var(--text-primary);font:600 var(--fs-xs)/1.3 var(--font-sans);cursor:pointer;}
 .benchmark-switch-btn:hover{border-color:var(--info);}
 .benchmark-switch-btn.active{border-color:var(--info);background:color-mix(in srgb,var(--info) 12%,var(--bg-1));}
-.commodity-topbar-ltp{font-family:var(--font-mono);font-size:clamp(28px,5vw,38px);font-weight:700;line-height:1.05;font-variant-numeric:tabular-nums;}
+.commodity-topbar-ltp{font-family:var(--font-mono);font-size:var(--fs-3xl);font-weight:700;letter-spacing:-0.5px;font-variant-numeric:tabular-nums;}
 .commodity-topbar-ltp.up{color:var(--pos);}
 .commodity-topbar-ltp.down{color:var(--neg);}
-.commodity-topbar-change{font-family:var(--font-mono);font-size:var(--fs-xs);font-variant-numeric:tabular-nums;}
-.commodity-option-expiry-pill{min-width:118px;}
-.commodity-option-expiry-pill #commodity-expiry-slot{display:inline-flex;min-width:0;max-width:150px;overflow:hidden;}
-.commodity-option-expiry-pill #commodity-expiry{max-width:150px;font-family:var(--font-mono);font-size:var(--fs-base);font-weight:700;color:var(--text-primary);background:transparent;border:0;padding:0 14px 0 0;}
-.commodity-option-expiry-pill #commodity-expiry:focus{color:var(--info);}
+.commodity-topbar-change{font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:700;letter-spacing:.02em;font-variant-numeric:tabular-nums;}
 .commodity-topbar-contract-slot{display:inline-flex;min-width:0;align-items:baseline;}
 .commodity-topbar-contract-slot #commodity-futures-expiry{min-width:0;max-width:230px;font-family:var(--font-mono);font-size:var(--fs-xs);font-weight:400;color:var(--text-secondary);background:transparent;border:0;padding:0 16px 0 0;}
 .commodity-topbar-contract-slot #commodity-futures-expiry:focus{color:var(--info);outline:none;}
@@ -103,7 +96,7 @@ body.currency-mode #dashboard{display:block!important;}
   .equity-topbar .spot-block{width:auto;min-width:0;max-width:none;flex:1 1 170px;}
 }
 @media(max-width:640px){
-  .commodity-topbar-ltp{font-size:clamp(22px,6vw,30px);}
+  .commodity-topbar-ltp{font-size:clamp(20px,6vw,26px);}
   .commodity-topbar-contract-row{flex-wrap:wrap;row-gap:2px;}
 }
 
@@ -339,6 +332,30 @@ body.commodity-mode .equity-momentum-stats{display:none!important;}
   overflow:hidden;
   background:var(--bg-1);
 }
+
+/* Option Snapshot: the three summary cards share the Market Research row —
+   same treatment as #workspace-positioning on the equity dashboard.
+   display:contents flattens the wrappers between .commodity-prices-content
+   and .oi-snap-grid so the overview copy, the cards grid and the segment
+   pills become grid items; every other descendant spans full width. */
+body.commodity-mode .commodity-prices-content{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-areas:"copy tools nav" "cards cards cards";column-gap:14px;row-gap:10px;align-items:start}
+body.commodity-mode .commodity-prices-content>#commodity-market-overview-host,
+body.commodity-mode .commodity-prices-content .market-overview{display:contents}
+body.commodity-mode #commodity-option-chain:not([hidden]){display:contents}
+body.commodity-mode #commodity-option-snapshot-content{display:contents}
+body.commodity-mode #commodity-chain-shared{display:contents}
+body.commodity-mode #commodity-chain-shared>#chain-summary-card{display:contents}
+body.commodity-mode #commodity-chain-shared .oi-snap-content{display:contents}
+body.commodity-mode .commodity-prices-content .workspace-overview-copy{grid-area:copy}
+body.commodity-mode .commodity-prices-content .oi-snap-grid{grid-area:cards;min-width:0}
+body.commodity-mode .commodity-prices-content .market-segment-nav{grid-area:nav}
+body.commodity-mode .commodity-prices-content .oi-snap-toolbar{grid-area:tools}
+/* Only the actual grid items span full width — a universal * rule would also
+   hit items of inner grids (.oi-snap-grid cards, .oi-snap-toolbar columns)
+   and break them. */
+body.commodity-mode .commodity-prices-content>:is(#commodity-inventory-card,#commodity-expiry-holder,#commodity-futures-expiry-holder,#commodity-market-pulse-section,.commodity-news),
+body.commodity-mode #commodity-chain-shared :is(#option-chain-table,.dd-empty){grid-column:1/-1}
+@media (max-width:1200px){body.commodity-mode .commodity-prices-content{display:block}}
 
 .commodity-capital-flow{margin-top:22px;}
 

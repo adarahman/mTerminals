@@ -196,9 +196,9 @@ def _short_horizon_oi_score(chain, snapshots, now_monotonic):
     matched = sum(map(len, changes.values()))
     if matched < 4 or not changes["CE"] or not changes["PE"]:
         return 0.0, False, age, matched
-    # Put build relative to call build is treated as a bearish pressure proxy;
-    # this remains a confirmation and does not classify participant intent.
-    imbalance = (sum(changes["CE"]) / len(changes["CE"])) - (sum(changes["PE"]) / len(changes["PE"]))
+    # Put build relative to call build is bullish support; call build
+    # relative to put build is bearish resistance (writer positioning).
+    imbalance = (sum(changes["PE"]) / len(changes["PE"])) - (sum(changes["CE"]) / len(changes["CE"]))
     return max(-1.0, min(1.0, imbalance / 0.01)), True, age, matched
 
 

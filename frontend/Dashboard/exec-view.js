@@ -11,6 +11,47 @@ const fmtSigned = (v, dp=0) => {
   return `${n>=0?'+':''}${fmtN(n,dp)}`;
 };
 
+function _resolveInstDominantSignal(row, side, rankedEntry) {
+  const explicit = String(
+    rankedEntry?.dominantSignal || (side === 'CE' ? row.ceSignal : row.peSignal) || ''
+  ).trim();
+  if (explicit && explicit.toLowerCase() !== 'neutral') return explicit;
+  const oiChg = Number(side === 'CE' ? row.ceChgOI : row.peChgOI);
+  const priceChg = Number(side === 'CE' ? row.ceChg : row.peChg);
+  if (!Number.isFinite(oiChg) || !Number.isFinite(priceChg) || oiChg === 0 || priceChg === 0) {
+    return '';
+  }
+  if (oiChg > 0 && priceChg > 0) return 'Buying BuildUp';
+  if (oiChg > 0 && priceChg < 0) return 'Writing BuildUp';
+  if (oiChg < 0 && priceChg > 0) return 'Short Covering';
+  return 'Long Unwinding';
+}
+
+function _instSignalDirection(side, signal) {
+  const sig = String(signal || '').toLowerCase();
+  if (!sig || sig === 'neutral') return 0;
+  if (side === 'CE') {
+    if (sig.includes('buying') || sig.includes('long build') || sig.includes('cover')) return 1;
+    if (sig.includes('writing') || sig.includes('short build') || sig.includes('long unwind')) return -1;
+    if (sig.includes('unwind')) return 1;
+    return 0;
+  }
+  if (sig.includes('writing') || sig.includes('short build') || sig.includes('long unwind')) return 1;
+  if (sig.includes('buying') || sig.includes('long build') || sig.includes('cover')) return -1;
+  if (sig.includes('unwind')) return -1;
+  return 0;
+}
+
+function _shortInstSignalLabel(signal) {
+  const sig = String(signal || '').toLowerCase();
+  if (!sig || sig === 'neutral') return '';
+  if (sig.includes('buying') || sig.includes('long build')) return 'Buying';
+  if (sig.includes('writing') || sig.includes('short build')) return 'Writing';
+  if (sig.includes('cover')) return 'Covering';
+  if (sig.includes('unwind')) return 'Unwind';
+  return '';
+}
+
 class ExecView {
   // ── INSTITUTIONAL ACTIVITY CRUX (main dashboard card) ──
   // Same "always-visible read, full detail lives elsewhere" pattern as
@@ -56,10 +97,14 @@ class ExecView {
     const totalOI = (row.ceOI||0) + (row.peOI||0);
     const volRatio = totalOI > 0 ? ((rawRatio.ce||0) + (rawRatio.pe||0)) / 2 : 0;
     const side = r.dominantSide || ((row.ceOI||0) >= (row.peOI||0) ? 'CE' : 'PE');
+    const dominantSignal = _resolveInstDominantSignal(row, side, r);
+    const signalDir = _instSignalDirection(side, dominantSignal);
     return {
       strike,
       band: instBandFor(strike, atm, step),
       oiDominant: side,
+      dominantSignal,
+      signalDir,
       totalOI,
       dominantDOI: side === 'CE' ? (row.ceChgOI||0) : (row.peChgOI||0),
       volRatio,
@@ -71,17 +116,38 @@ class ExecView {
   const farCount  = flagged.filter(f => f.band==='far').length;
   const ceCount   = flagged.filter(f => f.oiDominant==='CE').length;
   const peCount   = flagged.filter(f => f.oiDominant==='PE').length;
+  const bullCount = flagged.filter(f => f.signalDir > 0).length;
+  const bearCount = flagged.filter(f => f.signalDir < 0).length;
 
   let biasLabel = 'Balanced';
-  if(ceCount > peCount) biasLabel = 'CE-heavy (bearish tilt)';
-  else if(peCount > ceCount) biasLabel = 'PE-heavy (bullish tilt)';
-  const biasTip = ceCount > peCount
-    ? 'More ranked strikes are call-dominant, which can indicate a bearish positioning tilt.'
-    : peCount > ceCount
-      ? 'More ranked strikes are put-dominant, which can indicate a bullish positioning tilt.'
-      : 'Call- and put-dominant ranked strikes are balanced.';
-
-  const biasBadgeClass = ceCount > peCount ? 'b-red' : peCount > ceCount ? 'b-green' : 'b-blue';
+  let biasBadgeClass = 'b-blue';
+  let biasTip = 'Call- and put-dominant ranked strikes are balanced.';
+  if (bullCount > bearCount) {
+    biasBadgeClass = 'b-green';
+    biasLabel = ceCount > peCount
+      ? 'CE-led (bullish tilt)'
+      : peCount > ceCount
+        ? 'PE-heavy (bullish tilt)'
+        : 'Bullish tilt';
+    biasTip = 'Ranked strikes lean bullish based on dominant-leg buildup and unwinding signals (call buying/covering or put writing/unwinding).';
+  } else if (bearCount > bullCount) {
+    biasBadgeClass = 'b-red';
+    biasLabel = ceCount > peCount
+      ? 'CE-heavy (bearish tilt)'
+      : peCount > ceCount
+        ? 'PE-led (bearish tilt)'
+        : 'Bearish tilt';
+    biasTip = 'Ranked strikes lean bearish based on dominant-leg buildup and unwinding signals (call writing/unwinding or put buying/covering).';
+  } else if (bullCount > 0 || bearCount > 0) {
+    biasLabel = 'Mixed (balanced)';
+    biasTip = 'Ranked strikes are split evenly between bullish and bearish dominant-leg signals.';
+  } else if (ceCount > peCount) {
+    biasLabel = 'CE-dominant (activity)';
+    biasTip = 'Footprint ranks activity magnitude; dominant-leg buildup/unwinding direction is neutral or unavailable.';
+  } else if (peCount > ceCount) {
+    biasLabel = 'PE-dominant (activity)';
+    biasTip = 'Footprint ranks activity magnitude; dominant-leg buildup/unwinding direction is neutral or unavailable.';
+  }
   const top = flagged.slice().sort((a,b) => b.strength - a.strength)[0];
   const nearQualified = flagged
     .filter(f => f.band === 'near' && f.strength >= 70)
@@ -96,14 +162,27 @@ class ExecView {
   const nearLeaderDelta = nearLeader
     ? `${nearLeader.dominantDOI>0?'+':nearLeader.dominantDOI<0?'−':''}${fmtK(Math.abs(nearLeader.dominantDOI))}`
     : '—';
+  const nearLeaderDetail = nearLeader
+    ? `${nearLeader.dominantSignal ? `${escapeHtml(nearLeader.dominantSignal)} · ` : ''}ΔOI ${nearLeaderDelta}`
+    : 'No strike met the near-band score threshold';
   const concentrationRead = concentrationTop
     ? `${fmtI(concentrationTop.strike)}${concentrationShare ? ` · ${concentrationShare}%` : ''}`
     : 'Unavailable';
   const combinedRead = `<div class="oic-combined-read"><strong>Combined read</strong><div class="oic-read-grid">
-    <div class="oic-read-item"><span>Near-ATM leader</span><b>${nearLeader ? `${fmtI(nearLeader.strike)} ${nearLeader.oiDominant}` : 'None flagged'}</b><small>${nearLeader ? `ΔOI ${nearLeaderDelta}` : 'No strike met the near-band score threshold'}</small></div>
+    <div class="oic-read-item"><span>Near-ATM leader</span><b>${nearLeader ? `${fmtI(nearLeader.strike)} ${nearLeader.oiDominant}` : 'None flagged'}</b><small>${nearLeaderDetail}</small></div>
     <div class="oic-read-item"><span>Premium concentration</span><b>${concentrationRead}</b><small>${concentrationTop ? (concentrationInNearQualified ? 'In qualified near-ATM results' : 'Outside qualified near-ATM results') : 'Capital data unavailable'}</small></div>
   </div></div>`;
-  const signalClr = top && top.oiDominant==='CE' ? 'var(--neg)' : 'var(--pos)';
+  const signalClr = !top
+    ? 'var(--text-primary)'
+    : top.signalDir > 0
+      ? 'var(--pos)'
+      : top.signalDir < 0
+        ? 'var(--neg)'
+        : 'var(--text-primary)';
+  const topSignalTag = top ? _shortInstSignalLabel(top.dominantSignal) : '';
+  const topTitle = top
+    ? `${fmtI(top.strike)} ${top.oiDominant}${top.dominantSignal ? ` · ${top.dominantSignal}` : ''} · Footprint activity score ${fmtN(top.strength,0)}/100`
+    : '';
   return `
   <div class="oic-card" id="inst-activity-summary-card">
     <div class="oic-head">
@@ -111,7 +190,7 @@ class ExecView {
         <span class="oic-icon icon-amber">🏛️</span>
         <span class="oic-title">Institutional Activity Crux <span class="oic-title-action">${reportAction}</span></span>
       </div>
-      <div class="oic-head-actions">${top ? `<div class="oic-strongest-header"><span class="lbl">Strongest</span><button class="strike-link ${top.oiDominant==='CE'?'ce':'pe'}" onclick="event.stopPropagation();openOptionChainAtStrike(${top.strike})">${fmtI(top.strike)} ${top.oiDominant}</button><strong style="color:${signalClr};">${fmtN(top.strength,0)}</strong></div>` : ''}</div>
+      <div class="oic-head-actions">${top ? `<div class="oic-strongest-header" title="${escapeHtml(topTitle)}"><span class="lbl">Strongest</span><button class="strike-link ${top.oiDominant==='CE'?'ce':'pe'}" onclick="event.stopPropagation();openOptionChainAtStrike(${top.strike})">${fmtI(top.strike)} ${top.oiDominant}</button>${topSignalTag ? `<span class="oic-strongest-sig" style="color:${signalClr};">${escapeHtml(topSignalTag)}</span>` : ''}<strong style="color:${signalClr};">${fmtN(top.strength,0)}</strong></div>` : ''}</div>
     </div>
     ${flagged.length===0 ? `
     <div class="oic-empty">No canonical footprint strikes available.</div>

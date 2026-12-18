@@ -34,6 +34,8 @@ class ServerRoutes:
     currency_quote: Callable[..., Any] | None = None
     currency_option_chain: Callable[..., Any] | None = None
     short_horizon_calibration: Callable[..., Any] | None = None
+    chain_replay: Callable[..., Any] | None = None
+    broker_external_sync: Callable[..., Any] | None = None
 
 class HttpRouteHandlers:
     """Adapt HTTP requests to injected server services."""
@@ -55,6 +57,7 @@ class HttpRouteHandlers:
         currency_rates=None,
         live_trading_enabled: bool = False,
         kill_switch_active: Callable[[], bool] | None = None,
+        account_guard: Callable[[], Any] | None = None,
     ):
         self._history_api = history_api
         self._backtest_response = backtest_response
@@ -70,6 +73,7 @@ class HttpRouteHandlers:
         self._currency_rates = currency_rates
         self._live_trading_enabled = bool(live_trading_enabled)
         self._kill_switch_active = kill_switch_active or (lambda: False)
+        self._account_guard = account_guard or (lambda: None)
 
     async def currency_quote(self, request):
         from aiohttp import web
@@ -665,3 +669,55 @@ class HttpRouteHandlers:
                 {"error": f"Calibration stats unavailable: {exc}"}, status=502
             )
         return web.json_response(stats)
+
+    async def chain_replay(self, request):
+        from server.backtest_api import handle_chain_replay
+
+        return await handle_chain_replay(
+            request,
+            default_symbol=self._default_symbol(),
+        )
+
+    async def broker_external_sync(self, request):
+        """Read or update external/split-broker P&L & open lots (e.g. Groww)."""
+        import math
+        from aiohttp import web
+
+        guard = self._account_guard()
+        if guard is None:
+            return web.json_response({"error": "Account risk guard unavailable"}, status=503)
+
+        if request.method == "GET":
+            return web.json_response(guard.get_status())
+
+        try:
+            data = await request.json()
+        except Exception:
+            return web.json_response({"error": "Invalid JSON body"}, status=400)
+        if not isinstance(data, dict):
+            return web.json_response({"error": "JSON object required"}, status=400)
+
+        broker = str(data.get("broker") or "").strip().upper()
+        if not broker:
+            return web.json_response({"error": "broker is required (e.g. GROWW)"}, status=400)
+
+        raw_pnl = data.get("pnl")
+        raw_lots = data.get("open_lots", 0)
+        try:
+            pnl = float(raw_pnl)
+        except (TypeError, ValueError):
+            return web.json_response({"error": "pnl must be a finite number"}, status=400)
+        if not math.isfinite(pnl):
+            return web.json_response({"error": "pnl must be a finite number"}, status=400)
+        if isinstance(raw_lots, bool):
+            return web.json_response({"error": "open_lots must be a non-negative integer"}, status=400)
+        try:
+            lots_f = float(raw_lots)
+            if not math.isfinite(lots_f) or not lots_f.is_integer() or int(lots_f) < 0:
+                raise ValueError("invalid open_lots")
+            open_lots = int(lots_f)
+        except (TypeError, ValueError):
+            return web.json_response({"error": "open_lots must be a non-negative integer"}, status=400)
+
+        status = guard.update_external_broker(broker, pnl=pnl, open_lots=open_lots)
+        return web.json_response({"ok": True, "broker": broker, "status": status})

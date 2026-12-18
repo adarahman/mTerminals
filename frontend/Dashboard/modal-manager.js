@@ -373,7 +373,8 @@ class ModalManager {
   // cards[0] (primary price), cards[1] (futures reference) and cards[2]
   // (positioning rows) by index, so keep primary → futures → positioning
   // first in that order.
-  _focusContextCardsHtml(d){
+  _focusContextCardsHtml(d, options = {}){
+  const omitChartLevels = Boolean(options && options.omitChartLevels);
   if (window.dashboardInstrumentMode === 'currency' && window.currencyRates) {
     d = window.currencyRates.projectPayload(d || {});
   }
@@ -412,19 +413,21 @@ class ModalManager {
       <span class="focus-context-label">${isCommodity?'Futures contract':'Futures reference'}</span>
       <strong>${esc(isCommodity?(d.futureContract||d.futureExpiry):(d.futuresExpiry||'NEAR'))}${isCommodity?'':` · ₹${num(isFutures?d.spot:d.future,2)}`}</strong>
       ${isCommodity?'':`<div class="focus-context-row"><span>Basis</span><b>${signed(d.basis)}</b></div>
+      <div class="focus-context-row"><span>Syn Fut</span><b>${d.syntheticFuture!=null?`₹${num(d.syntheticFuture,2)}`:'—'}</b></div>
+      <div class="focus-context-row"><span>Syn Basis</span><b>${d.syntheticBasis!=null?signed(d.syntheticBasis):'—'}</b></div>
       <small>${esc(d.futSignal||'Awaiting positioning')}</small>`}
     </section>
     <section class="focus-context-card" data-fc="positioning">
       <span class="focus-context-label">Positioning</span>
       <div class="focus-context-row"><span>OI PCR</span><b>${num(d.totalPCR,2)}</b></div>
       <div class="focus-context-row"><span>ΔOI PCR</span><b>${num(d.oiChgPCR,2)}</b></div>
-      <div class="focus-context-row"><span>Max pain</span><b>₹${num(d.maxPain,0)}</b></div>
+      ${omitChartLevels ? '' : `<div class="focus-context-row"><span>Max pain</span><b>₹${num(d.maxPain,0)}</b></div>`}
     </section>
-    <section class="focus-context-card" data-fc="walls">
+    ${omitChartLevels ? '' : `<section class="focus-context-card" data-fc="walls">
       <span class="focus-context-label">Key walls</span>
       <div class="focus-context-row"><span>CE resistance</span><b class="negative">₹${num(d.ceWall,0)}</b></div>
       <div class="focus-context-row"><span>PE support</span><b class="positive">₹${num(d.peWall,0)}</b></div>
-    </section>
+    </section>`}
     <section class="focus-context-card" data-fc="volatility">
       <span class="focus-context-label">Volatility</span>
       <div class="focus-context-row"><span>ATM IV</span><b>${num(d.atmIV,2)}%</b></div>
@@ -505,6 +508,9 @@ class ModalManager {
       expiry:'',
     };
   priceChart.setContext(context);
+  if(typeof priceChart.setOiLevels==='function'){
+    priceChart.setOiLevels(!isCurrency?this._extractPriceChartOiLevels(commodityData):null);
+  }
   this._openModal(modal,()=>this.closePriceChartModal(),{
     persistDescriptor:{id:'price-chart-modal',kind:'spot'},
   });
@@ -537,6 +543,7 @@ class ModalManager {
   const lastPrice=Number(price);
   const pct=Number(changePct);
   priceChart.setContext(context);
+  if(typeof priceChart.setOiLevels==='function') priceChart.setOiLevels(null);
   this._openModal(modal,()=>this.closePriceChartModal(),{
     persistDescriptor:{id:'price-chart-modal',kind:'ticker',symbol:key,price:lastPrice,pct},
   });
@@ -578,6 +585,7 @@ class ModalManager {
   const liveVal=Number(ltp);
   const context={symbol:sym,instrument:'OPT',expiry:exp,strike:strikeNum,optType:side};
   priceChart.setContext(context);
+  if(typeof priceChart.setOiLevels==='function') priceChart.setOiLevels(null);
   this._openModal(modal,()=>this.closePriceChartModal(),{
     persistDescriptor:{id:'price-chart-modal',kind:'option',symbol:sym,expiry:exp,strike:strikeNum,optType:side,ltp:liveVal,change,changePct},
   });
@@ -791,25 +799,57 @@ class ModalManager {
     </section>`;
 }
 
+  _extractPriceChartOiLevels(d){
+  if(!d||typeof d!=='object') return null;
+  const flip = typeof computeGammaFlip==='function' && Array.isArray(d.greeks) && d.greeks.length
+    ? computeGammaFlip(d.greeks, d.atm)
+    : null;
+  return {
+    symbol: d.symbol||'',
+    expiry: d.expiry||'',
+    ceWall: d.ceWall,
+    peWall: d.peWall,
+    maxPain: d.maxPain,
+    gammaFlip: flip && flip.strike!=null ? flip.strike : null,
+  };
+}
+
   renderPriceChartContext(d){
   const activeCtx=window.priceChart&&window.priceChart._getContext?window.priceChart._getContext():null;
   if(activeCtx&&activeCtx.instrument==='OPT'){
+    window.priceChart.setMarketMeta?.(null);
     this.updateOptionChartContext(d,activeCtx);
     return;
   }
-  if(activeCtx&&activeCtx.instrument==='BENCHMARK')return;
+  if(activeCtx&&activeCtx.instrument==='BENCHMARK'){
+    window.priceChart.setMarketMeta?.(null);
+    return;
+  }
+  if(window.priceChart&&typeof window.priceChart.setOiLevels==='function'){
+    window.priceChart.setOiLevels(activeCtx&&activeCtx.instrument==='CDS_FUT'?null:this._extractPriceChartOiLevels(d));
+  }
+  window.priceChart?.setMarketMeta?.(d);
   const host=document.getElementById('price-chart-context-grid');
   if(!host||!d)return;
-  host.innerHTML=this._focusContextCardsHtml(d);
+  const omitChartLevels = !activeCtx || ['EQ', 'MCX_FUT'].includes(activeCtx.instrument);
+  host.innerHTML=this._focusContextCardsHtml(d, { omitChartLevels });
 }
 
     updatePriceChartLiveContext(d){
     const activeCtx=window.priceChart&&window.priceChart._getContext?window.priceChart._getContext():null;
     if(activeCtx&&activeCtx.instrument==='OPT'){
+      window.priceChart.setMarketMeta?.(null);
       this.updateOptionChartContext(d,activeCtx);
       return;
     }
-    if(activeCtx&&activeCtx.instrument==='BENCHMARK')return;
+    if(activeCtx&&activeCtx.instrument==='BENCHMARK'){
+      window.priceChart.setMarketMeta?.(null);
+      return;
+    }
+    if(window.priceChart&&typeof window.priceChart.setOiLevels==='function'){
+      window.priceChart.setOiLevels(activeCtx&&activeCtx.instrument==='CDS_FUT'?null:this._extractPriceChartOiLevels(d));
+    }
+    window.priceChart?.setMarketMeta?.(d);
     const host=document.getElementById('price-chart-context-grid');
     if(!host||!d)return;
     const num=(v,digits=2)=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))
@@ -836,6 +876,12 @@ class ModalManager {
       reference.textContent=isCommodity
         ? (d.futureContract||expiry||'—')
         : `${expiry||'—'} · ₹${num(referencePrice,2)}`;
+    }
+    const futuresRows=cards[1]?.querySelectorAll('.focus-context-row b');
+    if(!isCommodity && futuresRows?.length>=3){
+      futuresRows[0].textContent=signed(d.basis);
+      futuresRows[1].textContent=d.syntheticFuture!=null?`₹${num(d.syntheticFuture,2)}`:'—';
+      futuresRows[2].textContent=d.syntheticBasis!=null?signed(d.syntheticBasis):'—';
     }
     const positioningRows=cards[2]?.querySelectorAll('.focus-context-row b');
     if(positioningRows?.length>=3){
@@ -885,6 +931,10 @@ class ModalManager {
   // Rebuild the preview immediately so it adopts the chart window/range
   // the user just selected, even when the market is closed and no new
   // tick would otherwise trigger a dashboard refresh.
+  if(window.dashboardInstrumentMode==='commodity'){
+    window.commodityPrices?._syncSharedQuoteContext?.();
+    return;
+  }
   if(app.chain && typeof app.chain.patchTopBarAndDecision==='function' && typeof _data!=='undefined' && _data){
     app.chain.patchTopBarAndDecision(_data);
   }

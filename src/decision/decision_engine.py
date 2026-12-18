@@ -32,19 +32,27 @@ this one.
 from __future__ import annotations
 
 import logging
-import math
-from datetime import datetime, time
-from zoneinfo import ZoneInfo
 
-from core.domain import ActiveSignal, DecisionResult
+from core.domain import DecisionResult
 from decision.types import T
 from decision.signal_builder import (
     score_pcr, score_capital_flow, score_engine_bias, score_futures,
     score_vix, score_iv_crush, score_max_pain, score_oi_velocity,
     score_walls, score_smart_money,
     verdict_pcr, verdict_iv, verdict_dte,
+    _expiry_short_covering_alert,
+    _price_action_confirmation,
+    _volume_price_confirmation,
+    prune_redundant_trap_signals,
+    emit_coi_breakout_signal,
+    emit_conflict_signal,
+    emit_oversold_support_signal,
+    emit_price_action_signal,
+    emit_repeated_range_signal,
+    emit_volume_price_signal,
 )
 from oi.capital_metrics import compute_chain_metrics
+from decision.basic_scores import effective_pcr
 from decision.confidence import derive_bias, compute_confidence
 from decision.evidence import (
     DECISION_EVIDENCE_LABELS,
@@ -53,314 +61,18 @@ from decision.evidence import (
     OVERSOLD_SUPPORT_WEIGHT,
     aggregate_evidence,
 )
-from decision.short_horizon import detect_short_horizon
+from decision.short_horizon import detect_coi_breakout, detect_short_horizon
 from analytics.oscillating_range import analyze_oscillating_range
 from oi.oi_analysis import get_oi_velocity
 from decision.strategy_selection import derive_action, suggest_strategy
 from analytics.oversold_oi_support import (
     evaluate_oversold_oi_support,
-    has_sustained_close_above,
+    intraday_extreme_moves,
     recent_momentum_pct,
     update_spot_rsi,
 )
 
 logger = logging.getLogger(__name__)
-_IST = ZoneInfo("Asia/Kolkata")
-
-
-def _expiry_short_covering_alert(
-    *,
-    dte,
-    timestamp,
-    symbol,
-    spot,
-    strike_step,
-    short_oi_df,
-    market_regime,
-    volume_price,
-):
-    """Build a non-trading alert from independent expiry-session evidence."""
-    if dte != 0:
-        return None
-    try:
-        observed_at = datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
-        observed_at = (
-            observed_at.replace(tzinfo=_IST)
-            if observed_at.tzinfo is None else observed_at.astimezone(_IST)
-        )
-    except (TypeError, ValueError):
-        return None
-    if not time(15, 5) <= observed_at.time().replace(tzinfo=None) < time(15, 30):
-        return None
-
-    try:
-        spot_value = float(spot)
-        step = float(strike_step)
-    except (TypeError, ValueError):
-        return None
-    if not math.isfinite(spot_value) or not math.isfinite(step) or spot_value <= 0 or step <= 0:
-        return None
-    if short_oi_df is None or getattr(short_oi_df, "empty", True):
-        return None
-
-    rows = []
-    for row in short_oi_df.to_dict("records"):
-        try:
-            strike = float(row.get("strike", 0) or 0)
-            actual_age = float(row.get("actual_age_min", 0) or 0)
-        except (TypeError, ValueError):
-            continue
-        if (
-            row.get("window") == 3
-            and abs(strike - spot_value) <= step * 3
-            and 1.5 <= actual_age <= 5
-        ):
-            rows.append(row)
-    if len(rows) < 3:
-        return None
-
-    call_walls = []
-    for row in rows:
-        try:
-            oi = float(row.get("ceNow", 0) or 0)
-            strike = float(row.get("strike", 0) or 0)
-        except (TypeError, ValueError):
-            continue
-        if math.isfinite(oi) and math.isfinite(strike) and oi > 0 and strike > 0:
-            call_walls.append((oi, strike))
-    price_breakout = False
-    if call_walls:
-        _, wall_strike = max(call_walls)
-        breakout_level = wall_strike + step * 0.3
-        price_breakout = has_sustained_close_above(
-            symbol, breakout_level, consecutive_minutes=2
-        )
-
-    def side_flow(prefix):
-        valid = []
-        for row in rows:
-            try:
-                oi = float(row.get(prefix + "Now"))
-                doi = float(row.get(prefix + "DOI"))
-                premium_change = float(row.get(prefix + "LTPChangePct"))
-            except (TypeError, ValueError):
-                continue
-            if all(math.isfinite(value) for value in (oi, doi, premium_change)) and oi > 0:
-                valid.append((oi, doi, premium_change))
-        total_oi = sum(oi for oi, _, _ in valid)
-        if total_oi <= 0:
-            return 0.0, 0.0
-        oi_change_pct = sum(doi for _, doi, _ in valid) / total_oi * 100.0
-        premium_change_pct = (
-            sum(oi * change for oi, _, change in valid) / total_oi
-        )
-        return oi_change_pct, premium_change_pct
-
-    ce_oi_change, ce_premium_change = side_flow("ce")
-    pe_oi_change, pe_premium_change = side_flow("pe")
-    factors = []
-    if price_breakout:
-        factors.append("held above nearby CE OI wall")
-    if ce_oi_change <= -0.1 and ce_premium_change >= 0.25:
-        factors.append("CE OI fell as premiums rose")
-    if pe_oi_change >= 0.1 and pe_premium_change <= -0.25:
-        factors.append("PE OI rose as premiums fell")
-    if (
-        str((market_regime or {}).get("regime", "")).lower() == "short covering"
-        and (volume_price or {}).get("state") == "confirms"
-        and (volume_price or {}).get("direction") == "BULLISH"
-    ):
-        factors.append("futures short covering and option-volume confirmation")
-
-    if len(factors) < 3:
-        return None
-    return ActiveSignal(
-        f"Possible expiry short-covering move · {len(factors)}/4 confirmations · "
-        + " · ".join(factors),
-        "warn",
-        0,
-        "expiry:short-covering-breakout",
-    )
-
-
-def _price_action_confirmation(
-    *, session_move_pct, near_term_move_pct, spot, resistance, support,
-    bias_score, near_term_threshold,
-):
-    """Score observed price confirmation without changing directional bias."""
-    votes = []
-    session = None
-    try:
-        value = float(session_move_pct)
-        if math.isfinite(value):
-            session = value
-            if value >= 0.25:
-                votes.append((1.0, 1.0, "session_up"))
-            elif value <= -0.25:
-                votes.append((-1.0, 1.0, "session_down"))
-    except (TypeError, ValueError):
-        pass
-
-    near = None
-    try:
-        value = float(near_term_move_pct)
-        if math.isfinite(value):
-            near = value
-            if value >= near_term_threshold:
-                votes.append((1.0, 1.0, "near_term_up"))
-            elif value <= -near_term_threshold:
-                votes.append((-1.0, 1.0, "near_term_down"))
-    except (TypeError, ValueError):
-        pass
-
-    recent_direction = sum(direction * weight for direction, weight, _ in votes)
-    level = "inside_key_levels"
-    try:
-        px, res, sup = float(spot), float(resistance), float(support)
-        if all(math.isfinite(v) and v > 0 for v in (px, res, sup)):
-            if px > res:
-                level = "above_resistance"
-                if recent_direction > 0:
-                    votes.append((1.0, 1.5, "breakout_above_resistance"))
-            elif px < sup:
-                level = "below_support"
-                if recent_direction < 0:
-                    votes.append((-1.0, 1.5, "breakdown_below_support"))
-    except (TypeError, ValueError):
-        pass
-
-    weight_total = sum(weight for _, weight, _ in votes)
-    score = (
-        sum(direction * weight for direction, weight, _ in votes) / weight_total
-        if weight_total else 0.0
-    )
-    if not votes:
-        state, adjustment = "no_clear_confirmation", 0
-    elif abs(score) < 0.25:
-        state, adjustment = "mixed", -3
-    elif score * bias_score > 0:
-        state = "confirms"
-        adjustment = 4 if len(votes) >= 2 else 2
-    elif score * bias_score < 0:
-        state = "conflicts"
-        adjustment = -8 if len(votes) >= 2 else -5
-    else:
-        state, adjustment = "direction_unavailable", 0
-
-    direction = "BULLISH" if score > 0 else "BEARISH" if score < 0 else "MIXED"
-    return {
-        "state": state,
-        "direction": direction,
-        "score": round(score, 3) if votes else (0.0 if session is not None or near is not None else None),
-        "available": session is not None or near is not None,
-        "sessionMovePct": round(session, 3) if session is not None else None,
-        "nearTermMovePct": round(near, 3) if near is not None else None,
-        "keyLevelState": level,
-        "evidence": [name for _, _, name in votes],
-        "confidenceAdjustment": adjustment,
-        "weighted": False,
-    }
-
-
-def _volume_price_confirmation(*, chain_rows, spot, strike_step, session_move_pct):
-    """Compare volume-weighted CE/PE premium moves near ATM with spot direction.
-
-    This deliberately does not read vol/OI ratios, which already modify the
-    OI-velocity score. It uses session option volume and premium changes as a
-    separate price/participation check.
-    """
-    result = {
-        "state": "unavailable",
-        "direction": "NEUTRAL",
-        "score": None,
-        "callReturnPct": None,
-        "putReturnPct": None,
-        "matchedStrikes": 0,
-        "available": False,
-        "confidenceAdjustment": 0,
-        "weighted": False,
-    }
-    try:
-        px, step, spot_move = float(spot), float(strike_step), float(session_move_pct)
-    except (TypeError, ValueError):
-        return result
-    if not math.isfinite(px) or not math.isfinite(step) or step <= 0 or not math.isfinite(spot_move):
-        return result
-
-    direction = 1 if spot_move >= 0.25 else -1 if spot_move <= -0.25 else 0
-
-    near_rows = []
-    for row in chain_rows or []:
-        if not isinstance(row, dict):
-            continue
-        try:
-            strike = float(row.get("strike"))
-        except (TypeError, ValueError):
-            continue
-        if math.isfinite(strike) and abs(strike - px) <= step * 2.5:
-            near_rows.append(row)
-
-    call_sum = call_volume = put_sum = put_volume = 0.0
-    matched = 0
-    for row in near_rows:
-        side_returns = []
-        for prefix in ("ce", "pe"):
-            if row.get(prefix + "ChgAvailable") is False:
-                side_returns.append(None)
-                continue
-            try:
-                volume = float(row.get(prefix + "Vol"))
-                ltp = float(row.get(prefix + "LTP"))
-                change = float(row.get(prefix + "Chg"))
-                previous = ltp - change
-            except (TypeError, ValueError):
-                side_returns.append(None)
-                continue
-            if not all(math.isfinite(value) for value in (volume, ltp, change, previous)) or volume <= 0 or previous <= 0:
-                side_returns.append(None)
-                continue
-            side_returns.append((volume, change / previous * 100.0))
-        if side_returns[0] is None or side_returns[1] is None:
-            continue
-        (ce_vol, ce_return), (pe_vol, pe_return) = side_returns
-        call_sum += ce_vol * ce_return
-        call_volume += ce_vol
-        put_sum += pe_vol * pe_return
-        put_volume += pe_vol
-        matched += 1
-
-    result["matchedStrikes"] = matched
-    result["available"] = matched >= 3
-    if matched < 3 or call_volume <= 0 or put_volume <= 0:
-        if direction == 0:
-            result["state"] = "waiting_for_price_direction"
-        return result
-
-    call_return = call_sum / call_volume
-    put_return = put_sum / put_volume
-    differential = call_return - put_return
-    result.update({
-        "callReturnPct": round(call_return, 3),
-        "putReturnPct": round(put_return, 3),
-        "score": round(max(-1.0, min(1.0, differential / 5.0)), 3),
-        "direction": "BULLISH" if differential > 0 else "BEARISH" if differential < 0 else "NEUTRAL",
-    })
-
-    if direction == 0:
-        result["state"] = "waiting_for_price_direction"
-        return result
-
-    # Require a material difference between call and put returns before this
-    # factor changes confidence; a 0.5pp band avoids reacting to small noise.
-    if direction > 0 and call_return >= 0.25 and differential >= 0.5:
-        result.update(state="confirms", confidenceAdjustment=4)
-    elif direction < 0 and put_return >= 0.25 and differential <= -0.5:
-        result.update(state="confirms", confidenceAdjustment=4)
-    elif direction * differential <= -0.5:
-        result.update(state="conflicts", confidenceAdjustment=-6)
-    else:
-        result["state"] = "mixed"
-    return result
 
 
 # ── Main engine ───────────────────────────────────────────────────────────────
@@ -419,7 +131,8 @@ class DecisionEngine:
         )
 
         # ── Sub-scores  (all in [-1, +1]; positive = bullish) ─────────────────
-        pcr_score  = score_pcr(total_pcr)
+        eff_pcr, pcr_flow_meta = effective_pcr(total_pcr, getattr(er, "master", None))
+        pcr_score  = score_pcr(eff_pcr)
         bias_score = score_engine_bias(bias_str)
         fut_score  = score_futures(fut_signal, basis)
         vix_tag    = score_vix(india_vix, out)
@@ -454,20 +167,25 @@ class DecisionEngine:
         )
 
         score_walls(ce_wall, pe_wall, spot, atm, strike_step, out)
+        prune_redundant_trap_signals(out, getattr(er, "trap_warn", ""))
 
         # ── Short-horizon move observation ────────────────────────────────────
-        # Use the same provider- and expiry-scoped history as OI velocity, but
-        # request a distinct 3-minute window. This remains observation-only.
-        oi_chain = getattr(er, "master", None)
+        # Use the same provider- and expiry-scoped history as OI velocity,
+        # querying the 5-minute window for 5-15m momentum confirmation.
+        # Prefer oi_history_snapshot (df_clean with StrikePrice/CE_OI/PE_OI)
+        # before falling back to master (lowercase schema).
+        oi_chain = getattr(er, "oi_history_snapshot", None)
+        if oi_chain is None or getattr(oi_chain, "empty", True):
+            oi_chain = getattr(er, "master", None)
         try:
             short_oi_df = get_oi_velocity(
-                oi_chain, symbol, expiry, windows=(3,), lot_size=lot_size,
+                oi_chain, symbol, expiry, windows=(5,), lot_size=lot_size,
                 provider=str(getattr(oi_chain, "attrs", {}).get("data_provider", "")),
             ) if oi_chain is not None else None
         except Exception as exc:
             # Short-horizon OI is optional evidence. A history-store/schema
             # issue must not degrade the entire DecisionResult or drop the
-            # visible 2–3 minute panel.
+            # visible short-horizon panel.
             logger.warning("Short-horizon OI history unavailable (%s)", exc)
             short_oi_df = None
         short_oi_score = 0.0
@@ -487,7 +205,9 @@ class DecisionEngine:
                 put_build = float(matched["peDOI"].sum())
                 total_oi = float(matched["ceNow"].sum() + matched["peNow"].sum())
                 if total_oi > 0:
-                    short_oi_score = max(-1.0, min(1.0, (call_build - put_build) / total_oi / 0.01))
+                    # PE writing (+put_build) is bullish support; CE writing
+                    # (+call_build) is bearish resistance (matches score_oi_velocity).
+                    short_oi_score = max(-1.0, min(1.0, (put_build - call_build) / total_oi / 0.01))
             else:
                 short_oi_available = False
 
@@ -496,8 +216,21 @@ class DecisionEngine:
             oi_score=short_oi_score if short_oi_available else 0.0,
             fut_score=fut_score,
             fut_ltp=getattr(er, "fut_ltp", 0.0),
+            fut_vwap=getattr(er, "fut_vwap", 0.0),
         )
         out.short_horizon["oscillatingRange"] = analyze_oscillating_range(symbol)
+        emit_repeated_range_signal(out, out.short_horizon["oscillatingRange"])
+        coi_breakout = detect_coi_breakout(
+            vel_df=vel_df,
+            spot=spot,
+            strike_step=strike_step,
+            fut_ltp=float(getattr(er, "fut_ltp", 0.0) or 0.0),
+            fut_vwap=float(getattr(er, "fut_vwap", 0.0) or 0.0),
+            near_term_move_pct=recent_momentum_pct(symbol, T.MOMENTUM_LOOKBACK_MIN),
+            session_move_pct=float(getattr(er, "spot_chg_pct", 0.0) or 0.0),
+        )
+        out.short_horizon["coiBreakout"] = coi_breakout
+        emit_coi_breakout_signal(out, coi_breakout)
         out.short_horizon["oi"].update({
             "available": short_oi_available,
             "windowSeconds": short_oi_age,
@@ -587,38 +320,44 @@ class DecisionEngine:
         conflict = evidence["conflict"]
         if conflict:
             out.conflict_flag = True
-            out.active_signals.append(ActiveSignal(
-                "⚠ Sub-signals are split — reduce size or wait for alignment",
-                "warn", 0, "decision:conflict"))
+            emit_conflict_signal(out)
 
         # ── Composite score (normalized over available active evidence) ───────
         composite = evidence["composite"]
 
-        if oversold_support["state"] == "confirmed":
-            out.active_signals.append(ActiveSignal(
-                f"Oversold + OI Support confirmed · RSI {spot_rsi:.1f} · "
-                + " · ".join(oversold_support["evidence"]),
-                "ok", 11, "confirmation:oversold-oi-support"))
-        elif oversold_support["state"] in {"unconfirmed", "invalidated"} and spot_rsi is not None and spot_rsi <= 30:
-            out.active_signals.append(ActiveSignal(
-                f"Oversold signal {oversold_support['state']} · RSI {spot_rsi:.1f} · "
-                f"{oversold_support['detail']}",
-                "warn", 11, "confirmation:oversold-oi-support"))
+        emit_oversold_support_signal(out, oversold_support, spot_rsi)
         out.verdicts["oversoldOiSupport"] = oversold_support
 
-        # A moderate/strong call against an established session move needs
-        # explicit momentum evidence. Two complementary guards:
+        # A moderate/strong call against an established move needs explicit
+        # momentum alignment. Complementary guards:
         #  (a) whole-session move from the day's open (spot_chg_pct) — a
-        #      coarse "don't fight a trending day" check, but near-zero
-        #      (and so barely a guard) for most of the session;
-        #  (b) near-term (last MOMENTUM_LOOKBACK_MIN-minute) move, read
-        #      from the same rolling closes update_spot_rsi already
-        #      maintains — catches "price just moved against this call in
-        #      the last few minutes" even mid-session when (a) is silent.
-        # Either firing is enough to fail closed to neutral rather than
-        # recommend a countertrend trade.
+        #      coarse "don't fight a trending day" check;
+        #  (b) near-term 5-minute move (recent_momentum_pct);
+        #  (c) 15-minute sustained move (extended_move) — catches steady
+        #      multi-minute climbs that stay just under the 5m cutoff;
+        #  (d) intraday reversal from session low/high while holding near
+        #      the new extreme — catches strong recoveries after an early gap/drop.
+        # Any firing fails closed to WEAK / WAIT rather than recommending a
+        # moderate/strong countertrend call.
         spot_move = float(getattr(er, "spot_chg_pct", 0.0) or 0.0)
         near_term_move = recent_momentum_pct(symbol, T.MOMENTUM_LOOKBACK_MIN)
+        extended_move = recent_momentum_pct(symbol, T.MOMENTUM_EXTENDED_LOOKBACK_MIN)
+        extremes = intraday_extreme_moves(symbol)
+        intraday_reversal = None
+        if extremes is not None:
+            rally = extremes["rallyFromLowPct"]
+            drop = extremes["dropFromHighPct"]
+            if (
+                rally >= T.INTRADAY_REVERSAL_PCT
+                and abs(drop) <= T.INTRADAY_EXTREME_PULLBACK_MAX_PCT
+            ):
+                intraday_reversal = rally
+            elif (
+                drop <= -T.INTRADAY_REVERSAL_PCT
+                and rally <= T.INTRADAY_EXTREME_PULLBACK_MAX_PCT
+            ):
+                intraday_reversal = drop
+
         session_countertrend = (
             (spot_move <= -0.25 and composite > 0.15) or
             (spot_move >= 0.25 and composite < -0.15)
@@ -628,7 +367,22 @@ class DecisionEngine:
             ((near_term_move <= -T.MOMENTUM_COUNTERTREND_PCT and composite > 0.15) or
              (near_term_move >= T.MOMENTUM_COUNTERTREND_PCT and composite < -0.15))
         )
-        if session_countertrend or near_term_countertrend:
+        extended_countertrend = (
+            extended_move is not None and
+            ((extended_move <= -T.MOMENTUM_EXTENDED_PCT and composite > 0.15) or
+             (extended_move >= T.MOMENTUM_EXTENDED_PCT and composite < -0.15))
+        )
+        intraday_countertrend = (
+            intraday_reversal is not None and
+            ((intraday_reversal <= -T.INTRADAY_REVERSAL_PCT and composite > 0.15) or
+             (intraday_reversal >= T.INTRADAY_REVERSAL_PCT and composite < -0.15))
+        )
+        if (
+            session_countertrend
+            or near_term_countertrend
+            or extended_countertrend
+            or intraday_countertrend
+        ):
             composite = 0.149 if composite > 0 else -0.149
 
         # Price action is a confirmation layer: it can adjust conviction,
@@ -641,20 +395,13 @@ class DecisionEngine:
             support=pe_wall,
             bias_score=composite,
             near_term_threshold=T.MOMENTUM_COUNTERTREND_PCT,
+            extended_move_pct=extended_move,
+            extended_threshold=T.MOMENTUM_EXTENDED_PCT,
+            intraday_reversal_pct=intraday_reversal,
+            intraday_reversal_threshold=T.INTRADAY_REVERSAL_PCT,
         )
         out.price_action_confirmation = price_action
-        if price_action["state"] in {"confirms", "conflicts", "mixed"}:
-            description = {
-                "confirms": "Price action confirms the weighted direction",
-                "conflicts": "Price action conflicts with the weighted direction",
-                "mixed": "Price action is mixed across the observed windows",
-            }[price_action["state"]]
-            out.active_signals.append(ActiveSignal(
-                description,
-                "ok" if price_action["state"] == "confirms" else "warn",
-                12,
-                f"confirmation:price-action:{price_action['state']}",
-            ))
+        emit_price_action_signal(out, price_action)
 
         volume_price = _volume_price_confirmation(
             chain_rows=getattr(er, "chain_rows", None),
@@ -663,18 +410,7 @@ class DecisionEngine:
             session_move_pct=spot_move,
         )
         out.volume_price_confirmation = volume_price
-        if volume_price["state"] in {"confirms", "conflicts"}:
-            description = (
-                "Volume-weighted option prices confirm the session move"
-                if volume_price["state"] == "confirms"
-                else "Volume-weighted option prices conflict with the session move"
-            )
-            out.active_signals.append(ActiveSignal(
-                description,
-                "ok" if volume_price["state"] == "confirms" else "warn",
-                13,
-                f"confirmation:volume-price:{volume_price['state']}",
-            ))
+        emit_volume_price_signal(out, volume_price)
 
         expiry_alert = _expiry_short_covering_alert(
             dte=dte,
@@ -691,6 +427,7 @@ class DecisionEngine:
 
         out._debug = {
             "pcr_score":  round(pcr_score,  3),
+            "pcr_flow":   pcr_flow_meta,
             "bias_score": round(bias_score, 3),
             "fut_score":  round(fut_score,  3),
             "mp_score":   round(mp_score,   3),
@@ -705,8 +442,12 @@ class DecisionEngine:
             "missing_inputs": out.missing_inputs,
             "spot_move_session_pct": round(spot_move, 3),
             "spot_move_near_term_pct": near_term_move,
+            "spot_move_15m_pct": extended_move,
+            "intraday_reversal_pct": intraday_reversal,
             "session_countertrend_clamp": session_countertrend,
             "near_term_countertrend_clamp": near_term_countertrend,
+            "extended_countertrend_clamp": extended_countertrend,
+            "intraday_countertrend_clamp": intraday_countertrend,
             "price_action_confirmation": price_action,
             "volume_price_confirmation": volume_price,
         }
@@ -787,7 +528,7 @@ class DecisionEngine:
         out.strategy_caution = " · ".join(caution_reasons)
 
         # ── Verdicts (supporting detail) ──────────────────────────────────────
-        verdict_pcr(total_pcr, oi_chg_pcr, out)
+        verdict_pcr(total_pcr, oi_chg_pcr, out, effective_pcr=eff_pcr)
         verdict_iv(base_iv, iv_rank, out)
         verdict_dte(dte, out)
 

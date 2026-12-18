@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import time as dtime
+from datetime import datetime, time as dtime
+from zoneinfo import ZoneInfo
 
 from server.broker_services import MD_PROVIDER_KEYS, md_provider_has_credentials
 from infrastructure.config import settings as _broker_settings
@@ -12,6 +13,11 @@ from server import runtime_state
 
 MARKET_OPEN_TIME = dtime(9, 15)
 MARKET_CLOSE_TIME = dtime(15, 30)
+COMMODITY_MARKET_OPEN_TIME = dtime(9, 0)
+COMMODITY_MARKET_CLOSE_TIME_SUMMER = dtime(23, 30)
+COMMODITY_MARKET_CLOSE_TIME_WINTER = dtime(23, 55)
+_IST = ZoneInfo("Asia/Kolkata")
+_US_EASTERN = ZoneInfo("America/New_York")
 
 
 def build_market_selection(
@@ -60,6 +66,42 @@ def _market_session_status(now) -> str:
     if not is_trading_day(now):
         return "MARKET_CLOSED"
     if MARKET_OPEN_TIME <= now.time() <= MARKET_CLOSE_TIME:
+        return "OPEN"
+    return "MARKET_CLOSED"
+
+
+def _as_ist(now: datetime | None = None) -> datetime:
+    if now is None:
+        return datetime.now(_IST)
+    if now.tzinfo is None:
+        return now.replace(tzinfo=_IST)
+    return now.astimezone(_IST)
+
+
+def commodity_market_season(now: datetime | None = None) -> str:
+    """Return 'summer' during US DST (23:30 IST close) or 'winter' (23:55 IST close)."""
+    ny_now = _as_ist(now).astimezone(_US_EASTERN)
+    return "summer" if bool(ny_now.dst()) else "winter"
+
+
+def commodity_market_close_time(now: datetime | None = None) -> dtime:
+    """Return MCX close time in IST: 23:30 in summer (US DST) or 23:55 in winter."""
+    return (
+        COMMODITY_MARKET_CLOSE_TIME_SUMMER
+        if commodity_market_season(now) == "summer"
+        else COMMODITY_MARKET_CLOSE_TIME_WINTER
+    )
+
+
+def commodity_market_session_status(now: datetime | None = None) -> str:
+    """Best-effort MCX commodity session label (09:00 IST to 23:55 winter / 23:30 summer)."""
+    ist_now = _as_ist(now)
+    if ist_now.weekday() < 5 and not is_trading_day(ist_now):
+        return "HOLIDAY"
+    if not is_trading_day(ist_now):
+        return "MARKET_CLOSED"
+    close_time = commodity_market_close_time(ist_now)
+    if COMMODITY_MARKET_OPEN_TIME <= ist_now.time() <= close_time:
         return "OPEN"
     return "MARKET_CLOSED"
 

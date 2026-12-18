@@ -16,8 +16,8 @@ assert.match(dashboard, /onclick="openPriceChartModal\(\)"/,
   'dashboard mini chart must open the native Price Chart modal');
 assert.match(dashboardHtml, /id="price-chart-modal"[\s\S]*id="price-chart-modal-host"/,
   'DashboardPro must own the Price Chart modal and mount host');
-assert.match(dashboardHtml, /<div class="oc-modal-id">[\s\S]*<span class="oc-modal-title">📈 Price Chart<\/span>\s*<\/div>\s*<div id="price-chart-order-host"/,
-  'quick-order controls must occupy the modal header beside the Price Chart title');
+assert.match(dashboardHtml, /<div class="oc-modal-id">[\s\S]*<span class="oc-modal-title">📈 Price Chart<\/span>\s*<\/div>\s*<div id="price-chart-toolbar-host"[\s\S]*<div id="price-chart-order-host"/,
+  'Live Price toolbar and Buy/Sell links must live in the modal header beside the Price Chart title');
 assert.match(modal, /openPriceChartModal\(\)[\s\S]*priceChart\.ensureMounted\(\)[\s\S]*hydrateRange/,
   'opening the modal must mount and hydrate the native chart');
 assert.match(dataService, /window\.priceChart\.addTick/,
@@ -34,32 +34,18 @@ assert.doesNotMatch(build, /html: "PriceChart\/price-chart\.html"/,
   'build must not emit a second PriceChart HTML page');
 assert.doesNotMatch(generator, /src: "PriceChart\/price-chart\.html"/,
   'HTML generation must keep DashboardPro as the only page');
-assert.match(chart, /id="pc-order-side"[\s\S]*aria-pressed="false">BUY<\/button>[\s\S]*id="pc-order-opt"[\s\S]*aria-pressed="false">CE<\/button>/,
-  'quick-order side and option type must each be a single compact toggle');
-assert.match(chart, /id="pc-order-type"[\s\S]*data-order-type="LIMIT"[\s\S]*aria-pressed="false">LIMIT<\/button>/,
-  'quick-order LIMIT/MARKET type must be a single compact toggle');
-assert.match(chart, /orderType\.dataset\.orderType = isMarket \? 'MARKET' : 'LIMIT'[\s\S]*priceInput\.disabled = isMarket/,
-  'order type toggle must update selection and disable limit price for market orders');
-assert.match(chart, /orderType: orderType\.dataset\.orderType,[\s\S]*price: orderType\.dataset\.orderType === 'MARKET' \? null/,
-  'submitted payload must use the selected LIMIT/MARKET type');
-assert.match(chart, /host\.querySelector\('#pc-order-panel'\)[\s\S]*orderHost\.replaceChildren\(orderPanel\)/,
-  'quick-order controls must be moved from the mounted chart into the modal title row');
+assert.match(chart, /id="pc-order-buy"[\s\S]*>Buy<\/button>[\s\S]*id="pc-order-sell"[\s\S]*>Sell<\/button>/,
+  'Price Chart header must expose plain Buy and Sell links');
+assert.match(chart, /_buildOrderSpec\(side\)[\s\S]*ptOpenOrderFormForSpec\(spec\)/,
+  'Price Chart Buy and Sell links must open Order Entry prefilled for the active contract');
+assert.match(chart, /host\.querySelector\('#pc-toolbar-main'\)[\s\S]*toolbarHost\.replaceChildren\(toolbarPanel\)/,
+  'Live Price toolbar must relocate into the modal header host');
 assert.match(chart, /id="pc-settings-toggle"[\s\S]*<\/div>\s*<div hidden>\$\{this\._orderPanelHtml\(\)\}<\/div>/,
-  'quick-order controls must be staged outside visible chart controls before header relocation');
-assert.match(chart, /this\._orderState\.side = this\._orderState\.side === 'BUY' \? 'SELL' : 'BUY'[\s\S]*this\._orderState\.opt = this\._orderState\.opt === 'CALL' \? 'PUT' : 'CALL'/,
-  'quick-order toggles must switch between buy/sell and CE/PE');
-assert.doesNotMatch(chart, /pc-order-sltgt|>SL\/TGT</,
-  'unused SL/TGT control must stay removed');
-assert.doesNotMatch(chart, /pc-order-symbol|pc-order-chg/,
-  'contract strike/type/expiry must not be duplicated outside the strike selector');
-assert.match(chart, /selectedOption\.textContent = `\$\{label\} · \$\{fmtI\(contract\.strike\)\} · \$\{contract\.expiry\}`/,
-  'strike selector must show the selected strike and expiry without repeating CE/PE');
-assert.match(orderCss, /\.pc-order-body\{[^}]*flex-wrap:wrap/,
-  'order controls must wrap instead of clipping fields when the header is narrow');
-assert.match(orderCss, /\.pc-order-body select\{[^}]*min-width:64px/,
-  'order selects must retain a usable minimum width');
-assert.match(orderCss, /\.price-chart-order-host\{[^}]*flex:1 1 500px/,
-  'order controls must receive the remaining width of the outer modal header');
+  'order controls must be staged outside visible chart controls before header relocation');
+assert.doesNotMatch(chart, /pc-order-side|pc-order-opt|pc-order-strike|pc-order-qty|pc-order-type|pc-order-price|pc-order-depth-btn|pc-order-sltgt/,
+  'complex inline order inputs must stay removed from the Price Chart header');
+assert.match(orderCss, /\.pc-order-link\.pc-buy[\s\S]*\.pc-order-link\.pc-sell/,
+  'Price Chart order links must keep Buy/Sell link styling');
 
 const rendererSrc = fs.readFileSync(
   new URL('../PriceChart/chart-renderer.js', import.meta.url),
@@ -185,4 +171,60 @@ assert.match(commoditySrc, /const viewingOption = activeChartCtx\?\.instrument =
   assert.equal(merged[1].c, 107);
 }
 
-console.log('Price chart contracts: 52/52 passed');
+assert.match(chart, /id="pc-oi-quick"[\s\S]*id="pc-oi-toggle"/,
+  'price chart engine must expose OI level toggle controls');
+assert.match(chart, /id="pc-zoom-out"[\s\S]*id="pc-zoom-in"[\s\S]*id="pc-reset-zoom"/,
+  'price chart engine must expose explicit Zoom Out, Zoom In, and Reset buttons');
+assert.match(chart, /includeLevels[\s\S]*chartRenderer\.render\(/,
+  'price chart engine must fit OI levels on initial first-sight render');
+assert.match(chart, /setOiLevels\(/,
+  'price chart engine must expose setOiLevels API');
+assert.match(rendererSrc, /drawOiLevels\(/,
+  'chart renderer must implement drawOiLevels overlay rendering');
+assert.match(modal, /_extractPriceChartOiLevels\([\s\S]*setOiLevels\(/,
+  'modal manager must pass CE Wall, PE Wall, Max Pain, and Gamma Flip into PriceChart');
+{
+  const drawnTexts = [];
+  const noop = () => {};
+  const mockCtx = {
+    save: noop, restore: noop, beginPath: noop, rect: noop, clip: noop,
+    moveTo: noop, lineTo: noop, stroke: noop, setLineDash: noop, fillRect: noop, strokeRect: noop,
+    measureText: (txt) => ({ width: String(txt).length * 6 }),
+    fillText: (txt, x, y) => { drawnTexts.push({ txt: String(txt), x, y }); },
+  };
+  const rendererCtx = vm.createContext({
+    window: { matchMedia: () => ({ matches: true }) },
+    document: {},
+    sizeCanvasIfChanged: () => mockCtx,
+  });
+  vm.runInContext(`${rendererSrc}\nthis.ChartRenderer = ChartRenderer;`, rendererCtx);
+  const renderer = new rendererCtx.ChartRenderer();
+  const y0 = 24200, y1 = 24800, PAD = { l: 12, r: 62, t: 12, b: 22 }, PW = 700, PH = 400;
+  const renderResult = {
+    ctx: mockCtx, PAD, PW, PH, y0, y1,
+    yScale: (v) => PAD.t + PH - ((v - y0) / (y1 - y0)) * PH,
+  };
+  const drawnCount = renderer.drawOiLevels(renderResult, {
+    ceWall: 24700,
+    peWall: 24300,
+    maxPain: 24500,
+    gammaFlip: 25100, // outside [y0, y1], must not render
+  });
+  assert.equal(drawnCount, 3, 'only in-range OI levels should be drawn on canvas');
+  assert.ok(drawnTexts.some((t) => t.txt === 'CE Wall'));
+  assert.ok(drawnTexts.some((t) => t.txt === 'PE Wall'));
+  assert.ok(drawnTexts.some((t) => t.txt === 'Max Pain'));
+  assert.ok(!drawnTexts.some((t) => t.txt.includes('γ Flip')));
+  assert.equal(renderer.findOiLevelAtPoint(renderer._lastOiLevels[0].bx + 5, renderer._lastOiLevels[0].by + 5)?.key, 'ceWall');
+}
+
+assert.match(chart, /setMarketMeta\([\s\S]*_renderMarketMeta\([\s\S]*id="pc-market-meta"/,
+  'main price chart must render Vol/OI, Day O/H/L, and market indication meta strip');
+assert.match(modal, /_focusContextCardsHtml\(d,\s*options\s*=\s*\{\}\)[\s\S]*omitChartLevels/,
+  'main price chart must omit Key walls and Max pain from top context when drawn on chart');
+assert.match(modal, /setMarketMeta\?\.\(d\)/,
+  'modal manager must pass live dashboard metadata to Main Chart');
+assert.match(chart, /_syncMiniChartPreview\(\)/,
+  'changing Main Chart controls or settings must refresh the unzoomed Mini Chart preview');
+
+console.log('Price chart contracts: 59/59 passed');

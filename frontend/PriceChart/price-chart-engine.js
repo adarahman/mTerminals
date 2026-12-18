@@ -131,6 +131,8 @@ class PriceChartEngine {
     this._rolloverTimer = null;
     this._lastRenderedSeries = null;
     this._lastRenderedXScale = null;
+    this._oiLevels = null;
+    this._marketMeta = null;
     
     // Render cache to avoid recalculating expensive operations
     this._renderCache = {
@@ -202,6 +204,7 @@ class PriceChartEngine {
       smaPeriods: [20],        // moving-average periods, in candles/points
       emaPeriods: [],
       showVwap: true,
+      showOiLevels: true,
       showVolume: true,
       showGrid: true,
       glow: true,
@@ -220,6 +223,19 @@ class PriceChartEngine {
   _saveSettings(){
     try{ localStorage.setItem(PRICE_CHART_SETTINGS_KEY, JSON.stringify(this.settings)); }
     catch(e){ /* storage unavailable — settings just won't persist */ }
+    this._syncMiniChartPreview();
+  }
+
+  _syncMiniChartPreview(){
+    if(typeof window === 'undefined') return;
+    if(window.dashboardInstrumentMode === 'commodity'){
+      window.commodityPrices?._syncSharedQuoteContext?.();
+      return;
+    }
+    const payload = typeof _data !== 'undefined' ? _data : null;
+    if(payload && window.app && app.chain && typeof app.chain.patchTopBarAndDecision === 'function'){
+      app.chain.patchTopBarAndDecision(payload);
+    }
   }
 
   addTick(price, t, vwap, sourceContext = null){
@@ -306,7 +322,60 @@ class PriceChartEngine {
       this._lastRolloverBucket = null;
       this._defaultWindowApplied = false;
     }
+    if(!['EQ', 'MCX_FUT'].includes(instrument)){
+      this._oiLevels = null;
+    this._marketMeta = null;
+    }
     this._lastHydratedContext = this._contextKey(this._getContext());
+  }
+
+  setOiLevels(levels){
+    const normalizeLevel = (v) => {
+      const n = Number(v);
+      return v !== null && v !== undefined && v !== '' && Number.isFinite(n) && n > 0 ? n : null;
+    };
+    const next = levels && typeof levels === 'object' ? {
+      symbol: String(levels.symbol || '').trim().toUpperCase(),
+      expiry: String(levels.expiry || '').trim().toUpperCase(),
+      ceWall: normalizeLevel(levels.ceWall),
+      peWall: normalizeLevel(levels.peWall),
+      maxPain: normalizeLevel(levels.maxPain),
+      gammaFlip: normalizeLevel(levels.gammaFlip),
+    } : null;
+    const prev = this._oiLevels;
+    const changed = JSON.stringify(prev) !== JSON.stringify(next);
+    this._oiLevels = next;
+    if(changed && this.mounted) this._scheduleRender();
+  }
+
+  setMarketMeta(data){
+    this._marketMeta = data && typeof data === 'object' ? data : null;
+    if(this.mounted) this._renderMarketMeta(null, null);
+  }
+
+  _renderMarketMeta(historyPts, liveSpot){
+    const metaEl = document.getElementById('pc-market-meta');
+    if(!metaEl) return;
+    const d = this._marketMeta;
+    const activeCtx = this._getContext();
+    if(!d || activeCtx.instrument === 'OPT' || activeCtx.instrument === 'BENCHMARK'){
+      metaEl.innerHTML = '';
+      metaEl.hidden = true;
+      return;
+    }
+    if(typeof window.buildChartMarketMeta !== 'function' || typeof window.renderChartMetaHtml !== 'function'){
+      metaEl.hidden = true;
+      return;
+    }
+    const spotNum = Number(liveSpot) || Number(d.spot);
+    const meta = window.buildChartMarketMeta(d, historyPts || this._lastMetaSeries || [], spotNum);
+    // FUTURES REFERENCE card already shows Syn Basis on Equity Price Chart.
+    const dedupedMeta = meta && activeCtx.instrument === 'EQ' && Array.isArray(meta.indications)
+      ? { ...meta, indications: meta.indications.filter(item => !/^Syn\b/i.test(String(item && item.text || ''))) }
+      : meta;
+    const html = window.renderChartMetaHtml(dedupedMeta, { rangePrefix: 'Day' });
+    metaEl.innerHTML = html;
+    metaEl.hidden = !html;
   }
 
   _commodityLivePrice(context){
@@ -464,6 +533,9 @@ class PriceChartEngine {
       if(!mountEl) return;
       mountEl.replaceChildren(host);
     }
+    const toolbarPanel = host.querySelector('#pc-toolbar-main');
+    const toolbarHost = $i('price-chart-toolbar-host');
+    if(toolbarPanel && toolbarHost) toolbarHost.replaceChildren(toolbarPanel);
     const orderPanel = host.querySelector('#pc-order-panel');
     const orderHost = $i('price-chart-order-host');
     if(orderPanel && orderHost) orderHost.replaceChildren(orderPanel);
@@ -543,7 +615,7 @@ class PriceChartEngine {
     const winBtn = w => `<button class="pc-win-btn" data-win="${w.key}">${w.key}</button>`;
     return `
       <div class="pc-panel">
-        <div class="pc-toolbar">
+        <div class="pc-toolbar" id="pc-toolbar-main">
           <span class="pc-title">Live Price</span>
           <label class="pc-field pc-interval-field">
             <select id="pc-range-select">${['1m','5m','15m','1h','4h','1d','all'].map(rangeOpt).join('')}</select>
@@ -551,6 +623,7 @@ class PriceChartEngine {
           ${typeBtn('line','Line')}
           ${typeBtn('candle','Candles')}
           <button type="button" class="pc-btn pc-vwap-quick${s.showVwap?' pc-active':''}" id="pc-vwap-quick" title="Toggle VWAP overlay">VWAP</button>
+          <button type="button" class="pc-btn pc-oi-quick${s.showOiLevels!==false?' pc-active':''}" id="pc-oi-quick" title="Toggle OI Walls, Max Pain &amp; Gamma Flip overlays">OI Levels</button>
           <span class="pc-spacer"></span>
           <button class="pc-btn pc-settings-btn" id="pc-settings-toggle" title="Chart settings">⚙</button>
         </div>
@@ -572,6 +645,9 @@ class PriceChartEngine {
             <input type="checkbox" id="pc-vwap-toggle" ${s.showVwap?'checked':''}/> VWAP
           </label>
           <label class="pc-field">
+            <input type="checkbox" id="pc-oi-toggle" ${s.showOiLevels!==false?'checked':''}/> OI Levels
+          </label>
+          <label class="pc-field">
             <input type="checkbox" id="pc-vol-toggle" ${s.showVolume!==false?'checked':''}/> Vol
           </label>
           <label class="pc-field">
@@ -582,18 +658,22 @@ class PriceChartEngine {
           </label>
         </div>
 
-        <div class="pc-ohlc-readout" id="pc-ohlc-readout">
-          <span class="pc-ohlc-sym" id="pc-ohlc-sym">—</span>
-          <span class="pc-ohlc-item">O<b id="pc-ohlc-o">—</b></span>
-          <span class="pc-ohlc-item">H<b id="pc-ohlc-h">—</b></span>
-          <span class="pc-ohlc-item">L<b id="pc-ohlc-l">—</b></span>
-          <span class="pc-ohlc-item">C<b id="pc-ohlc-c">—</b></span>
-          <span class="pc-ohlc-item">V<b id="pc-ohlc-v">—</b></span>
-          <span class="pc-ohlc-item">VWAP<b id="pc-ohlc-vwap" style="color:${s.vwapColor};">—</b></span>
-          <span class="pc-ohlc-chg" id="pc-ohlc-chg">—</span>
-          <span class="pc-candle-timer" id="pc-candle-timer" title="Time remaining until the current candle closes">—</span>
-        </div>
         <div class="pc-history-warning" id="pc-history-warning" role="status" aria-live="polite" hidden></div>
+        <div id="price-chart-context-grid" class="focus-context-grid pc-context-strip"></div>
+        <div class="pc-meta-ohlc-row" id="pc-meta-ohlc-row">
+          <div class="pc-market-meta" id="pc-market-meta" hidden></div>
+          <div class="pc-ohlc-readout" id="pc-ohlc-readout">
+            <span class="pc-ohlc-sym" id="pc-ohlc-sym">—</span>
+            <span class="pc-ohlc-item">O<b id="pc-ohlc-o">—</b></span>
+            <span class="pc-ohlc-item">H<b id="pc-ohlc-h">—</b></span>
+            <span class="pc-ohlc-item">L<b id="pc-ohlc-l">—</b></span>
+            <span class="pc-ohlc-item">C<b id="pc-ohlc-c">—</b></span>
+            <span class="pc-ohlc-item">V<b id="pc-ohlc-v">—</b></span>
+            <span class="pc-ohlc-item">VWAP<b id="pc-ohlc-vwap" style="color:${s.vwapColor};">—</b></span>
+            <span class="pc-ohlc-chg" id="pc-ohlc-chg">—</span>
+            <span class="pc-candle-timer" id="pc-candle-timer" title="Time remaining until the current candle closes">—</span>
+          </div>
+        </div>
 
         <div class="pc-workspace-row">
           <div class="pc-draw-rail" id="pc-draw-rail" role="toolbar" aria-label="Chart drawing tools">
@@ -617,44 +697,28 @@ class PriceChartEngine {
 
         <div class="pc-win-bar" id="pc-win-bar">
           ${PRICE_CHART_WINDOWS.map(winBtn).join('')}
-          <button class="pc-btn pc-reset-btn" id="pc-reset-zoom" title="Reset zoom/pan to the default view">Reset</button>
+          <div class="pc-zoom-controls" role="group" aria-label="Chart zoom controls">
+            <button type="button" class="pc-btn pc-zoom-btn" id="pc-zoom-out" title="Zoom out (−)">−</button>
+            <button type="button" class="pc-btn pc-zoom-btn" id="pc-zoom-in" title="Zoom in (+)">+</button>
+            <button type="button" class="pc-btn pc-reset-btn" id="pc-reset-zoom" title="Reset zoom and show all levels">Reset</button>
+          </div>
           <span class="pc-spacer"></span>
+          <span class="pc-footnote" id="pc-oi-footnote" title="Option chain key levels for active expiry; dashed lines appear on chart when within visible price range." hidden></span>
           <span class="pc-footnote" id="pc-vwap-footnote" title="Estimated from OHLCV candle typical prices and volume when an exact feed VWAP is unavailable.">VWAP unavailable — volume data is missing from the loaded candles.</span>
         </div>
       </div>`;
   }
 
-  // Compact quick-order controls, moved into the Price Chart modal header
-  // after the chart section is mounted.
-  // Strike offsets are relative to ATM in step-of-1 units — resolving that
-  // to an actual tradeable strike/symbol is the caller's job (see
-  // window.pcPlaceOrder below), since this module has no option-chain data.
+  // Plain Buy / Sell action links mounted in the Price Chart modal header.
+  // Clicking either link opens Order Entry prefilled for the active contract.
   _orderPanelHtml(){
     return `
       <div class="pc-order-panel" id="pc-order-panel">
-        <div class="pc-order-body">
-          <button class="pc-seg pc-toggle pc-active pc-buy" id="pc-order-side"
-            type="button" aria-label="Order side: BUY; click to switch to SELL" aria-pressed="false">BUY</button>
-          <button class="pc-seg pc-toggle pc-active" id="pc-order-opt"
-            type="button" aria-label="Option type: CE; click to switch to PE" aria-pressed="false">CE</button>
-          <select class="pc-order-strike" id="pc-order-strike">
-            <option value="0" data-label="ATM">ATM</option>
-            <option value="-1" data-label="ITM 1">ITM 1</option>
-            <option value="-2" data-label="ITM 2">ITM 2</option>
-            <option value="1" data-label="OTM 1">OTM 1</option>
-            <option value="2" data-label="OTM 2">OTM 2</option>
-          </select>
-          <input class="pc-order-qty" id="pc-order-qty" type="number" value="1" min="1" step="1" />
-          <span class="pc-order-lbl">Units</span>
-          <button class="pc-seg pc-toggle pc-order-type-toggle" id="pc-order-type"
-            type="button" data-order-type="LIMIT" aria-label="Order type: LIMIT; click to switch to MARKET"
-            aria-pressed="false">LIMIT</button>
-          <input class="pc-order-price" id="pc-order-price" type="text" value="" />
-          <button class="pc-order-submit" id="pc-order-submit">BUY</button>
-          <div class="pc-order-depth-wrap">
-            <button class="pc-seg pc-order-depth-btn" id="pc-order-depth-btn" type="button" aria-expanded="false" title="Toggle live Market Depth">Depth —</button>
-            <div class="pc-order-depth-pop" id="pc-order-depth-pop" hidden></div>
-          </div>
+        <div class="pc-order-body pc-order-links">
+          <button class="pc-order-link pc-buy" id="pc-order-buy" type="button"
+            title="Open Order Entry to buy">Buy</button>
+          <button class="pc-order-link pc-sell" id="pc-order-sell" type="button"
+            title="Open Order Entry to sell">Sell</button>
         </div>
       </div>`;
   }
@@ -693,12 +757,14 @@ class PriceChartEngine {
     if(fieldSelect){
       fieldSelect.onchange = () => { this.settings.ohlcField = fieldSelect.value; this._saveSettings(); this.render(); };
     }
-    panel.querySelectorAll('.pc-type-btn').forEach(b=>{
+    const controlScope = document.getElementById('price-chart-modal') || panel;
+    controlScope.querySelectorAll('.pc-type-btn').forEach(b=>{
       b.onclick = () => { this.settings.type = b.dataset.type; this._saveSettings(); this._refreshToolbarState(); this.render(true); };
     });
     const smaToggle = $i('pc-sma-toggle'), smaPeriod = $i('pc-sma-period');
     const emaToggle = $i('pc-ema-toggle'), emaPeriod = $i('pc-ema-period');
     const vwapToggle = $i('pc-vwap-toggle');
+    const oiToggle = $i('pc-oi-toggle');
     const volToggle = $i('pc-vol-toggle');
     const gridToggle = $i('pc-grid-toggle');
     const lineColor = $i('pc-line-color');
@@ -716,6 +782,16 @@ class PriceChartEngine {
     };
     if(vwapToggle) vwapToggle.onchange = () => syncVwap(vwapToggle.checked);
     if(vwapQuick) vwapQuick.onclick = () => syncVwap(!this.settings.showVwap);
+    const oiQuick = $i('pc-oi-quick');
+    const syncOiLevels = (enabled) => {
+      this.settings.showOiLevels = Boolean(enabled);
+      if(oiToggle) oiToggle.checked = this.settings.showOiLevels;
+      if(oiQuick) oiQuick.classList.toggle('pc-active', this.settings.showOiLevels);
+      this._saveSettings();
+      this.render();
+    };
+    if(oiToggle) oiToggle.onchange = () => syncOiLevels(oiToggle.checked);
+    if(oiQuick) oiQuick.onclick = () => syncOiLevels(this.settings.showOiLevels === false);
     if(volToggle) volToggle.onchange = () => { this.settings.showVolume = volToggle.checked; this._saveSettings(); this.render(); };
     if(gridToggle) gridToggle.onchange = () => { this.settings.showGrid = gridToggle.checked; this._saveSettings(); this.render(); };
     if(lineColor) lineColor.onchange = () => { this.settings.lineColor = lineColor.value; this._saveSettings(); this.render(); };
@@ -771,6 +847,11 @@ class PriceChartEngine {
         };
       });
     }
+
+    const zoomOutBtn = $i('pc-zoom-out');
+    if(zoomOutBtn) zoomOutBtn.onclick = () => this._stepZoom(-1);
+    const zoomInBtn = $i('pc-zoom-in');
+    if(zoomInBtn) zoomInBtn.onclick = () => this._stepZoom(1);
 
     const resetZoomBtn = $i('pc-reset-zoom');
     if(resetZoomBtn){
@@ -999,194 +1080,93 @@ class PriceChartEngine {
   }
 
   // ── Quick-order panel ────────────────────────────────
-  // Submission is delegated to window.pcPlaceOrder(payload) so this module
-  // stays decoupled from the WS/paper-trading layer. Wire that global to
-  // your existing execute path (e.g. the same place_order message
-  // ptExecuteLeg() sends) — if it isn't defined yet, submit just logs and
-  // no-ops, so the panel is safe to ship ahead of that wiring.
+  // Clicking Buy / Sell opens Order Entry prefilled for the active contract.
+  _buildOrderSpec(side){
+    const ctx = this._getContext();
+    const ws = this._activeOrderMarketData() || {};
+    const isCommodity = (typeof window !== 'undefined' && window.dashboardInstrumentMode === 'commodity')
+      || (ctx && ctx.instrument === 'MCX_FUT')
+      || String(ws.instrument || '').toUpperCase() === 'MCX_FUT';
+    const exchange = isCommodity ? 'MCX' : undefined;
+    if(ctx && ctx.instrument === 'OPT'){
+      const exp = ctx.expiry || ws._activeExpiry || ws._primaryExpiry || ws.expiry || '';
+      const rows = (exp && ws.chains && ws.chains[exp]) || (Array.isArray(ws.chain) ? ws.chain : []);
+      const row = rows.find(r => Number(r.strike) === Number(ctx.strike)) || {};
+      const optType = ctx.optType === 'PE' ? 'PE' : 'CE';
+      const ltp = Number(optType === 'PE' ? row.peLTP : row.ceLTP);
+      return {
+        symbol: ctx.symbol || ws.symbol || PRICE_CHART_DEFAULT_SYMBOL,
+        instrument_type: optType,
+        expiry: exp,
+        strike: Number(ctx.strike),
+        limit_price: Number.isFinite(ltp) && ltp > 0 ? ltp : null,
+        lot_size: ws.lotSize,
+        exchange,
+        side,
+      };
+    }
+    const contract = this._resolveOrderContract(this._lastOrderTick);
+    if(contract){
+      return {
+        symbol: contract.symbol,
+        instrument_type: contract.instrumentType,
+        expiry: contract.expiry,
+        strike: contract.strike,
+        limit_price: Number.isFinite(contract.ltp) && contract.ltp > 0 ? contract.ltp : null,
+        lot_size: ws.lotSize,
+        exchange,
+        side,
+      };
+    }
+    const sym = (ctx && ctx.symbol) || ws.symbol || PRICE_CHART_DEFAULT_SYMBOL;
+    if(isCommodity && (ws.futureExpiry || (ctx && ctx.expiry))){
+      const ltp = Number(ws.spot);
+      return {
+        symbol: sym,
+        instrument_type: 'FUT',
+        expiry: ws.futureExpiry || (ctx && ctx.expiry) || '',
+        limit_price: Number.isFinite(ltp) && ltp > 0 ? ltp : null,
+        lot_size: ws.lotSize,
+        exchange,
+        side,
+      };
+    }
+    return { symbol: sym, instrument_type: 'EQ', side };
+  }
+
   _attachOrderPanelHandlers(){
     const panel = $i('pc-order-panel');
     if(!panel || panel._pcOrderWired) return;
     panel._pcOrderWired = true;
 
-    this._orderState = { side: 'BUY', opt: 'CALL' };
-
-    const sideToggle = $i('pc-order-side');
-    sideToggle.onclick = () => {
-      this._orderState.side = this._orderState.side === 'BUY' ? 'SELL' : 'BUY';
-      const isSell = this._orderState.side === 'SELL';
-      sideToggle.textContent = this._orderState.side;
-      sideToggle.classList.toggle('pc-buy', !isSell);
-      sideToggle.classList.toggle('pc-sell', isSell);
-      sideToggle.setAttribute('aria-pressed', String(isSell));
-      sideToggle.setAttribute('aria-label', `Order side: ${this._orderState.side}; click to switch to ${isSell ? 'BUY' : 'SELL'}`);
-      this._refreshOrderSubmit();
-    };
-
-    const optToggle = $i('pc-order-opt');
-    optToggle.onclick = () => {
-      this._orderState.opt = this._orderState.opt === 'CALL' ? 'PUT' : 'CALL';
-      const isPut = this._orderState.opt === 'PUT';
-      optToggle.textContent = isPut ? 'PE' : 'CE';
-      optToggle.setAttribute('aria-pressed', String(isPut));
-      optToggle.setAttribute('aria-label', `Option type: ${isPut ? 'PE' : 'CE'}; click to switch to ${isPut ? 'CE' : 'PE'}`);
-      delete $i('pc-order-price').dataset.touched;
-      this._syncOrderPanel(this._lastOrderTick);
-    };
-
-    $i('pc-order-strike').onchange = () => {
-      delete $i('pc-order-price').dataset.touched;
-      this._syncOrderPanel(this._lastOrderTick);
-    };
-
-    const priceInput = $i('pc-order-price');
-    const orderType = $i('pc-order-type');
-    const quantityInput = $i('pc-order-qty');
-    if(quantityInput){
-      quantityInput.addEventListener('input', () => { quantityInput.dataset.touched = '1'; });
-    }
-    priceInput.oninput = () => this._refreshOrderSubmit();
-    orderType.onclick = () => {
-      const isMarket = orderType.dataset.orderType !== 'MARKET';
-      orderType.dataset.orderType = isMarket ? 'MARKET' : 'LIMIT';
-      orderType.textContent = isMarket ? 'MARKET' : 'LIMIT';
-      orderType.setAttribute('aria-pressed', String(isMarket));
-      orderType.setAttribute('aria-label', `Order type: ${orderType.dataset.orderType}; click to switch to ${isMarket ? 'LIMIT' : 'MARKET'}`);
-      // MARKET orders don't take a limit price — disable but keep the last
-      // value around in case the user switches back to LIMIT.
-      priceInput.disabled = isMarket;
-      this._refreshOrderSubmit();
-    };
-
-    $i('pc-order-submit').onclick = () => {
-      const contract = this._resolveOrderContract(this._lastOrderTick);
-      if(!contract){
-        Logger.warn('priceChart', 'No live option contract is available for the selected leg');
-        return;
-      }
-      const payload = {
-        side: this._orderState.side,
-        optType: this._orderState.opt,
-        strikeOffset: parseInt($i('pc-order-strike').value, 10),
-        symbol: contract.symbol,
-        instrument_type: contract.instrumentType,
-        expiry: contract.expiry,
-        strike: contract.strike,
-        ltp: contract.ltp,
-        quantity: Number($i('pc-order-qty').value),
-        orderType: orderType.dataset.orderType,
-        price: orderType.dataset.orderType === 'MARKET' ? null : parseFloat(priceInput.value) || null,
-      };
-      if(typeof window.pcPlaceOrder === 'function'){
-        window.pcPlaceOrder(payload);
+    const openSide = (side) => {
+      const spec = this._buildOrderSpec(side);
+      if(typeof window.ptOpenOrderFormForSpec === 'function'){
+        window.ptOpenOrderFormForSpec(spec);
       } else {
-        Logger.warn('priceChart', 'window.pcPlaceOrder is not wired — order not sent:', payload);
+        Logger.warn('priceChart', 'window.ptOpenOrderFormForSpec is not wired — order not opened:', spec);
       }
-      const btn = $i('pc-order-submit');
-      const prevLabel = btn.textContent;
-      btn.textContent = 'Sent ✓';
-      setTimeout(() => { this._refreshOrderSubmit(); }, 900);
     };
-
-    const depthBtn = $i('pc-order-depth-btn');
-    const depthPop = $i('pc-order-depth-pop');
-    if(depthBtn && depthPop){
-      depthBtn.onclick = (e) => {
-        e.stopPropagation();
-        const open = !depthPop.hidden;
-        depthPop.hidden = open;
-        depthBtn.setAttribute('aria-expanded', String(!open));
-        if(!open) this._renderOrderDepthPop(this._lastOrderTick);
-      };
-      depthPop.onclick = (e) => {
-        const pxBtn = e.target.closest('[data-depth-price]');
-        if(!pxBtn) return;
-        priceInput.value = pxBtn.dataset.depthPrice || '';
-        priceInput.dataset.touched = '1';
-        if(orderType.dataset.orderType === 'MARKET'){
-          orderType.dataset.orderType = 'LIMIT';
-          orderType.textContent = 'LIMIT';
-          orderType.setAttribute('aria-pressed', 'false');
-          priceInput.disabled = false;
-        }
-        depthPop.hidden = true;
-        depthBtn.setAttribute('aria-expanded', 'false');
-        this._refreshOrderSubmit();
-      };
-      if(!document._pcDepthOutsideWired){
-        document._pcDepthOutsideWired = true;
-        document.addEventListener('click', (e) => {
-          const wrap = e.target.closest && e.target.closest('.pc-order-depth-wrap');
-          const pop = $i('pc-order-depth-pop');
-          const btn = $i('pc-order-depth-btn');
-          if(!wrap && pop && !pop.hidden){
-            pop.hidden = true;
-            if(btn) btn.setAttribute('aria-expanded', 'false');
-          }
-        });
-      }
-    }
-
-    this._renderOrderDepthControl(this._lastOrderTick || null, null);
-    this._refreshOrderSubmit();
+    const buyBtn = $i('pc-order-buy');
+    const sellBtn = $i('pc-order-sell');
+    if(buyBtn) buyBtn.onclick = () => openSide('BUY');
+    if(sellBtn) sellBtn.onclick = () => openSide('SELL');
+    this._syncOrderPanel(this._lastOrderTick);
   }
 
-  _refreshOrderSubmit(){
-    const btn = $i('pc-order-submit');
-    if(!btn) return;
-    const priceInput = $i('pc-order-price');
-    const orderType = $i('pc-order-type');
-    const side = this._orderState ? this._orderState.side : 'BUY';
-    btn.classList.toggle('pc-sell', side === 'SELL');
-    const priceTxt = (orderType && orderType.dataset.orderType === 'MARKET') ? 'MKT' : (priceInput ? priceInput.value : '');
-    btn.textContent = priceTxt ? `${side} @ ${priceTxt}` : side;
-  }
-
-  // Called from render() so the selected contract and default LIMIT price
-  // track the live feed instead of sitting stale at whatever they were on
-  // mount.
   _syncOrderPanel(lastTick){
     const snapshot = this._activeOrderMarketData();
     const effectiveTick = lastTick || (snapshot && Number(snapshot.spot) > 0 ? { p: Number(snapshot.spot) } : null);
     if(effectiveTick) this._lastOrderTick = effectiveTick;
-    const strikeSelect = $i('pc-order-strike');
-    const priceInput = $i('pc-order-price');
-    if(!strikeSelect || !effectiveTick) return;
-    const contract = this._resolveOrderContract(effectiveTick);
-    const quantityInput = $i('pc-order-qty');
-    Array.from(strikeSelect.options).forEach(option => {
-      option.textContent = option.dataset.label || option.textContent;
-    });
-    const selectedOption = strikeSelect.selectedOptions[0];
-    if(quantityInput && contract && typeof window.ptUnitsPerLot === 'function'){
-      const lotSize = window.ptUnitsPerLot(contract.symbol, contract.instrumentType);
-      if(typeof window.ptSyncQuantityStep === 'function'){
-        window.ptSyncQuantityStep(quantityInput, lotSize, {
-          resetIfUntouched: true,
-          touched: Boolean(quantityInput.dataset.touched),
-        });
-      } else if(lotSize != null){
-        const step = Number.isInteger(Number(lotSize)) && Number(lotSize) > 0 ? Number(lotSize) : 1;
-        quantityInput.min = String(step);
-        quantityInput.step = String(step);
-        if(!quantityInput.dataset.touched) quantityInput.value = String(step);
-      }
-    }
-    if(selectedOption && contract){
-      const label = selectedOption.dataset.label || selectedOption.textContent;
-      selectedOption.textContent = `${label} · ${fmtI(contract.strike)} · ${contract.expiry}`;
-    }
-    // Only auto-fill the price while the user hasn't started editing it,
-    // so a live tick doesn't yank the field out from under someone mid-type.
-    if(priceInput && !priceInput.dataset.touched){
-      priceInput.value = contract && Number.isFinite(contract.ltp) ? fmtI(contract.ltp) : '';
-      if(!priceInput._pcTouchWired){
-        priceInput._pcTouchWired = true;
-        priceInput.addEventListener('input', () => { priceInput.dataset.touched = '1'; });
-      }
-    }
-    this._renderOrderDepthControl(lastTick, contract);
-    this._refreshOrderSubmit();
+    const buyBtn = $i('pc-order-buy');
+    const sellBtn = $i('pc-order-sell');
+    if(!buyBtn && !sellBtn) return;
+    const spec = this._buildOrderSpec('BUY');
+    const contractTxt = spec.strike != null
+      ? `${spec.symbol} ${fmtI(spec.strike)} ${spec.instrument_type}`
+      : (spec.expiry ? `${spec.symbol} ${spec.instrument_type} ${spec.expiry}` : spec.symbol);
+    if(buyBtn) buyBtn.title = `Buy ${contractTxt}`;
+    if(sellBtn) sellBtn.title = `Sell ${contractTxt}`;
   }
 
   _activeOrderMarketData(){
@@ -1205,53 +1185,9 @@ class PriceChartEngine {
       || (typeof _data !== 'undefined' ? _data : null);
   }
 
-  _resolveChartDepth(contract){
-    const ctx = this._getContext();
-    const ws = this._activeOrderMarketData() || {};
-    if(ctx && ctx.instrument === 'OPT' && typeof window.ptResolveOptionDepth === 'function'){
-      const exp = ctx.expiry || ws._activeExpiry || ws.expiry || '';
-      const rows = (exp && ws.chains && ws.chains[exp]) || (Array.isArray(ws.chain) ? ws.chain : []);
-      const match = rows.find(r => Number(r.strike) === Number(ctx.strike)) || null;
-      return {
-        label: `${ctx.strike || ''} ${ctx.optType || 'CE'}`.trim(),
-        depth: window.ptResolveOptionDepth(match, ctx.optType || 'CE'),
-      };
-    }
-    const futDepth = typeof window.ptNormalizeDepth === 'function' ? window.ptNormalizeDepth(ws.futureDepth) : null;
-    return {
-      label: ws.futureContract ? `${ws.futureContract}` : 'FUT',
-      depth: futDepth,
-    };
-  }
-
-  _renderOrderDepthPop(lastTick, preResolvedContract){
-    const pop = $i('pc-order-depth-pop');
-    if(!pop || pop.hidden || typeof window.ptRenderMarketDepthHtml !== 'function') return;
-    const contract = preResolvedContract || this._resolveOrderContract(lastTick);
-    const primary = this._resolveChartDepth(contract);
-    const esc = (v) => typeof escapeHtml === 'function' ? escapeHtml(v) : String(v ?? '');
-    let html = `<div class="pc-depth-sec-title">${esc(primary.label)} Depth</div>`
-      + window.ptRenderMarketDepthHtml(primary.depth, { compact: true, clickablePrices: true });
-    if(contract && contract.depth && this._getContext().instrument !== 'OPT'){
-      html += `<div class="pc-depth-sec-title" style="margin-top:8px;">${esc(contract.strike + ' ' + contract.instrumentType)} Depth</div>`
-        + window.ptRenderMarketDepthHtml(contract.depth, { compact: true, clickablePrices: true });
-    }
-    pop.innerHTML = html;
-  }
-
-  _renderOrderDepthControl(lastTick, contract){
-    const btn = $i('pc-order-depth-btn');
-    if(!btn) return;
-    const primary = this._resolveChartDepth(contract);
-    const sum = typeof window.ptFormatDepthSummary === 'function' ? window.ptFormatDepthSummary(primary.depth) : 'Bid — / Ask —';
-    const prefix = this._getContext().instrument === 'OPT' ? 'OPT' : 'FUT';
-    btn.textContent = `${prefix} ${sum}`;
-    this._renderOrderDepthPop(lastTick, contract);
-  }
-
   _resolveOrderContract(lastTick){
     const ws = this._activeOrderMarketData();
-    if(!ws || !this._orderState) return null;
+    if(!ws) return null;
     const expiry = ws._activeExpiry || ws._primaryExpiry || ws.expiry || '';
     const rows = (ws.chains && ws.chains[expiry]) || (expiry === ws.expiry ? ws.chain : null) || [];
     const valid = rows
@@ -1264,22 +1200,14 @@ class PriceChartEngine {
     valid.forEach((r,i) => {
       if(Math.abs(Number(r.strike)-spot) < Math.abs(Number(valid[atmIndex].strike)-spot)) atmIndex=i;
     });
-    const offset = parseInt(($i('pc-order-strike') || {}).value,10) || 0;
-    // CALL ITM lies below ATM; PUT ITM lies above ATM, so the same visible
-    // ITM/OTM choice must move in opposite strike directions for CE vs PE.
-    const rowIndex = atmIndex + (this._orderState.opt === 'CALL' ? offset : -offset);
-    const row = valid[Math.max(0, Math.min(valid.length-1, rowIndex))];
-    const isCall = this._orderState.opt === 'CALL';
-    const ltp = Number(isCall ? row.ceLTP : row.peLTP);
+    const row = valid[atmIndex];
+    const ltp = Number(row.ceLTP);
     return {
       symbol: ws.symbol || PRICE_CHART_DEFAULT_SYMBOL,
       expiry,
       strike: Number(row.strike),
-      instrumentType: isCall ? 'CE' : 'PE',
+      instrumentType: 'CE',
       ltp: Number.isFinite(ltp) ? ltp : null,
-      depth: typeof window.ptResolveOptionDepth === 'function'
-        ? window.ptResolveOptionDepth(row, isCall ? 'CE' : 'PE')
-        : null,
     };
   }
 
@@ -1299,10 +1227,19 @@ class PriceChartEngine {
   _refreshToolbarState(){
     const panel = document.getElementById('price-chart-section');
     if(!panel) return;
-    panel.querySelectorAll('.pc-type-btn').forEach(b=>b.classList.toggle('pc-active', b.dataset.type===this.settings.type));
+    const controlScope = document.getElementById('price-chart-modal') || panel;
+    controlScope.querySelectorAll('.pc-type-btn').forEach(b=>b.classList.toggle('pc-active', b.dataset.type===this.settings.type));
     panel.querySelectorAll('.pc-win-btn').forEach(b=>b.classList.toggle('pc-active', b.dataset.win===this.settings.windowKey));
     const vwapQuick = $i('pc-vwap-quick');
     if(vwapQuick) vwapQuick.classList.toggle('pc-active', Boolean(this.settings.showVwap));
+    const oiQuick = $i('pc-oi-quick');
+    const oiEligible = ['EQ', 'MCX_FUT'].includes(this._getContext().instrument);
+    if(oiQuick){
+      oiQuick.hidden = !oiEligible;
+      oiQuick.classList.toggle('pc-active', this.settings.showOiLevels !== false);
+    }
+    const oiToggle = $i('pc-oi-toggle');
+    if(oiToggle) oiToggle.checked = this.settings.showOiLevels !== false;
   }
 
   // Populates the #pc-ohlc-readout strip (O/H/L/C + change) from a given
@@ -1373,6 +1310,36 @@ class PriceChartEngine {
     if(this._activeTool === 'pan' && !this._draftDrawing && this._hover){
       this.chartRenderer.drawCrosshair(oCtx, rc, this._hover, 'pan');
     }
+  }
+
+  _stepZoom(direction){
+    const rc = this._lastRenderCtx;
+    const isIn = direction > 0;
+    const xFactor = isIn ? 0.72 : (1 / 0.72);
+    const yFactor = isIn ? 1.28 : (1 / 1.28);
+    if(rc){
+      const rawStart = this._zoomStart != null ? this._zoomStart : rc.windowStart;
+      const rawEnd = this._zoomEnd != null ? this._zoomEnd : rc.windowStart + rc.span;
+      const curStart = Math.max(rc.dataMinT, Math.min(rawStart, rc.dataMaxT - rc.minSpan));
+      const curEnd = Math.min(rc.dataMaxT, Math.max(rawEnd, curStart + rc.minSpan));
+      const dataSpan = Math.max(rc.minSpan, rc.dataMaxT - rc.dataMinT);
+      const newSpan = Math.max(rc.minSpan, Math.min((curEnd - curStart) * xFactor, dataSpan));
+      const anchor = this._followLiveEdge ? curEnd : (curStart + curEnd) / 2;
+      const ratio = curEnd > curStart ? (anchor - curStart) / (curEnd - curStart) : 1;
+      let newStart = anchor - ratio * newSpan;
+      let newEnd = newStart + newSpan;
+      if(newStart < rc.dataMinT){ newStart = rc.dataMinT; newEnd = newStart + newSpan; }
+      if(newEnd > rc.dataMaxT){ newEnd = rc.dataMaxT; newStart = newEnd - newSpan; }
+      this._zoomStart = newStart;
+      this._zoomEnd = newEnd;
+      this._followLiveEdge = newEnd >= (rc.dataMaxT - Math.max(rc.bucketMs || 0, 1000));
+    }
+    const prevY = this._yZoomFactor || 1;
+    const nextY = Math.max(0.5, Math.min(6, prevY * yFactor));
+    this._yZoomFactor = (!isIn && prevY > 1 && nextY <= 1.05) || (isIn && prevY < 1 && nextY >= 0.95)
+      ? 1
+      : nextY;
+    this.render();
   }
 
   _updateHoverReadout(){
@@ -1713,6 +1680,16 @@ class PriceChartEngine {
     const xScale = t => PAD.l + ((tmap.toVirtual(t) - vWindowStart) / vSpan) * PW;
     const yScale = v => PAD.t + PH - ((v - y0)/(y1 - y0)) * PH;
 
+    const activeOiLevels = (
+      this.settings.showOiLevels !== false
+      && ['EQ', 'MCX_FUT'].includes(chartContext.instrument)
+      && this._oiLevels
+      && (!this._oiLevels.symbol || this._oiLevels.symbol === chartContext.symbol)
+    ) ? this._oiLevels : null;
+    const includeLevels = (activeOiLevels && (this._yZoomFactor || 1) <= 1.02)
+      ? [activeOiLevels.ceWall, activeOiLevels.peWall, activeOiLevels.maxPain, activeOiLevels.gammaFlip]
+      : null;
+
     // Use ChartRenderer for main rendering
     const zoomState = { windowStart, windowEnd, yZoomFactor: this._yZoomFactor || 1 };
     const dataBounds = {
@@ -1720,7 +1697,16 @@ class PriceChartEngine {
       maxT: dataMaxT,
       livePrice: chartLivePrice,
     };
-    const renderResult = this.chartRenderer.render(canvas, series, values, this.settings, cfg, zoomState, dataBounds);
+    const renderResult = this.chartRenderer.render(
+      canvas,
+      series,
+      values,
+      this.settings,
+      cfg,
+      zoomState,
+      dataBounds,
+      includeLevels ? { includeLevels } : undefined,
+    );
     const activeXScale = (renderResult && renderResult.xScale) || xScale;
     this._lastRenderedSeries = series;
     this._lastRenderedXScale = activeXScale;
@@ -1761,6 +1747,9 @@ class PriceChartEngine {
         this.chartRenderer.drawVwap(rCtx, series, renderResult.xScale, renderResult.yScale, C.vwap);
       }
       rCtx.restore();
+      if(activeOiLevels && typeof this.chartRenderer.drawOiLevels === 'function'){
+        this.chartRenderer.drawOiLevels(renderResult, activeOiLevels);
+      }
       const lastBar = series[series.length - 1];
       const barOpen = lastBar && (lastBar.o != null ? lastBar.o : lastBar.p);
       const barClose = lastBar && (lastBar.c != null ? lastBar.c : lastBar.p);
@@ -1784,12 +1773,30 @@ class PriceChartEngine {
       this._renderHoverOverlay();
     }
     this._updateCandleTimerDisplay();
+    const oiFootnote = document.getElementById('pc-oi-footnote');
+    if(oiFootnote){
+      const oiEligible = ['EQ', 'MCX_FUT'].includes(chartContext.instrument);
+      const lv = oiEligible && this._oiLevels && (!this._oiLevels.symbol || this._oiLevels.symbol === chartContext.symbol)
+        ? this._oiLevels
+        : null;
+      const parts = [];
+      if(lv){
+        if(lv.ceWall) parts.push(`CE ${fmtI(lv.ceWall)}`);
+        if(lv.maxPain) parts.push(`MP ${fmtI(lv.maxPain)}`);
+        if(lv.peWall) parts.push(`PE ${fmtI(lv.peWall)}`);
+        if(lv.gammaFlip) parts.push(`γFlip ${fmtI(lv.gammaFlip)}`);
+      }
+      oiFootnote.hidden = !parts.length;
+      oiFootnote.textContent = parts.length ? `OI: ${parts.join(' · ')}` : '';
+    }
     const footnote = document.getElementById('pc-vwap-footnote');
     if(footnote){
       footnote.textContent = lastVwap != null
         ? `${this._lastVwapEstimated ? 'VWAP (OHLCV est.)' : 'VWAP'} ${lastVwap.toLocaleString('en-IN', {maximumFractionDigits: Math.abs(lastVwap) < 20 ? 3 : 2})}`
         : 'VWAP unavailable — volume data is missing from the loaded candles.';
     }
+    this._lastMetaSeries = bars && bars.length ? bars : series;
+    this._renderMarketMeta(this._lastMetaSeries, chartLivePrice);
   }
 }
 

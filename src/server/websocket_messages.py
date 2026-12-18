@@ -25,6 +25,7 @@ class WebSocketMessageRouter:
         control_feed: Callable[[bool], Mapping[str, Any]],
         broadcast_control: Callable[[dict], Awaitable[Any]],
         switch_symbol: Callable[[str, Any], Any] | None = None,
+        place_basket: Callable[[dict], Awaitable[Any]] | None = None,
     ):
         self._place_order = place_order
         self._cancel_order = cancel_order
@@ -37,6 +38,7 @@ class WebSocketMessageRouter:
         self._control_feed = control_feed
         self._broadcast_control = broadcast_control
         self._switch_symbol = switch_symbol
+        self._place_basket = place_basket
 
     async def dispatch(self, data: Mapping[str, Any] | Any) -> None:
         if not isinstance(data, Mapping):
@@ -69,6 +71,40 @@ class WebSocketMessageRouter:
                     })
                 except Exception as exc:
                     logger.warning("Could not broadcast order result: %s", exc)
+            return
+
+        if message_type == "place_basket":
+            if self._place_basket is None:
+                result = {
+                    "status": "rejected",
+                    "reason": "basket submission unavailable",
+                    "client_basket_id": payload.get("client_basket_id"),
+                }
+            else:
+                try:
+                    result = await self._place_basket(payload)
+                except Exception as exc:
+                    logger.error(
+                        f"[paper-trading] place_basket FAILED: {exc}",
+                        exc_info=exc,
+                    )
+                    result = {
+                        "status": "failed",
+                        "reason": str(exc),
+                        "client_basket_id": payload.get("client_basket_id"),
+                    }
+            if result is not None:
+                try:
+                    await self._broadcast_control({
+                        "type": "basket_result",
+                        "payload": result if isinstance(result, Mapping) else {
+                            "status": "failed",
+                            "reason": "Basket service returned no result",
+                            "client_basket_id": payload.get("client_basket_id"),
+                        },
+                    })
+                except Exception as exc:
+                    logger.warning("Could not broadcast basket result: %s", exc)
             return
 
         if message_type == "cancel_order":

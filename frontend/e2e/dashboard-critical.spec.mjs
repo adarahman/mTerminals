@@ -30,9 +30,10 @@ test('Home places Participation after structure metrics and Market Pulse has no 
   await page.evaluate(() => {
     window.parseAndRender(JSON.stringify({
       symbol:'NIFTY', expiry:'31-DEC-2099', spot:24800, atm:24800,
+      maxPain:24800, ceWall:24900, peWall:24700,
       chain:[{
         strike:24800, ceBid:9, ceAsk:11, peBid:19, peAsk:21,
-        ceLTP:10, peLTP:20, ceVolChg:5, peVolChg:4,
+        ceLTP:10, peLTP:20, ceOI:1000, peOI:1200, ceVolChg:5, peVolChg:4,
       }],
       totalPCR:1.2,
       greeks:[{ strike:24800, cTheta:-1, pTheta:-1, netGEX:0 }],
@@ -58,6 +59,36 @@ test('Home places Participation after structure metrics and Market Pulse has no 
   });
   const glanceLabels = await page.locator('#decision-strategy-dock .glance-chip > span').allTextContents();
   expect(glanceLabels.indexOf('Participation')).toBeGreaterThan(glanceLabels.indexOf('PCR'));
+
+  await expect(page.locator('.short-horizon-details')).not.toHaveAttribute('open', '');
+  await expect(page.locator('.short-horizon-summary-bar')).toBeVisible();
+  const dockOrder = await page.evaluate(() => {
+    const sh = document.getElementById('decision-short-horizon-dock')?.getBoundingClientRect();
+    const mini = document.getElementById('decision-overview-dock')?.getBoundingClientRect();
+    const levels = document.getElementById('decision-strategy-dock')?.getBoundingClientRect();
+    const confirm = document.getElementById('decision-confirmation-dock')?.getBoundingClientRect();
+    return { sh, mini, levels, confirm };
+  });
+  expect(Math.abs(dockOrder.mini.top - dockOrder.levels.top)).toBeLessThanOrEqual(4);
+  expect(Math.abs(dockOrder.levels.top - dockOrder.confirm.top)).toBeLessThanOrEqual(4);
+  expect(dockOrder.mini.bottom).toBeLessThanOrEqual(dockOrder.sh.top + 2);
+  expect(dockOrder.levels.bottom).toBeLessThanOrEqual(dockOrder.sh.top + 2);
+  expect(dockOrder.confirm.bottom).toBeLessThanOrEqual(dockOrder.sh.top + 2);
+  await expect(page.locator('#decision-strategy-dock .decision-flow-level-grid')).toHaveCount(0);
+  await expect(page.locator('#verdict-mini-chart .verdict-mini-chart-levels')).toHaveCount(0);
+  await expect(page.locator('#verdict-mini-chart canvas#verdict-mini-chart-canvas')).toBeVisible();
+  const renderedLvls = await page.evaluate(() => (app.chain?._miniChartRenderer?._lastOiLevels || []).map(l => ({
+    key: l.key, label: l.label, bx: l.bx, by: l.by, bw: l.bw, bh: l.bh,
+  })));
+  expect(renderedLvls.map(l => l.key).sort()).toEqual(['ceWall', 'maxPain', 'peWall']);
+  const cvBox = await page.locator('#verdict-mini-chart-canvas').boundingBox();
+  for (const [key, popId] of [['maxPain', '#max-pain-breakdown'], ['ceWall', '#ce-wall-breakdown'], ['peWall', '#pe-wall-breakdown']]) {
+    const lvl = renderedLvls.find(l => l.key === key);
+    await page.mouse.move(cvBox.x + lvl.bx + lvl.bw / 2, cvBox.y + lvl.by + lvl.bh / 2);
+    await expect(page.locator(popId)).toBeVisible();
+  }
+  await page.locator('.short-horizon-summary-bar').click();
+  await expect(page.locator('.short-horizon-details')).toHaveAttribute('open', '');
 
   const oscLayout = await page.evaluate(() => {
     const kicker = document.querySelector('.short-horizon-osc-column .short-horizon-osc-kicker');
@@ -258,7 +289,8 @@ test('Commodities workspace shows a live compact price chart', async ({ page }) 
     });
     Date.now = realNow;
   });
-  await expect.poll(() => preview.locator('svg line').count()).toBeGreaterThan(0);
+  await expect(preview.locator('canvas#verdict-mini-chart-canvas')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => app.chain?._miniChartRenderer?._lastRenderCtx?.PW || 0)).toBeGreaterThan(0);
   await expect.poll(() => page.evaluate(() => {
     const chain = app.chain;
     if (!String(chain._miniChartHydratedSymbol || '').includes('NATURALGAS|MCX_FUT|31-DEC-2099')) {
@@ -271,7 +303,7 @@ test('Commodities workspace shows a live compact price chart', async ({ page }) 
     const chain = app.chain;
     return (chain._miniChartHistory || []).filter(point => Number(point.v) > 0).length;
   })).toBeGreaterThanOrEqual(2);
-  await expect.poll(() => preview.locator('svg circle').count()).toBe(0);
+  await expect(preview.locator('svg')).toHaveCount(0);
   await preview.click();
   await expect(page.locator('#price-chart-modal')).toHaveClass(/open/);
   await expect(page.locator('#price-chart-context-grid .focus-context-primary em')).toHaveText('MCX FUT');
@@ -1192,7 +1224,7 @@ test('commodity strategy and active signals remain visible across quote and chai
               netPremium: -24,
             },
             active_signals: [
-              { id: 'regime:long build-up', text: 'MCX futures regime: Long Build-up', severity: 'ok' },
+              { id: 'regime:long build-up', text: 'Futures regime: Long Build-up', severity: 'ok' },
               { id: 'strike:6000:pe:writing buildup', text: 'Strike 6000 PE writing (Writing BuildUp)', severity: 'ok' },
             ],
           },
@@ -1202,7 +1234,7 @@ test('commodity strategy and active signals remain visible across quote and chai
             confidence: 74,
             put_call_oi_ratio: 1.4,
             active_signals: [
-              { id: 'regime:long build-up', text: 'MCX futures regime: Long Build-up', severity: 'ok' },
+              { id: 'regime:long build-up', text: 'Futures regime: Long Build-up', severity: 'ok' },
               { id: 'strike:6000:pe:writing buildup', text: 'Strike 6000 PE writing (Writing BuildUp)', severity: 'ok' },
             ],
           },
@@ -1223,7 +1255,7 @@ test('commodity strategy and active signals remain visible across quote and chai
   await expect(strategyDock.locator('.dd-strategy-summary')).toHaveCount(0);
   await expect(strategyDock.locator('.glance-chip').first()).toBeVisible();
   await expect(activeSignals).toBeVisible();
-  await expect(activeSignals).toContainText('MCX futures regime: Long Build-up');
+  await expect(activeSignals).toContainText('Futures regime: Long Build-up');
 
   // Drive live quote ticks and explicit quote/chain refresh cycles rather than
   // sleeping on fixed timers to verify persistence across updates.
@@ -1474,15 +1506,20 @@ test('commodity supports Price Chart quick order, Order Entry, and Decision Stra
   });
   await expect.poll(() => page.evaluate(() => window.commodityPrices?.latestChainPayload?.symbol)).toBe('CRUDEOIL');
 
-  // 1. Price Chart modal shows #pc-order-panel for commodities and places a CRUDEOIL CE order
+  // 1. Price Chart modal shows plain Buy / Sell links for commodities and opens Order Entry for CRUDEOIL 6000 CE
   await page.locator('#verdict-mini-chart').click();
   const chartModal = page.locator('#price-chart-modal');
   await expect(chartModal).toHaveClass(/open/);
   const pcOrderPanel = page.locator('#pc-order-panel');
   await expect(pcOrderPanel).toBeVisible();
-  await expect(page.locator('#pc-order-strike option:checked')).toContainText('6,000');
-  await expect(page.locator('#pc-order-qty')).toHaveValue('100');
-  await page.locator('#pc-order-submit').click();
+  await expect(pcOrderPanel.locator('#pc-order-buy')).toHaveText('Buy');
+  await expect(pcOrderPanel.locator('#pc-order-sell')).toHaveText('Sell');
+  await pcOrderPanel.locator('#pc-order-buy').click();
+  const orderPanelFromChart = page.locator('#pt-order-panel');
+  await expect(orderPanelFromChart).toHaveClass(/open/);
+  await expect(page.locator('#pt-symbol')).toHaveValue('CRUDEOIL');
+  await expect(page.locator('#pt-strike')).toHaveValue('6000');
+  await page.locator('#pt-submit-btn').click();
   await expect.poll(() => sentOrders.length).toBe(1);
   expect(sentOrders[0]).toMatchObject({
     symbol: 'CRUDEOIL',
@@ -1492,6 +1529,7 @@ test('commodity supports Price Chart quick order, Order Entry, and Decision Stra
     side: 'BUY',
     qty_lots: 1,
   });
+  await page.locator('#pt-order-panel .pt-close').click();
   await page.locator('#price-chart-modal .oc-modal-back').click();
   await expect(chartModal).not.toHaveClass(/open/);
 
@@ -1871,5 +1909,96 @@ test('orders can be placed from both Positions and Orders segments in the Trade 
     limit_price: 62,
   });
 
+  expect(pageErrors).toEqual([]);
+});
+
+test('Home tab keeps Active Signals docked cleanly across symbol switches and compact viewports', async ({ page }) => {
+  await page.routeWebSocket('**/ws', () => {});
+  const pageErrors = await openDashboard(page);
+  await page.evaluate(() => {
+    window.setDashboardInstrumentMode('equity');
+    window.parseAndRender(JSON.stringify({
+      symbol: 'NIFTY',
+      expiry: '31-DEC-2099',
+      spot: 24800,
+      atm: 24800,
+      expiries: ['31-DEC-2099'],
+      allIndices: [
+        { BackendSymbol: 'NIFTY', Symbol: 'NIFTY', 'Last Price': 24800, '% Change': 0.5 },
+        { BackendSymbol: 'BANKNIFTY', Symbol: 'BANKNIFTY', 'Last Price': 52000, '% Change': 0.8 },
+        { BackendSymbol: 'SENSEX', Symbol: 'SENSEX', 'Last Price': 80000, '% Change': 0.4 },
+      ],
+      chain: [{ strike: 24800, ceLTP: 120, peLTP: 110, ceOI: 1000, peOI: 1200 }],
+      greeks: [{ strike: 24800, cTheta: -1, pTheta: -1, netGEX: 0.5 }],
+      decision: {
+        bias: 'BULLISH',
+        confidence: 70,
+        action: 'BUY CALL',
+        tradeability: 'CONDITIONAL',
+        activeSignals: [
+          { id: 'sig-nifty-1', text: 'NIFTY PE writing at 24800', severity: 'ok', observedAt: new Date().toISOString() },
+        ],
+      },
+      lastUpdated: new Date().toISOString(),
+    }));
+  });
+
+  await expect(page.locator('#decision-detail-card')).toHaveCount(1);
+  await expect(page.locator('#decision-detail-dock')).toContainText('NIFTY PE writing at 24800');
+
+  // Switch symbol via patchTopBarAndDecision -> fresh signal replaces old signal with zero duplicate cards
+  await page.evaluate(() => {
+    window.setNseIndexPin('BANKNIFTY');
+    window.patchTopBarAndDecision({
+      symbol: 'BANKNIFTY',
+      expiry: '31-DEC-2099',
+      spot: 52000,
+      atm: 52000,
+      expiries: ['31-DEC-2099'],
+      allIndices: [
+        { BackendSymbol: 'NIFTY', Symbol: 'NIFTY', 'Last Price': 24800, '% Change': 0.5 },
+        { BackendSymbol: 'BANKNIFTY', Symbol: 'BANKNIFTY', 'Last Price': 52125, '% Change': 1.05 },
+        { BackendSymbol: 'SENSEX', Symbol: 'SENSEX', 'Last Price': 80000, '% Change': 0.4 },
+      ],
+      chain: [{ strike: 52000, ceLTP: 220, peLTP: 210, ceOI: 1500, peOI: 1800 }],
+      greeks: [{ strike: 52000, cTheta: -1, pTheta: -1, netGEX: 0.7 }],
+      decision: {
+        bias: 'BULLISH',
+        confidence: 74,
+        action: 'BUY CALL',
+        tradeability: 'CONDITIONAL',
+        activeSignals: [
+          { id: 'sig-bn-1', text: 'BANKNIFTY PE writing at 52000', severity: 'ok', observedAt: new Date().toISOString() },
+        ],
+      },
+      lastUpdated: new Date().toISOString(),
+    });
+  });
+
+  await expect(page.locator('#decision-detail-card')).toHaveCount(1);
+  await expect(page.locator('#decision-detail-dock')).toContainText('BANKNIFTY PE writing at 52000');
+  await expect(page.locator('#decision-detail-dock')).not.toContainText('NIFTY PE writing at 24800');
+  await expect(page.locator('#index-ticker-bar [data-index-symbol="BANKNIFTY"] .idx-pill-val')).toHaveText('52,125.00');
+
+  const topbarOverflow = await page.evaluate(() => {
+    const tb = document.getElementById('sec-topbar');
+    const tbRect = tb?.getBoundingClientRect();
+    const vixRect = document.getElementById('topbar-vix')?.getBoundingClientRect();
+    const ticker = document.getElementById('index-ticker-bar');
+    return {
+      vixFits: Boolean(tbRect && vixRect && vixRect.right <= tbRect.right + 1),
+      tickerScrollOverflow: ticker ? ticker.scrollWidth - ticker.clientWidth : 0,
+    };
+  });
+  expect(topbarOverflow.vixFits).toBe(true);
+  expect(topbarOverflow.tickerScrollOverflow).toBeLessThanOrEqual(2);
+
+  // Compact viewport: Active Signals list remains visible (non-zero height) and evidence popup does not clip left
+  await page.setViewportSize({ width: 390, height: 844 });
+  const sigBox = await page.locator('#decision-detail-dock .dd-sig-list').boundingBox();
+  expect(sigBox && sigBox.height).toBeGreaterThan(10);
+  await page.locator('#decision-engine-card .verdict-tradeability').click();
+  const evBox = await page.locator('#decision-engine-evidence').boundingBox();
+  expect(evBox && evBox.x).toBeGreaterThanOrEqual(0);
   expect(pageErrors).toEqual([]);
 });

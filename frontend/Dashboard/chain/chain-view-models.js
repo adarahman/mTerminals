@@ -362,7 +362,7 @@ function renderStrikeDetailTemplate(vm) {
           ${oiCombinedBarHtml(leg)}
         </div>`;
   return `
-      <div style="display:flex;gap:28px;flex-wrap:wrap;align-items:flex-start;padding:8px 12px;font-size:10.5px;color:var(--text-faint);line-height:1.6;">
+      <div style="display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start;padding:4px 8px;font-size:10.5px;color:var(--text-faint);line-height:1.35;">
         ${legBlockHtml(vm.ce)}
         <div style="min-width:140px;">
           <div style="font-weight:700;color:var(--oc-amber);margin-bottom:4px;">STRIKE ${vm.strike}</div>

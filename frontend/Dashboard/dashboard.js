@@ -509,21 +509,151 @@ document.addEventListener('DOMContentLoaded', function(){
 // Escape closes the topmost non-modal popup/panel. Full-screen modals own
 // Escape inside ModalManager and mark that event handled, preventing one
 // keypress from also closing a panel underneath the modal.
-function _closeLevelPopovers() {
+function _closeLevelPopovers({ keepPinned = false } = {}) {
   document.querySelectorAll('.max-pain-hover.popover-open').forEach((node) => {
+    if (keepPinned && node.dataset.popoverPinned === 'true') return;
     node.classList.remove('popover-open');
     node.setAttribute('aria-expanded', 'false');
+    delete node.dataset.popoverPinned;
+    delete node.dataset.canvasHover;
   });
 }
 
+function _openLevelPopover(levelWrap, { pinned = false, canvasHover = false } = {}) {
+  if (!levelWrap) return;
+  _closeLevelPopovers({ keepPinned: !pinned });
+  if (!pinned && document.querySelector('.max-pain-hover[data-popover-pinned="true"]')) return;
+  levelWrap.classList.add('popover-open');
+  levelWrap.setAttribute('aria-expanded', 'true');
+  if (pinned) levelWrap.dataset.popoverPinned = 'true';
+  if (canvasHover) levelWrap.dataset.canvasHover = 'true';
+}
+
 function _toggleLevelPopover(levelWrap) {
-  const willOpen = !levelWrap.classList.contains('popover-open');
+  const isPinnedOpen = levelWrap.classList.contains('popover-open')
+    && levelWrap.dataset.popoverPinned === 'true';
   _closeLevelPopovers();
-  if (willOpen) {
-    levelWrap.classList.add('popover-open');
-    levelWrap.setAttribute('aria-expanded', 'true');
+  if (!isPinnedOpen) {
+    _openLevelPopover(levelWrap, { pinned: true });
   }
 }
+
+document.addEventListener('mouseover', function(e) {
+  const target = e.target instanceof Element ? e.target : null;
+  if (!target) return;
+  const levelWrap = target.closest('.max-pain-hover');
+  if (!levelWrap) return;
+  const related = e.relatedTarget instanceof Element ? e.relatedTarget : null;
+  if (related && levelWrap.contains(related)) return;
+  _openLevelPopover(levelWrap, { pinned: false });
+});
+
+document.addEventListener('mouseout', function(e) {
+  const target = e.target instanceof Element ? e.target : null;
+  if (!target) return;
+  const levelWrap = target.closest('.max-pain-hover');
+  if (levelWrap) {
+    const related = e.relatedTarget instanceof Element ? e.relatedTarget : null;
+    if (related && levelWrap.contains(related)) return;
+    if (levelWrap.dataset.popoverPinned !== 'true' && levelWrap.dataset.canvasHover !== 'true') {
+      levelWrap.classList.remove('popover-open');
+      levelWrap.setAttribute('aria-expanded', 'false');
+    }
+    return;
+  }
+  const miniCanvas = target.closest('#verdict-mini-chart-canvas');
+  if (miniCanvas) {
+    const related = e.relatedTarget instanceof Element ? e.relatedTarget : null;
+    if (related && miniCanvas.closest('#verdict-mini-chart')?.contains(related)
+        && related.closest('.max-pain-popover, .max-pain-hover')) {
+      return;
+    }
+    document.querySelectorAll('.max-pain-hover[data-canvas-hover="true"]').forEach((node) => {
+      if (node.dataset.popoverPinned === 'true') return;
+      node.classList.remove('popover-open');
+      node.setAttribute('aria-expanded', 'false');
+      delete node.dataset.canvasHover;
+    });
+    return;
+  }
+  const mainCanvas = target.closest('#price-chart-canvas');
+  if (mainCanvas) {
+    const pop = document.getElementById('pc-oi-level-popover');
+    if (pop) pop.hidden = true;
+  }
+});
+
+const _LEVEL_POPOVER_ID_BY_KEY = {
+  maxPain: 'max-pain-breakdown',
+  ceWall: 'ce-wall-breakdown',
+  peWall: 'pe-wall-breakdown',
+};
+
+function _syncMainChartOiLevelPopover(mainCanvas, clientX, clientY) {
+  const wrap = mainCanvas?.closest('.pc-chart-wrap');
+  const renderer = typeof window !== 'undefined' && window.priceChart && window.priceChart.chartRenderer;
+  if (!wrap || !renderer || typeof renderer.findOiLevelAtPoint !== 'function') return;
+  const rect = mainCanvas.getBoundingClientRect();
+  const match = renderer.findOiLevelAtPoint(clientX - rect.left, clientY - rect.top, 8);
+  let pop = document.getElementById('pc-oi-level-popover');
+  const sourceId = match ? _LEVEL_POPOVER_ID_BY_KEY[match.key] : null;
+  const sourceEl = sourceId ? document.getElementById(sourceId) : null;
+  if (!match || !sourceEl) {
+    if (pop) pop.hidden = true;
+    return;
+  }
+  if (!pop) {
+    pop = document.createElement('div');
+    pop.id = 'pc-oi-level-popover';
+    pop.className = 'max-pain-popover pc-oi-level-popover';
+    pop.setAttribute('role', 'tooltip');
+    wrap.appendChild(pop);
+  }
+  pop.className = `max-pain-popover pc-oi-level-popover${match.key === 'ceWall' ? ' wall-popover--ce' : match.key === 'peWall' ? ' wall-popover--pe' : ''}`;
+  pop.innerHTML = sourceEl.innerHTML;
+  pop.querySelector('.wall-popover-close')?.remove();
+  const maxTop = Math.max(8, mainCanvas.clientHeight - 130);
+  const posY = Math.max(8, Math.min(maxTop, match.ly - 12));
+  pop.style.left = `${Math.round(Math.max(10, (match.bx || 8) + (match.bw || 64) + 10))}px`;
+  pop.style.top = `${Math.round(posY)}px`;
+  pop.hidden = false;
+}
+
+document.addEventListener('mousemove', function(e) {
+  const target = e.target instanceof Element ? e.target : null;
+  const mainCanvas = target ? target.closest('#price-chart-canvas') : null;
+  if (mainCanvas) {
+    _syncMainChartOiLevelPopover(mainCanvas, e.clientX, e.clientY);
+    return;
+  }
+  const miniCanvas = target ? target.closest('#verdict-mini-chart-canvas') : null;
+  if (!miniCanvas) return;
+  const renderer = typeof app !== 'undefined' && app.chain && app.chain._miniChartRenderer;
+  if (!renderer) return;
+  const rect = miniCanvas.getBoundingClientRect();
+  const mouseX = e.clientX - rect.left;
+  const mouseY = e.clientY - rect.top;
+  const nearest = typeof renderer.findOiLevelAtPoint === 'function'
+    ? renderer.findOiLevelAtPoint(mouseX, mouseY, 9)
+    : null;
+  const chartBox = miniCanvas.closest('#verdict-mini-chart');
+  if (!chartBox) return;
+  if (nearest && _LEVEL_POPOVER_ID_BY_KEY[nearest.key]) {
+    const levelWrap = chartBox.querySelector(`.max-pain-hover[data-level-key="${nearest.key}"]`);
+    if (levelWrap) {
+      miniCanvas.style.cursor = 'pointer';
+      _openLevelPopover(levelWrap, { pinned: false, canvasHover: true });
+      return;
+    }
+  }
+  miniCanvas.style.cursor = '';
+  chartBox.querySelectorAll('.max-pain-hover[data-canvas-hover="true"]').forEach((node) => {
+    if (node.dataset.popoverPinned === 'true') return;
+    node.classList.remove('popover-open');
+    node.setAttribute('aria-expanded', 'false');
+    delete node.dataset.canvasHover;
+  });
+});
 
 document.addEventListener('click', function(e){
   const openEvidence = document.querySelector('.verdict-reason-hover.evidence-open');

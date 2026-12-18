@@ -218,6 +218,27 @@ def recent_momentum_pct(symbol: str, lookback_minutes: int = 5) -> float | None:
     return round((end_price - start_price) / start_price * 100, 4)
 
 
+def intraday_extreme_moves(symbol: str, min_points: int = 6) -> dict[str, float] | None:
+    """Measure the current close relative to today's recorded high and low."""
+    series = _minute_closes.get(symbol)
+    if not series or len(series) < min_points:
+        return None
+    prices = [price for _, price in series if isfinite(price) and price > 0]
+    if len(prices) < min_points:
+        return None
+    low = min(prices)
+    high = max(prices)
+    current = prices[-1]
+    if low <= 0 or high <= 0:
+        return None
+    return {
+        "sessionLow": low,
+        "sessionHigh": high,
+        "rallyFromLowPct": round((current - low) / low * 100.0, 4),
+        "dropFromHighPct": round((current - high) / high * 100.0, 4),
+    }
+
+
 def has_sustained_close_above(
     symbol: str, level: float, consecutive_minutes: int = 2,
 ) -> bool:

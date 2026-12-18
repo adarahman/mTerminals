@@ -57,7 +57,7 @@ def test_decision_contract_has_provenance_and_visible_evidence():
 
     assert result["decisionTimestamp"] == "2026-08-08T10:00:00+05:30"
     assert result["stateVersion"].startswith("NIFTY:")
-    assert result["evidenceCoverage"] == 60
+    assert result["evidenceCoverage"] == 81
     assert result["degraded"] is False
     assert set(result["missingInputs"]) == {
         "oi_velocity",
@@ -68,7 +68,7 @@ def test_decision_contract_has_provenance_and_visible_evidence():
     by_key = {item["key"]: item for item in result["contributors"]}
     assert by_key["capital_flow"]["available"] is False
     assert by_key["capital_flow"]["score"] is None
-    assert by_key["capital_flow"]["baseWeight"] == 16.0
+    assert by_key["capital_flow"]["baseWeight"] == 8.0
     assert by_key["capital_flow"]["weight"] == 0.0
     assert round(sum(c["weight"] for c in result["contributors"]), 1) == 100.0
     assert by_key["max_pain"]["available"] is True
@@ -87,7 +87,7 @@ def test_decision_contract_has_provenance_and_visible_evidence():
 
     # Canonical confidence contract shared by desktop and mobile.
     assert result["confidenceVersion"] == "v1"
-    assert result["confidenceBasis"]["evidenceCoverage"] == 60
+    assert result["confidenceBasis"]["evidenceCoverage"] == 81
     assert result["confidenceBasis"]["criticalInputsMissing"] is False
 
     # Canonical market package comes from the backend decision layer.
@@ -95,7 +95,7 @@ def test_decision_contract_has_provenance_and_visible_evidence():
     assert result["market"]["regimeConfidence"] == 0
 
     # Short-horizon observation is separate from Decision Engine confidence.
-    assert result["shortHorizon"]["horizon"] == "2-3m"
+    assert result["shortHorizon"]["horizon"] == "5-15m"
     assert result["shortHorizon"]["probability"] == 0
     assert result["shortHorizon"]["probabilityCalibrated"] is False
     assert result["shortHorizon"]["score"] == 0.0
@@ -167,10 +167,10 @@ def test_capital_flow_contributes_ten_percent_without_being_required():
     bearish_flow = next(c for c in bearish["contributors"] if c["key"] == "capital_flow")
     assert neutral_flow["available"] is True
     assert neutral_flow["score"] == 0.0
-    assert bullish_flow["baseWeight"] == 16.0
-    assert bullish_flow["weight"] == 21.9
+    assert bullish_flow["baseWeight"] == 8.0
+    assert bullish_flow["weight"] == 9.3
     assert bullish_flow["score"] == 1.0
-    assert bullish_flow["weightedContribution"] == 0.21918
+    assert bullish_flow["weightedContribution"] == 0.09302
     assert bearish_flow["score"] == -1.0
     assert bullish["confidenceBasis"]["composite"] > neutral["confidenceBasis"]["composite"]
     assert bearish["confidenceBasis"]["composite"] < neutral["confidenceBasis"]["composite"]
@@ -231,7 +231,7 @@ def test_evidence_coverage_and_oversold_reserve_avoid_zero_drag():
     ).to_dict()
     oversold_by_key = {c["key"]: c for c in oversold["contributors"]}
     assert oversold["evidenceCoverage"] == 100
-    assert oversold_by_key["max_pain"]["weight"] == 4.6
+    assert oversold_by_key["max_pain"]["weight"] == 3.7
     assert oversold_by_key["oversold_oi_support"]["state"] == "confirmed"
     assert oversold_by_key["oversold_oi_support"]["weight"] == 8.0
     assert round(sum(c["weight"] for c in oversold["contributors"]), 1) == 100.0
@@ -299,6 +299,72 @@ def test_near_term_move_with_the_call_is_not_clamped():
     ).to_dict()
 
     assert result["_debug"]["near_term_countertrend_clamp"] is False
+
+
+def test_intraday_rally_off_session_low_clamps_bearish_bias_and_conflicts_pa():
+    # Mirrors an early gap-down followed by a steady intraday rally where
+    # whole-session spot_chg_pct vs prior close is still slightly negative
+    # and 5m velocity stays just under 0.15%.
+    reset_spot_rsi_history()
+    symbol = "NIFTY_TEST_INTRADAY_RALLY"
+    start = datetime(2026, 12, 17, 9, 55, tzinfo=timezone.utc)
+    # Climb ~+0.55% over 16 minutes in steady <0.05%/min steps (5m < 0.15%).
+    for i in range(16):
+        price = 25460.0 + i * 9.3
+        update_spot_rsi(symbol, price, (start + timedelta(minutes=i)).isoformat())
+
+    result = DecisionEngine().evaluate(
+        _engine_result(
+            symbol=symbol,
+            spot=25460.0 + 15 * 9.3,
+            spot_chg_pct=-0.27,
+            total_pcr=0.70,
+            bias="Bearish",
+            fut_signal="Short Buildup",
+            basis=-40,
+        ),
+        {"_decision_timestamp": (start + timedelta(minutes=16)).isoformat()},
+    ).to_dict()
+
+    assert result["bias"] == "NEUTRAL"
+    assert result["biasStrength"] == "WEAK"
+    assert result["actionType"] == "WAIT"
+    assert result["_debug"]["intraday_countertrend_clamp"] is True
+    assert result["_debug"]["extended_countertrend_clamp"] is True
+    assert result["_debug"]["price_action_confirmation"]["state"] == "conflicts"
+    assert result["_debug"]["price_action_confirmation"]["direction"] == "BULLISH"
+
+
+def test_sustained_15m_countertrend_move_clamps_when_5m_below_threshold():
+    reset_spot_rsi_history()
+    symbol = "NIFTY_TEST_15M_RALLY"
+    start = datetime(2026, 12, 17, 14, 0, tzinfo=timezone.utc)
+    # 15m move = +0.22% (>= 0.20%), 5m move = +0.10% (< 0.15%),
+    # rally from low = +0.22% (< 0.35%).
+    prices = [
+        25600, 25602, 25604, 25607, 25610, 25613, 25617, 25621,
+        25625, 25628, 25631, 25634, 25639, 25645, 25651, 25657,
+    ]
+    for i, price in enumerate(prices):
+        update_spot_rsi(symbol, price, (start + timedelta(minutes=i)).isoformat())
+
+    result = DecisionEngine().evaluate(
+        _engine_result(
+            symbol=symbol,
+            spot=prices[-1],
+            spot_chg_pct=-0.04,
+            total_pcr=0.70,
+            bias="Bearish",
+            fut_signal="Short Buildup",
+            basis=-40,
+        ),
+        {"_decision_timestamp": (start + timedelta(minutes=len(prices))).isoformat()},
+    ).to_dict()
+
+    assert result["_debug"]["near_term_countertrend_clamp"] is False
+    assert result["_debug"]["extended_countertrend_clamp"] is True
+    assert result["biasStrength"] == "WEAK"
+    assert result["actionType"] == "WAIT"
 
 
 def test_price_action_confirmation_aligns_momentum_and_key_level_breakout():
@@ -538,3 +604,35 @@ def test_active_signals_have_identity_timestamp_priority_and_are_deduplicated():
         "observedAt": "2026-08-08T10:00:00+05:30",
     }
     assert signals[1]["id"] == "oi-velocity:pe:24000:writing"
+
+
+def test_decision_engine_emits_alert_when_price_hangs_in_range_over_two_occasions(monkeypatch):
+    from decision import decision_engine
+
+    reset_spot_rsi_history()
+    monkeypatch.setattr(
+        decision_engine,
+        "analyze_oscillating_range",
+        lambda _symbol: {
+            "status": "Oscillating range",
+            "lower": 25540.0,
+            "upper": 25600.0,
+            "repeatedRange": {
+                "detected": True,
+                "recorded": True,
+                "occasionCount": 3,
+                "threshold": 3,
+                "lower": 25542.0,
+                "upper": 25598.0,
+                "activeNow": True,
+            },
+        },
+    )
+    result = DecisionEngine().evaluate(_engine_result(), {}).to_dict()
+    alert = next(
+        signal for signal in result["activeSignals"]
+        if signal["id"].startswith("range-hang:")
+    )
+    assert alert["severity"] == "warn"
+    assert "3 occasions" in alert["text"]
+    assert "25,542" in alert["text"]

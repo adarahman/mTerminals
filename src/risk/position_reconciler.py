@@ -173,6 +173,16 @@ def net_lots_by_symbol_from_orders(
     return net_qty, sorted(bad_symbols)
 
 
+def _parse_optional_int(row: dict, keys: tuple[str, ...]) -> int | None:
+    for key in keys:
+        if key in row and row[key] not in (None, ""):
+            try:
+                return int(float(row[key]))
+            except (TypeError, ValueError):
+                continue
+    return None
+
+
 def net_lots_by_symbol_from_positions(
     positions: list[dict],
     lot_size_lookup: dict[str, int],
@@ -180,34 +190,38 @@ def net_lots_by_symbol_from_positions(
     """Same shape as net_lots_by_symbol_from_orders but for the position
     book — reuses the same defensive field-name fallbacks
     account_guard.py's open_lots_from_positions() already established for
-    this exact payload (netqty/quantity/netQty, symbolname/tradingsymbol),
-    kept in sync with that function's parsing choices deliberately."""
+    this exact payload (netqty/quantity/netQty, tradingsymbol/symbolname),
+    while adjusting for carry-forward quantities (cfbuyqty/cfsellqty) so
+    prior-session positions do not look like mismatches against today's
+    order book."""
     net_qty: dict[str, int] = {}
     bad_symbols: set[str] = set()
 
     for p in positions or []:
-        qty = None
-        for key in ("netqty", "quantity", "netQty"):
-            if key in p and p[key] not in (None, ""):
-                try:
-                    qty = int(float(p[key]))
-                    break
-                except (TypeError, ValueError):
-                    continue
+        qty = _parse_optional_int(p, ("netqty", "quantity", "netQty"))
 
-        symbol = (p.get("symbolname") or p.get("tradingsymbol") or "").upper()
+        # AngelOne sets `symbolname` to the underlying (e.g. "NIFTY") and
+        # `tradingsymbol` to the full contract (e.g. "NIFTY15DEC2625950PE").
+        # Orders always key by `tradingsymbol`, so prefer `tradingsymbol`.
+        symbol = (p.get("tradingsymbol") or p.get("symbolname") or "").upper()
 
         if qty is None or not symbol:
             if symbol:
                 bad_symbols.add(symbol)
             continue
 
+        # Order books only include today's session fills; strip carry-forward
+        # opening quantity when the broker reports cfbuyqty / cfsellqty.
+        cf_buy = _parse_optional_int(p, ("cfbuyqty", "cfBuyQty")) or 0
+        cf_sell = _parse_optional_int(p, ("cfsellqty", "cfSellQty")) or 0
+        intraday_qty = qty - (cf_buy - cf_sell)
+
         lot_size = _resolve_lot_size(symbol, lot_size_lookup)
         if not lot_size:
             bad_symbols.add(symbol)
             continue
 
-        net_qty[symbol] = net_qty.get(symbol, 0) + qty // lot_size
+        net_qty[symbol] = net_qty.get(symbol, 0) + intraday_qty // lot_size
 
     for bad in bad_symbols:
         net_qty.pop(bad, None)
@@ -249,17 +263,32 @@ def reconcile(
     order_lots, bad_order_symbols = net_lots_by_symbol_from_orders(
         orders, lot_size_lookup, now_ts=now_ts, min_age_seconds=min_age_seconds
     )
+    all_order_lots = order_lots
+    if min_age_seconds > 0:
+        all_order_lots, _ = net_lots_by_symbol_from_orders(
+            orders, lot_size_lookup, now_ts=now_ts, min_age_seconds=0
+        )
     position_lots, bad_position_symbols = net_lots_by_symbol_from_positions(
         positions, lot_size_lookup
     )
 
     all_symbols = set(order_lots) | set(position_lots)
-    mismatches = [
-        Mismatch(symbol=sym, order_book_lots=order_lots.get(sym, 0),
-                  position_lots=position_lots.get(sym, 0))
-        for sym in sorted(all_symbols)
-        if order_lots.get(sym, 0) != position_lots.get(sym, 0)
-    ]
+    mismatches = []
+    for sym in sorted(all_symbols):
+        aged_lots = order_lots.get(sym, 0)
+        total_lots = all_order_lots.get(sym, 0)
+        pos_lots = position_lots.get(sym, 0)
+        # Accept either the pre-propagation aged order total OR the full order
+        # total (including < min_age_seconds fills) so an immediate position
+        # closeout does not falsely trip while the closing order is < 60s old.
+        if pos_lots != aged_lots and pos_lots != total_lots:
+            mismatches.append(
+                Mismatch(
+                    symbol=sym,
+                    order_book_lots=aged_lots,
+                    position_lots=pos_lots,
+                )
+            )
     unparseable = sorted(set(bad_order_symbols) | set(bad_position_symbols))
 
     return ReconciliationResult(mismatches=mismatches, unparseable_symbols=unparseable)

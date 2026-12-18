@@ -117,6 +117,7 @@ def place_order(
     price=0.0,
     variety="NORMAL",
     order_tag=None,
+    trigger_price=0.0,
 ):
     """symboltoken is accepted for call-site symmetry with the SmartAPI/
     Shoonya/Upstox signature but NOT used to place the order — Kite
@@ -128,7 +129,7 @@ def place_order(
     brokers' shared signature actually exposes today."""
     ensure_session()
     try:
-        return _kite_place_order(
+        kwargs = dict(
             tradingsymbol=tradingsymbol,
             symboltoken=symboltoken,
             exchange=exchange,
@@ -140,6 +141,9 @@ def place_order(
             variety=variety,
             order_tag=order_tag,
         )
+        if str(order_type or "").strip().upper() in ("SL", "SL-M"):
+            kwargs["trigger_price"] = trigger_price
+        return _kite_place_order(**kwargs)
     except KiteError as exc:
         raise BrokerError(f"Kite place_order failed: {exc}") from exc
 

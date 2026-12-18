@@ -80,6 +80,75 @@ function isFuturesReferenceVisible(now = new Date()) {
   return hour < 15 || (hour === 15 && minute < 15);
 }
 
+function isUsDaylightSavingTime(now = new Date()) {
+  const dt = now instanceof Date ? now : new Date(now);
+  if (!Number.isFinite(dt.getTime())) return false;
+  const nyEpochMinute = (target) => {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'America/New_York',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(target);
+    const part = (type) => Number(parts.find(p => p.type === type)?.value);
+    return Math.round(Date.UTC(part('year'), part('month') - 1, part('day'), part('hour'), part('minute')) / 60000);
+  };
+  const jan1 = new Date(Date.UTC(dt.getUTCFullYear(), 0, 1, 12, 0));
+  const nowUtcMinute = Math.floor(dt.getTime() / 60000);
+  const janUtcMinute = Math.floor(jan1.getTime() / 60000);
+  return (nyEpochMinute(dt) - nowUtcMinute) > (nyEpochMinute(jan1) - janUtcMinute);
+}
+
+function getCommodityMarketHours(now = new Date()) {
+  const isSummer = isUsDaylightSavingTime(now);
+  return {
+    open: '09:00',
+    close: isSummer ? '23:30' : '23:55',
+    openMinutes: 9 * 60,
+    closeMinutes: isSummer ? (23 * 60 + 30) : (23 * 60 + 55),
+    season: isSummer ? 'summer' : 'winter',
+  };
+}
+
+function getCommodityMarketCloseLabel(now = new Date()) {
+  return getCommodityMarketHours(now).close;
+}
+
+function getCommodityIntradayExitTime(now = new Date()) {
+  return isUsDaylightSavingTime(now) ? '23:15' : '23:40';
+}
+
+function getCommodityMarketSession(now = new Date()) {
+  const dt = now instanceof Date ? now : new Date(now);
+  if (!Number.isFinite(dt.getTime())) return 'UNKNOWN';
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Kolkata',
+    weekday: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(dt);
+  const weekday = String(parts.find(part => part.type === 'weekday')?.value || '');
+  if (weekday === 'Sat' || weekday === 'Sun') return 'MARKET_CLOSED';
+  const hour = Number(parts.find(part => part.type === 'hour')?.value);
+  const minute = Number(parts.find(part => part.type === 'minute')?.value);
+  if (!Number.isFinite(hour) || !Number.isFinite(minute)) return 'UNKNOWN';
+  const minuteOfDay = hour * 60 + minute;
+  const { openMinutes, closeMinutes } = getCommodityMarketHours(dt);
+  return (minuteOfDay >= openMinutes && minuteOfDay <= closeMinutes)
+    ? 'OPEN'
+    : 'MARKET_CLOSED';
+}
+
+window.isUsDaylightSavingTime = isUsDaylightSavingTime;
+window.getCommodityMarketHours = getCommodityMarketHours;
+window.getCommodityMarketCloseLabel = getCommodityMarketCloseLabel;
+window.getCommodityIntradayExitTime = getCommodityIntradayExitTime;
+window.getCommodityMarketSession = getCommodityMarketSession;
+
 // During the 15:20-15:30 IST CAS session, show the live CAS price in the same
 // normal #topbar-spot slot where brokers display it — never in a separate box.
 function resolveEquitySpotDisplay(d) {
@@ -521,10 +590,10 @@ function patchIndexTicker(d) {
   if (!ticker) return;
   startIndexTickerMotion(ticker);
   const active = String(d.symbol || 'NIFTY').trim().toUpperCase();
-  const indices = uniqueTickerIndices(d.allIndices)
-    .filter((idx) => String(idx.BackendSymbol || idx.Symbol || '').trim().toUpperCase() !== active);
+  const indices = uniqueTickerIndices(d.allIndices);
   const selectedNse = getNseIndexPin(active, indices);
-  const sensexIdx = selectedNse === 'SENSEX' ? null : indices.find((idx) => isSensexIndex(idx));
+  const sensexIdx = selectedNse === 'SENSEX' ? null : indices.find((idx) => isSensexIndex(idx)
+    && String(idx.BackendSymbol || idx.Symbol || '').trim().toUpperCase() !== active);
   const selectedWorld = getWorldIndexPin();
   const selectedFx = getFxBenchmarkPin();
   const expected = getCommodityTickerPins().map(key => `BM:${key}`)
@@ -681,6 +750,10 @@ function onSymbolPicked(val){
   if(val === '__other__'){
     const sym = prompt('Symbol to switch to (e.g. RELIANCE):');
     if(sym) switchActiveIndex(sym.trim().toUpperCase());
+    else {
+      const sel = document.getElementById('symbolSelect');
+      if (sel) sel.value = (window.AppState?.wsState?.symbol || 'NIFTY');
+    }
     return;
   }
   switchActiveIndex(val);
@@ -708,9 +781,27 @@ function setDashboardInstrumentMode(mode){
   }
   const slot = document.getElementById('commodity-dashboard-slot');
   if(nextMode === 'commodity'){
+    if (window.AppState?.feedState) {
+      AppState.feedState = {
+        ...AppState.feedState,
+        marketSession: window.commodityPrices?.getEffectiveMarketSession?.() || getCommodityMarketSession(),
+      };
+      if (typeof app !== 'undefined' && app.data?._updateFeedStatusDom) {
+        app.data._updateFeedStatusDom();
+      }
+    }
     if(window.commodityPrices) window.commodityPrices.open(window.commodityActiveSymbol);
   } else {
     if(window.commodityPrices) window.commodityPrices.close();
+    if (window.AppState?.feedState) {
+      AppState.feedState = {
+        ...AppState.feedState,
+        marketSession: window.AppState?.wsState?.marketSession || 'UNKNOWN',
+      };
+      if (typeof app !== 'undefined' && app.data?._updateFeedStatusDom) {
+        app.data._updateFeedStatusDom();
+      }
+    }
     if(nextMode === 'currency' && window.currencyRates) window.currencyRates.open(window.currencyActiveSymbol || 'USDINR');
     else if(window.currencyRates) window.currencyRates.close();
     if(window.commodityPrices){
@@ -1061,6 +1152,9 @@ function applyExpirySelection(d, selectedExpiry){
     if(d._primaryAtmGamma    !== undefined) d.atmGamma    = d._primaryAtmGamma;
     if(d._primaryAtmTheta    !== undefined) d.atmTheta    = d._primaryAtmTheta;
     if(d._primaryAtmVega     !== undefined) d.atmVega     = d._primaryAtmVega;
+    if(d._primarySyntheticFuture !== undefined) d.syntheticFuture = d._primarySyntheticFuture;
+    if(d._primarySyntheticBasis  !== undefined) d.syntheticBasis  = d._primarySyntheticBasis;
+    if(d._primaryIvSkewMetrics   !== undefined) d.ivSkewMetrics   = d._primaryIvSkewMetrics;
     if(d._primaryOiVelocity  !== undefined) d.oiVelocity  = d._primaryOiVelocity;
     // CAVEAT: greeks is ALSO a strike-keyed array, same exposure as chain
     // above — but unlike chain, the backend has no chains[expiry]-style
@@ -1119,6 +1213,9 @@ function applyExpirySelection(d, selectedExpiry){
   d._primaryAtmGamma    = d.atmGamma;
   d._primaryAtmTheta    = d.atmTheta;
   d._primaryAtmVega     = d.atmVega;
+  d._primarySyntheticFuture = d.syntheticFuture;
+  d._primarySyntheticBasis  = d.syntheticBasis;
+  d._primaryIvSkewMetrics   = d.ivSkewMetrics;
   d._primaryOiVelocity  = d.oiVelocity;
 
   d.chain = selectedChain;
@@ -1139,6 +1236,15 @@ function applyExpirySelection(d, selectedExpiry){
   if(meta.atmGamma    != null) d.atmGamma    = meta.atmGamma;
   if(meta.atmTheta    != null) d.atmTheta    = meta.atmTheta;
   if(meta.atmVega     != null) d.atmVega     = meta.atmVega;
+  if(meta.syntheticFuture !== undefined) d.syntheticFuture = meta.syntheticFuture;
+  if(meta.syntheticBasis  !== undefined) d.syntheticBasis  = meta.syntheticBasis;
+  if(meta.wingSkew25d !== undefined || meta.atmIvSkew !== undefined){
+    d.ivSkewMetrics = {
+      ...(d._primaryIvSkewMetrics || {}),
+      wingSkew25d: meta.wingSkew25d ?? null,
+      atmIvSkew: meta.atmIvSkew ?? null,
+    };
+  }
   // ── OI VELOCITY ──
   // d.oiVelocity was never swapped per expiry before this fix, so every
   // OI-Vel view (butterfly "OI Vel" tab, Greeks/GEX panel, right-panel

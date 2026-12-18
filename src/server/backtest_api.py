@@ -68,3 +68,38 @@ async def handle_backtest(
         "trades": trades, "equityCurve": equity_curve,
     })
 
+
+async def handle_chain_replay(
+    request: Any,
+    *,
+    default_symbol: str,
+):
+    """Return chronological option-chain frames for interactive UI replay."""
+    import asyncio
+
+    from backtest.chain_replay import build_chain_replay
+
+    symbol = (request.query.get("symbol") or default_symbol).strip().upper()
+    start = request.query.get("start") or None
+    end = request.query.get("end") or None
+    expiry = request.query.get("expiry") or None
+    raw_limit = request.query.get("limit")
+    try:
+        limit = 300 if raw_limit in (None, "") else max(10, min(1000, int(raw_limit)))
+    except ValueError:
+        limit = 300
+
+    try:
+        payload = await asyncio.to_thread(
+            build_chain_replay,
+            symbol,
+            start=start,
+            end=end,
+            expiry=expiry,
+            max_frames=limit,
+        )
+    except Exception as exc:
+        logger.error(f"[http] /api/chain-replay failed for {symbol}: {exc}")
+        return web.json_response({"error": str(exc)}, status=500)
+    return web.json_response(payload)
+

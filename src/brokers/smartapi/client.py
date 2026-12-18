@@ -1541,11 +1541,12 @@ def place_order(
     exchange,
     transaction_type,          # "BUY" | "SELL"
     quantity,
-    order_type="MARKET",       # "MARKET" | "LIMIT"
+    order_type="MARKET",       # "MARKET" | "LIMIT" | "SL" | "SL-M"
     product_type="INTRADAY",   # "INTRADAY" | "DELIVERY" | "MARGIN" | "CARRYFORWARD"
     price=0.0,
     variety="NORMAL",
     order_tag=None,
+    trigger_price=0.0,
 ):
     """
     Places a REAL order on the logged-in AngelOne account via the same
@@ -1585,21 +1586,30 @@ def place_order(
             )
             return existing
 
+    normalized_type = str(order_type or "MARKET").strip().upper()
+    smartapi_order_type = {
+        "MARKET": "MARKET",
+        "LIMIT": "LIMIT",
+        "SL": "STOPLOSS_LIMIT",
+        "SL-M": "STOPLOSS_MARKET",
+    }.get(normalized_type, normalized_type)
     order_params = {
         "variety": variety,
         "tradingsymbol": tradingsymbol,
         "symboltoken": symboltoken,
         "transactiontype": transaction_type,
         "exchange": exchange,
-        "ordertype": order_type,
+        "ordertype": smartapi_order_type,
         "producttype": product_type,
         "duration": "DAY",
-        "price": str(price) if order_type == "LIMIT" else "0",
+        "price": str(price) if normalized_type in ("LIMIT", "SL") else "0",
         "squareoff": "0",
         "stoploss": "0",
         "quantity": str(quantity),
         "ordertag": tag,
     }
+    if normalized_type in ("SL", "SL-M"):
+        order_params["triggerprice"] = str(trigger_price)
 
     try:
         result = _session.call("placeOrderFullResponse", order_params)

@@ -22,10 +22,52 @@ from application.payload_builders.market_rows import (
 from application.payload_builders.greeks import (
     build_greeks_rows as _greeks_rows_from_table,
 )
+from decision.types import T as _DECISION_T
 from oi.footprint_score import compute_footprint_score
+from oi.chain_metrics import compute_iv_skew_metrics, compute_synthetic_future
 from market.expiry.service import make_expiry_manager
 
 logger = logging.getLogger(__name__)
+
+
+def format_synthetic_future_details(details: dict | None) -> dict | None:
+    """Serialize raw synthetic-futures diagnostics into the shared UI shape."""
+    if not isinstance(details, dict) or details.get("price") is None:
+        return None
+    return {
+        "price": _nullable_r(details.get("price"), 2),
+        "basis": _nullable_r(details.get("basis"), 2),
+        "strike": details.get("strike"),
+        "priceBasis": str(details.get("price_basis") or "unavailable"),
+        "strikesUsed": _to_int(details.get("strikes_used", 0)),
+    }
+
+
+def format_iv_skew_metrics(skew_metrics: dict | None) -> dict:
+    """Serialize raw IV-skew metrics into the shared UI camelCase shape."""
+    src = skew_metrics if isinstance(skew_metrics, dict) else {}
+    return {
+        "atmCeIv": _nullable_r(src.get("atm_ce_iv"), 2),
+        "atmPeIv": _nullable_r(src.get("atm_pe_iv"), 2),
+        "atmIvSkew": _nullable_r(src.get("atm_iv_skew"), 2),
+        "otmPutIv25d": _nullable_r(src.get("otm_put_iv_25d"), 2),
+        "otmCallIv25d": _nullable_r(src.get("otm_call_iv_25d"), 2),
+        "wingSkew25d": _nullable_r(src.get("wing_skew_25d"), 2),
+        "smileSlope": _nullable_r(src.get("smile_slope"), 2),
+        "skewRegime": str(src.get("skew_regime") or "Unavailable"),
+    }
+
+
+def classify_pcr_contrarian(pcr_value) -> str:
+    """Classify Put-Call Ratio against shared contrarian extremes."""
+    pcr_val = _nullable_r(pcr_value, 2)
+    if pcr_val is None or pcr_val <= 0:
+        return "Normal"
+    if pcr_val >= _DECISION_T.PCR_CONTRARIAN_HIGH:
+        return "Overbought"
+    if pcr_val <= _DECISION_T.PCR_CONTRARIAN_LOW:
+        return "Oversold"
+    return "Normal"
 
 
 def build_extra_chains(extra_chains, EXPIRY, spot):
@@ -64,10 +106,27 @@ def build_extra_chains(extra_chains, EXPIRY, spot):
             # for the four ATM Greeks scalars.
             ex_greeks = _greeks_rows_from_table(ex_ctx.get("greeks_table"))
             ex_greeks_atm = next((g for g in ex_greeks if g["strike"] == ex_atm), None)
+            ex_spot_val = _r(ex_ctx.get("spot", spot), 2)
+            ex_syn = ex_ctx.get("synthetic_future_details") or compute_synthetic_future(
+                ex_df_clean,
+                spot=ex_spot_val,
+                atm_strike=ex_atm,
+                dte=ex_dte,
+            )
+            ex_skew = ex_ctx.get("iv_skew_metrics") or compute_iv_skew_metrics(
+                ex_df_clean,
+                greeks_table=ex_ctx.get("greeks_table"),
+                spot=ex_spot_val,
+                atm_strike=ex_atm,
+            )
             additions[f"__meta__{exp_str}"] = {
                 "expiry": exp_str,
                 "dte": _to_int(ex_dte),
                 "atm": ex_atm,
+                "syntheticFuture": _nullable_r(ex_ctx.get("synthetic_future", ex_syn.get("price")), 2),
+                "syntheticBasis": _nullable_r(ex_ctx.get("synthetic_basis", ex_syn.get("basis")), 2),
+                "wingSkew25d": _nullable_r(ex_skew.get("wing_skew_25d"), 2),
+                "atmIvSkew": _nullable_r(ex_skew.get("atm_iv_skew"), 2),
                 "atmCeIV": atm_row["ceIV"] if atm_row else None,
                 "atmPeIV": atm_row["peIV"] if atm_row else None,
                 "atmIV": _nullable_r((atm_row["ceIV"] + atm_row["peIV"]) / 2, 2)
@@ -96,6 +155,42 @@ def build_extra_chains(extra_chains, EXPIRY, spot):
         except Exception as _ec_err:
             logger.warning(f"[export_dashboard_json] extra_chains build failed for {exp_str}: {_ec_err}")
     return additions
+
+
+def build_iv_term_structure(payload: dict, chain_meta: dict) -> list[dict]:
+    """Assemble sorted cross-expiry ATM IV & skew points for term-structure display."""
+    points = []
+    seen = set()
+    primary_expiry = str(payload.get("expiry") or "")
+    primary_skew = (payload.get("ivSkewMetrics") or {}) if isinstance(payload.get("ivSkewMetrics"), dict) else {}
+    if primary_expiry:
+        seen.add(primary_expiry)
+        points.append({
+            "expiry": primary_expiry,
+            "dte": _to_int(payload.get("dte")),
+            "atmIV": _nullable_r(payload.get("atmIV"), 2),
+            "atmCeIV": _nullable_r(payload.get("atmCeIV"), 2),
+            "atmPeIV": _nullable_r(payload.get("atmPeIV"), 2),
+            "straddle": _nullable_r(payload.get("straddle"), 2),
+            "wingSkew25d": _nullable_r(primary_skew.get("wingSkew25d"), 2),
+            "isPrimary": True,
+        })
+    for exp_str, meta in (chain_meta or {}).items():
+        if not exp_str or exp_str in seen or not isinstance(meta, dict):
+            continue
+        seen.add(exp_str)
+        points.append({
+            "expiry": str(exp_str),
+            "dte": _to_int(meta.get("dte")),
+            "atmIV": _nullable_r(meta.get("atmIV"), 2),
+            "atmCeIV": _nullable_r(meta.get("atmCeIV"), 2),
+            "atmPeIV": _nullable_r(meta.get("atmPeIV"), 2),
+            "straddle": _nullable_r(meta.get("straddle"), 2),
+            "wingSkew25d": _nullable_r(meta.get("wingSkew25d"), 2),
+            "isPrimary": False,
+        })
+    points.sort(key=lambda item: (item["dte"], item["expiry"]))
+    return points
 
 
 def build_vol_oi_ratios(chain_rows, lot_size: int = 1):

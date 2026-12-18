@@ -25,11 +25,14 @@ class LiveTradingConfig:
     max_lots_per_order: int
     max_orders_per_minute: int
     reconcile_seconds: int
+    max_slice_lots: int | None = None
 
     @classmethod
     def from_environment(
         cls, project_root: Path, environment: Mapping[str, str] = os.environ
     ) -> LiveTradingConfig:
+        raw_slice = str(environment.get("LIVE_MAX_SLICE_LOTS", "")).strip()
+        max_slice_lots = int(raw_slice) if raw_slice.isdigit() and int(raw_slice) > 0 else None
         return cls(
             enabled=environment.get("LIVE_TRADING_ENABLED", "").strip().lower()
             == "true",
@@ -39,6 +42,7 @@ class LiveTradingConfig:
                 environment.get("LIVE_MAX_ORDERS_PER_MINUTE", "5")
             ),
             reconcile_seconds=int(environment.get("POSITION_RECONCILE_SECONDS", "120")),
+            max_slice_lots=max_slice_lots,
         )
 
     def report(self, emit: Callable[[str], Any]) -> None:
@@ -173,6 +177,7 @@ def build_live_trading_runtime(
         get_positions=get_positions,
         get_order_book=get_order_book,
         order_store=LiveOrderStore(max_entries=500),
+        max_slice_lots=config.max_slice_lots,
     )
     supervisor_holder: dict[str, LiveTradingSupervisor] = {}
     submission = OrderSubmissionService(

@@ -584,7 +584,11 @@ class UiControls {
   if(this.dashboardDestination !== prevDestination || (detailsEl && detailsEl.id === 'strategy-simulator-card')){
     const invokerSelector = id === 'strategy-simulator-card'
       ? '.dd-strategy-jump'
-      : (id === 'zone-advanced-analytics' ? '.decision-confirmation-chip' : null);
+      : id === 'zone-advanced-analytics'
+        ? '.decision-confirmation-chip'
+        : id === 'zone-capital-flow'
+          ? '.glance-chip--action'
+          : null;
     this._jumpReturnState = {
       destination: prevDestination,
       dashboardWorkspace: prevWorkspace,

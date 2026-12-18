@@ -212,6 +212,20 @@ def test_pe_writing_is_bullish():
     assert score > 0
 
 
+def test_oi_velocity_caps_active_signals_without_dropping_score():
+    rows = [
+        {"window": 5, "strike": 24000 + offset * 50, "ceNow": 1_000_000, "ceDOI": 250_000,
+         "peNow": 1_000_000, "peDOI": 250_000}
+        for offset in range(-4, 5)
+    ]
+    out = DecisionResult()
+    score_oi_velocity(_vel_df(rows=rows), spot=24000, step=50, out=out)
+    assert len(out.oi_annotations) == 9
+    assert len(out.active_signals) == 4
+    assert sum(1 for sig in out.active_signals if ":ce:" in sig.signal_id) == 2
+    assert sum(1 for sig in out.active_signals if ":pe:" in sig.signal_id) == 2
+
+
 def test_window_filter_selects_only_matching_rows():
     # Same strike, opposite signals at the 5-min vs 15-min window — proves
     # the `window` param actually filters rather than averaging everything
@@ -309,6 +323,43 @@ def test_combined_view_does_not_label_two_sided_writing_as_bullish():
     assert combined_view("Short Covering", "Short Covering", 5, 5) == "Mixed / Neutral"
     assert combined_view("Short Covering", "Writing BuildUp", 5, 5) == "Strong Bullish"
     assert combined_view("Writing BuildUp", "Short Covering", 5, 5) == "Strong Bearish"
+    assert combined_view("Buying BuildUp", "Writing BuildUp", 5, 5) == "Strong Bullish"
+    assert combined_view("Writing BuildUp", "Buying BuildUp", 5, 5) == "Strong Bearish"
+    assert combined_view("Buying BuildUp", "Long Unwinding", 5, 5) == "Bullish"
+    assert combined_view("Long Unwinding", "Buying BuildUp", 5, 5) == "Bearish"
+    assert combined_view("Buying BuildUp", "Short Covering", 5, 5) == "Mixed / Neutral"
+
+
+def test_effective_pcr_accounts_for_ce_and_pe_buying_contrarily():
+    from decision.basic_scores import effective_pcr, score_pcr
+
+    # Raw PCR = 80k / 120k = 0.67 (would look bearish), but 60k of CE OI is
+    # CE Buying BuildUp (bullish) -> effective PCR = 140k / 60k = 2.33 (bullish).
+    ce_buy_master = pd.DataFrame([
+        {
+            "strike": 24000, "ce_oi": 120_000, "pe_oi": 80_000,
+            "ce_oi_chg": 60_000, "pe_oi_chg": 20_000,
+            "ce_signal": "Buying BuildUp", "pe_signal": "Writing BuildUp",
+        },
+    ])
+    eff_bull, meta_bull = effective_pcr(80_000 / 120_000, ce_buy_master)
+    assert eff_bull > 1.4
+    assert score_pcr(eff_bull) == 1.0
+    assert meta_bull["adjusted"] is True
+
+    # Raw PCR = 120k / 80k = 1.50 (would look bullish), but 60k of PE OI is
+    # PE Buying BuildUp (bearish) -> effective PCR = 60k / 140k = 0.43 (bearish).
+    pe_buy_master = pd.DataFrame([
+        {
+            "strike": 24000, "ce_oi": 80_000, "pe_oi": 120_000,
+            "ce_oi_chg": 20_000, "pe_oi_chg": 60_000,
+            "ce_signal": "Writing BuildUp", "pe_signal": "Buying BuildUp",
+        },
+    ])
+    eff_bear, meta_bear = effective_pcr(120_000 / 80_000, pe_buy_master)
+    assert eff_bear < 0.6
+    assert score_pcr(eff_bear) == -1.0
+    assert meta_bear["adjusted"] is True
 
 
 def test_decision_engine_does_not_dilute_active_oi_velocity_with_flat_strikes():

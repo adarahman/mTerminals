@@ -253,3 +253,25 @@ def test_velocity_resets_when_provider_boundary_oi_differs(tmp_path, monkeypatch
     )
 
     assert result.empty
+
+
+def test_get_oi_velocity_accepts_master_lowercase_strike_schema(tmp_path, monkeypatch):
+    log_path = tmp_path / "velocity.parquet"
+    monkeypatch.setattr(oi_analysis, "_HISTORY_MEM", DirtyFrameStore())
+    now = pd.Timestamp.now()
+    old = _snapshot(now - timedelta(minutes=5))
+    oi_analysis.append_json_history(old, log_path=str(log_path), flush_interval_seconds=3600)
+
+    # Simulate er.master schema where strike is lowercase and OI is already lot-scaled.
+    master = pd.DataFrame([{
+        "strike": 24500, "ce_oi": 150 * 25, "pe_oi": 160 * 25, "ce_ltp": 11, "pe_ltp": 12,
+    }])
+    result = oi_analysis.get_oi_velocity(
+        master, "NIFTY", "2026-08-13", windows=(5,), lot_size=25,
+        log_path=str(log_path),
+    )
+
+    assert len(result) == 1
+    assert result.iloc[0]["strike"] == 24500
+    assert result.iloc[0]["ceNow"] == 150 * 25
+    assert result.iloc[0]["ceDOI"] > 0

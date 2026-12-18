@@ -74,11 +74,43 @@ def test_net_lots_from_orders_flags_unresolvable_lot_size():
 def test_net_lots_from_positions_uses_symbolname_fallback():
     positions = [
         {"netqty": "50", "symbolname": "NIFTY24OCT23000CE"},
-        {"netqty": "-30", "tradingsymbol": "BANKNIFTY24OCT48000PE"},
+        {"netqty": "-30", "tradingsymbol": "BANKNIFTY24OCT48000PE", "symbolname": "BANKNIFTY"},
     ]
     net, bad = position_reconciler.net_lots_by_symbol_from_positions(positions, LOT_SIZES)
     assert net == {"NIFTY24OCT23000CE": 2, "BANKNIFTY24OCT48000PE": -2}
     assert bad == []
+
+
+def test_reconcile_handles_recent_exit_and_carry_forward_without_false_mismatch():
+    now = 10_000.0
+    # Older open BUY + recent (<60s) SELL exit -> position book already at 0
+    orders = [
+        {"tradingsymbol": "NIFTY15DEC2625950PE", "transactiontype": "BUY",
+         "filledshares": "1000", "orderstatus": "complete", "updatetime": now - 600},
+        {"tradingsymbol": "NIFTY15DEC2625950PE", "transactiontype": "SELL",
+         "filledshares": "1000", "orderstatus": "complete", "updatetime": now - 10},
+    ]
+    positions = [
+        {"netqty": "0", "tradingsymbol": "NIFTY15DEC2625950PE", "symbolname": "NIFTY"},
+    ]
+    res_exit = position_reconciler.reconcile(
+        orders, positions, LOT_SIZES, now_ts=now, min_age_seconds=60
+    )
+    assert res_exit.clean
+
+    # Overnight carry-forward short (-40 lots) closed by today's +40 BUY
+    cf_orders = [
+        {"tradingsymbol": "NIFTY15DEC2625950PE", "transactiontype": "BUY",
+         "filledshares": "1000", "orderstatus": "complete", "updatetime": now - 300},
+    ]
+    cf_positions = [
+        {"netqty": "0", "cfbuyqty": "0", "cfsellqty": "1000",
+         "tradingsymbol": "NIFTY15DEC2625950PE", "symbolname": "NIFTY"},
+    ]
+    res_cf = position_reconciler.reconcile(
+        cf_orders, cf_positions, LOT_SIZES, now_ts=now, min_age_seconds=60
+    )
+    assert res_cf.clean
 
 
 # ── reconcile() diff logic ───────────────────────────────────────────────

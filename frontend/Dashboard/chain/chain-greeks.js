@@ -171,7 +171,7 @@ ChainView.prototype.renderGreeksGex = function(view) {
     <th style="width:64px;">IV% <small>CE/PE</small></th>
     <th style="text-align:left;width:22%;">CE ${f.label}</th>
     <th style="text-align:left;width:22%;">PE ${f.label}</th>
-    <th style="text-align:left;padding-left:10px;width:28%;">Net GEX</th>
+    <th style="text-align:left;padding-left:6px;width:28%;">Net GEX</th>
     <th style="width:50px;text-align:center;">Regime</th>
   </tr></thead><tbody>`;
   greeks.forEach(g=>{
@@ -188,7 +188,7 @@ ChainView.prototype.renderGreeksGex = function(view) {
       <td style="white-space:nowrap;"><span style="color:var(--red);">${fmtN(cRow.ceIV,2)}</span> / <span style="color:var(--green);">${fmtN(cRow.peIV,2)}</span></td>
       <td>${miniBar(ceV,maxGrk,f.ceClr,f.fmt)}</td>
       <td>${miniBar(peV,maxGrk,f.peClr,f.fmt)}</td>
-      <td style="padding-left:10px;">${miniBar(gexV,maxGex,gexV>=0?'var(--blue)':'var(--red)',v=>fmtN(v,3)+'B')}</td>
+      <td style="padding-left:6px;">${miniBar(gexV,maxGex,gexV>=0?'var(--blue)':'var(--red)',v=>fmtN(v,3)+'B')}</td>
       <td style="text-align:center;color:${gexV>=0?'var(--blue)':'var(--red)'};font-weight:600;">${gexV>=0?'Long':'Short'}</td>
     </tr>`;
   });

@@ -26,6 +26,17 @@ Dedicated `frontend/PriceChart/` modules separate:
 
 The Dashboard synchronizes rather than embedding the full engine.
 
+### OI & Key-Level Overlays
+
+For underlying charts (`EQ` and `MCX_FUT`), `ModalManager` forwards active
+option-chain key levels (`ceWall`, `peWall`, `maxPain`, `gammaFlip`) to
+`PriceChartEngine.setOiLevels()`. `ChartRenderer.drawOiLevels()` plots dashed
+reference lines, anti-collision plot tags, and right-axis pills whenever a
+level falls within the visible price bounds (`[y0, y1]`) without distorting
+candle auto-scaling. Overlays are toggleable via `#pc-oi-quick` /
+`#pc-oi-toggle` (`showOiLevels` in `priceChartSettings.v2`) and cleared on
+individual `OPT`, currency, and benchmark charts.
+
 ## Contract
 
 - Dedicated surface/tab.

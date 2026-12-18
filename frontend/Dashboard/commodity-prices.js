@@ -40,6 +40,9 @@ class CommodityPricesView {
     this.quoteCache = new Map();
     this.chainCache = new Map();
     this.optionsUnavailableUntil = new Map();
+    this.marketSession = 'UNKNOWN';
+    this._marketSessionAt = 0;
+    this.sessionHours = null;
   }
 
   open(symbol) {
@@ -73,7 +76,9 @@ class CommodityPricesView {
       this.fallbackPollIntervalMs,
     );
     this.chainTimer = window.setInterval(() => {
-      if (!document.hidden) this._refreshOptionChain(this.symbol);
+      if (document.hidden) return;
+      if (this._isMarketClosed() && this.latestChainPayload) return;
+      this._refreshOptionChain(this.symbol);
     }, 10000);
     this.refreshNews();
     this.newsTimer = window.setInterval(() => {
@@ -243,27 +248,100 @@ class CommodityPricesView {
     if (element) element.textContent = value;
   }
 
+  _applyMarketSessionMetadata(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    if (payload.sessionHours && typeof payload.sessionHours === 'object') {
+      this.sessionHours = payload.sessionHours;
+    }
+    const nextSession = String(payload.marketSession || '').trim().toUpperCase();
+    if (['OPEN', 'MARKET_CLOSED', 'HOLIDAY'].includes(nextSession)) {
+      this.marketSession = nextSession;
+      this._marketSessionAt = Date.now();
+    }
+  }
+
+  getEffectiveMarketSession() {
+    const now = Date.now();
+    if (this.marketSession && this.marketSession !== 'UNKNOWN'
+        && (now - (this._marketSessionAt || 0)) < 60000) {
+      return this.marketSession;
+    }
+    if (typeof getCommodityMarketSession === 'function') {
+      return getCommodityMarketSession();
+    }
+    return this.marketSession || 'UNKNOWN';
+  }
+
+  _isMarketClosed() {
+    const session = this.getEffectiveMarketSession();
+    return session === 'MARKET_CLOSED' || session === 'HOLIDAY';
+  }
+
+  _syncPriceStatusPill({ live = false, stale = false, error = '', provider = '', staleMsg = '' } = {}) {
+    const status = document.getElementById('commodity-price-status');
+    const session = this.getEffectiveMarketSession();
+    if (session === 'HOLIDAY') {
+      if (status) {
+        status.dataset.tone = 'closed';
+        status.dataset.status = 'holiday';
+        status.textContent = 'HOLIDAY';
+        status.title = 'MCX market holiday — showing last session quote';
+      }
+      return session;
+    }
+    if (session === 'MARKET_CLOSED') {
+      const openLabel = this.sessionHours?.open || '09:00';
+      const closeLabel = this.sessionHours?.close
+        || (typeof getCommodityMarketCloseLabel === 'function' ? getCommodityMarketCloseLabel() : '23:55');
+      if (status) {
+        status.dataset.tone = 'closed';
+        status.dataset.status = 'market-closed';
+        status.textContent = 'MARKET CLOSED';
+        status.title = `MCX market closed (opens ${openLabel} IST · closes ${closeLabel} IST)`;
+      }
+      return session;
+    }
+    if (status) {
+      if (live) {
+        status.dataset.tone = 'live';
+        status.dataset.status = 'live';
+        status.textContent = 'LIVE';
+        status.title = `Live MCX quote via ${provider || this.latestProvider || 'active provider'}`;
+      } else if (stale) {
+        status.dataset.tone = 'stale';
+        status.dataset.status = 'stale';
+        status.textContent = 'STALE';
+        status.title = staleMsg || 'Commodity feed stale — recovering via REST.';
+      } else if (error) {
+        const hasLastGoodQuote = !!this.latestQuote;
+        status.dataset.tone = hasLastGoodQuote ? 'stale' : 'error';
+        status.dataset.status = hasLastGoodQuote ? 'stale' : 'unavailable';
+        status.textContent = hasLastGoodQuote ? 'STALE' : 'UNAVAILABLE';
+        status.title = error;
+      }
+    }
+    return session;
+  }
+
   _markSelectedCommodityFeedFresh(symbol) {
     if (typeof app !== 'undefined' && app.data
         && typeof app.data.markExternalCommodityQuote === 'function') {
-      app.data.markExternalCommodityQuote(symbol);
+      app.data.markExternalCommodityQuote(symbol, this.getEffectiveMarketSession());
     }
   }
 
   _reportQuoteStale(symbol, ageMs) {
     if (typeof window !== 'undefined' && window.dashboardInstrumentMode !== 'commodity') return;
     if (symbol && symbol !== this.symbol) return;
+    if (this._isMarketClosed()) {
+      this._syncPriceStatusPill();
+      return;
+    }
     const staleSec = Number.isFinite(ageMs) ? Math.max(1, Math.round(ageMs / 1000)) : null;
     const msg = staleSec !== null
       ? `Commodity feed stale (${staleSec}s without live tick) — recovering via REST.`
       : 'Commodity feed stale — recovering via REST.';
-    const status = document.getElementById('commodity-price-status');
-    if (status) {
-      status.dataset.tone = 'stale';
-      status.dataset.status = 'stale';
-      status.textContent = 'STALE';
-      status.title = msg;
-    }
+    this._syncPriceStatusPill({ stale: true, staleMsg: msg });
     const sourceStatus = document.querySelector('.data-source-status-pill');
     if (sourceStatus) {
       sourceStatus.textContent = 'STALE';
@@ -279,6 +357,11 @@ class CommodityPricesView {
     const now = Date.now();
     const liveAgeMs = this.lastLiveQuoteAt ? Math.max(0, now - this.lastLiveQuoteAt) : Infinity;
     const restAgeMs = this.lastRestQuoteAt ? Math.max(0, now - this.lastRestQuoteAt) : Infinity;
+    if (this._isMarketClosed()) {
+      this._syncPriceStatusPill();
+      if (this.latestQuote && restAgeMs < 60000) return Promise.resolve(false);
+      return this._refreshQuote(targetSymbol);
+    }
     const wsFresh = liveAgeMs < this.wsStaleThresholdMs;
     if (wsFresh) {
       if (restAgeMs < this.restContextIntervalMs) return Promise.resolve(false);
@@ -313,6 +396,11 @@ class CommodityPricesView {
     this.latestQuote = cachedQuoteIsFresh ? { ...cached.quote } : null;
     this.latestProvider = cachedQuoteIsFresh ? cached.provider : '';
     this._setText('commodity-price-ltp', cachedQuoteIsFresh ? this._format(cached.quote.LTP) : '—');
+    const priceRow = document.querySelector('.commodity-topbar-price-row');
+    if (priceRow) {
+      priceRow.setAttribute('aria-label', `Open ${symbol} price chart`);
+      priceRow.title = `Click to open ${symbol} live chart`;
+    }
     const ltp = document.getElementById('commodity-price-ltp');
     if (ltp) ltp.classList.remove('up', 'down');
     const change = document.getElementById('commodity-price-change');
@@ -337,14 +425,18 @@ class CommodityPricesView {
     ].forEach((id) => this._setText(id, '—'));
     this._setText('commodity-price-lot-size', cachedQuoteIsFresh
       ? this._format(cached.quote.LotSize, 0) : '—');
-    const priceStatus = document.getElementById('commodity-price-status');
-    if (priceStatus) {
-      priceStatus.dataset.tone = cachedQuoteIsFresh ? 'stale' : '';
-      priceStatus.dataset.status = cachedQuoteIsFresh ? 'stale' : 'connecting';
-      priceStatus.textContent = cachedQuoteIsFresh ? 'UPDATING' : 'CONNECTING';
-      priceStatus.title = cachedQuoteIsFresh
-        ? `Showing the latest ${symbol} quote while refreshing the feed.`
-        : `Waiting for ${symbol} quote.`;
+    if (this._isMarketClosed()) {
+      this._syncPriceStatusPill();
+    } else {
+      const priceStatus = document.getElementById('commodity-price-status');
+      if (priceStatus) {
+        priceStatus.dataset.tone = cachedQuoteIsFresh ? 'stale' : '';
+        priceStatus.dataset.status = cachedQuoteIsFresh ? 'stale' : 'connecting';
+        priceStatus.textContent = cachedQuoteIsFresh ? 'UPDATING' : 'CONNECTING';
+        priceStatus.title = cachedQuoteIsFresh
+          ? `Showing the latest ${symbol} quote while refreshing the feed.`
+          : `Waiting for ${symbol} quote.`;
+      }
     }
     this._setText('commodity-updated-time', cachedQuoteIsFresh
       ? new Date(cached.receivedAt).toLocaleTimeString('en-IN', {
@@ -539,13 +631,7 @@ class CommodityPricesView {
       changeElement.classList.toggle('down', Number.isFinite(percent) && percent < 0);
     }
     this._setText('commodity-price-lot-size', this._format(quote.LotSize, 0));
-    const status = document.getElementById('commodity-price-status');
-    if (status) {
-      status.dataset.tone = 'live';
-      status.dataset.status = 'live';
-      status.textContent = 'LIVE';
-      status.title = `Live MCX quote via ${this.latestProvider || 'active provider'}`;
-    }
+    this._syncPriceStatusPill({ live: true, provider: this.latestProvider });
     this._setText('commodity-updated-time', new Date().toLocaleTimeString('en-IN', {
       timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit',
     }));
@@ -564,11 +650,16 @@ class CommodityPricesView {
     if (window.dashboardInstrumentMode !== 'commodity') return;
     const sharedData = this._projectSharedData(this._toSharedDashboardData());
     const chainView = typeof app !== 'undefined' && app.chain;
-    if (chainView && typeof chainView.patchCommodityMiniChart === 'function') {
+    const hasDecisionSec = Boolean(document.getElementById('sec-decision'));
+    const riskPlanEditing = Boolean(document.querySelector('[data-risk-plan]:focus-within'));
+    if (chainView && typeof chainView.patchCommodityMiniChart === 'function'
+        && (!hasDecisionSec || riskPlanEditing)) {
       chainView.patchCommodityMiniChart(sharedData);
     }
-    if (chainView && typeof chainView.refreshDecisionBoxGuarded === 'function'
-        && document.getElementById('sec-decision')) {
+    if (chainView && typeof chainView.patchTopBarSynSegment === 'function') {
+      chainView.patchTopBarSynSegment(sharedData);
+    }
+    if (chainView && typeof chainView.refreshDecisionBoxGuarded === 'function' && hasDecisionSec) {
       chainView.refreshDecisionBoxGuarded(sharedData);
     }
     if (document.getElementById('strategy-simulator-card')?.open) {
@@ -1165,6 +1256,7 @@ class CommodityPricesView {
         { cache: 'no-store', signal: controller.signal }
       );
       const payload = await response.json();
+      this._applyMarketSessionMetadata(payload);
       if (!response.ok) {
         throw new Error(payload.error || `Quote request failed (${response.status}).`);
       }
@@ -1230,12 +1322,7 @@ class CommodityPricesView {
           ? Number(quote.LotSize).toLocaleString('en-IN')
           : 'Unavailable'
       );
-      if (status) {
-        status.dataset.tone = 'live';
-        status.dataset.status = 'live';
-        status.textContent = 'LIVE';
-        status.title = `Live MCX quote via ${payload.provider || 'active provider'}`;
-      }
+      this._syncPriceStatusPill({ live: true, provider: payload.provider });
       const sourceStatus = document.querySelector('.data-source-status-pill');
       if (sourceStatus) {
         sourceStatus.textContent = 'AVAILABLE';
@@ -1252,17 +1339,23 @@ class CommodityPricesView {
           ? 'Commodity quote request timed out.'
           : error.message || 'MCX quote unavailable.';
         const hasLastGoodQuote = !!this.latestQuote;
-        status.dataset.tone = hasLastGoodQuote ? 'stale' : 'error';
-        status.dataset.status = hasLastGoodQuote ? 'stale' : 'unavailable';
-        status.textContent = hasLastGoodQuote ? 'STALE' : 'UNAVAILABLE';
-        status.title = error.name === 'AbortError'
-          ? 'Commodity quote timed out. It will retry automatically.'
-          : this.latestQuoteError;
+        if (this._isMarketClosed()) {
+          this._syncPriceStatusPill();
+        } else {
+          this._syncPriceStatusPill({ error: error.name === 'AbortError'
+            ? 'Commodity quote timed out. It will retry automatically.'
+            : this.latestQuoteError });
+        }
         const sourceStatus = document.querySelector('.data-source-status-pill');
         if (sourceStatus) {
-          sourceStatus.textContent = hasLastGoodQuote ? 'STALE' : 'UNAVAILABLE';
-          sourceStatus.dataset.status = hasLastGoodQuote ? 'stale' : 'api-unavailable';
-          sourceStatus.title = this.latestQuoteError;
+          if (this._isMarketClosed() && hasLastGoodQuote) {
+            sourceStatus.textContent = 'AVAILABLE';
+            sourceStatus.dataset.status = 'available';
+          } else {
+            sourceStatus.textContent = hasLastGoodQuote ? 'STALE' : 'UNAVAILABLE';
+            sourceStatus.dataset.status = hasLastGoodQuote ? 'stale' : 'api-unavailable';
+            sourceStatus.title = this.latestQuoteError;
+          }
         }
         if (!hasLastGoodQuote) {
           this._setText('commodity-price-ltp', '—');
@@ -1307,6 +1400,7 @@ class CommodityPricesView {
         cache: 'no-store', signal: controller.signal,
       });
       const payload = await response.json();
+      this._applyMarketSessionMetadata(payload);
       if (!response.ok) {
         if (response.status === 404 && /no MCX option expiries/i.test(payload.error || '')) {
           if (window.dashboardInstrumentMode === 'commodity' && symbol === this.symbol
@@ -1388,11 +1482,13 @@ class CommodityPricesView {
         }
         if (!cachedMatchesRequest) this._clearOptionChain();
         if (this.chainRetryTimer !== null) window.clearTimeout(this.chainRetryTimer);
-        this.chainRetryTimer = window.setTimeout(() => {
-          this.chainRetryTimer = null;
-          if (window.dashboardInstrumentMode === 'commodity' && symbol === this.symbol
-              && requestedExpiry === this.expiry) this._refreshOptionChain(symbol);
-        }, 2500);
+        if (!this._isMarketClosed()) {
+          this.chainRetryTimer = window.setTimeout(() => {
+            this.chainRetryTimer = null;
+            if (window.dashboardInstrumentMode === 'commodity' && symbol === this.symbol
+                && requestedExpiry === this.expiry) this._refreshOptionChain(symbol);
+          }, 2500);
+        }
       }
     }
     finally {
@@ -1627,7 +1723,33 @@ class CommodityPricesView {
       }
       rowsByStrike.set(row.strike, row);
     });
-    const chain = Array.from(rowsByStrike.values()).sort((a, b) => a.strike - b.strike);
+    const footprintScores = rawChain.footprint_scores && typeof rawChain.footprint_scores === 'object'
+      ? rawChain.footprint_scores
+      : {};
+    const footprintFactors = rawChain.footprint_factors && typeof rawChain.footprint_factors === 'object'
+      ? rawChain.footprint_factors
+      : {};
+    const rankedFootprintByStrike = new Map(
+      (Array.isArray(rawChain.footprint_ranked) ? rawChain.footprint_ranked : [])
+        .map(item => [Number(item.strike), Number(item.footprintScore)])
+        .filter(([k, v]) => Number.isFinite(k) && Number.isFinite(v))
+    );
+    const chain = Array.from(rowsByStrike.values()).sort((a, b) => a.strike - b.strike).map((row) => {
+      const strikeKey = String(row.strike);
+      const explicitScore = footprintScores[strikeKey];
+      const fallbackScore = rankedFootprintByStrike.get(Number(row.strike));
+      const footprintScore = explicitScore != null && Number.isFinite(Number(explicitScore))
+        ? Number(explicitScore)
+        : (fallbackScore != null ? fallbackScore : null);
+      const factors = footprintFactors[strikeKey] && typeof footprintFactors[strikeKey] === 'object'
+        ? footprintFactors[strikeKey]
+        : null;
+      return {
+        ...row,
+        footprintScore,
+        ...(factors ? { footprintFactors: factors } : {}),
+      };
+    });
     const hasCeOiChangeData = chain.some(row => row.ceChgOI != null);
     const hasPeOiChangeData = chain.some(row => row.peChgOI != null);
     const totalCeOiChange = chain.reduce(
@@ -1930,7 +2052,7 @@ class CommodityPricesView {
           ? 'ok'
           : /Short Build-up|Long Unwinding/.test(marketRegime.regime)
             ? 'warn' : 'info';
-        pushSignal(`regime:${marketRegime.regime.toLowerCase()}`, `MCX futures regime: ${marketRegime.regime}`, regSev);
+        pushSignal(`regime:${marketRegime.regime.toLowerCase()}`, `Futures regime: ${marketRegime.regime}`, regSev);
       }
       if (pcr != null && Number.isFinite(Number(pcr))) {
         const pcrNum = Number(pcr);
@@ -1942,25 +2064,33 @@ class CommodityPricesView {
           pcrNum >= 1.2 ? 'ok' : pcrNum <= 0.8 ? 'warn' : 'info'
         );
       }
-      if (capitalConfirmation.confirmation && capitalConfirmation.confirmation !== 'Waiting for alignment') {
+      const hasDivergence = Boolean(
+        futuresOptionsDivergence.status
+        && !['Aligned', 'Insufficient Data'].includes(futuresOptionsDivergence.status)
+      );
+      if (hasDivergence) {
+        pushSignal(`div:${futuresOptionsDivergence.status.toLowerCase()}`, `Capital Flow diverges: ${futuresOptionsDivergence.status}`, 'warn');
+      } else if (capitalConfirmation.confirmation && capitalConfirmation.confirmation !== 'Waiting for alignment') {
         pushSignal(
           `cap:${capitalConfirmation.confirmation.toLowerCase()}`,
-          `Capital flow status: ${capitalConfirmation.confirmation}`,
+          `Capital Flow: ${capitalConfirmation.confirmation}`,
           /Divergence|Conflict/i.test(capitalConfirmation.confirmation)
             ? 'warn'
             : /Confirmed|Aligned/i.test(capitalConfirmation.confirmation) ? 'ok' : 'info'
         );
       }
-      if (futuresOptionsDivergence.status && !['Aligned', 'Insufficient Data'].includes(futuresOptionsDivergence.status)) {
-        pushSignal(`div:${futuresOptionsDivergence.status.toLowerCase()}`, `Futures–Options divergence: ${futuresOptionsDivergence.status}`, 'warn');
-      }
       const nearRows = chain.slice().sort((a, b) => Math.abs(a.strike - atmNum) - Math.abs(b.strike - atmNum)).slice(0, 4);
+      let strikeCount = 0;
       nearRows.forEach((r) => {
-        if (r.ceSignal) {
-          pushSignal(`ce:${r.strike}:${r.ceSignal}`, `Strike ${r.strike} CE ${r.ceSignal}`, /Writing/i.test(r.ceSignal) ? 'warn' : 'ok');
+        if (strikeCount < 4 && r.ceSignal) {
+          const ceSev = /Writing|Long Unwind/i.test(r.ceSignal) ? 'warn' : 'ok';
+          pushSignal(`ce:${r.strike}:${r.ceSignal}`, `Strike ${r.strike} CE ${r.ceSignal}`, ceSev);
+          strikeCount += 1;
         }
-        if (r.peSignal) {
-          pushSignal(`pe:${r.strike}:${r.peSignal}`, `Strike ${r.strike} PE ${r.peSignal}`, /Writing/i.test(r.peSignal) ? 'ok' : 'warn');
+        if (strikeCount < 4 && r.peSignal) {
+          const peSev = /Writing|Long Unwind/i.test(r.peSignal) ? 'ok' : 'warn';
+          pushSignal(`pe:${r.strike}:${r.peSignal}`, `Strike ${r.strike} PE ${r.peSignal}`, peSev);
+          strikeCount += 1;
         }
       });
     }
@@ -2034,12 +2164,22 @@ class CommodityPricesView {
     ];
     const data = {
       instrumentMode: 'commodity',
+      marketSession: this.getEffectiveMarketSession(),
       symbol: this.symbol,
       symbolName: this.symbol,
       instrument: 'MCX_FUT',
       futureExpiry: this.futureExpiry,
       futureContract: quote.Contract || '',
       futureDepth: quote.Depth || null,
+      syntheticFuture: rawChain.synthetic_future != null && Number.isFinite(Number(rawChain.synthetic_future))
+        ? Number(rawChain.synthetic_future)
+        : undefined,
+      syntheticBasis: rawChain.synthetic_basis != null && Number.isFinite(Number(rawChain.synthetic_basis))
+        ? Number(rawChain.synthetic_basis)
+        : undefined,
+      syntheticFutureDetails: rawChain.synthetic_future_details && typeof rawChain.synthetic_future_details === 'object'
+        ? rawChain.synthetic_future_details
+        : null,
       capitalFlowBaseline: rawChain.flow_baseline || '',
       capitalFlowBaselineStatus: rawChain.flow_baseline_status || 'pending',
       spot: Number(quote.LTP) || Number(rawChain.spot) || 0,
@@ -2055,6 +2195,16 @@ class CommodityPricesView {
       quoteAvailable: !!this.latestQuote,
       quoteError: this.latestQuoteError,
       quoteProvider: this.latestProvider,
+      quoteUpdatedAt: (() => {
+        const ts = this.lastLiveQuoteAt || this.quoteCache.get(this.symbol)?.receivedAt;
+        return ts
+          ? new Date(ts).toLocaleTimeString('en-IN', {
+            timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit',
+          })
+          : '';
+      })(),
+      allIndices: Array.isArray(window.AppState?.wsState?.allIndices)
+        ? window.AppState.wsState.allIndices : [],
       dataSources: Array.isArray(window.AppState?.wsState?.dataSources)
         ? window.AppState.wsState.dataSources : [],
       dataSource: window.AppState?.wsState?.dataSource || this.latestProvider || '',
@@ -2085,7 +2235,25 @@ class CommodityPricesView {
       putPremium: atmRow?.peLTP ?? undefined,
       greeks: greeksList,
       atmIV: Number.isFinite(atmIV) ? atmIV : undefined,
+      atmCeIV: rawChain.iv_skew_metrics?.atmCeIv ?? (atmRow && Number.isFinite(Number(atmRow.ceIV)) ? Number(atmRow.ceIV) : undefined),
+      atmPeIV: rawChain.iv_skew_metrics?.atmPeIv ?? (atmRow && Number.isFinite(Number(atmRow.peIV)) ? Number(atmRow.peIV) : undefined),
       atmSkew: derivedAtmSkew,
+      ivSkewMetrics: rawChain.iv_skew_metrics && typeof rawChain.iv_skew_metrics === 'object'
+        ? rawChain.iv_skew_metrics
+        : {
+            atmCeIv: atmRow && Number.isFinite(Number(atmRow.ceIV)) ? Number(atmRow.ceIV) : null,
+            atmPeIv: atmRow && Number.isFinite(Number(atmRow.peIV)) ? Number(atmRow.peIV) : null,
+            atmIvSkew: derivedAtmSkew ?? null,
+            otmPutIv25d: null,
+            otmCallIv25d: null,
+            wingSkew25d: null,
+            smileSlope: null,
+            skewRegime: 'Unavailable',
+          },
+      ivTermStructure: Array.isArray(rawChain.iv_term_structure) ? rawChain.iv_term_structure : [],
+      straddle: (atmRow && Number.isFinite(Number(atmRow.ceLTP)) && Number.isFinite(Number(atmRow.peLTP)))
+        ? Number((Number(atmRow.ceLTP) + Number(atmRow.peLTP)).toFixed(2))
+        : undefined,
       atmDelta: atmGreek?.cDelta ?? undefined,
       atmGamma: atmGreek?.cGamma ?? undefined,
       atmTheta: atmGreek?.cTheta ?? undefined,
@@ -2153,7 +2321,7 @@ class CommodityPricesView {
         },
         activeSignals: resolvedActiveSignals,
         shortHorizon: short ? {
-          horizon: short.horizon || '2–3m',
+          horizon: short.horizon || '5–15m',
           direction: short.direction || 'NEUTRAL',
           state: short.state || 'NEUTRAL',
           probability: short.probability,
@@ -2170,6 +2338,23 @@ class CommodityPricesView {
     };
     if (typeof computeRangeChainTotals === 'function') {
       data.totalPCR = computeRangeChainTotals(getFilteredChain(data)).pcr;
+    }
+    if (rawChain.pcr_contrarian) {
+      data.pcrContrarian = rawChain.pcr_contrarian;
+    } else if (Number.isFinite(Number(data.totalPCR))) {
+      const pcrVal = Number(data.totalPCR);
+      data.pcrContrarian = pcrVal >= 1.65
+        ? 'Overbought'
+        : (pcrVal > 0 && pcrVal <= 0.50 ? 'Oversold' : 'Normal');
+    } else {
+      data.pcrContrarian = 'Normal';
+    }
+    if (data.decision && data.decision.verdicts) {
+      data.decision.verdicts.pcrContrarian = data.pcrContrarian === 'Overbought'
+        ? 'Overbought — stretched put-heavy sentiment (contrarian caution)'
+        : data.pcrContrarian === 'Oversold'
+          ? 'Oversold — stretched call-heavy sentiment (contrarian bounce watch)'
+          : 'Normal';
     }
     if (typeof computeNetGEX === 'function' && typeof getVisibleRangeGreeks === 'function') {
       data.totalGEX = computeNetGEX(getVisibleRangeGreeks(data));
@@ -2217,7 +2402,10 @@ class CommodityPricesView {
       const hasStratsUi = Boolean(document.getElementById('sec-strats'));
       const wantsStratsUi = Array.isArray(data.strategies) && data.strategies.length > 0;
       const stratsSig = wantsStratsUi
-        ? `${data.symbol || ''}:${data.expiry || ''}:${data.strategies.map(s => `${s.name || ''}`).join('|')}`
+        ? `${data.symbol || ''}:${data.expiry || ''}:${data.strategies.map((s) => {
+          const pg = s.portfolioGreeks || {};
+          return `${s.name || ''}:${pg.netDelta != null ? 1 : 0}:${pg.netDelta ?? ''}:${s.netCredit ?? ''}`;
+        }).join('|')}`
         : '';
       const stratsChanged = simCard && (hasStratsUi !== wantsStratsUi || simCard.dataset.stratsSig !== stratsSig);
       if (simCard && stratsChanged && typeof chainView.buildStratSimulatorHtml === 'function') {
@@ -2253,6 +2441,7 @@ class CommodityPricesView {
     if (legacyLoader) legacyLoader.style.display = 'none';
     const data = this._projectSharedData(this._toSharedDashboardData());
     chainView.patchTopBarDte?.(data);
+    chainView.patchTopBarSynSegment?.(data);
     const existingTopBar = dashboard.querySelector('#sec-topbar');
     const hasCommodityTopBar = existingTopBar?.classList.contains('commodity-topbar');
     const existingDecision = dashboard.querySelector('#sec-decision');
@@ -2279,8 +2468,6 @@ class CommodityPricesView {
         chainView.patchDecisionSupplementalDocks?.(decisionParts);
         if (existingDecision) {
           existingDecision.outerHTML = decisionParts.supportingHtml;
-        } else {
-          dashboard.insertAdjacentHTML('beforeend', decisionParts.supportingHtml);
         }
         const engineCard = dashboard.querySelector('#decision-engine-card');
         if (engineCard && decisionParts.decisionEngineHtml) engineCard.outerHTML = decisionParts.decisionEngineHtml;
@@ -2296,7 +2483,8 @@ class CommodityPricesView {
       }
     } else {
       const decisionParts = chainView.splitDecisionBoxHtml(chainView.renderDecisionBoxHtml(data));
-      dashboard.innerHTML = `${chainView.renderMarketHeaderHtml(data, data.compositeBias === 'BEARISH', decisionParts)}${decisionParts.supportingHtml}`;
+      dashboard.innerHTML = chainView.renderMarketHeaderHtml(data, data.compositeBias === 'BEARISH', decisionParts);
+      chainView.renderMiniChartCanvas?.();
       this._lastDataSources = data.dataSources;
     }
     slot.hidden = false;

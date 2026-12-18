@@ -9,7 +9,14 @@ import uuid
 from collections.abc import Awaitable, Callable
 
 from execution.paper_trading import _lookup_price, _normalize_dash_expiry
-from server.order_intent import parse_order_intent, validate_order_intent
+from server.order_intent import (
+    OrderIntent,
+    order_basket_legs_hedge_first,
+    parse_basket_intent,
+    parse_order_intent,
+    validate_basket_intent,
+    validate_order_intent,
+)
 
 
 class OrderSubmissionService:
@@ -40,37 +47,9 @@ class OrderSubmissionService:
             lambda: "a" + uuid.uuid4().hex[:19]
         )
 
-    async def handle(self, payload, _live_gate_acquired: bool = False) -> dict:
-        intent = parse_order_intent(payload)
-        validation_reason = validate_order_intent(intent)
-        current_prices = self._price_book.build(self._last_payload())
-        if validation_reason:
-            self._report(f"[order] REJECTED malformed intent: {validation_reason}")
-            await self._portfolio_broadcast(current_prices)
-            return {
-                "status": "rejected",
-                "reason": validation_reason,
-                "client_order_id": payload.get("client_order_id"),
-            }
-
-        if intent.wants_live and not _live_gate_acquired:
-            async with self._live_orders.order_gate():
-                return await self.handle(payload, _live_gate_acquired=True)
-
-        if intent.wants_live:
-            result = await self._live_orders.place_live_order(
-                intent,
-                current_prices,
-                broadcast_portfolio=self._portfolio_broadcast,
-                broadcast_alert=self._reconciliation_alert,
-            )
-            # The browser matches asynchronous broker results to the pending
-            # order by this ID. Several policy and preflight rejection paths
-            # used to omit it, making a rejected live order look like it hung.
-            if isinstance(result, dict):
-                result.setdefault("client_order_id", intent.client_order_id)
-            return result
-
+    async def _submit_paper_intent(
+        self, intent: OrderIntent, current_prices: dict
+    ) -> dict:
         key = self._instrument_key(
             intent.symbol,
             intent.expiry,
@@ -140,6 +119,102 @@ class OrderSubmissionService:
             "client_order_id": getattr(
                 order, "client_order_id", intent.client_order_id
             ),
+        }
+
+    async def handle(self, payload, _live_gate_acquired: bool = False) -> dict:
+        intent = parse_order_intent(payload)
+        validation_reason = validate_order_intent(intent)
+        current_prices = self._price_book.build(self._last_payload())
+        if validation_reason:
+            self._report(f"[order] REJECTED malformed intent: {validation_reason}")
+            await self._portfolio_broadcast(current_prices)
+            return {
+                "status": "rejected",
+                "reason": validation_reason,
+                "client_order_id": payload.get("client_order_id"),
+            }
+
+        if intent.wants_live and not _live_gate_acquired:
+            async with self._live_orders.order_gate():
+                return await self.handle(payload, _live_gate_acquired=True)
+
+        if intent.wants_live:
+            result = await self._live_orders.place_live_order(
+                intent,
+                current_prices,
+                broadcast_portfolio=self._portfolio_broadcast,
+                broadcast_alert=self._reconciliation_alert,
+            )
+            # The browser matches asynchronous broker results to the pending
+            # order by this ID. Several policy and preflight rejection paths
+            # used to omit it, making a rejected live order look like it hung.
+            if isinstance(result, dict):
+                result.setdefault("client_order_id", intent.client_order_id)
+            return result
+
+        return await self._submit_paper_intent(intent, current_prices)
+
+    async def handle_basket(self, payload, _live_gate_acquired: bool = False) -> dict:
+        """Execute a multi-leg basket in hedge-first (BUY before SELL) order."""
+        basket = parse_basket_intent(payload if isinstance(payload, dict) else {})
+        validation_reason = validate_basket_intent(basket)
+        current_prices = self._price_book.build(self._last_payload())
+        if validation_reason:
+            self._report(f"[basket] REJECTED malformed basket: {validation_reason}")
+            await self._portfolio_broadcast(current_prices)
+            return {
+                "status": "rejected",
+                "reason": validation_reason,
+                "client_basket_id": basket.client_basket_id,
+            }
+
+        if basket.wants_live and not _live_gate_acquired:
+            async with self._live_orders.order_gate():
+                return await self.handle_basket(payload, _live_gate_acquired=True)
+
+        if basket.wants_live:
+            result = await self._live_orders.place_live_basket(
+                basket,
+                current_prices,
+                broadcast_portfolio=self._portfolio_broadcast,
+                broadcast_alert=self._reconciliation_alert,
+            )
+            if isinstance(result, dict):
+                result.setdefault("client_basket_id", basket.client_basket_id)
+            return result
+
+        ordered_legs = (
+            order_basket_legs_hedge_first(basket.legs)
+            if basket.hedge_first
+            else basket.legs
+        )
+        leg_results: list[dict] = []
+        for idx, leg in enumerate(ordered_legs):
+            res = await self._submit_paper_intent(leg, current_prices)
+            leg_results.append({
+                "leg": idx + 1,
+                "symbol": leg.symbol,
+                "side": leg.side,
+                "strike": leg.strike,
+                "instrument_type": leg.instrument_type,
+                "qty_lots": leg.qty_lots,
+                **res,
+            })
+            if res.get("status") == "REJECTED":
+                any_filled = any(r.get("status") in ("FILLED", "PENDING") for r in leg_results)
+                return {
+                    "status": "partial" if any_filled else "rejected",
+                    "reason": res.get("reason") or "paper basket leg rejected",
+                    "aborted": True,
+                    "hedge_first": basket.hedge_first,
+                    "client_basket_id": basket.client_basket_id,
+                    "legs": leg_results,
+                }
+        return {
+            "status": "placed",
+            "hedge_first": basket.hedge_first,
+            "client_basket_id": basket.client_basket_id,
+            "legs": leg_results,
         }
 
     @staticmethod

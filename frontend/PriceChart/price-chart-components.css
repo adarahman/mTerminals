@@ -38,6 +38,18 @@
   background:var(--warn-dim);color:var(--warn);font-size:11px;
 }
 .pc-history-warning[hidden]{display:none;}
+.pc-meta-ohlc-row{
+  display:flex;align-items:center;justify-content:space-between;gap:8px 20px;flex-wrap:wrap;
+  flex:0 0 auto;margin-bottom: var(--space-1);padding:4px 8px;
+  border:1px solid var(--border-2);border-radius:var(--radius-sm,6px);
+  background:var(--bg-1);
+}
+.pc-market-meta{
+  display:flex;align-items:center;gap:6px 12px;flex-wrap:wrap;flex:0 1 auto;min-width:0;
+}
+.pc-market-meta[hidden]{display:none;}
+.pc-market-meta .verdict-mini-chart-range{margin-left:0;}
+.pc-market-meta .verdict-mini-chart-indications{flex:0 1 auto;}
 /* ── Layout fix: panel is now a fixed-height flex column so the chart
    canvas actually fills the card instead of sitting at a hardcoded 220px
    inside a tall, unstyled container. .pc-chart-wrap/.pc-order-panel/
@@ -55,7 +67,16 @@
 .pc-ohlc-readout{
   display:flex; align-items:center; gap:10px; flex-wrap:wrap;
   font-family:var(--font-mono); font-size:11px; color:var(--text-secondary);
-  margin-bottom: var(--space-1); flex:0 0 auto;
+  margin-left:auto; flex:1 1 auto; justify-content:flex-end; min-width:0;
+}
+.pc-meta-ohlc-row:has(.pc-market-meta:not([hidden])) .pc-ohlc-readout{
+  flex:0 1 auto; padding-left:16px; border-left:1px solid var(--border-2);
+}
+.pc-meta-ohlc-row:has(.pc-market-meta[hidden]) .pc-ohlc-readout{
+  justify-content:flex-start;
+}
+.pc-meta-ohlc-row:has(.pc-market-meta[hidden]) .pc-candle-timer{
+  margin-left:auto;
 }
 .pc-ohlc-sym{ font-weight:700; color:var(--text-primary); margin-right:2px; }
 .pc-ohlc-item b{ color:var(--text-primary); margin-left:3px; font-weight:600; }
@@ -63,7 +84,7 @@
 .pc-ohlc-item b.pc-up, .pc-ohlc-chg.pc-pos, .pc-ohlc-chg.pc-up{ color:#26A69A; }
 .pc-ohlc-item b.pc-down, .pc-ohlc-chg.pc-neg, .pc-ohlc-chg.pc-down{ color:#EF5350; }
 .pc-candle-timer{
-  margin-left:auto; font-variant-numeric:tabular-nums;
+  margin-left:4px; font-variant-numeric:tabular-nums;
   padding:1px 6px; border-radius:4px; background:#232734; color:#74C0FC;
   font-weight:600; white-space:nowrap;
 }
@@ -108,5 +129,7 @@
 }
 .pc-win-btn:hover{ background:#2B2E3A; color:var(--text-primary); }
 .pc-win-btn.pc-active{ background:var(--info-strong); color:#fff; }
-.pc-win-bar .pc-reset-btn{ margin-left: var(--space-2); }
+.pc-win-bar .pc-zoom-controls{ display:inline-flex; align-items:center; gap:4px; margin-left: var(--space-2); }
+.pc-win-bar .pc-zoom-btn{ min-width:26px; padding: var(--space-1) 8px; font-weight:700; line-height:1.1; }
+.pc-win-bar .pc-reset-btn{ margin-left: 0; }
 .pc-win-bar .pc-footnote{ margin-top:0; }

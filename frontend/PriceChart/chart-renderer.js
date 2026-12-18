@@ -7,6 +7,7 @@
 class ChartRenderer {
   constructor() {
     this._lastRenderCtx = null;
+    this._lastOiLevels = [];
   }
 
   // Time mapping for gap compression (overnight/weekend gaps)
@@ -80,21 +81,29 @@ class ChartRenderer {
   }
 
   // Main render method
-  render(canvas, series, values, settings, rangeConfig, zoomState, dataBounds) {
-    const W0 = canvas.parentElement.clientWidth - 24;
-    const H0 = Math.max(320, canvas.parentElement.clientHeight);
+  render(canvas, series, values, settings, rangeConfig, zoomState, dataBounds, options = {}) {
+    const isCompact = Boolean(options && options.compact);
+    const hPad = options.horizontalPadding != null ? Number(options.horizontalPadding) : (isCompact ? 0 : 24);
+    const minH = options.minHeight != null ? Number(options.minHeight) : (isCompact ? 116 : 320);
+    const maxH = options.maxHeight != null ? Number(options.maxHeight) : Infinity;
+    const minW = options.minWidth != null ? Number(options.minWidth) : (isCompact ? 120 : 160);
+    const parent = canvas && canvas.parentElement;
+    const parentW = parent && parent.clientWidth > 0 ? parent.clientWidth : (options.fallbackWidth || 280);
+    const parentH = parent && parent.clientHeight > 0 ? parent.clientHeight : (options.fallbackHeight || minH);
+    const W0 = Math.max(minW, parentW - hPad);
+    const H0 = Math.max(minH, Math.min(maxH, parentH));
     const ctx = sizeCanvasIfChanged(canvas, W0, H0);
     const W = W0, H = H0;
     // Price axis sits on the RIGHT: the chart advances left→right, so new
     // candles form at the right edge — keeping the price scale there means
     // the newest data lines up directly against the axis you're reading it
     // off, instead of the eye jumping all the way back to the left margin.
-    const PAD = { l: 12, r: 62, t: 12, b: 22 };
+    const showTimeLabels = options.showTimeLabels !== undefined ? Boolean(options.showTimeLabels) : !isCompact;
+    const PAD = options.pad || (isCompact
+      ? { l: 6, r: 46, t: 8, b: showTimeLabels ? 16 : 8 }
+      : { l: 12, r: 62, t: 12, b: 22 });
     const PW = W - PAD.l - PAD.r, PH = H - PAD.t - PAD.b;
-
-    ctx.clearRect(0, 0, W, H);
-
-    if (!series || !series.length) return { ctx, PAD, PW, PH, W, H, xScale: null, yScale: null, tmap: null, vWindowStart: 0, vSpan: 1, span: 0, y0: 0, y1: 0, C };
+    this._lastOiLevels = [];
 
     const isDark = window.matchMedia('(prefers-color-scheme:dark)').matches;
     const C = {
@@ -110,6 +119,10 @@ class ChartRenderer {
       ema: '#B197FC',
       vwap: settings.vwapColor || '#FF8C42',
     };
+
+    ctx.clearRect(0, 0, W, H);
+
+    if (!series || !series.length) return { ctx, PAD, PW, PH, W, H, xScale: null, yScale: null, tmap: null, vWindowStart: 0, vSpan: 1, span: 0, y0: 0, y1: 0, C, compact: isCompact };
     if (isDark) {
       ctx.fillStyle = C.bg;
       ctx.fillRect(0, 0, W, H);
@@ -128,6 +141,17 @@ class ChartRenderer {
       highValues.push(livePrice);
     }
     const visiblePrices = [...priceValues, ...highValues].map(Number).filter(Number.isFinite);
+    if (Array.isArray(options.includeLevels) && visiblePrices.length) {
+      const midPrice = (Math.min(...visiblePrices) + Math.max(...visiblePrices)) / 2;
+      const minBound = midPrice * 0.75;
+      const maxBound = midPrice * 1.25;
+      options.includeLevels.forEach((raw) => {
+        const val = Number(raw);
+        if (Number.isFinite(val) && val > 0 && val >= minBound && val <= maxBound) {
+          visiblePrices.push(val);
+        }
+      });
+    }
     const yMin = visiblePrices.length ? Math.min(...visiblePrices) : 0;
     const yMax = visiblePrices.length ? Math.max(...visiblePrices) : 1;
     const baseSpan = (yMax - yMin) || Math.max(Math.abs(yMax) * 0.01, 0.1);
@@ -159,7 +183,7 @@ class ChartRenderer {
       windowEnd: zoomState.windowEnd,
       span: zoomState.windowEnd - zoomState.windowStart,
       PAD, PW, PH, W, H,
-      y0, y1, C,
+      y0, y1, C, compact: isCompact,
       dataMinT: dataBounds.minT,
       dataMaxT: dataBounds.maxT,
       bucketMs: rangeConfig.bucketMs,
@@ -169,12 +193,15 @@ class ChartRenderer {
     };
 
     // Draw grid and axis dividers
-    if (settings.showGrid) {
-      this._drawGrid(ctx, PAD, PW, PH, W, y0, y1, C);
+    const gridCount = options.gridCount != null ? Number(options.gridCount) : (isCompact ? 3 : 5);
+    if (settings.showGrid !== false) {
+      this._drawGrid(ctx, PAD, PW, PH, W, y0, y1, C, gridCount, isCompact);
     }
 
     // Draw time labels (and vertical time gridlines when grid enabled)
-    this._drawTimeLabels(ctx, settings.range, zoomState, tmap, xScale, PAD, PW, PH, W, H, C, settings.showGrid);
+    if (showTimeLabels) {
+      this._drawTimeLabels(ctx, settings.range, zoomState, tmap, xScale, PAD, PW, PH, W, H, C, settings.showGrid);
+    }
 
     // Axis border lines separating plot canvas from price and time gutters
     ctx.save();
@@ -207,7 +234,7 @@ class ChartRenderer {
     return {
       ctx, PAD, PW, PH, W, H, xScale, yScale, tmap,
       vWindowStart, vSpan, span: zoomState.windowEnd - zoomState.windowStart,
-      y0, y1, C,
+      y0, y1, C, compact: isCompact,
     };
   }
 
@@ -251,13 +278,14 @@ class ChartRenderer {
     ctx.lineTo(axisX, y);
     ctx.stroke();
     ctx.setLineDash([]);
-    const hasTimer = Boolean(countdownText);
-    const pillH = hasTimer ? 28 : 17;
+    const isCompact = Boolean(renderResult.compact);
+    const hasTimer = !isCompact && Boolean(countdownText);
+    const pillH = hasTimer ? 28 : (isCompact ? 15 : 17);
     const pillTop = Math.max(PAD.t, Math.min(PAD.t + PH - pillH, y - pillH / 2));
     ctx.fillStyle = markerColor;
     ctx.fillRect(axisX + 1, pillTop, PAD.r - 3, pillH);
     ctx.fillStyle = '#FFFFFF';
-    ctx.font = '600 10px Inter,sans-serif';
+    ctx.font = `600 ${isCompact ? 9 : 10}px Inter,sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(
@@ -275,18 +303,156 @@ class ChartRenderer {
     return true;
   }
 
-  _drawGrid(ctx, PAD, PW, PH, W, y0, y1, C) {
+  drawOiLevels(renderResult, oiLevels, options = {}) {
+    this._lastOiLevels = [];
+    if (!renderResult || !oiLevels || typeof oiLevels !== 'object') return 0;
+    const { ctx, PAD, PW, PH, yScale, y0, y1 } = renderResult;
+    const isCompact = Boolean((options && options.compact) || renderResult.compact);
+    const specs = [
+      { key: 'ceWall', label: 'CE Wall', shortLabel: 'CE', color: '#EF5350', dash: [6, 4] },
+      { key: 'peWall', label: 'PE Wall', shortLabel: 'PE', color: '#26A69A', dash: [6, 4] },
+      { key: 'maxPain', label: 'Max Pain', shortLabel: 'MP', color: '#A855F7', dash: [4, 4] },
+      { key: 'gammaFlip', label: 'γ Flip', shortLabel: 'γ', color: '#F59E0B', dash: [2, 3] },
+    ];
+    const fmtP = (v) => this._formatAxisPrice(v, y0, y1);
+    const visible = specs
+      .map((spec) => ({ ...spec, price: Number(oiLevels[spec.key]) }))
+      .filter((item) => Number.isFinite(item.price) && item.price > 0)
+      .map((item) => ({ ...item, y: yScale(item.price) }))
+      .filter((item) => item.y >= PAD.t && item.y <= PAD.t + PH);
+    if (!visible.length) return 0;
+
+    // Sort top-to-bottom so nearby tag pills nudge apart without obscuring each other.
+    visible.sort((a, b) => a.y - b.y);
+    const usedLabelYs = [];
+    const labelStep = isCompact ? 12 : 15;
+    const minLy = PAD.t + (isCompact ? 7 : 10);
+    const maxLy = PAD.t + PH - (isCompact ? 7 : 10);
+    const pickLabelY = (rawY) => {
+      let ly = Math.max(minLy, Math.min(maxLy, rawY - (isCompact ? 7 : 10)));
+      for (let tries = 0; tries < 6; tries++) {
+        if (!usedLabelYs.some((prev) => Math.abs(prev - ly) < labelStep)) break;
+        ly = Math.min(maxLy, ly + labelStep);
+      }
+      usedLabelYs.push(ly);
+      return ly;
+    };
+
+    const recorded = [];
+    ctx.save();
+    visible.forEach((item) => {
+      // Plot line clipped inside plot rect.
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(PAD.l, PAD.t, PW, PH);
+      ctx.clip();
+      ctx.strokeStyle = item.color;
+      ctx.lineWidth = isCompact ? 1 : 1.15;
+      ctx.globalAlpha = 0.82;
+      ctx.setLineDash(isCompact ? [3, 3] : item.dash);
+      ctx.beginPath();
+      ctx.moveTo(PAD.l, item.y);
+      ctx.lineTo(PAD.l + PW, item.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      const tagText = item.label;
+      ctx.font = `600 ${isCompact ? 8.5 : 10}px Inter,sans-serif`;
+      const tw = ctx.measureText(tagText).width + (isCompact ? 7 : 10);
+      const th = isCompact ? 12 : 15;
+      const ly = pickLabelY(item.y);
+      const bx = PAD.l + (isCompact ? 4 : 8);
+      ctx.globalAlpha = 0.9;
+      ctx.fillStyle = 'rgba(19, 23, 34, 0.84)';
+      ctx.fillRect(bx, ly - th / 2, tw, th);
+      ctx.strokeStyle = item.color;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx, ly - th / 2, tw, th);
+      ctx.fillStyle = item.color;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tagText, bx + (isCompact ? 3.5 : 5), ly);
+      ctx.restore();
+
+      // Right-axis price pill.
+      const axisPillH = isCompact ? 12 : 15;
+      const axisX = PAD.l + PW + 1;
+      const axisY = item.y - axisPillH / 2;
+      const axisW = PAD.r - 3;
+      ctx.save();
+      ctx.fillStyle = item.color;
+      ctx.fillRect(axisX, axisY, axisW, axisPillH);
+      ctx.fillStyle = '#FFFFFF';
+      ctx.font = `600 ${isCompact ? 8.5 : 9.5}px Inter,sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(fmtP(item.price), PAD.l + PW + PAD.r / 2, item.y, PAD.r - 4);
+      ctx.restore();
+
+      recorded.push({
+        key: item.key,
+        label: item.label,
+        shortLabel: item.shortLabel,
+        price: item.price,
+        y: item.y,
+        ly,
+        color: item.color,
+        bx,
+        by: ly - th / 2,
+        bw: tw,
+        bh: th,
+        ax: axisX,
+        ay: axisY,
+        aw: axisW,
+        ah: axisPillH,
+      });
+    });
+    ctx.restore();
+    this._lastOiLevels = recorded;
+    return visible.length;
+  }
+
+  findOiLevelAtPoint(x, y, tolerance = 8) {
+    const levels = Array.isArray(this._lastOiLevels) ? this._lastOiLevels : [];
+    if (!levels.length || !Number.isFinite(y)) return null;
+    if (Number.isFinite(x)) {
+      const boxPad = 3;
+      for (const item of levels) {
+        if (x >= item.bx - boxPad && x <= item.bx + item.bw + boxPad
+            && y >= item.by - boxPad && y <= item.by + item.bh + boxPad) {
+          return item;
+        }
+        if (x >= item.ax - boxPad && x <= item.ax + item.aw + boxPad
+            && y >= item.ay - boxPad && y <= item.ay + item.ah + boxPad) {
+          return item;
+        }
+      }
+    }
+    let nearest = null;
+    let bestDist = Math.max(2, Number(tolerance) || 8);
+    for (const item of levels) {
+      const dist = Math.abs(item.y - y);
+      if (dist <= bestDist) {
+        bestDist = dist;
+        nearest = item;
+      }
+    }
+    return nearest;
+  }
+
+  _drawGrid(ctx, PAD, PW, PH, W, y0, y1, C, gridCount = 5, isCompact = false) {
+    const count = Math.max(2, Number(gridCount) || 5);
     ctx.strokeStyle = C.grid;
     ctx.lineWidth = 1;
-    for (let g = 0; g <= 5; g++) {
-      const gy = Math.round(PAD.t + (g / 5) * PH) + 0.5;
+    for (let g = 0; g <= count; g++) {
+      const gy = Math.round(PAD.t + (g / count) * PH) + 0.5;
       ctx.beginPath();
       ctx.moveTo(PAD.l, gy);
       ctx.lineTo(W - PAD.r, gy);
       ctx.stroke();
-      const val = y1 - (g / 5) * (y1 - y0);
+      const val = y1 - (g / count) * (y1 - y0);
       ctx.fillStyle = C.axisLbl;
-      ctx.font = '10px Inter,sans-serif';
+      ctx.font = `${isCompact ? 8.5 : 10}px Inter,sans-serif`;
       // Right-anchored, drawn just past the plot area's right edge — see
       // the PAD comment in render() for why the axis lives here.
       ctx.textAlign = 'left';
@@ -295,7 +461,7 @@ class ChartRenderer {
       const axisText = axisDigits
         ? val.toLocaleString('en-IN', {minimumFractionDigits: axisDigits, maximumFractionDigits: axisDigits})
         : fmtI(val);
-      ctx.fillText(axisText, W - PAD.r + 6, gy + 3, PAD.r - 8);
+      ctx.fillText(axisText, W - PAD.r + (isCompact ? 4 : 6), gy + 3, PAD.r - (isCompact ? 6 : 8));
     }
   }
 

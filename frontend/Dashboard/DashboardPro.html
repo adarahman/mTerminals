@@ -31,7 +31,7 @@
      #grkgex-footer — the same nodes ChainView.renderGreeksGex() already
      writes into), which needs scroll + padding rather than iframe sizing,
      so it gets its own class instead of reusing .oc-modal-iframe on a div. */
-  .greeks-modal-body{ flex:1; min-height:0; display:flex; flex-direction:column; padding:12px 14px; }
+  .greeks-modal-body{ flex:1; min-height:0; display:flex; flex-direction:column; padding:6px 10px; }
   /* #grkgex-content already carries .algn-body (layout.css: flex:1 1 auto;
      min-height:0; overflow-y:auto), which only does anything useful
      inside a flex-column parent — this was missing display:flex above,
@@ -96,9 +96,9 @@
 <body><div class="db">
 
 <div id="commodity-dashboard-slot" class="commodity-dashboard-slot" hidden>
-  <div id="commodity-market-overview-host"></div>
   <div class="oc-modal-panel commodity-prices-panel">
     <div class="commodity-prices-content">
+      <div id="commodity-market-overview-host"></div>
       <div id="commodity-inventory-card" class="commodity-price-card" title="Read-only MCX quotes. Futures refresh every 1 second while this screen is open.">
         <div class="commodity-price-details">
           <div id="commodity-inventory-outlook" class="commodity-inventory-outlook" hidden>
@@ -111,7 +111,7 @@
         </div>
       </div>
       <div id="commodity-expiry-holder" hidden>
-        <select id="commodity-expiry" class="commodity-picker" onchange="commodityPrices.selectExpiry(this.value)"></select>
+        <select id="commodity-expiry" onchange="commodityPrices.selectExpiry(this.value)"></select>
       </div>
       <div id="commodity-futures-expiry-holder" hidden>
         <select id="commodity-futures-expiry" class="commodity-picker" aria-label="Commodity futures expiry" title="Select futures expiry" onchange="commodityPrices.selectFutureExpiry(this.value)" disabled>
@@ -154,13 +154,11 @@
         <button class="oc-modal-back" onclick="closePriceChartModal()" aria-label="Close Price Chart">←</button>
         <span class="oc-modal-title">📈 Price Chart</span>
       </div>
+      <div id="price-chart-toolbar-host" class="price-chart-toolbar-host"></div>
       <div id="price-chart-order-host" class="price-chart-order-host"></div>
     </div>
     <div class="price-chart-focus-grid">
       <div id="price-chart-modal-host" class="price-chart-modal-body"></div>
-      <aside class="price-chart-context focus-context-pane" aria-label="Live chart context">
-        <div id="price-chart-context-grid" class="focus-context-grid"></div>
-      </aside>
     </div>
   </div>
 </div>

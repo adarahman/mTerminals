@@ -968,7 +968,15 @@ function ptOpenOrderForBrokerPosition(index){
   if(!p || typeof ptOpenOrderFormForSpec !== 'function') return false;
   const c = ptParseContract(p.symbol, p);
   const qtyUnits = Math.abs(Number(p.qty) || 0);
+  const tbody = $i('pt-live-positions-table')?.querySelector('tbody');
+  const exitTypeEl = tbody?.querySelector('[data-live-exit-type="'+index+'"]');
+  const exitPriceEl = tbody?.querySelector('[data-live-exit-price="'+index+'"]');
+  const rowOrderType = String(exitTypeEl?.value || 'MARKET').toUpperCase() === 'LIMIT' ? 'LIMIT' : 'MARKET';
+  const rowPrice = Number(exitPriceEl?.value);
   const ltp = Number(p.ltp);
+  const limitPrice = rowOrderType === 'LIMIT' && Number.isFinite(rowPrice) && rowPrice > 0
+    ? rowPrice
+    : (Number.isFinite(ltp) && ltp > 0 ? ltp : null);
   return ptOpenOrderFormForSpec({
     symbol: c.underlying,
     exchange: p.exchange,
@@ -978,8 +986,8 @@ function ptOpenOrderForBrokerPosition(index){
     side: Number(p.qty) < 0 ? 'SELL' : 'BUY',
     qty_units: qtyUnits > 0 ? qtyUnits : null,
     lot_size: p.lot_size,
-    order_type: 'MARKET',
-    limit_price: Number.isFinite(ltp) && ltp > 0 ? ltp : null,
+    order_type: rowOrderType,
+    limit_price: limitPrice,
     notice: 'Prefilled from Position — choose BUY/SELL, qty & price, then place order.',
   });
 }
@@ -1082,6 +1090,18 @@ function ptSquareOffBrokerPosition(index, orderType, limitPrice){
 }
 window.ptSquareOffBrokerPosition = ptSquareOffBrokerPosition;
 
+function ptResolveBrokerExitLtp(pos){
+  if(!pos) return null;
+  const direct = Number(pos.ltp);
+  if(Number.isFinite(direct) && direct > 0) return direct;
+  if(typeof ptParseContract === 'function' && typeof ptResolveLtp === 'function'){
+    const c = ptParseContract(pos.symbol, pos);
+    const live = Number(ptResolveLtp(c.underlying, c.instrumentType, c.expiry, c.strike));
+    if(Number.isFinite(live) && live > 0) return live;
+  }
+  return null;
+}
+
 function ptRenderBrokerPositions(positions, realisedTotal){
   const tbody = $i('pt-live-positions-table') && $i('pt-live-positions-table').querySelector('tbody');
   if(!tbody) return;
@@ -1093,8 +1113,19 @@ function ptRenderBrokerPositions(positions, realisedTotal){
     tbody.addEventListener('change', event => {
       const select = event.target.closest('[data-live-exit-type]');
       if(!select) return;
+      const index = Number(select.dataset.liveExitType);
       const price = tbody.querySelector('[data-live-exit-price="'+select.dataset.liveExitType+'"]');
-      if(price) price.disabled = select.value !== 'LIMIT';
+      if(!price) return;
+      const isLimit = select.value === 'LIMIT';
+      price.disabled = !isLimit;
+      if(isLimit){
+        if(!String(price.value || '').trim()){
+          const ltp = ptResolveBrokerExitLtp(_ptBrokerPositionsCache[index]);
+          if(ltp != null) price.value = (Math.round(ltp * 20) / 20).toFixed(2);
+        }
+      }else{
+        price.value = '';
+      }
     });
     tbody.addEventListener('click', event => {
       const button = event.target.closest('[data-live-exit-index]');
@@ -1106,6 +1137,14 @@ function ptRenderBrokerPositions(positions, realisedTotal){
       }
     });
   }
+  const savedExitDrafts = new Map();
+  tbody.querySelectorAll('tr[data-live-pos-symbol]').forEach(tr => {
+    const select = tr.querySelector('[data-live-exit-type]');
+    const price = tr.querySelector('[data-live-exit-price]');
+    if(select && select.value === 'LIMIT' && price){
+      savedExitDrafts.set(tr.dataset.livePosSymbol, String(price.value || ''));
+    }
+  });
   const displayList = list.slice(0, 80);
   if (_ptLivePositionSort.key) {
     const {key, direction} = _ptLivePositionSort;
@@ -1148,19 +1187,33 @@ function ptRenderBrokerPositions(positions, realisedTotal){
     const liveLotsSub = liveLots != null
       ? ' <span style="font-size:11px;opacity:.68;" title="'+ptFmtN(liveLots,0)+' lot'+(liveLots===1?'':'s')+'">('+ptFmtN(liveLots,0)+'L)</span>'
       : '';
-    return '<tr'+(closed?' style="opacity:.55"':'')+'><td class="pt-live-contract-cell" title="'+ptEscAttr(c.sym)+'"><div class="pt-live-contract-name">'+ptEscAttr(c.desc)+'</div>'
+    const symKey = String(p.symbol || '').toUpperCase();
+    return '<tr data-live-pos-symbol="'+ptEscAttr(symKey)+'"'+(closed?' style="opacity:.55"':'')+'><td class="pt-live-contract-cell" title="'+ptEscAttr(c.sym)+'"><div class="pt-live-contract-name">'+ptEscAttr(c.desc)+'</div>'
       +'<div class="pt-live-contract-symbol">'+ptEscAttr(c.sym)
       +(p.exchange ? ' · '+ptEscAttr(String(p.exchange)) : '')+'</div></td>'
       +'<td><span class="pt-side-badge '+sideCls+'">'+sideTxt+'</span></td>'
       +'<td title="'+(liveLots!=null?(ptFmtN(liveLots,0)+' lots'):'')+'">'+(closed?'—':((qty>0?'+':'')+ptFmtN(qty,0)+liveLotsSub))+'</td><td>'+ptFmtN(p.avg_buy_price,2)+'</td><td>'+ptFmtN(p.avg_sell_price,2)+'</td><td>'+ptFmtN(p.ltp,2)+'</td>'
       +'<td class="'+pnlCls+'" title="'+(closed?'Realised':'Unrealised')+' P&L">'
       +(pnl==null?'—':ptFmtN(pnl,2))+'</td><td class="pt-neg" title="Estimated charges on executed trades for this contract">'+(_ptBrokerPositionCharges.has(String(p.symbol||'').toUpperCase())?'−'+ptFmtN(_ptBrokerPositionCharges.get(String(p.symbol||'').toUpperCase()),2):'—')+'</td><td>'
-      +'<div style="display:flex;gap:4px;align-items:center;flex-wrap:nowrap">'
-      +'<button type="button" data-live-pos-order-index="'+list.indexOf(p)+'" class="pt-live-order-action pt-row-order-btn" title="Open Order Entry prefilled for this contract">Order</button>'
-      +(closed?'':('<select data-live-exit-type="'+list.indexOf(p)+'" style="max-width:70px;font-size:11px"><option value="MARKET">Market</option><option value="LIMIT">Limit</option></select><input data-live-exit-price="'+list.indexOf(p)+'" type="number" min="0.01" step="0.05" placeholder="Price" disabled style="width:62px;font-size:11px"><button type="button" data-live-exit-index="'+list.indexOf(p)+'" '+(canExit?'':'disabled')+' title="'+(canExit?'Review and place a confirmed Market or Limit exit order':'Contract or lot size could not be resolved safely')+'" style="padding:4px 8px;border:0;border-radius:4px;background:var(--neg,#e74c3c);color:#fff;font-size:11px;font-weight:800;cursor:'+(canExit?'pointer':'default')+';opacity:'+(canExit?'1':'.4')+'">Exit</button>'))
+      +'<div style="display:flex;gap:4px;align-items:center;justify-content:center;flex-wrap:nowrap">'
+      +'<button type="button" data-live-pos-order-index="'+list.indexOf(p)+'" class="pt-live-order-action pt-row-order-btn" style="flex-shrink:0" title="Open Order Entry prefilled for this contract">Order</button>'
+      +(closed?'':('<select data-live-exit-type="'+list.indexOf(p)+'" style="width:64px;flex-shrink:0;font-size:11px"><option value="MARKET">Market</option><option value="LIMIT">Limit</option></select><input data-live-exit-price="'+list.indexOf(p)+'" type="number" min="0.05" step="0.05" placeholder="Price" disabled style="width:62px;flex-shrink:0;font-size:11px"><button type="button" data-live-exit-index="'+list.indexOf(p)+'" '+(canExit?'':'disabled')+' title="'+(canExit?'Review and place a confirmed Market or Limit exit order':'Contract or lot size could not be resolved safely')+'" style="flex-shrink:0;padding:4px 8px;border:0;border-radius:4px;background:var(--neg,#e74c3c);color:#fff;font-size:11px;font-weight:800;cursor:'+(canExit?'pointer':'default')+';opacity:'+(canExit?'1':'.4')+'">Exit</button>'))
       +'</div></td></tr>';
   }).join('') || '<tr><td colspan="9" style="text-align:center;opacity:.5">No positions</td></tr>';
   setHtmlIfChanged(tbody, rows);
+  if(savedExitDrafts.size){
+    tbody.querySelectorAll('tr[data-live-pos-symbol]').forEach(tr => {
+      const draft = savedExitDrafts.get(tr.dataset.livePosSymbol);
+      if(draft == null) return;
+      const select = tr.querySelector('[data-live-exit-type]');
+      const price = tr.querySelector('[data-live-exit-price]');
+      if(select && price){
+        select.value = 'LIMIT';
+        price.disabled = false;
+        price.value = draft;
+      }
+    });
+  }
 
   const openList = list.filter(p=>!p.closed && Number(p.qty));
   const notional = openList.reduce((sum,p)=>sum+Math.abs(Number(p.qty)||0)*(Number(p.ltp)||0),0);
@@ -1347,7 +1400,7 @@ function ptRenderBrokerOrders(orders, canManage){
     const manageBtns = _ptCanManageBrokerOrders && isOpen && orderId
       ? '<button type="button" data-live-cancel-id="'+ptEscAttr(orderId)+'" class="pt-live-order-action">Cancel</button>'
         +(String(o.order_type || '').toUpperCase() === 'LIMIT'
-          ? '<details class="pt-live-modify"><summary>Modify</summary><label>Qty <input data-live-quantity type="number" min="'+ptEscAttr(String(liveStep))+'" step="'+ptEscAttr(String(liveStep))+'" value="'+ptEscAttr(String(o.qty || liveStep))+'"></label><label>Limit <input data-live-price type="number" min="0.01" step="0.01" value="'+ptEscAttr(String(o.limit_price || o.price || ''))+'"></label><button type="button" data-live-modify-id="'+ptEscAttr(orderId)+'" data-live-step="'+ptEscAttr(String(liveStep))+'" class="pt-live-order-action">Save</button></details>'
+          ? '<details class="pt-live-modify"><summary>Modify</summary><label>Qty <input data-live-quantity type="number" min="'+ptEscAttr(String(liveStep))+'" step="'+ptEscAttr(String(liveStep))+'" value="'+ptEscAttr(String(o.qty || liveStep))+'"></label><label>Limit <input data-live-price type="number" min="0.05" step="0.05" value="'+ptEscAttr(String(o.limit_price || o.price || ''))+'"></label><button type="button" data-live-modify-id="'+ptEscAttr(orderId)+'" data-live-step="'+ptEscAttr(String(liveStep))+'" class="pt-live-order-action">Save</button></details>'
           : '')
       : '';
     const actions = (orderBtn || manageBtns)

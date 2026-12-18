@@ -18,16 +18,16 @@ def test_commodity_analysis_is_bullish_when_positioning_and_futures_agree():
 
     assert result["verdict"] == "BULLISH"
     assert result["put_call_oi_ratio"] == 1.5
-    assert result["evidence_coverage"] == 44
+    assert result["evidence_coverage"] == 56
     assert result["confidence"] > 0
     assert "engine_bias" in result["missing_inputs"]
     assert "oi_velocity" in result["missing_inputs"]
     contributors = {item["key"]: item for item in result["evidence_weights"]}
-    assert contributors["pcr"]["baseWeight"] == 20.0
-    assert contributors["pcr"]["weight"] == 47.6
+    assert contributors["pcr"]["baseWeight"] == 28.0
+    assert contributors["pcr"]["weight"] == 51.9
     assert contributors["pcr"]["direction"] == "BULLISH"
-    assert contributors["futures"]["baseWeight"] == 22.0
-    assert contributors["futures"]["weight"] == 52.4
+    assert contributors["futures"]["baseWeight"] == 26.0
+    assert contributors["futures"]["weight"] == 48.1
     assert contributors["futures"]["direction"] == "BULLISH"
     assert round(sum(item["weight"] for item in result["evidence_weights"]), 1) == 100.0
     assert contributors["engine_bias"]["available"] is False
@@ -102,3 +102,68 @@ def test_commodity_analysis_computes_engine_bias_when_prior_ltp_and_oi_exist():
     assert contributors["engine_bias"]["direction"] == "BULLISH"
     assert res["evidence_coverage"] == 100
     assert round(sum(item["weight"] for item in res["evidence_weights"]), 1) == 100.0
+
+
+def test_commodity_chain_analytics_reuses_shared_advanced_option_chain_helpers():
+    from datetime import datetime, timedelta
+    from analytics.commodity_chain_analytics import build_commodity_chain_analytics
+
+    future_exp = (datetime.now() + timedelta(days=15)).strftime("%d%b%Y").upper()
+    far_exp = (datetime.now() + timedelta(days=45)).strftime("%d%b%Y").upper()
+    chain = {
+        "symbol": "CRUDEOIL",
+        "expiry": future_exp,
+        "spot": 6010.0,
+        "atm_strike": 6000.0,
+        "strike_step": 100,
+        "lot_size": 100,
+        "atm_iv": 32.0,
+        "future_change_pct": 0.45,
+        "rows": [
+            {"type": "PE", "strike": 5800, "oi": 900, "volume": 120, "ltp": 35.0, "iv": 38.0, "net_change": -5.0, "oi_change": 80},
+            {"type": "CE", "strike": 5800, "oi": 200, "volume": 30, "ltp": 245.0, "iv": 34.0, "net_change": 12.0, "oi_change": -10},
+            {"type": "PE", "strike": 5900, "oi": 1000, "volume": 150, "ltp": 62.0, "iv": 35.5, "net_change": -6.0, "oi_change": 110},
+            {"type": "CE", "strike": 5900, "oi": 300, "volume": 40, "ltp": 170.0, "iv": 32.8, "net_change": 10.0, "oi_change": -15},
+            {"type": "PE", "strike": 6000, "oi": 1400, "volume": 200, "ltp": 105.0, "iv": 33.0, "net_change": -4.0, "oi_change": 150},
+            {"type": "CE", "strike": 6000, "oi": 600, "volume": 90, "ltp": 120.0, "iv": 31.0, "net_change": 14.0, "oi_change": 40},
+            {"type": "PE", "strike": 6100, "oi": 450, "volume": 60, "ltp": 168.0, "iv": 32.2, "net_change": -8.0, "oi_change": 20},
+            {"type": "CE", "strike": 6100, "oi": 700, "volume": 110, "ltp": 76.0, "iv": 30.2, "net_change": 8.0, "oi_change": -30},
+            {"type": "PE", "strike": 6200, "oi": 250, "volume": 25, "ltp": 240.0, "iv": 32.0, "net_change": -10.0, "oi_change": 5},
+            {"type": "CE", "strike": 6200, "oi": 400, "volume": 85, "ltp": 42.0, "iv": 31.5, "net_change": 5.0, "oi_change": -20},
+        ],
+        "greeks": [
+            {"strike": 5800, "cDelta": 0.78, "pDelta": -0.22, "cGamma": 0.001, "pGamma": 0.001, "cTheta": -4.0, "pTheta": -3.8, "cVega": 5.2, "pVega": 5.2, "ceIV": 34.0, "peIV": 38.0},
+            {"strike": 5900, "cDelta": 0.65, "pDelta": -0.35, "cGamma": 0.002, "pGamma": 0.002, "cTheta": -5.1, "pTheta": -4.9, "cVega": 6.4, "pVega": 6.4, "ceIV": 32.8, "peIV": 35.5},
+            {"strike": 6000, "cDelta": 0.52, "pDelta": -0.48, "cGamma": 0.003, "pGamma": 0.003, "cTheta": -6.0, "pTheta": -5.8, "cVega": 7.1, "pVega": 7.1, "ceIV": 31.0, "peIV": 33.0},
+            {"strike": 6100, "cDelta": 0.36, "pDelta": -0.64, "cGamma": 0.002, "pGamma": 0.002, "cTheta": -5.0, "pTheta": -4.7, "cVega": 6.2, "pVega": 6.2, "ceIV": 30.2, "peIV": 32.2},
+            {"strike": 6200, "cDelta": 0.24, "pDelta": -0.76, "cGamma": 0.001, "pGamma": 0.001, "cTheta": -3.9, "pTheta": -3.6, "cVega": 5.0, "pVega": 5.0, "ceIV": 31.5, "peIV": 32.0},
+        ],
+    }
+    res = build_commodity_chain_analytics(
+        chain,
+        fut_oi=12000,
+        fut_oi_chg=600,
+        fut_oi_chg_pct=5.2,
+        has_fut_oi=True,
+        bias="BULLISH",
+        bias_strength="STRONG",
+        analysis={"verdict": "BULLISH", "put_call_oi_ratio": 1.82},
+        iv_term_meta={far_exp: {"dte": 45, "atmIV": 29.5}},
+    )
+
+    assert res["synthetic_future"] is not None and res["synthetic_future"] > 6000
+    assert res["synthetic_future_details"]["priceBasis"] == "LTP"
+    assert res["iv_skew_metrics"]["atmIvSkew"] == 2.0
+    assert res["iv_skew_metrics"]["wingSkew25d"] == 6.5
+    assert res["iv_skew_metrics"]["skewRegime"] == "Put Skew"
+    assert len(res["iv_term_structure"]) == 2
+    assert res["iv_term_structure"][1]["expiry"] == far_exp
+    assert res["pcr_contrarian"] == "Overbought"
+    assert any(s.get("id") == "pcr:contrarian-high" for s in res["active_signals"])
+    assert res["strategies"]
+    assert all(
+        isinstance(s.get("portfolioGreeks"), dict)
+        and s["portfolioGreeks"].get("netDelta") is not None
+        for s in res["strategies"]
+    )
+

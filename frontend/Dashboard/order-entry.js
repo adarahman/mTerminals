@@ -391,6 +391,9 @@ function toggleOrderPanel(options){
     }
 
     orderPanel.classList.add('trade-panel-foreground');
+    if (document.querySelector('#price-chart-modal.open')) {
+      ptPositionPanelNear('pt-order-panel', 'price-chart-order-host');
+    }
   } else {
     ptToggleOrderDepth(false);
     orderPanel?.classList.remove('trade-panel-foreground');
@@ -981,10 +984,11 @@ function ptShowOrderPanelPreservingForm(){
   }
   if(portfolioPanel && portfolioPanel.classList.contains('open')){
     portfolioPanel.classList.add('trade-panel-background');
-    orderPanel.classList.add('trade-panel-foreground');
   }
+  orderPanel.classList.add('trade-panel-foreground');
   if(typeof ptPositionPanelNear === 'function'){
-    ptPositionPanelNear('pt-order-panel', 'pt-order-toggle-btn');
+    const chartOpen = Boolean(document.querySelector('#price-chart-modal.open'));
+    ptPositionPanelNear('pt-order-panel', chartOpen ? 'price-chart-order-host' : 'pt-order-toggle-btn');
   }
 }
 
@@ -1209,14 +1213,18 @@ function ptOpenQuickOrder(evt, strike, instrument_type, ltp){
     <div class="pt-qp-ltp">LTP: ${ltp!=null ? ptFmtN(ltp,2) : '—'} &nbsp;|&nbsp; ${esc(expiry||'—')}</div>
     <div class="pt-qp-row">
       <input id="pt-qp-qty" type="number" min="1" step="1" value="1" placeholder="Units">
-      <select id="pt-qp-ordtype"><option value="MARKET">MARKET</option><option value="LIMIT">LIMIT</option></select>
+      <div class="pt-toggle-group" id="pt-qp-ordtype-toggle" role="group" aria-label="Order type">
+        <button type="button" class="pt-toggle-btn active" data-value="MARKET" aria-pressed="true">MARKET</button>
+        <button type="button" class="pt-toggle-btn" data-value="LIMIT" aria-pressed="false">LIMIT</button>
+      </div>
+      <select id="pt-qp-ordtype" style="display:none;"><option value="MARKET">MARKET</option><option value="LIMIT">LIMIT</option></select>
     </div>
     <div id="pt-qp-lotsize-hint" class="pt-qp-lotsize-hint"></div>
     <div class="pt-qp-row" id="pt-qp-pricerow" style="display:none;">
       <input id="pt-qp-price" type="number" min="0.05" step="0.05" placeholder="Limit price" value="${ltp!=null?esc(ltp):''}">
     </div>
     <details class="pt-qp-depth">
-      <summary>Market Depth <span class="pt-qp-depth-sum">${esc(depthSummaryText)}</span></summary>
+      <summary><span class="pt-qp-depth-title">Market Depth</span><span class="pt-qp-depth-sum">${esc(depthSummaryText)}</span><span class="pt-qp-depth-chev" aria-hidden="true">▸</span></summary>
       ${depthHtml}
     </details>
     <div class="pt-qp-btns">
@@ -1239,18 +1247,31 @@ function ptOpenQuickOrder(evt, strike, instrument_type, ltp){
   priceInput.style.flex = '1 1 100%';
   priceInput.style.width = '100%';
   priceInput.style.minWidth = '100%';
-  $i('pt-qp-ordtype').onchange = (e)=>{
-    priceRow.style.display = e.target.value==='LIMIT' ? 'flex' : 'none';
+  const qpOrdTypeSelect = $i('pt-qp-ordtype');
+  const qpOrdTypeToggle = $i('pt-qp-ordtype-toggle');
+  const syncQuickOrderType = (nextType) => {
+    const resolved = String(nextType || '').toUpperCase() === 'LIMIT' ? 'LIMIT' : 'MARKET';
+    qpOrdTypeSelect.value = resolved;
+    qpOrdTypeToggle?.querySelectorAll('.pt-toggle-btn').forEach((btn) => {
+      const active = btn.dataset.value === resolved;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+    priceRow.style.display = resolved === 'LIMIT' ? 'flex' : 'none';
     // LIMIT adds a price row. Re-clamp using the expanded popup's actual
     // height so its Buy/Sell buttons don't end up below the viewport.
-    if(pop._ptQpKeepInViewport) pop._ptQpKeepInViewport();
+    if (pop._ptQpKeepInViewport) pop._ptQpKeepInViewport();
   };
+  qpOrdTypeSelect.onchange = (e) => syncQuickOrderType(e.target.value);
+  qpOrdTypeToggle?.addEventListener('click', (e) => {
+    const btn = e.target.closest('.pt-toggle-btn');
+    if (!btn || btn.classList.contains('active')) return;
+    syncQuickOrderType(btn.dataset.value);
+  });
   pop.querySelectorAll('[data-depth-price]').forEach(btn => {
     btn.onclick = () => {
       priceInput.value = btn.dataset.depthPrice || '';
-      $i('pt-qp-ordtype').value = 'LIMIT';
-      priceRow.style.display = 'flex';
-      if(pop._ptQpKeepInViewport) pop._ptQpKeepInViewport();
+      syncQuickOrderType('LIMIT');
     };
   });
   // Same lot-size/total-qty hint and stepping as the main panel, keyed off the
@@ -1628,7 +1649,8 @@ function ptComputeAutoRiskPlan(data, decision){
     : isBear && peWall != null
       ? `target ${ptFormatRiskExampleLevel(peWall)} (PE wall)`
       : isCredit ? 'target 50% credit' : 'target 1.5x risk';
-  const exitTime = isCommodity ? '23:15' : (dte === 0 ? '15:00' : '15:15');
+  const commodityExitTime = typeof getCommodityIntradayExitTime === 'function' ? getCommodityIntradayExitTime() : '23:15';
+  const exitTime = isCommodity ? commodityExitTime : (dte === 0 ? '15:00' : '15:15');
   const exitPlan = `Stop at invalidation or ₹${ptFormatRiskExampleLevel(maximumLoss)}; ${target}; exit by ${exitTime}`;
   const lotHint = Number.isFinite(lotSizeNum) && lotSizeNum > 0
     ? `1 (${lotSizeNum.toLocaleString('en-IN')} qty/lot)`

@@ -22,7 +22,7 @@ assert.match(source, /price_action_confirmation/,
   'decision evidence must expose the price-action confirmation factor');
 assert.match(source, /volume_price_confirmation/,
   'decision evidence must expose the volume/price confirmation factor');
-assert.match(source, /\['futures', 'Futures positioning', 22\]/,
+assert.match(source, /\['futures', 'Futures positioning', 26\]/,
   'decision detail must retain a visible futures-positioning row when evidence is missing');
 assert.match(source, /dec\.degraded/, 'decision view must expose degraded state');
 assert.match(source, /dec\.missingInputs/, 'decision view must expose missing inputs');
@@ -36,14 +36,18 @@ assert.match(source, /decision-engine-evidence-columns">\s*<section class="decis
   'decision evidence popup must render factor elements on the left and context on the right');
 assert.doesNotMatch(source, /<div class="decision-engine-evidence-title">Factors<\/div>/,
   'decision evidence popup must omit the redundant Factors section heading');
+assert.doesNotMatch(source, /class="decision-evidence-top"/,
+  'top Decision Engine card must not duplicate the weighted evidence factor rows shown in #decision-engine-evidence');
+assert.match(source, /class="decision-engine-critical-grid"[\s\S]*<span>Action<\/span>[\s\S]*<span>Net Score<\/span>[\s\S]*<span>Readiness<\/span>/,
+  'Decision Engine card must always display critical Action, Net Score, and Readiness tiles in a 3-column grid');
 assert.match(panelsCss, /\.decision-flow-level-grid>div,\.decision-flow-walls>\.oic-build-row\{[^}]*padding:7px 10px;/,
   'Key Levels items (Max Pain, ATM, CE Wall, PE Wall) must share uniform boxed tile formatting');
 assert.match(panelsCss, /\.max-pain-hover\.popover-open>\.max-pain-popover\{opacity:1;visibility:visible;pointer-events:auto;/,
   'Max Pain and CE/PE Wall popovers must open only when toggled via click (.popover-open)');
 assert.match(panelsCss, /\.decision-flow-level-max-pain>\.max-pain-popover\{[^}]*width:100%;[^}]*min-height:104px;/,
   'Max Pain popover must span the full Key Levels width to cover CE/PE Wall rows cleanly');
-assert.match(panelsCss, /\.wall-popover\{top:0;left:84px;right:0;width:auto;[^}]*min-height:100%;/,
-  'CE/PE Wall click popovers must leave CE/PE Wall labels uncovered on the left while covering the right numbers region');
+assert.match(panelsCss, /\.wall-popover\{top:0;left:0;right:0;width:auto;[^}]*min-height:100%;/,
+  'CE/PE Wall click popovers must span the walls container cleanly');
 assert.doesNotMatch(panelsCss, /\.max-pain-hover:hover>\.max-pain-popover/,
   'Max Pain and CE/PE Wall popovers must not open on hover');
 assert.match(panelsCss, /\.decision-engine-evidence-columns\{display:grid;grid-template-columns:minmax\(0,1\.08fr\) minmax\(0,\.92fr\)/,
@@ -90,6 +94,17 @@ assert.doesNotMatch(source, /dd-strategy-summary|Suggested Strategy/,
   'decision detail card and strategy dock must omit the Suggested Strategy summary card across all tabs');
 assert.match(source, /sh\.oscillatingRange[\s\S]*short-horizon-osc/,
   'short horizon on Home must surface intraday oscillation context compactly');
+assert.match(source, /<details class="short-horizon-details"[\s\S]*<summary class="short-horizon-summary-bar"[\s\S]*<div class="short-horizon-primary-row">[\s\S]*short-horizon-horizon-pill[\s\S]*shHoverPopoverHtml/,
+  'short horizon must be collapsible with 5-15m horizon in second row below title and hover message breakdown');
+assert.match(source, /class="short-horizon-hover-popover"/,
+  'short horizon message hover breakdown popover must be defined');
+assert.match(source, /Minute Impulse &amp; VWAP[\s\S]*1m Move[\s\S]*2m Move[\s\S]*3m Move[\s\S]*Fut vs VWAP/,
+  'expanded Short Horizon column 1 must show non-duplicated minute impulse and VWAP metrics');
+assert.doesNotMatch(source, /class="short-horizon-osc-kicker">Momentum &amp; Flow</,
+  'expanded Short Horizon body must not repeat Momentum & Flow summary already in the header');
+const rendererSrc = fs.readFileSync(new URL('../Dashboard/chain/chain-dashboard-renderer.js', import.meta.url), 'utf8');
+assert.match(rendererSrc, /id="decision-overview-dock"[\s\S]*id="decision-strategy-dock"[\s\S]*id="decision-confirmation-dock"[\s\S]*id="decision-short-horizon-dock"/,
+  'short horizon dock must render below mini chart (overview), strategy/context, and confirmation docks');
 assert.doesNotMatch(source, /render(?:NotableActivity|MixedSignals)Html/,
   'Active Signals at the bottom must be the single owner of live signal summaries');
 assert.match(source, /aria-label="Active Signals"/,
@@ -369,6 +384,8 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
 
   assert.match(commodityView, /_syncSharedQuoteContext\(\)[\s\S]*refreshDecisionBoxGuarded\(sharedData\)/,
     'commodity live quote sync must refresh Home decision panel');
+  assert.doesNotMatch(commodityView, /renderMarketHeaderHtml\([^)]+\)\}\$\{decisionParts\.supportingHtml\}/,
+    'commodity dashboard render must not append a duplicate supportingHtml Short Horizon section after renderMarketHeaderHtml');
   assert.match(orderEntry, /function ptSaveDecisionRiskPlan[\s\S]*renderStratPayoff\(\)/,
     'saving Home risk plan must refresh Execute Engine Pick button state');
   assert.match(source, /verdict-mini-chart-meta/,
@@ -377,8 +394,8 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
     'mini chart metadata footer must be styled in panels.css');
   assert.match(panelsCss, /\.dd-sig-list\{[^}]*max-height:\s*210px[^}]*overflow-y:\s*auto/,
     'Active Signals list on Home must stay height-bounded above Suggested Strategy');
-  assert.match(responsiveCss, /@media \(max-width:900px\)[\s\S]*\.verdict-reason-hover>\.decision-engine-evidence\{left:auto;right:0;/,
-    'mobile Decision Evidence popup must right-align so it stays inside the viewport');
+  assert.match(responsiveCss, /@media \(max-width:900px\)[\s\S]*\.verdict-reason-hover>\.decision-engine-evidence\{left:0;right:0;width:auto;/,
+    'mobile Decision Evidence popup must span inside the card so it stays inside the viewport');
 
   const tmplCtx = vm.createContext({
     ...formattersMod,
@@ -494,11 +511,9 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
     decision: { bias: 'BULLISH', tradeability: 'CONDITIONAL', activeSignals: [] },
   });
   assert.match(mpHtml, /id="max-pain-breakdown" class="max-pain-popover" role="tooltip"/,
-    'Max Pain tile must render a structured breakdown popover');
-  assert.match(mpHtml, /<strong><button type="button" class="strike-link max-pain-strike-link" onclick="event\.stopPropagation\(\);openOptionChainAtStrike\(24800\)"[^>]*>24,800\.00<\/button><span class="max-pain-dir down"[^>]*>▼<\/span><\/strong>/,
-    'Max Pain strike must open strike investigation while preserving downward ▼ sign');
-  assert.match(mpHtml, /Max Pain · 24,800\.00[\s\S]*Premium-adjusted[\s\S]*Above \(≥ 24,800\.00\)[\s\S]*₹1\.42Cr[\s\S]*CE worth zero[\s\S]*Below \(≤ 24,800\.00\)[\s\S]*₹1\.86Cr[\s\S]*PE worth zero[\s\S]*Total worth zero[\s\S]*₹3\.28Cr/,
-    'Max Pain structured popover must align Above/Below/Total worth-zero premium rows cleanly');
+    'Max Pain chart hover must render a structured breakdown popover');
+  assert.match(mpHtml, /Max Pain · 24,800\.00[\s\S]*class="max-pain-dir down"[^>]*>▼<\/span>[\s\S]*Premium-adjusted[\s\S]*Above \(≥ 24,800\.00\)[\s\S]*₹1\.42Cr[\s\S]*CE worth zero[\s\S]*Below \(≤ 24,800\.00\)[\s\S]*₹1\.86Cr[\s\S]*PE worth zero[\s\S]*Total worth zero[\s\S]*₹3\.28Cr/,
+    'Max Pain structured popover must align Above/Below/Total worth-zero premium rows and downward ▼ sign cleanly');
   const mpAboveHtml = cv.renderDecisionBoxHtml({
     symbol: 'NIFTY',
     spot: 24800,
@@ -514,10 +529,10 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
     chain: [{ strike: 24800, ceOI: 1000, peOI: 1200, ceVol: 500, peVol: 600 }],
     decision: { bias: 'BULLISH', tradeability: 'CONDITIONAL', activeSignals: [] },
   });
-  assert.match(mpAboveHtml, /<strong><button type="button" class="strike-link max-pain-strike-link" onclick="event\.stopPropagation\(\);openOptionChainAtStrike\(24800\)"[^>]*>24,800\.00<\/button><span class="max-pain-dir up"[^>]*>▲<\/span><\/strong>/,
-    'Max Pain value must show upward ▲ sign when above worth-zero premium is max');
+  assert.match(mpAboveHtml, /Max Pain · 24,800\.00[\s\S]*class="max-pain-dir up"[^>]*>▲<\/span>/,
+    'Max Pain popover must show upward ▲ sign when above worth-zero premium is max');
 
-  // Key Levels CE/PE walls surface capital-premium walls alongside OI walls
+  // Key Levels CE/PE walls expose full OI vs Capital details in chart-hover popovers without separate boxes below chart
   const wallsHtml = cv.renderDecisionBoxHtml({
     symbol: 'NIFTY',
     spot: 24800,
@@ -534,35 +549,83 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
     ],
     decision: { bias: 'BULLISH', tradeability: 'CONDITIONAL', activeSignals: [] },
   });
-  assert.match(wallsHtml, /class="wall-side-label info-tip-label">CE Wall<\/span>[\s\S]*class="wall-stack wall-stack--oi">[\s\S]*25,000\.00[\s\S]*▲12\.00L[\s\S]*class="wall-stack wall-stack--cap">[\s\S]*Cap<\/span><button[^>]*>24,900\.00<\/button>[\s\S]*₹9\.60Cr/,
-    'CE Wall tile must stack OI strike/▲OI and Cap strike/₹premium in aligned columns');
-  assert.match(wallsHtml, /class="wall-side-label info-tip-label">PE Wall<\/span>[\s\S]*class="wall-stack wall-stack--oi">[\s\S]*24,600\.00[\s\S]*▲15\.00L[\s\S]*class="wall-stack wall-stack--cap">[\s\S]*Cap<\/span><button[^>]*>24,700\.00<\/button>[\s\S]*₹9\.90Cr/,
-    'PE Wall tile must stack OI strike/▲OI and Cap strike/₹premium in aligned columns');
+  assert.doesNotMatch(wallsHtml, /class="verdict-mini-chart-levels"|class="decision-flow-level-grid"|class="decision-flow-walls"/,
+    'Separate CE Wall / PE Wall / Max Pain boxes below mini chart must be removed');
   assert.match(wallsHtml, /id="ce-wall-breakdown" class="max-pain-popover wall-popover wall-popover--ce"[\s\S]*CE Wall · Resistance[\s\S]*OI vs Capital[\s\S]*OI Wall · 25,000\.00[\s\S]*12\.00L OI[\s\S]*₹5\.40Cr[\s\S]*Cap Wall · 24,900\.00[\s\S]*₹9\.60Cr/,
-    'CE Wall click popover must cover full Key Levels width and display only CE details');
+    'CE Wall hover popover must display only CE details');
   assert.doesNotMatch(wallsHtml.match(/id="ce-wall-breakdown"[\s\S]*?<\/div>\s*<\/div>\s*<\/div>/)?.[0] || '', /PE Wall|Support|24,600\.00|24,700\.00/,
     'CE Wall popover must not mix PE Wall figures');
   assert.match(wallsHtml, /id="pe-wall-breakdown" class="max-pain-popover wall-popover wall-popover--pe"[\s\S]*PE Wall · Support[\s\S]*OI vs Capital[\s\S]*OI Wall · 24,600\.00[\s\S]*15\.00L OI[\s\S]*₹6\.00Cr[\s\S]*Cap Wall · 24,700\.00[\s\S]*₹9\.90Cr/,
-    'PE Wall click popover must cover full Key Levels width and display only PE details');
+    'PE Wall hover popover must display only PE details');
 
-  // Mini chart right axis margin stays compact (36px) and symmetrically centered
+  // Mini chart delegates rendering to ChartRenderer on a responsive <canvas> and hosts deduplicated Key Levels
   cv._miniChartHistory = [
     { t: Date.now() - 120000, o: 24790, h: 24810, l: 24785, c: 24800, p: 24800 },
     { t: Date.now() - 60000, o: 24800, h: 24830, l: 24795, c: 24825, p: 24825 },
   ];
   cv._miniChartContextKey = 'NIFTY|EQ|';
   cv._miniChartPrefsSignature = '1m|1D|candle';
-  const miniSvgHtml = cv._buildMiniChartHtml({
+  const miniCanvasHtml = cv._buildMiniChartHtml({
     symbol: 'NIFTY',
     spot: 24825,
     chain: [{ strike: 24800, ceOI: 1000, peOI: 1200, ceVol: 500, peVol: 600 }],
   });
-  assert.match(miniSvgHtml, /<line x1="244" y1="6" x2="244" y2="84"/,
-    'Mini chart axis divider must sit at PW=244 (36px right margin)');
-  assert.match(miniSvgHtml, /<rect x="246" y="[^"]+" width="32" height="13"/,
-    'Mini chart live price pill must be symmetrically inset inside the 36px right margin');
-  assert.match(miniSvgHtml, /<text x="262" y="13"[^>]*text-anchor="middle"/,
-    'Mini chart high/low axis labels must center on the right axis column');
+  assert.match(miniCanvasHtml, /class="verdict-mini-chart-stage"[\s\S]*<canvas id="verdict-mini-chart-canvas"/,
+    'Mini chart must render a responsive ChartRenderer canvas inside .verdict-mini-chart-stage');
+  assert.doesNotMatch(miniCanvasHtml, /<svg/,
+    'Mini chart must use main ChartRenderer canvas instead of a separate custom SVG implementation');
+  assert.equal(cv._miniChartRenderState.series.length, 3,
+    'Mini chart state must preserve shared history plus live candle for ChartRenderer');
+  assert.equal(cv._miniChartRenderState.series.at(-1).c, 24825,
+    'Mini chart latest candle must reflect live spot price');
+
+  // Mini chart prepares in-range OI key levels and compact indication chips
+  const miniRichHtml = cv._buildMiniChartHtml({
+    symbol: 'NIFTY',
+    spot: 24825,
+    ceWall: 24840,
+    peWall: 24790,
+    maxPain: 24810,
+    syntheticBasis: 24.5,
+    pcrContrarian: 'Overbought',
+    ivSkewMetrics: { wingSkew25d: 2.4 },
+    greeks: [{ strike: 24800, netGEX: 1.0 }],
+    chain: [{ strike: 24800, ceOI: 1000, peOI: 1200, ceVol: 500, peVol: 600 }],
+  });
+  assert.deepEqual(
+    {
+      ceWall: cv._miniChartRenderState.oiLevels.ceWall,
+      peWall: cv._miniChartRenderState.oiLevels.peWall,
+      maxPain: cv._miniChartRenderState.oiLevels.maxPain,
+    },
+    { ceWall: 24840, peWall: 24790, maxPain: 24810 },
+    'Mini chart render state must pass CE Wall, PE Wall, and Max Pain into ChartRenderer.drawOiLevels',
+  );
+  assert.match(miniRichHtml, /class="verdict-mini-chart-indications"[\s\S]*Syn \+24\.5[\s\S]*Put Skew \+2\.4%[\s\S]*PCR Overbought/,
+    'Mini chart must show compact Synthetic Basis, Skew, and Contrarian PCR indications');
+  assert.match(mpHtml, /id="verdict-mini-chart"[\s\S]*class="verdict-mini-chart-popovers"[\s\S]*id="max-pain-breakdown"/,
+    'Max Pain breakdown popup must live inside the Chart card popover host');
+  assert.match(wallsHtml, /id="verdict-mini-chart"[\s\S]*class="verdict-mini-chart-popovers"[\s\S]*id="ce-wall-breakdown"[\s\S]*id="pe-wall-breakdown"/,
+    'CE/PE Wall breakdown popups must live inside the Chart card popover host');
+  assert.match(wallsHtml, /<div class="decision-flow-label">Market Context<\/div>/,
+    'Strategy dock column must hold Market Context without duplicating Key Levels boxes');
+  const dashboardJs = fs.readFileSync(new URL('../Dashboard/dashboard.js', import.meta.url), 'utf8');
+  assert.match(dashboardJs, /closest\('#verdict-mini-chart-canvas'\)[\s\S]*findOiLevelAtPoint/,
+    'Hovering near OI levels on the mini chart canvas must trigger key-level breakdown popups');
+
+  // Mini chart keeps full 1D session bars (no 55-bar close-up crop) as an exact unzoom of Main Chart
+  const sessionStartMs = Date.UTC(2026, 11, 15, 3, 45); // 09:15 IST
+  const fullDayBars = Array.from({ length: 70 }, (_, idx) => ({
+    t: sessionStartMs + idx * 60000,
+    o: 24750 + idx,
+    h: 24755 + idx,
+    l: 24745 + idx,
+    c: 24752 + idx,
+    p: 24752 + idx,
+  }));
+  const fullDayWindowPts = tmplCtx.resolveUnzoomedChartPoints(fullDayBars, { range: '1m', windowKey: '1D', type: 'candle' }, 'EQ');
+  assert.equal(fullDayWindowPts.length, 70,
+    'Mini chart 1D unzoomed view must preserve all 70 session candles instead of cropping to 55');
 
   // Home glance chips: PCR falls back to filtered-chain totals when totalPCR
   // is omitted, and the GEX/chart-link chips stay hidden without greeks.
@@ -575,14 +638,14 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
     optionsUnavailable: true,
     decision: { bias: 'BULLISH', confidence: 72, tradeability: 'CONDITIONAL' },
   });
-  assert.match(noGreeksChips, /<span>PCR<\/span><strong>2\.00/,
-    'glance chips must compute chain PCR fallback when totalPCR is omitted');
+  assert.match(noGreeksChips, /glance-chip-subline[^>]*>PCR 2\.00/,
+    'glance chips must fold chain PCR fallback into the Participation badge');
   assert.doesNotMatch(noGreeksChips, /Long gamma|Short gamma|Net gamma exposure/,
     'glance chips must omit the GEX chip when greeks are empty or optionsUnavailable');
   assert.doesNotMatch(noGreeksChips, /glance-chip--link/,
     'glance chips must hide the Greeks/GEX chart link when greeks are empty');
 
-  // Glance chips put Theta above PCR and PCR to the left of Participation, with single-line Chart header
+  // Glance chips merge Theta+GEX into one Greeks chip, with PCR folded into Participation
   const savedNetGex = tmplCtx.computeNetGEX;
   const savedTheta = tmplCtx.getThetaDecayMetric;
   const savedGreeks = tmplCtx.getVisibleRangeGreeks;
@@ -603,15 +666,30 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
   tmplCtx.getVisibleRangeGreeks = savedGreeks;
   const chipLabels = [...orderedChips.matchAll(/<div class="glance-chip[^"]*"[^>]*><span>([^<]+)<\/span>|<button type="button" class="glance-chip[^"]*"[^>]*><span>([^<]+)<\/span>/g)]
     .map(m => m[1] || m[2]);
-  assert.deepEqual(chipLabels, ['Chart', 'Theta', 'GEX', 'PCR', 'Participation'],
-    'Glance chips must place Chart header first, Theta above, and PCR left of Participation');
-  assert.match(orderedChips, /<span>PCR<\/span><strong>1\.15 <em class="glance-pcr-shift up">▲0\.15<\/em> · ΔOI 1\.32<\/strong>/,
-    'PCR badge must include directional PCR shift alongside PCR and ΔOI');
+  assert.deepEqual(chipLabels, ['Chart', 'Greeks', 'Participation'],
+    'Glance chips must place Chart header first, merge Theta+GEX into Greeks, and fold PCR into Participation');
+  assert.match(orderedChips, /<span>Greeks<\/span><strong>Long gamma · 1\.25B<small class="glance-chip-sub glance-chip-subline">Theta 0\.8%\/day<\/small><\/strong>/,
+    'Greeks badge must show GEX headline with theta on the sub-line');
+  assert.match(orderedChips, /glance-chip-subline[^>]*>PCR 1\.15 <em class="glance-pcr-shift up">▲0\.15<\/em> · ΔOI 1\.32/,
+    'Participation badge must carry PCR shift alongside PCR and ΔOI on its second line');
   const navCss = fs.readFileSync(new URL('../styles/navigation.css', import.meta.url), 'utf8');
   assert.match(navCss, /\.glance-chip--link\{[^}]*flex-direction:row;[^}]*justify-content:space-between;/,
     'Chart and Greeks / GEX link header must sit on a single horizontal row');
   assert.match(navCss, /\.gex-support-group\{[^}]*border:1px solid var\(--border\);[^}]*background:var\(--bg-1\);/,
     'Glance chips container must share the outer card frame of Key Levels');
+
+  // Currency mode Home glance chips render CDS chain context cleanly
+  const savedMode = tmplCtx.window.dashboardInstrumentMode;
+  tmplCtx.window.dashboardInstrumentMode = 'currency';
+  const currencyChips = cv._buildGlanceChipsHtml({
+    symbol: 'USDINR',
+    spot: 84.5,
+    atm: 84.5,
+    chain: [{ strike: 84.5, ceOI: 1000, peOI: 1500 }],
+  });
+  tmplCtx.window.dashboardInstrumentMode = savedMode;
+  assert.match(currencyChips, /CDS Chain[\s\S]*PCR 1\.50/,
+    'Currency mode Home Market Context must display CDS chain OI and PCR summary');
 
   // activeMarketSegment defaults to 'snapshot' instead of 'overview'
   const marketOverviewNoSeg = cv.buildMarketOverviewHtml();
@@ -809,6 +887,212 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
   ui.secJump('zone-advanced-analytics');
   assert.equal(advCardMock2.open, true, 'Signal analysis jump must expand Advanced Analytics card');
   assert.equal(simCardMock2.open, true, 'Signal analysis jump must expand Strategy Payoff & Simulator card');
+
+  // 6. Active Signals timeline keeps latest alert at top and scrolls inside the Decision Engine row height
+  const navCss = fs.readFileSync(new URL('../styles/navigation.css', import.meta.url), 'utf8');
+  assert.match(navCss, /@media \(min-width:1025px\)\{[\s\S]*grid-template-rows:auto auto auto;/,
+    'Desktop Row 1 grid height must track Topbar / Decision Engine content height');
+  assert.match(navCss, /#decision-detail-dock\{contain:size;\}/,
+    'Active Signals dock must use size containment so scrollable signals never inflate Row 1');
+  assert.match(navCss, /#decision-detail-dock \.dd-sig-list\{[^}]*overflow-y:auto;/,
+    'Active Signals list must scroll vertically inside the Row 1 grid cell');
+
+  const tplCtx = vm.createContext({
+    ChainView: function ChainView() {},
+    escapeHtml: formattersMod.escapeHtml,
+    fmtI: formattersMod.fmtI,
+    fmtN: formattersMod.fmtN,
+  });
+  const mergeFnMatch = source.match(/ChainView\.prototype\._mergeActiveSignalTimeline = function[\s\S]*?\n\};/);
+  assert.ok(mergeFnMatch, '_mergeActiveSignalTimeline helper must exist in chain-template.js');
+  vm.runInContext(mergeFnMatch[0], tplCtx);
+  const view = new tplCtx.ChainView();
+  const basePayload = { symbol: 'NIFTY', expiry: '15-Dec-2026', decision: { decisionTimestamp: '2026-12-14T10:00:00+05:30' } };
+  const t1 = view._mergeActiveSignalTimeline(basePayload, [
+    { id: 'sig:old', text: 'Older signal', severity: 'info', observedAt: '2026-12-14T10:00:00+05:30' },
+  ]);
+  assert.deepEqual(Array.from(t1.signals, s => s.id), ['sig:old']);
+
+  const t2 = view._mergeActiveSignalTimeline(
+    { symbol: 'NIFTY', expiry: '15-Dec-2026', decision: { decisionTimestamp: '2026-12-14T10:05:00+05:30' } },
+    [
+      { id: 'sig:new', text: 'Latest alert', severity: 'warn', observedAt: '2026-12-14T10:05:00+05:30' },
+    ],
+  );
+  assert.deepEqual(Array.from(t2.signals, s => s.id), ['sig:new', 'sig:old'],
+    'latest signal alert must appear at the top while older alerts stay below');
+  assert.equal(t2.signals[0].isCurrent, true);
+  assert.equal(t2.signals[1].isCurrent, false);
+
+  // State flips on the same logical slot replace in-place rather than leaving OLD duplicates
+  const t3 = view._mergeActiveSignalTimeline(
+    { symbol: 'NIFTY', expiry: '15-Dec-2026', decision: { decisionTimestamp: '2026-12-14T10:06:00+05:30' } },
+    [
+      { id: 'confirmation:price-action:confirms', text: 'Price action confirms directional bias', severity: 'ok', observedAt: '2026-12-14T10:06:00+05:30' },
+      { id: 'oi-velocity:ce:24800:writing', text: 'CE Writing at 24800 (+18%) — resistance building', severity: 'warn', observedAt: '2026-12-14T10:06:00+05:30' },
+    ],
+  );
+  assert.deepEqual(
+    Array.from(t3.signals.filter(s => s.isCurrent), s => s.id),
+    ['confirmation:price-action:confirms', 'oi-velocity:ce:24800:writing'],
+  );
+  const t4 = view._mergeActiveSignalTimeline(
+    { symbol: 'NIFTY', expiry: '15-Dec-2026', decision: { decisionTimestamp: '2026-12-14T10:07:00+05:30' } },
+    [
+      { id: 'confirmation:price-action:conflicts', text: 'Price action conflicts with directional bias', severity: 'warn', observedAt: '2026-12-14T10:07:00+05:30' },
+      { id: 'oi-velocity:ce:24800:unwinding', text: 'CE Unwinding at 24800 (-18%) — resistance weakening', severity: 'ok', observedAt: '2026-12-14T10:07:00+05:30' },
+    ],
+  );
+  assert.equal(
+    t4.signals.filter(s => s.id.startsWith('confirmation:price-action:')).length,
+    1,
+    'state flip on price-action must replace previous state in place',
+  );
+  assert.equal(
+    t4.signals.filter(s => s.id.startsWith('oi-velocity:ce:24800:')).length,
+    1,
+    'action flip on strike OI velocity must replace previous state in place',
+  );
+  assert.equal(t4.signals[0].id, 'confirmation:price-action:conflicts');
+
+  const t5 = view._mergeActiveSignalTimeline(
+    { symbol: 'CRUDEOIL', expiry: '20-JUL-2026', decision: { decisionTimestamp: '2026-12-14T10:08:00+05:30' } },
+    [{ id: 'fut-opt-div:bullish futures + bearish options', text: 'Capital Flow diverges: Bullish Futures + Bearish Options', severity: 'warn', observedAt: '2026-12-14T10:08:00+05:30' }],
+  );
+  assert.equal(t5.signals.length, 1);
+  const t6 = view._mergeActiveSignalTimeline(
+    { symbol: 'CRUDEOIL', expiry: '20-JUL-2026', decision: { decisionTimestamp: '2026-12-14T10:09:00+05:30' } },
+    [{ id: 'capital-conf:confirmed bearish', text: 'Capital Flow: Confirmed Bearish', severity: 'warn', observedAt: '2026-12-14T10:09:00+05:30' }],
+  );
+  assert.equal(t6.signals.length, 1, 'capital-conf and fut-opt-div must share one slot');
+  assert.equal(t6.signals[0].id, 'capital-conf:confirmed bearish');
+  assert.equal(
+    t6.signals[0].text,
+    'Capital Flow: Bearish from Divergence',
+    'transitioning from divergence to bearish must display Bearish from Divergence',
+  );
+  const t7 = view._mergeActiveSignalTimeline(
+    { symbol: 'CRUDEOIL', expiry: '20-JUL-2026', decision: { decisionTimestamp: '2026-12-14T10:10:00+05:30' } },
+    [{ id: 'capital-conf:confirmed bearish', text: 'Capital Flow: Confirmed Bearish', severity: 'warn', observedAt: '2026-12-14T10:10:00+05:30' }],
+  );
+  assert.equal(
+    t7.signals[0].text,
+    'Capital Flow: Bearish from Divergence',
+    'steady bearish poll must preserve Bearish from Divergence during the same streak',
+  );
+  const t8 = view._mergeActiveSignalTimeline(
+    { symbol: 'CRUDEOIL', expiry: '20-JUL-2026', decision: { decisionTimestamp: '2026-12-14T10:11:00+05:30' } },
+    [{ id: 'capital-conf:confirmed bullish', text: 'Capital Flow: Confirmed Bullish', severity: 'ok', observedAt: '2026-12-14T10:11:00+05:30' }],
+  );
+  assert.equal(t8.signals[0].text, 'Capital Flow: Confirmed Bullish');
+  assert.match(source, /const currentSigs = sigs\.filter\(signal => signal && signal\.isCurrent !== false\)/,
+    'header family chips and observation count must count only live current signals, not OLD rows');
+
+  // 7. Institutional Activity Crux aligns Strongest and BIAS direction with leg buildup signals
+  const cruxCtx = vm.createContext({
+    ...formattersMod,
+    instBandFor: () => 'near',
+    signColor: () => 'var(--text-tertiary)',
+    window: { dashboardInstrumentMode: 'commodity' },
+  });
+  vm.runInContext(`${execView}\nthis.ExecView = ExecView;`, cruxCtx);
+  const execInstance = new cruxCtx.ExecView();
+
+  const buyingCeCruxHtml = execInstance.buildInstitutionalActivitySummaryCard({
+    atm: 7100,
+    greeks: [{ strike: 7000 }, { strike: 7100 }],
+    footprintRanked: [{ strike: 7100, footprintScore: 98, dominantSide: 'CE' }],
+    chain: [{
+      strike: 7100, ceOI: 5000, peOI: 2000, ceChgOI: 1200, peChgOI: 100,
+      ceSignal: 'Buying BuildUp', peSignal: '',
+    }],
+  });
+  assert.match(buyingCeCruxHtml, /oic-strongest-sig" style="color:var\(--pos\);">Buying<\/span><strong style="color:var\(--pos\);">98<\/strong>/,
+    'CE Buying BuildUp strongest score must render bullish (--pos) with Buying tag');
+  assert.match(buyingCeCruxHtml, /b-green[\s\S]*CE-led \(bullish tilt\)/,
+    'CE Buying BuildUp ranked strikes must show bullish tilt, not bearish tilt');
+  assert.match(buyingCeCruxHtml, /Buying BuildUp · ΔOI/,
+    'Near-ATM leader must include the leg buildup state');
+
+  const writingCeCruxHtml = execInstance.buildInstitutionalActivitySummaryCard({
+    atm: 7100,
+    greeks: [{ strike: 7000 }, { strike: 7100 }],
+    footprintRanked: [{ strike: 7100, footprintScore: 98, dominantSide: 'CE' }],
+    chain: [{
+      strike: 7100, ceOI: 5000, peOI: 2000, ceChgOI: 1200, peChgOI: 100,
+      ceSignal: 'Writing BuildUp', peSignal: '',
+    }],
+  });
+  assert.match(writingCeCruxHtml, /oic-strongest-sig" style="color:var\(--neg\);">Writing<\/span><strong style="color:var\(--neg\);">98<\/strong>/,
+    'CE Writing BuildUp strongest score must render bearish (--neg) with Writing tag');
+  assert.match(writingCeCruxHtml, /b-red[\s\S]*CE-heavy \(bearish tilt\)/,
+    'CE Writing BuildUp ranked strikes must show bearish tilt');
+
+  const neutralCeCruxHtml = execInstance.buildInstitutionalActivitySummaryCard({
+    atm: 7100,
+    greeks: [{ strike: 7000 }, { strike: 7100 }],
+    footprintRanked: [{ strike: 7100, footprintScore: 98, dominantSide: 'CE' }],
+    chain: [{ strike: 7100, ceOI: 5000, peOI: 2000, ceChgOI: 0, peChgOI: 0, ceSignal: '', peSignal: '' }],
+  });
+  assert.match(neutralCeCruxHtml, /<strong style="color:var\(--text-primary\);">98<\/strong>/,
+    'Neutral/unclassified CE footprint score must not render red (--neg)');
+  assert.match(neutralCeCruxHtml, /b-blue[\s\S]*CE-dominant \(activity\)/,
+    'Neutral CE activity must not falsely claim bearish tilt');
+
+  // 8. chainCombinedSignal / ceBias / peBias properly classify Buying BuildUp and Long Unwinding
+  const chainHelpersSrc = fs.readFileSync(new URL('../Dashboard/chain/chain-helpers.js', import.meta.url), 'utf8');
+  const chCtx = vm.createContext({ _chainRange: 10 });
+  vm.runInContext(`${chainHelpersSrc}\nthis.chainCombinedSignal = chainCombinedSignal;`, chCtx);
+  assert.equal(chCtx.chainCombinedSignal('Buying BuildUp', '').label, 'Bullish');
+  assert.equal(chCtx.chainCombinedSignal('Buying BuildUp', 'Writing BuildUp').label, 'Strong Bullish');
+  assert.equal(chCtx.chainCombinedSignal('Writing BuildUp', 'Buying BuildUp').label, 'Strong Bearish');
+  assert.equal(chCtx.chainCombinedSignal('Long Unwinding', 'Short Covering').label, 'Strong Bearish');
+
+  // 9. Institutional Full Report modal renders qualified strikes from chain footprintScore or footprintRanked fallback
+  const simViewSrc = fs.readFileSync(new URL('../Dashboard/simulator-view.js', import.meta.url), 'utf8');
+  const sdtRowsEl = { innerHTML: '' };
+  const sdtStatEls = {
+    'sdt-rows': sdtRowsEl,
+    'sdt-stat-atm': { textContent: '' },
+    'sdt-stat-spot': { textContent: '', previousElementSibling: { classList: { contains: () => false } } },
+    'sdt-stat-totaloi': { textContent: '' },
+    'sdt-stat-pcr': { textContent: '', style: {} },
+  };
+  const fullReportSimCtx = vm.createContext({
+    ...formattersMod,
+    instBandFor: (strike, atm, step) => Math.round(Math.abs(strike - atm) / (step || 50)) <= 4 ? 'near' : 'far',
+    INST_THRESHOLDS: { near: { oiMult: 1.5, volRatioMax: 40 }, far: { oiMult: 2, volRatioMax: 40 } },
+    smartMoneyBadge: () => ({ dot: '🟢', label: 'ACC', color: 'var(--green)' }),
+    marketStructureLabels: () => ({}),
+    setHtmlIfChanged: (el, html) => { el.innerHTML = html; },
+    document: { getElementById: (id) => sdtStatEls[id] || null },
+    window: { dashboardInstrumentMode: 'commodity' },
+    _data: {
+      atm: 7100,
+      spot: 7110,
+      strikeStep: 50,
+      volOiRatios: { '7100': { ce: 1.2, pe: 0.8 } },
+      footprintRanked: [{ strike: 7100, footprintScore: 98, dominantSide: 'CE' }],
+      chain: [{
+        strike: 7100, ceOI: 5000, peOI: 2000, ceChgOI: 1200, peChgOI: 100, ceIV: 28, peIV: 30,
+      }],
+    },
+  });
+  vm.runInContext(`${simViewSrc}\nthis.SimulatorView = SimulatorView;`, fullReportSimCtx);
+  const fullReportSimInst = new fullReportSimCtx.SimulatorView();
+  fullReportSimInst.simRenderTable([], 7110, 28);
+  assert.match(sdtRowsEl.innerHTML, /data-strike="7100"/,
+    'Full report modal must populate qualified strikes even when footprintScore is supplied via footprintRanked fallback');
+
+  // 10. patchTopBarAndDecision symbol switch moves the fresh detail card without duplicating it
+  assert.match(dashboardRenderer, /const freshDetail = document\.querySelector\?\.\('#sec-decision #decision-detail-card'\);[\s\S]*detailDock\.replaceChildren\(freshDetail\);/,
+    'symbol switch must dock the fresh #decision-detail-card rather than re-attaching the stale card');
+  assert.match(dashboardRenderer, /if \(!symbolChanged\) this\.refreshDecisionBoxGuarded\(d\);/,
+    'symbol switch must not run a duplicate refreshDecisionBoxGuarded pass on the same tick');
+  assert.match(dashboardRenderer, /h\+=this\.renderMarketHeaderHtml\(d, isBear, decisionHtml\);\s*this\._lastTopBarSymbol = d\.symbol;/,
+    'renderDashboard must record _lastTopBarSymbol so the next same-symbol tick patches in place');
+  assert.match(source, /String\(rawPayload\.symbol \|\| ''\)\.toUpperCase\(\) === String\(d\.symbol \|\| ''\)\.toUpperCase\(\)/,
+    'mini-chart history hydration callback must not revert a switched symbol using stale _data');
 }
 
 console.log('Decision contracts passed');

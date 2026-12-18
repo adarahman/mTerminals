@@ -145,6 +145,7 @@ def build_runtime_stack(
         decode=decode,
         origin_allowed=origin_allowed,
         place_order=live.submission.handle,
+        place_basket=getattr(live.submission, "handle_basket", None),
         cancel_order=paper_engine.cancel_order,
         modify_order=paper_engine.modify_order,
         portfolio_broadcast=broadcast_portfolio_after_action,
@@ -194,6 +195,7 @@ def build_runtime_stack(
         live_trading_enabled=live_trading_config.enabled,
         get_fno_symbols=get_fno_symbols,
         kill_switch_active=getattr(getattr(live, "orders", None), "kill_switch_active", None),
+        account_guard=lambda: getattr(live, "account_guard", None),
     )
     configure_feed_orchestration(
         broadcast=core_runtime.broadcast,

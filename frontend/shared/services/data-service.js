@@ -245,14 +245,20 @@ class DataService {
     AppState.feedState = { ...prev, lastTransportAt: Date.now() };
   }
 
-  _markFeedMessage(){
+  _markFeedMessage(marketSession){
     const now = Date.now();
     const prev = AppState.feedState || {};
+    const resolvedSession = window.dashboardInstrumentMode === 'commodity'
+      ? (marketSession
+        || (typeof window.commodityPrices?.getEffectiveMarketSession === 'function'
+          ? window.commodityPrices.getEffectiveMarketSession()
+          : (typeof getCommodityMarketSession === 'function' ? getCommodityMarketSession() : prev.marketSession || 'UNKNOWN')))
+      : (prev.marketSession || 'UNKNOWN');
     AppState.feedState = {
       status: 'LIVE',
       quality: prev.quality || 'UNKNOWN',
       missing: prev.missing || [],
-      marketSession: prev.marketSession || 'UNKNOWN',
+      marketSession: resolvedSession,
       lastMessageAt: now,
       lastTransportAt: prev.lastTransportAt || now,
       lastStatusAt: prev.status === 'LIVE' ? (prev.lastStatusAt || now) : now,
@@ -261,16 +267,16 @@ class DataService {
       pipelineReason: prev.pipelineReason || '',
     };
     this._updateFeedStatusDom();
-    if (window.eventBus && prev.status !== AppState.feedState.status) {
+    if (window.eventBus && (prev.status !== AppState.feedState.status || prev.marketSession !== AppState.feedState.marketSession)) {
       window.eventBus.emit('feed:status', AppState.feedState);
     }
   }
 
-  markExternalCommodityQuote(symbol){
+  markExternalCommodityQuote(symbol, marketSession){
     if (window.dashboardInstrumentMode !== 'commodity'
         || String(symbol || '').trim().toUpperCase()
           !== String(window.commodityActiveSymbol || '').trim().toUpperCase()) return;
-    this._markFeedMessage();
+    this._markFeedMessage(marketSession);
   }
 
   _updateDataQuality(state){
@@ -279,11 +285,16 @@ class DataService {
     if (!state || !Array.isArray(state.chain) || !state.chain.length) missing.push('chain');
     if (!state || !Array.isArray(state.greeks) || !state.greeks.length) missing.push('greeks');
     if (!state || !state.decision) missing.push('decision');
+    const resolvedSession = window.dashboardInstrumentMode === 'commodity'
+      ? (prev.marketSession && prev.marketSession !== 'UNKNOWN'
+        ? prev.marketSession
+        : (typeof getCommodityMarketSession === 'function' ? getCommodityMarketSession() : 'UNKNOWN'))
+      : ((state && state.marketSession) || prev.marketSession || 'UNKNOWN');
     AppState.feedState = {
       ...prev,
       quality: missing.length ? 'PARTIAL' : 'FULL',
       missing,
-      marketSession: (state && state.marketSession) || prev.marketSession || 'UNKNOWN',
+      marketSession: resolvedSession,
     };
     this._updateFeedStatusDom();
     if (window.eventBus && (prev.quality !== AppState.feedState.quality || prev.marketSession !== AppState.feedState.marketSession)) {

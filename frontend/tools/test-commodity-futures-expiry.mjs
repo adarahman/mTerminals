@@ -488,9 +488,11 @@ Object.defineProperty(secDecEl, 'outerHTML', {
 const guardStart = rendererSrc.indexOf('ChainView.prototype.refreshDecisionBoxGuarded');
 const guardEnd = rendererSrc.indexOf('\n};\n', guardStart) + 4;
 const guardCtx = {
+  window: {},
   document: {
     activeElement: null,
     getElementById(id) { return rootEl.querySelector(`#${id}`); },
+    querySelector() { return null; },
     createElement() {
       const tplDetail = mkNode('decision-detail-card');
       const tplDecision = mkNode('sec-decision', [tplDetail]);
@@ -512,6 +514,8 @@ vm.runInNewContext(
 );
 const guardView = new guardCtx.ChainView();
 guardView.renderDecisionBoxHtml = () => '<div id="sec-decision"><section id="decision-detail-card"></section></div>';
+guardView.splitDecisionBoxHtml = (html) => ({ supportingHtml: html, decisionEngineHtml: '' });
+guardView.patchDecisionSupplementalDocks = () => {};
 guardView.refreshDecisionBoxGuarded({});
 assert.ok(dockEl.querySelector('#decision-detail-card'), '#decision-detail-card must survive in #decision-detail-dock');
 
@@ -589,6 +593,125 @@ assert.ok(dockEl.querySelector('#decision-detail-card'), '#decision-detail-card 
   pollView.open('CRUDEOIL');
   assert.ok(!scheduledIntervals.includes(1000), `open() must not schedule 1000ms polling (got ${scheduledIntervals.join(',')})`);
   assert.ok(scheduledIntervals.includes(5000), `open() must schedule 5000ms fallback/benchmark polling (got ${scheduledIntervals.join(',')})`);
+
+  // 5. _toSharedDashboardData projects unified advanced analytics fields for commodities
+  pollView.latestQuote = { Symbol: 'CRUDEOIL', LTP: 6010, LotSize: 100, Expiry: '20NOV2026' };
+  pollView.latestAnalysis = { verdict: 'BULLISH', confidence: 72, put_call_oi_ratio: 1.82 };
+  pollView.latestChainPayload = {
+    symbol: 'CRUDEOIL',
+    expiry: '20NOV2026',
+    analysis: pollView.latestAnalysis,
+    chain: {
+      symbol: 'CRUDEOIL',
+      spot: 6010,
+      atm_strike: 6000,
+      atm_iv: 32.0,
+      lot_size: 100,
+      synthetic_future: 6018.5,
+      synthetic_basis: 8.5,
+      synthetic_future_details: { price: 6018.5, basis: 8.5, strike: 6000, priceBasis: 'LTP', strikesUsed: 3 },
+      iv_skew_metrics: { atmCeIv: 31.0, atmPeIv: 33.0, atmIvSkew: 2.0, otmPutIv25d: 38.0, otmCallIv25d: 31.5, wingSkew25d: 6.5, smileSlope: 2.75, skewRegime: 'Put Skew' },
+      iv_term_structure: [{ expiry: '20NOV2026', dte: 15, atmIV: 32.0, isPrimary: true }],
+      pcr_contrarian: 'Overbought',
+      strategies: [{ name: 'Bull Call Spread', legs: [], portfolioGreeks: { netDelta: 12.5, netTheta: -25.0, netVega: 18.0, netGamma: 0.04, riskProfile: 'Theta− / Vega+' } }],
+      rows: [
+        { type: 'CE', strike: 6000, oi: 500, ltp: 120, iv: 31.0 },
+        { type: 'PE', strike: 6000, oi: 910, ltp: 105, iv: 33.0 },
+      ],
+    },
+  };
+  const shared = pollView._toSharedDashboardData();
+  assert.equal(shared.syntheticFuture, 6018.5);
+  assert.equal(shared.syntheticBasis, 8.5);
+  assert.equal(shared.syntheticFutureDetails?.strike, 6000);
+  assert.equal(shared.ivSkewMetrics?.wingSkew25d, 6.5);
+  assert.equal(shared.ivTermStructure?.length, 1);
+  assert.equal(shared.pcrContrarian, 'Overbought');
+  assert.equal(shared.strategies[0]?.portfolioGreeks?.netDelta, 12.5);
+}
+
+// 6. Commodity market session hours (winter 09:00-23:55 IST, summer 09:00-23:30 IST) and MARKET CLOSED status
+{
+  const marketContextSrc = fs.readFileSync(
+    new URL('../Dashboard/chain/market-context.js', import.meta.url),
+    'utf8',
+  );
+  const mcCtx = vm.createContext({
+    window: {
+      addEventListener() {},
+      removeEventListener() {},
+      matchMedia: () => ({ matches: false }),
+    },
+    document: {
+      body: { classList: { toggle() {} } },
+      getElementById: () => null,
+      addEventListener() {},
+    },
+    localStorage: { getItem: () => null, setItem() {} },
+    setInterval: () => 1,
+    clearInterval() {},
+    Intl,
+    Date,
+  });
+  mcCtx.window.window = mcCtx.window;
+  vm.runInContext(marketContextSrc, mcCtx);
+
+  // Winter session (Dec 16, 2026): opens 09:00 IST, closes 23:55 IST
+  assert.equal(mcCtx.getCommodityMarketCloseLabel(new Date('2026-12-16T12:00:00+05:30')), '23:55');
+  assert.equal(mcCtx.getCommodityIntradayExitTime(new Date('2026-12-16T12:00:00+05:30')), '23:40');
+  assert.equal(mcCtx.getCommodityMarketSession(new Date('2026-12-16T08:59:00+05:30')), 'MARKET_CLOSED');
+  assert.equal(mcCtx.getCommodityMarketSession(new Date('2026-12-16T09:00:00+05:30')), 'OPEN');
+  assert.equal(mcCtx.getCommodityMarketSession(new Date('2026-12-16T20:53:00+05:30')), 'OPEN');
+  assert.equal(mcCtx.getCommodityMarketSession(new Date('2026-12-16T23:55:00+05:30')), 'OPEN');
+  assert.equal(mcCtx.getCommodityMarketSession(new Date('2026-12-16T23:56:00+05:30')), 'MARKET_CLOSED');
+
+  // Summer session (Jul 15, 2026, US DST): opens 09:00 IST, closes 23:30 IST
+  assert.equal(mcCtx.getCommodityMarketCloseLabel(new Date('2026-07-15T12:00:00+05:30')), '23:30');
+  assert.equal(mcCtx.getCommodityIntradayExitTime(new Date('2026-07-15T12:00:00+05:30')), '23:15');
+  assert.equal(mcCtx.getCommodityMarketSession(new Date('2026-07-15T23:30:00+05:30')), 'OPEN');
+  assert.equal(mcCtx.getCommodityMarketSession(new Date('2026-07-15T23:31:00+05:30')), 'MARKET_CLOSED');
+
+  // Weekends
+  assert.equal(mcCtx.getCommodityMarketSession(new Date('2026-12-19T14:00:00+05:30')), 'MARKET_CLOSED');
+  assert.equal(mcCtx.getCommodityMarketSession(new Date('2026-12-20T14:00:00+05:30')), 'MARKET_CLOSED');
+
+  // CommodityPricesView reports MARKET CLOSED (never STALE or LIVE) when closed
+  const closedStatus = { dataset: {}, textContent: '', title: '' };
+  const closedSourcePill = { dataset: { status: 'available' }, textContent: 'AVAILABLE', title: '' };
+  const closedCtx = {
+    document: {
+      hidden: false,
+      getElementById(id) { return id === 'commodity-price-status' ? closedStatus : null; },
+      querySelector(sel) { return sel === '.data-source-status-pill' ? closedSourcePill : null; },
+      querySelectorAll() { return []; },
+    },
+    AbortController,
+    URLSearchParams,
+    Option: context.Option,
+    window: {
+      dashboardInstrumentMode: 'commodity',
+      setInterval() { return 1; },
+      clearInterval() {},
+      setTimeout() { return 1; },
+      clearTimeout() {},
+    },
+  };
+  vm.runInNewContext(`${source}\nglobalThis.CommodityPricesView = CommodityPricesView;`, closedCtx);
+  const closedView = new closedCtx.CommodityPricesView();
+  closedView.symbol = 'CRUDEOIL';
+  closedView.latestQuote = { Symbol: 'CRUDEOIL', LTP: 6050 };
+  closedView._applyMarketSessionMetadata({
+    marketSession: 'MARKET_CLOSED',
+    sessionHours: { open: '09:00', close: '23:55', season: 'winter' },
+  });
+  closedView.lastLiveQuoteAt = Date.now() - 30000;
+  closedView.lastRestQuoteAt = Date.now() - 30000;
+  await closedView._pollQuoteIfNeeded('CRUDEOIL');
+  assert.equal(closedStatus.textContent, 'MARKET CLOSED');
+  assert.equal(closedStatus.dataset.status, 'market-closed');
+  assert.equal(closedStatus.dataset.tone, 'closed');
+  assert.match(closedStatus.title, /09:00 IST.*23:55 IST/);
+  assert.equal(closedSourcePill.textContent, 'AVAILABLE');
 }
 
 console.log('Commodity futures expiry selection: passed');

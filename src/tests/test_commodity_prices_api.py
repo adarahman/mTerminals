@@ -226,18 +226,18 @@ def test_commodity_option_chain_defaults_to_nearest_expiry():
     analysis = payload["analysis"]
     assert analysis["verdict"] == "BULLISH"
     assert analysis["confidence"] > 0
-    assert analysis["evidence_coverage"] == 44
+    assert analysis["evidence_coverage"] == 56
     assert analysis["put_call_oi_ratio"] == 2.0
     assert analysis["call_oi"] == 100.0
     assert analysis["put_oi"] == 200.0
     assert analysis["call_oi_wall"] == 6000
     assert analysis["put_oi_wall"] == 6000
     contributors = {item["key"]: item for item in analysis["evidence_weights"]}
-    assert contributors["pcr"]["baseWeight"] == 20.0
-    assert contributors["pcr"]["weight"] == 47.6
+    assert contributors["pcr"]["baseWeight"] == 28.0
+    assert contributors["pcr"]["weight"] == 51.9
     assert contributors["pcr"]["direction"] == "BULLISH"
-    assert contributors["futures"]["baseWeight"] == 22.0
-    assert contributors["futures"]["weight"] == 52.4
+    assert contributors["futures"]["baseWeight"] == 26.0
+    assert contributors["futures"]["weight"] == 48.1
     assert contributors["futures"]["direction"] == "BULLISH"
     assert contributors["oi_velocity"]["available"] is False
     assert "oi_velocity" in analysis["missing_inputs"]
@@ -946,6 +946,9 @@ def test_commodity_option_chain_populates_uniform_analytics_fields():
     assert c["market_regime"]["regime"] == "Long Build-up"
     assert c["vol_oi_ratios"]["6000"]["ce"] > 0
     assert len(c["footprint_ranked"]) == 2
+    assert set(c["footprint_scores"].keys()) == {"5950", "6000"}
+    assert set(c["footprint_factors"].keys()) == {"5950", "6000"}
+    assert "capitalActivity" in c["footprint_factors"]["6000"]
     assert c["capital_concentration"]["concentrationPct"] == 100.0
     assert c["capital_ce_wall_strike"] > 0
     assert c["capital_pe_wall_strike"] > 0
@@ -989,6 +992,67 @@ def test_commodity_active_signals_do_not_repeat_buildup_labels():
         "Strike 7650 CE Buying BuildUp",
         "Strike 7650 PE Writing BuildUp",
     ]
+    assert [signal["severity"] for signal in signals] == ["ok", "ok"]
+
+    unwind_signals = _build_commodity_active_signals(
+        grouped_rows=[{"strike": 7100}],
+        row_signals={
+            "7100": {
+                "ceSignal": "Long Unwinding",
+                "peSignal": "Long Unwinding",
+            },
+        },
+        atm_strike=7100,
+        market_regime={},
+        capital_confirmation={},
+        futures_options_divergence={},
+        atm_skew=None,
+        analysis={},
+    )
+    assert [(s["text"], s["severity"]) for s in unwind_signals] == [
+        ("Strike 7100 CE long unwinding", "warn"),
+        ("Strike 7100 PE long unwinding", "ok"),
+    ]
+
+
+def test_commodity_active_signals_rationalize_prefixes_and_pcr_duplicates():
+    from analytics.commodity_chain_analytics import _build_commodity_active_signals
+
+    signals = _build_commodity_active_signals(
+        grouped_rows=[{"strike": 6000}],
+        row_signals={},
+        atm_strike=6000,
+        market_regime={"regime": "Long Build-up", "price_chg_pct": 0.5, "fut_oi_chg_pct": 1.2},
+        capital_confirmation={"confirmation": "Confirmed Bullish"},
+        futures_options_divergence={"status": "Aligned"},
+        atm_skew=None,
+        pcr_val=1.80,
+        pcr_contrarian="Overbought",
+        analysis={"put_call_oi_ratio": 1.80},
+    )
+
+    ids = [s["id"] for s in signals]
+    texts = [s["text"] for s in signals]
+    assert "pcr:contrarian-high" in ids
+    assert "pcr:bull" not in ids
+    assert any(t.startswith("Futures regime: Long Build-up") for t in texts)
+    assert not any("MCX" in t for t in texts)
+    assert any(t == "Capital Flow: Confirmed Bullish" for t in texts)
+
+    div_signals = _build_commodity_active_signals(
+        grouped_rows=[{"strike": 6000}],
+        row_signals={},
+        atm_strike=6000,
+        market_regime={},
+        capital_confirmation={"confirmation": "Divergence"},
+        futures_options_divergence={"status": "Bullish Futures + Bearish Options"},
+        atm_skew=None,
+        analysis={"call_oi_wall": 6100, "put_oi_wall": 5900},
+    )
+    assert [s["text"] for s in div_signals] == [
+        "Capital Flow diverges: Bullish Futures + Bearish Options",
+    ]
+    assert all(s["id"] != "oi-walls" for s in div_signals)
 
 
 def test_commodity_parquet_writes_run_off_caller_thread_with_coalescing_and_health_metrics(
@@ -1129,3 +1193,66 @@ def test_commodity_option_chain_attaches_five_minute_volume_change():
     rows = json.loads(response.text)["chain"]["rows"]
     assert rows[0]["volume_change"] == 15
     assert rows[1]["volume_change"] == -10
+
+
+def test_commodity_market_session_handles_winter_and_summer_hours():
+    from datetime import time as dtime
+    from application.selection_state import (
+        commodity_market_close_time,
+        commodity_market_season,
+        commodity_market_session_status,
+    )
+
+    ist = ZoneInfo("Asia/Kolkata")
+    # Winter session (US Standard Time): opens 09:00 IST, closes 23:55 IST
+    winter_day = datetime(2026, 12, 16, 20, 53, tzinfo=ist)
+    assert commodity_market_season(winter_day) == "winter"
+    assert commodity_market_close_time(winter_day) == dtime(23, 55)
+    assert commodity_market_session_status(datetime(2026, 12, 16, 8, 59, tzinfo=ist)) == "MARKET_CLOSED"
+    assert commodity_market_session_status(datetime(2026, 12, 16, 9, 0, tzinfo=ist)) == "OPEN"
+    assert commodity_market_session_status(winter_day) == "OPEN"
+    assert commodity_market_session_status(datetime(2026, 12, 16, 23, 55, tzinfo=ist)) == "OPEN"
+    assert commodity_market_session_status(datetime(2026, 12, 16, 23, 56, tzinfo=ist)) == "MARKET_CLOSED"
+
+    # Summer session (US Daylight Saving Time): opens 09:00 IST, closes 23:30 IST
+    summer_day = datetime(2026, 7, 15, 20, 53, tzinfo=ist)
+    assert commodity_market_season(summer_day) == "summer"
+    assert commodity_market_close_time(summer_day) == dtime(23, 30)
+    assert commodity_market_session_status(datetime(2026, 7, 15, 23, 30, tzinfo=ist)) == "OPEN"
+    assert commodity_market_session_status(datetime(2026, 7, 15, 23, 31, tzinfo=ist)) == "MARKET_CLOSED"
+
+    # Weekends and weekday holidays
+    assert commodity_market_session_status(datetime(2026, 12, 19, 12, 0, tzinfo=ist)) == "MARKET_CLOSED"
+    assert commodity_market_session_status(datetime(2026, 12, 25, 12, 0, tzinfo=ist)) == "HOLIDAY"
+
+
+def test_commodity_quote_and_chain_include_market_session_metadata():
+    provider = _Provider(
+        quote={"Contract": "CRUDEOILFUT", "LTP": 7123.5},
+        expiries=["31DEC2099"],
+        chain={
+            "atm_strike": 7100,
+            "rows": [
+                {"strike": 7100, "type": "CE", "oi": 100, "volume": 20},
+                {"strike": 7100, "type": "PE", "oi": 200, "volume": 40},
+            ],
+        },
+    )
+    api = CommodityPricesApi(
+        market_data=lambda: provider,
+        active_provider=lambda: "SMARTAPI",
+    )
+
+    quote_resp = asyncio.run(api.quote(_request()))
+    assert quote_resp.status == 200
+    quote_payload = json.loads(quote_resp.text)
+    assert quote_payload["marketSession"] in {"OPEN", "MARKET_CLOSED", "HOLIDAY"}
+    assert quote_payload["sessionHours"]["open"] == "09:00"
+    assert quote_payload["sessionHours"]["close"] in {"23:30", "23:55"}
+
+    chain_resp = asyncio.run(api.option_chain(_request()))
+    assert chain_resp.status == 200
+    chain_payload = json.loads(chain_resp.text)
+    assert chain_payload["marketSession"] in {"OPEN", "MARKET_CLOSED", "HOLIDAY"}
+    assert chain_payload["sessionHours"]["open"] == "09:00"
+    assert chain_payload["sessionHours"]["close"] in {"23:30", "23:55"}

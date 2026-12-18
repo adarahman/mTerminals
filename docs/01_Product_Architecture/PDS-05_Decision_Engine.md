@@ -69,6 +69,17 @@ It SHALL NOT consume rendered DOM, card visibility or CSS state.
 
 Strategy selection is downstream of the market decision and risk eligibility.
 A strategy name SHALL not be treated as the underlying market signal itself.
+Suggested and aligned strategy cards attach net `portfolioGreeks` (`netDelta`,
+`netGamma`, `netTheta`, `netVega`, and lot-scaled equivalents) via
+`application/payload_builders/strategies.py`.
+
+## Contrarian PCR extremes
+
+While `score_pcr()` retains its put-writer-bullish / call-writer-bearish
+directional composite convention, `verdict_pcr()` and the dashboard serializer
+expose an informational `pcrContrarian` state (`Overbought` at `PCR ≥ 1.65`,
+`Oversold` at `0 < PCR ≤ 0.50`, else `Normal`) and emit `pcr:contrarian-high` /
+`pcr:contrarian-low` `ActiveSignal` warnings for stretched sentiment awareness.
 
 ## Automation boundary
 

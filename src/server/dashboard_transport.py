@@ -82,6 +82,7 @@ def build_dashboard_transport(
     build_algo_status: Callable[[], dict],
     paper_snapshot: Callable[[], tuple[dict, list]],
     logger: Any,
+    place_basket: Callable[[dict], Awaitable[Any]] | None = None,
 ) -> DashboardTransport:
     handshake = WebSocketHandshakeSender(
         encode=encode,
@@ -113,6 +114,7 @@ def build_dashboard_transport(
         control_feed=control_feed,
         broadcast_control=broadcast_control,
         switch_symbol=switch_symbol,
+        place_basket=place_basket,
     )
     query_controller = WebSocketQueryController(
         current_symbol=lambda: runtime_state.MARKET_SELECTION.symbol,

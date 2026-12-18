@@ -301,3 +301,128 @@ def test_hydrate_spot_history_from_db_warms_minute_closes(tmp_path):
     osc = analyze_oscillating_range("NIFTY")
     assert osc["status"] == "Oscillating range"
     assert osc["durationMinutes"] == 64
+
+
+def test_short_horizon_oi_score_follows_writer_sign_and_tracks_5_15m():
+    from analytics.option_chain_analysis import _short_horizon_oi_score
+
+    chain = {
+        "spot": 25000.0,
+        "rows": [
+            {"type": "CE", "strike": 24950, "oi": 1000},
+            {"type": "PE", "strike": 24950, "oi": 1200},
+            {"type": "CE", "strike": 25000, "oi": 1000},
+            {"type": "PE", "strike": 25000, "oi": 1300},
+        ],
+    }
+    baseline = [
+        {"type": "CE", "strike": 24950, "oi": 1000},
+        {"type": "PE", "strike": 24950, "oi": 1000},
+        {"type": "CE", "strike": 25000, "oi": 1000},
+        {"type": "PE", "strike": 25000, "oi": 1000},
+    ]
+    score, available, _age, matched = _short_horizon_oi_score(
+        chain, [(100.0, baseline)], 280.0
+    )
+    assert available is True
+    assert matched == 4
+    assert score > 0  # PE writing > CE writing => bullish support (+)
+
+    _seed(
+        "NIFTY",
+        [25000.0 + i * 3.0 for i in range(16)],
+    )
+    res = detect_short_horizon("NIFTY", oi_score=score)
+    assert res["horizon"] == "5-15m"
+    assert res["price"]["move5mPct"] > 0
+    assert res["price"]["move15mPct"] > 0
+    assert res["direction"] == "UP"
+
+
+def test_oscillating_range_classifies_early_trend_coil_and_spot_position():
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from analytics.oscillating_range import analyze_oscillating_range
+
+    ist = ZoneInfo("Asia/Kolkata")
+    start = datetime(2026, 8, 8, 9, 15, tzinfo=ist)
+
+    # 1. Early 20-minute band exposes bounds and spot position before 60m
+    early = [
+        (int((start + timedelta(minutes=i)).timestamp() // 60), 25000.0 + i * 2.0)
+        for i in range(21)
+    ]
+    early_res = analyze_oscillating_range("NIFTY", price_closes=early)
+    assert early_res["status"] == "Early range"
+    assert early_res["rangePoints"] == 40.0
+    assert early_res["positionPct"] == 100.0
+    assert early_res["zone"] == "Upper edge"
+
+    # 2. Sustained directional drift classifies as Trending Up
+    trending = [
+        (int((start + timedelta(minutes=i)).timestamp() // 60), 25000.0 + i * 3.0)
+        for i in range(70)
+    ]
+    trend_res = analyze_oscillating_range("NIFTY", price_closes=trending)
+    assert trend_res["status"] == "Trending Up"
+    assert trend_res["positionPct"] == 100.0
+    assert trend_res["zone"] == "Upper edge"
+
+    # 3. Morning spike followed by 60m tight coil flags coiling=True
+    coiled_prices = [25000.0 + (120.0 if i == 5 else 0.0) for i in range(100)]
+    for i in range(35, 100):
+        coiled_prices[i] = 25020.0 + (8.0 if i % 4 < 2 else -8.0)
+    coiled = [
+        (int((start + timedelta(minutes=i)).timestamp() // 60), p)
+        for i, p in enumerate(coiled_prices)
+    ]
+    coil_res = analyze_oscillating_range("NIFTY", price_closes=coiled)
+    assert coil_res["coiling"] is True
+    assert coil_res["recent60RangePoints"] == 16.0
+
+
+def test_repeated_range_hang_records_occasions_and_flags_above_two(tmp_path):
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from analytics.oscillating_range import analyze_oscillating_range
+
+    db_file = str(tmp_path / "range_hang.db")
+    ist = ZoneInfo("Asia/Kolkata")
+
+    def _band_session(day_offset: int, base: float):
+        start = datetime(2026, 12, 10 + day_offset, 10, 0, tzinfo=ist)
+        # 65-minute confined oscillation (~50 pts around base, >= 3 reversals)
+        pattern = [0.0, 22.0, 45.0, 18.0, 2.0, 38.0, 48.0, 12.0, 5.0, 42.0, 20.0]
+        return [
+            (int((start + timedelta(minutes=i)).timestamp() // 60), base + pattern[i % len(pattern)])
+            for i in range(66)
+        ]
+
+    # Occasion 1 -> recorded, not yet > 2 occasions
+    s1 = _band_session(0, 25540.0)
+    r1 = analyze_oscillating_range("NIFTY", price_closes=s1[:-1], db_path=db_file, record=True)
+    assert r1["status"] == "Oscillating range"
+    assert r1["repeatedRange"]["occasionCount"] == 1
+    assert r1["repeatedRange"]["detected"] is False
+
+    # Same active episode updated 1 minute later -> still occasion 1
+    r1_cont = analyze_oscillating_range("NIFTY", price_closes=s1, db_path=db_file, record=True)
+    assert r1_cont["repeatedRange"]["occasionCount"] == 1
+
+    # Occasion 2 (next day, overlapping range) -> count 2, still <= 2
+    s2 = _band_session(1, 25545.0)
+    r2 = analyze_oscillating_range("NIFTY", price_closes=s2, db_path=db_file, record=True)
+    assert r2["repeatedRange"]["occasionCount"] == 2
+    assert r2["repeatedRange"]["detected"] is False
+
+    # Unrelated higher range -> separate band with count 1
+    s_other = _band_session(2, 26100.0)
+    r_other = analyze_oscillating_range("NIFTY", price_closes=s_other, db_path=db_file, record=True)
+    assert r_other["repeatedRange"]["occasionCount"] == 1
+
+    # Occasion 3 back in the specific range -> count 3 (> 2), alert detected!
+    s3 = _band_session(3, 25542.0)
+    r3 = analyze_oscillating_range("NIFTY", price_closes=s3, db_path=db_file, record=True)
+    assert r3["repeatedRange"]["occasionCount"] == 3
+    assert r3["repeatedRange"]["detected"] is True
+    assert r3["repeatedRange"]["activeNow"] is True

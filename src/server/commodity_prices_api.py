@@ -24,6 +24,13 @@ from aiohttp import web
 from analytics.commodity_chain_analytics import build_commodity_chain_analytics
 from analytics.commodity_greeks import attach_commodity_greeks
 from analytics.commodity_option_analysis import analyze_commodity_option_chain
+from analytics.option_chain_analysis import _expiry_dte
+from application.selection_state import (
+    COMMODITY_MARKET_OPEN_TIME,
+    commodity_market_close_time,
+    commodity_market_season,
+    commodity_market_session_status,
+)
 from infrastructure.paths import CACHE_DIR
 from oi.oi_analysis import classify_oi_velocity_signal, select_velocity_baseline
 
@@ -1131,6 +1138,19 @@ class CommodityPricesApi:
         self._last_good_quotes[key] = quote
         return quote
 
+    @staticmethod
+    def _commodity_session_meta(now=None):
+        close_time = commodity_market_close_time(now)
+        return {
+            "marketSession": commodity_market_session_status(now),
+            "sessionHours": {
+                "open": COMMODITY_MARKET_OPEN_TIME.strftime("%H:%M"),
+                "close": close_time.strftime("%H:%M"),
+                "season": commodity_market_season(now),
+                "timezone": "Asia/Kolkata",
+            },
+        }
+
     async def quote(self, request):
         symbol = request.query.get("symbol", "CRUDEOIL").strip().upper()
         if symbol not in self.supported_symbols():
@@ -1202,17 +1222,24 @@ class CommodityPricesApi:
         else:
             entry[1] += 1
             quote = await asyncio.shield(entry[0])
+        session_meta = self._commodity_session_meta()
         if not quote:
             return web.json_response(
                 {
                     "error": f"No live MCX quote available for {symbol}.",
                     "provider": provider_name,
                     "symbol": symbol,
+                    **session_meta,
                 },
                 status=404,
             )
         return web.json_response(
-            {"provider": provider_name, "symbol": symbol, "quote": dict(quote)}
+            {
+                "provider": provider_name,
+                "symbol": symbol,
+                "quote": dict(quote),
+                **session_meta,
+            }
         )
 
     @staticmethod
@@ -1319,6 +1346,7 @@ class CommodityPricesApi:
                     "error": f"No MCX option expiries found for {symbol}.",
                     "provider": provider_name,
                     "symbol": symbol,
+                    **self._commodity_session_meta(),
                 },
                 status=404,
             )
@@ -1354,6 +1382,7 @@ class CommodityPricesApi:
                     "provider": provider_name,
                     "symbol": symbol,
                     "expiry": expiry,
+                    **self._commodity_session_meta(),
                 },
                 status=404,
             )
@@ -1444,6 +1473,18 @@ class CommodityPricesApi:
             short_horizon_snapshots=list(self._chain_history.get((symbol, expiry), ())),
             short_horizon_now=time.monotonic(),
         )
+        iv_term_meta = {
+            exp_key: {
+                "dte": _expiry_dte(exp_key),
+                "atmIV": cached_val.get("atm_iv"),
+            }
+            for (sym_key, exp_key), cached_val in self._commodity_greeks_cache.items()
+            if sym_key == symbol
+            and exp_key != expiry
+            and exp_key in expiries
+            and isinstance(cached_val, dict)
+            and cached_val.get("atm_iv") is not None
+        }
         chain_analytics = build_commodity_chain_analytics(
             chain,
             fut_oi=fut_oi,
@@ -1453,6 +1494,7 @@ class CommodityPricesApi:
             bias=analysis.get("verdict") or "NEUTRAL",
             bias_strength=analysis.get("bias_strength") or "WEAK",
             analysis=analysis,
+            iv_term_meta=iv_term_meta,
         )
         chain.update(chain_analytics)
         if chain_analytics.get("active_signals"):
@@ -1468,6 +1510,7 @@ class CommodityPricesApi:
                 "expiries": expiries,
                 "chain": chain,
                 "analysis": analysis,
+                **self._commodity_session_meta(),
             }
         )
 

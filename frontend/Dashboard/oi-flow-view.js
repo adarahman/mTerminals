@@ -306,18 +306,17 @@ class OiFlowView {
   return `
   <${tag} class="oi-snap-card capital-flow-snap ${tone}${hasData?'':' oi-snap-card--empty'}" data-capital-flow-available="${hasData}" ${hasData?`${initiallyOpen?'open':''} ontoggle="window._marketDisclosureState.oiSummary=this.open;document.querySelectorAll('#chain-summary-card details.oi-snap-card:not(.oi-snap-card--empty)').forEach(card=>{if(card!==this&&card.open!==this.open)card.open=this.open})"`:''}>
     <${summaryTag} class="oi-snap-card-top" ${hasData?'aria-label="Toggle Capital Flow details"':''}>
-      <div class="oi-snap-icon capital"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-9"/><path d="M15 6h6v6"/></svg></div>
       <div class="oi-snap-title" title="${flowScopeTitle}">Capital Flow</div>
       <span class="oi-snap-head-net" title="${flowScopeTitle}"><small>Net ΔCapital · PE−CE</small><strong data-live-capital-flow style="color:${hasData?netFlow>0?'var(--pos)':netFlow<0?'var(--neg)':'var(--text-primary)':'var(--text-tertiary)'}">${hasData?fmtCapital(netFlow):'Unavailable'}</strong></span>
       ${hasData?'<span class="oi-snap-expand-icon" aria-hidden="true"><svg viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></span>':''}
+      ${capitalContextHtml}
     </${summaryTag}>
     ${hasData?`<div class="oi-snap-details-body capital-flow-snapshot-body">
       <div class="oi-flow-values" aria-label="Call and put session capital flow">
         <div class="oi-flow-value ce"><span>CE</span><strong>${fmtCapital(ceFlow)}</strong><small>${fmtAction(ceFlow)}</small></div>
         <div class="oi-flow-value pe"><span>PE</span><strong>${fmtCapital(peFlow)}</strong><small>${fmtAction(peFlow)}</small></div>
       </div>
-      ${capitalContextHtml}
-    </div>`:`<div class="oi-snap-empty-note">${emptyMessage}</div>${capitalContextHtml}`}
+    </div>`:`<div class="oi-snap-empty-note">${emptyMessage}</div>`}
   </${tag}>`;
   }
 

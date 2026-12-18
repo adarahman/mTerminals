@@ -112,6 +112,22 @@ class LiveAccountRiskGuard:
                     trip_reason TEXT
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS external_broker_state (
+                    trading_date TEXT NOT NULL,
+                    broker_name TEXT NOT NULL,
+                    pnl REAL NOT NULL DEFAULT 0.0,
+                    open_lots INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (trading_date, broker_name)
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS primary_broker_pnl (
+                    trading_date TEXT PRIMARY KEY,
+                    broker_pnl REAL NOT NULL DEFAULT 0.0
+                )
+            """)
 
     def _load(self) -> GuardState:
         today = _today_str()
@@ -157,6 +173,68 @@ class LiveAccountRiskGuard:
         state = self._load()
         return state.tripped, state.trip_reason
 
+    def _load_external_rows(self) -> list[dict]:
+        today = _today_str()
+        with sqlite3.connect(self.db_path) as conn:
+            rows = conn.execute(
+                "SELECT broker_name, pnl, open_lots, updated_at "
+                "FROM external_broker_state WHERE trading_date = ? ORDER BY broker_name",
+                (today,),
+            ).fetchall()
+        return [
+            {
+                "broker": row[0],
+                "pnl": float(row[1]),
+                "open_lots": int(row[2]),
+                "updated_at": row[3],
+            }
+            for row in rows
+        ]
+
+    def get_external_summary(self) -> dict:
+        """Return today's synced external/split-broker P&L and open lots."""
+        rows = self._load_external_rows()
+        return {
+            "external_pnl": round(sum(row["pnl"] for row in rows), 2),
+            "external_open_lots": sum(row["open_lots"] for row in rows),
+            "external_brokers": rows,
+        }
+
+    def update_external_broker(
+        self,
+        broker_name: str,
+        *,
+        pnl: float,
+        open_lots: int,
+    ) -> dict:
+        """Sync realized+unrealized P&L and open lots from a split/external broker (e.g. GROWW)."""
+        normalized = str(broker_name or "").strip().upper()
+        if not normalized:
+            raise ValueError("broker_name is required")
+        lots_val = int(open_lots)
+        if lots_val < 0:
+            raise ValueError("open_lots must be non-negative")
+        pnl_val = float(pnl)
+        today = _today_str()
+        now_iso = datetime.now().isoformat(timespec="seconds")
+        with _lock:
+            with sqlite3.connect(self.db_path) as conn:
+                conn.execute(
+                    "INSERT INTO external_broker_state "
+                    "(trading_date, broker_name, pnl, open_lots, updated_at) "
+                    "VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(trading_date, broker_name) DO UPDATE SET "
+                    "pnl=excluded.pnl, open_lots=excluded.open_lots, updated_at=excluded.updated_at",
+                    (today, normalized, pnl_val, lots_val, now_iso),
+                )
+                row = conn.execute(
+                    "SELECT broker_pnl FROM primary_broker_pnl WHERE trading_date = ?",
+                    (today,),
+                ).fetchone()
+            primary_pnl = float(row[0]) if row is not None else 0.0
+            self._evaluate_combined_pnl_locked(primary_pnl)
+        return self.get_status()
+
     def get_status(self) -> dict:
         """Read-only snapshot of today's guard state for status reporting
         (e.g. server/app.py's algoStatus broadcast). Reuses the same
@@ -164,6 +242,7 @@ class LiveAccountRiskGuard:
         extra state — so this can be polled periodically without adding
         a second source of truth."""
         state = self._load()
+        ext = self.get_external_summary()
         return {
             "tripped": state.tripped,
             "trip_reason": state.trip_reason,
@@ -173,6 +252,9 @@ class LiveAccountRiskGuard:
             "daily_loss_limit_rupees": LIVE_MAX_DAILY_LOSS_RUPEES,
             "max_open_lots": LIVE_MAX_OPEN_LOTS,
             "max_consecutive_drawdowns": LIVE_MAX_CONSECUTIVE_DRAWDOWNS,
+            "external_pnl": ext["external_pnl"],
+            "external_open_lots": ext["external_open_lots"],
+            "external_brokers": ext["external_brokers"],
         }
 
     def check_new_order(self, qty_lots: int, current_open_lots: int) -> tuple[bool, str | None]:
@@ -190,10 +272,50 @@ class LiveAccountRiskGuard:
                 # Broker position book couldn't be parsed — fail closed,
                 # same posture as lot_sizes.py's refusal to guess.
                 return False, "could not verify current open exposure — refusing to size a new live order blind"
-            if current_open_lots + qty_lots > LIVE_MAX_OPEN_LOTS:
+            ext_lots = self.get_external_summary()["external_open_lots"]
+            effective_open = current_open_lots + ext_lots
+            if effective_open + qty_lots > LIVE_MAX_OPEN_LOTS:
                 return False, (f"would exceed max open exposure "
-                                f"({current_open_lots}+{qty_lots} > {LIVE_MAX_OPEN_LOTS} lots)")
+                                f"({effective_open}+{qty_lots} > {LIVE_MAX_OPEN_LOTS} lots)")
             return True, None
+
+    def _evaluate_combined_pnl_locked(self, primary_broker_pnl: float) -> None:
+        today = _today_str()
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                "INSERT INTO primary_broker_pnl (trading_date, broker_pnl) VALUES (?, ?) "
+                "ON CONFLICT(trading_date) DO UPDATE SET broker_pnl=excluded.broker_pnl",
+                (today, float(primary_broker_pnl)),
+            )
+        ext_pnl = self.get_external_summary()["external_pnl"]
+        combined_pnl = float(primary_broker_pnl) + ext_pnl
+
+        state = self._load()
+        if state.tripped:
+            return  # already tripped today; nothing further to do
+
+        if combined_pnl < state.last_pnl:
+            state.consecutive_drawdowns += 1
+        else:
+            state.consecutive_drawdowns = 0
+        state.last_pnl = combined_pnl
+        state.peak_pnl = max(state.peak_pnl, combined_pnl)
+
+        reason = None
+        if combined_pnl <= -LIVE_MAX_DAILY_LOSS_RUPEES:
+            reason = (f"daily loss limit breached: P&L {combined_pnl:+.2f} "
+                      f"<= -{LIVE_MAX_DAILY_LOSS_RUPEES:.2f}")
+        elif state.consecutive_drawdowns >= LIVE_MAX_CONSECUTIVE_DRAWDOWNS:
+            reason = (f"{state.consecutive_drawdowns} consecutive drawdown checks "
+                      f"(limit {LIVE_MAX_CONSECUTIVE_DRAWDOWNS})")
+
+        if reason:
+            state.tripped = True
+            state.trip_reason = reason
+            self._save(state)
+            self._trip_kill_switch(reason)
+        else:
+            self._save(state)
 
     def update_pnl(self, total_daily_pnl: float | None):
         """Call after every live order fills, with the account's CURRENT
@@ -211,32 +333,7 @@ class LiveAccountRiskGuard:
             return
 
         with _lock:
-            state = self._load()
-            if state.tripped:
-                return  # already tripped today; nothing further to do
-
-            if total_daily_pnl < state.last_pnl:
-                state.consecutive_drawdowns += 1
-            else:
-                state.consecutive_drawdowns = 0
-            state.last_pnl = total_daily_pnl
-            state.peak_pnl = max(state.peak_pnl, total_daily_pnl)
-
-            reason = None
-            if total_daily_pnl <= -LIVE_MAX_DAILY_LOSS_RUPEES:
-                reason = (f"daily loss limit breached: P&L {total_daily_pnl:+.2f} "
-                          f"<= -{LIVE_MAX_DAILY_LOSS_RUPEES:.2f}")
-            elif state.consecutive_drawdowns >= LIVE_MAX_CONSECUTIVE_DRAWDOWNS:
-                reason = (f"{state.consecutive_drawdowns} consecutive drawdown checks "
-                          f"(limit {LIVE_MAX_CONSECUTIVE_DRAWDOWNS})")
-
-            if reason:
-                state.tripped = True
-                state.trip_reason = reason
-                self._save(state)
-                self._trip_kill_switch(reason)
-            else:
-                self._save(state)
+            self._evaluate_combined_pnl_locked(total_daily_pnl)
 
     def _trip_kill_switch(self, reason: str):
         try:
@@ -297,7 +394,7 @@ def open_lots_from_positions(positions: list[dict], lot_size_lookup: dict[str, i
                     continue
         if qty is None:
             return None
-        symbol = (p.get("symbolname") or p.get("tradingsymbol") or "").upper()
+        symbol = (p.get("tradingsymbol") or p.get("symbolname") or "").upper()
         lot_size = None
         # BUGFIX: iterating lot_size_lookup in whatever order it happens to
         # have (dict insertion order) meant a shorter key that's a prefix of
@@ -317,26 +414,14 @@ def open_lots_from_positions(positions: list[dict], lot_size_lookup: dict[str, i
     return total_lots
 
 
-def projected_open_lots_from_positions(
+def projected_open_lots_for_basket(
     positions: list[dict],
     lot_size_lookup: dict[str, int],
-    target_tradingsymbol: str,
-    side: str,
-    order_quantity: int,
+    orders: list[tuple[str, str, int]],
 ) -> float | None:
-    """Return gross open lots after applying a proposed signed order.
-
-    Positions are netted by exact trading symbol before the proposed order
-    is applied. A SELL against a long (or BUY against a short) therefore
-    reduces exposure, while an order in another contract adds exposure.
-    Unknown position data returns ``None`` so callers can fail closed.
-    """
-    target = str(target_tradingsymbol or "").upper()
-    normalized_side = str(side or "").upper()
-    if not target or normalized_side not in ("BUY", "SELL") or order_quantity <= 0:
+    """Return gross open lots after applying a sequence of proposed signed orders."""
+    if not orders:
         return None
-    signed_order_qty = order_quantity if normalized_side == "BUY" else -order_quantity
-
     net_by_instrument: dict[str, int] = {}
     for position in positions or []:
         qty = None
@@ -352,7 +437,14 @@ def projected_open_lots_from_positions(
             return None
         net_by_instrument[tradingsymbol] = net_by_instrument.get(tradingsymbol, 0) + qty
 
-    net_by_instrument[target] = net_by_instrument.get(target, 0) + signed_order_qty
+    for target_tradingsymbol, side, order_quantity in orders:
+        target = str(target_tradingsymbol or "").upper()
+        normalized_side = str(side or "").upper()
+        if not target or normalized_side not in ("BUY", "SELL") or order_quantity <= 0:
+            return None
+        signed_order_qty = order_quantity if normalized_side == "BUY" else -order_quantity
+        net_by_instrument[target] = net_by_instrument.get(target, 0) + signed_order_qty
+
     lot_sizes = sorted(lot_size_lookup.items(), key=lambda item: len(item[0]), reverse=True)
     total_lots = 0.0
     for tradingsymbol, net_qty in net_by_instrument.items():
@@ -366,3 +458,24 @@ def projected_open_lots_from_positions(
             return None
         total_lots += abs(net_qty) / lot_size
     return total_lots
+
+
+def projected_open_lots_from_positions(
+    positions: list[dict],
+    lot_size_lookup: dict[str, int],
+    target_tradingsymbol: str,
+    side: str,
+    order_quantity: int,
+) -> float | None:
+    """Return gross open lots after applying a proposed signed order.
+
+    Positions are netted by exact trading symbol before the proposed order
+    is applied. A SELL against a long (or BUY against a short) therefore
+    reduces exposure, while an order in another contract adds exposure.
+    Unknown position data returns ``None`` so callers can fail closed.
+    """
+    return projected_open_lots_for_basket(
+        positions,
+        lot_size_lookup,
+        [(target_tradingsymbol, side, order_quantity)],
+    )

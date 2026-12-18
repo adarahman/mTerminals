@@ -164,7 +164,9 @@ function spClass(s){
 function ceBias(s){
   if(!s)return 0;
   s=s.toLowerCase();
+  if(s.includes('buying')||s.includes('long build'))return 1;
   if(s.includes('writing')||s.includes('short build'))return -1;
+  if(s.includes('long unwind'))return -1;
   if(s.includes('unwind')||s.includes('cover'))return 1;
   return 0;
 }
@@ -172,7 +174,9 @@ function ceBias(s){
 function peBias(s){
   if(!s)return 0;
   s=s.toLowerCase();
-  if(s.includes('writing')||s.includes('short build')||s.includes('buying')||s.includes('long build'))return 1;
+  if(s.includes('writing')||s.includes('short build'))return 1;
+  if(s.includes('long unwind'))return 1;
+  if(s.includes('buying')||s.includes('long build'))return -1;
   if(s.includes('unwind')||s.includes('cover'))return -1;
   return 0;
 }

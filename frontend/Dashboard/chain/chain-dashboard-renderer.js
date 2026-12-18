@@ -40,36 +40,86 @@ ChainView.prototype.renderMarketHeaderHtml = function(d, isBear = isBearBias(d),
       ${topBar ? topBar.outerHTML : this.renderTopBarHtml(d, isBear)}
       ${decisionParts.decisionEngineHtml}
       <div id="decision-detail-dock" class="market-bottom-detail"></div>
-    </div>
-    <div class="decision-secondary-grid">
       <div id="decision-overview-dock">${decisionParts.overviewHtml}</div>
       <div id="decision-strategy-dock">${decisionParts.strategyHtml}</div>
+      <div id="decision-confirmation-dock">${decisionParts.confirmationHtml || ''}</div>
+      <div id="decision-short-horizon-dock">${decisionParts.supportingHtml || decisionParts.shortHorizonHtml || ''}</div>
     </div>
   </div>`;
 };
 
 ChainView.prototype.patchDecisionSupplementalDocks = function(parts) {
   if (!parts) return;
-  const overviewDock = document.getElementById('decision-overview-dock');
-  const strategyDock = document.getElementById('decision-strategy-dock');
-  if (overviewDock) {
-    const openPopoverId = overviewDock.querySelector('.max-pain-hover.popover-open .max-pain-popover')?.id || null;
-    overviewDock.innerHTML = parts.overviewHtml || '';
+  const patchDock = (dock, html) => {
+    if (!dock) return;
+    if (dock.querySelector?.(':active')) return false;
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    let restoreFocusSelector = null;
+    if (activeEl && dock.contains(activeEl)) {
+      if (activeEl.id) restoreFocusSelector = `#${activeEl.id}`;
+      else if (activeEl.classList?.contains('decision-confirmation-chip')) restoreFocusSelector = '.decision-confirmation-chip';
+      else if (activeEl.classList?.contains('glance-chip--action')) restoreFocusSelector = '.glance-chip--action';
+      else if (activeEl.dataset?.levelKey) restoreFocusSelector = `[data-level-key="${activeEl.dataset.levelKey}"]`;
+    }
+    const openWrap = dock.querySelector('.max-pain-hover.popover-open');
+    const openPopoverId = openWrap?.querySelector('.max-pain-popover')?.id || null;
+    const wasPinned = openWrap?.dataset?.popoverPinned === 'true';
+    const wasCanvasHover = openWrap?.dataset?.canvasHover === 'true';
+    dock.innerHTML = html || '';
     if (openPopoverId) {
-      const reopened = overviewDock.querySelector(`#${openPopoverId}`)?.closest('.max-pain-hover');
+      const reopened = dock.querySelector(`#${openPopoverId}`)?.closest('.max-pain-hover');
       if (reopened) {
         reopened.classList.add('popover-open');
         reopened.setAttribute('aria-expanded', 'true');
+        if (wasPinned) reopened.dataset.popoverPinned = 'true';
+        if (wasCanvasHover) reopened.dataset.canvasHover = 'true';
       }
     }
+    if (restoreFocusSelector) {
+      const target = dock.querySelector(restoreFocusSelector);
+      if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
+    }
+    return true;
+  };
+  if (patchDock(document.getElementById('decision-overview-dock'), parts.overviewHtml) !== false) {
+    if (typeof this.renderMiniChartCanvas === 'function') this.renderMiniChartCanvas();
   }
-  if (strategyDock) strategyDock.innerHTML = parts.strategyHtml || '';
+  patchDock(document.getElementById('decision-strategy-dock'), parts.strategyHtml);
+  patchDock(document.getElementById('decision-confirmation-dock'), parts.confirmationHtml);
+  const shDock = document.getElementById('decision-short-horizon-dock');
+  if (shDock && !shDock.querySelector('#sec-decision') && !shDock.querySelector('[data-short-horizon-details] summary:hover')) {
+    const prevOpen = Boolean(shDock.querySelector('[data-short-horizon-details]')?.open)
+      || Boolean(window._marketDisclosureState?.shortHorizon);
+    shDock.innerHTML = parts.supportingHtml || parts.shortHorizonHtml || '';
+    const freshSh = shDock.querySelector('[data-short-horizon-details]');
+    if (freshSh && prevOpen) freshSh.open = true;
+  }
 };
 
 
 ChainView.prototype.patchTopBarDte = function(d) {
   const dte = document.getElementById('dte-display');
   if (dte) dte.textContent = `${Math.max(0, Number(d?.dte) || 0)}d`;
+};
+
+ChainView.prototype.patchTopBarSynSegment = function(d, { isCas = false } = {}) {
+  const synSegEl = document.getElementById('topbar-syn-fut-segment');
+  if (!synSegEl || !d) return;
+  const mode = window.dashboardInstrumentMode || 'equity';
+  const synVal = d.syntheticFuture != null && Number.isFinite(Number(d.syntheticFuture)) ? Number(d.syntheticFuture) : null;
+  const synBasis = d.syntheticBasis != null && Number.isFinite(Number(d.syntheticBasis)) ? Number(d.syntheticBasis) : null;
+  synSegEl.hidden = mode === 'currency' || synVal == null || Boolean(isCas);
+  const synFutEl = document.getElementById('topbar-syn-future');
+  if (synFutEl) synFutEl.textContent = synVal != null ? fmtI(synVal) : '—';
+  const synBasisEl = document.getElementById('topbar-syn-basis');
+  if (synBasisEl) {
+    synBasisEl.className = synBasis == null ? '' : synBasis >= 0 ? 'chg-pos' : 'chg-neg';
+    synBasisEl.textContent = synBasis != null ? `${synBasis >= 0 ? '+' : '−'}${fmtN(Math.abs(synBasis), 1)}` : '';
+  }
+  const synDetails = d.syntheticFutureDetails && typeof d.syntheticFutureDetails === 'object' ? d.syntheticFutureDetails : null;
+  synSegEl.title = synVal != null
+    ? `Synthetic Futures (${d.expiry || 'expiry'}) ${fmtN(synVal, 2)} · Basis ${synBasis != null ? `${synBasis >= 0 ? '+' : '−'}${fmtN(Math.abs(synBasis), 2)}` : '—'}${synDetails && synDetails.strike ? ` · Parity near ${fmtI(synDetails.strike)} (${synDetails.priceBasis || 'LTP'})` : ''}`
+    : 'Synthetic Futures via Put-Call Parity';
 };
 
 ChainView.prototype.patchTopBarAndDecision = function(d) {
@@ -84,12 +134,26 @@ ChainView.prototype.patchTopBarAndDecision = function(d) {
   this._lastTopBarSymbol = d.symbol;
 
   if (symbolChanged) {
-    const headerEl = topBarEl?.closest('.market-header-grid');
-    const detailCard = document.getElementById('decision-detail-card');
+    const headerEl = topBarEl?.closest?.('.market-header-grid');
+    const prevShortHorizonOpen = Boolean(document.querySelector?.('[data-short-horizon-details]')?.open)
+      || Boolean(window._marketDisclosureState?.shortHorizon);
     if (headerEl) {
       headerEl.outerHTML = this.renderMarketHeaderHtml(d, isBearBias(d));
       const detailDock = document.getElementById('decision-detail-dock');
-      if (detailCard && detailDock) detailDock.append(detailCard);
+      const freshDetail = document.querySelector?.('#sec-decision #decision-detail-card');
+      if (freshDetail && detailDock) detailDock.replaceChildren(freshDetail);
+      const freshRiskPlan = document.querySelector?.('#sec-decision [data-risk-plan]');
+      const riskPlanDock = document.getElementById('decision-risk-plan-dock');
+      if (riskPlanDock) riskPlanDock.replaceChildren(...(freshRiskPlan ? [freshRiskPlan] : []));
+      else if (freshRiskPlan) freshRiskPlan.remove();
+      window.ptPlaceDecisionRiskPlanForDestination?.();
+      const freshShortHorizon = document.querySelector?.('[data-short-horizon-details]');
+      if (freshShortHorizon && prevShortHorizonOpen) freshShortHorizon.open = true;
+      if (typeof this.renderMiniChartCanvas === 'function') this.renderMiniChartCanvas();
+      if (typeof this._bindDecisionDetailGuard === 'function') this._bindDecisionDetailGuard();
+      if (typeof requestAnimationFrame === 'function' && typeof updateStickyOffsets === 'function') {
+        requestAnimationFrame(updateStickyOffsets);
+      }
     }
     else if (topBarEl) topBarEl.outerHTML = this.renderTopBarHtml(d);
     // The expiry <select> is a persistent node re-parented into the fresh
@@ -159,6 +223,7 @@ ChainView.prototype.patchTopBarAndDecision = function(d) {
       futSegEl.hidden = mode !== 'currency'
         && (!isFuturesReferenceVisible() || spotDisplay.isCas);
     }
+    this.patchTopBarSynSegment(d, { isCas: Boolean(spotDisplay.isCas) });
     const lotEl = document.getElementById('topbar-lot-size');
     if (lotEl && d.lotSize) lotEl.textContent = Number(d.lotSize).toLocaleString('en-IN');
     const vixEl = document.getElementById('topbar-vix');
@@ -205,7 +270,7 @@ ChainView.prototype.patchTopBarAndDecision = function(d) {
   // numbers — the user is actively reading the detail, not watching for
   // updates) instead of rebuilding every tick and racing to patch `open`
   // back on afterward.
-  this.refreshDecisionBoxGuarded(d);
+  if (!symbolChanged) this.refreshDecisionBoxGuarded(d);
   const chartWorkspace = document.getElementById('price-chart-modal');
   if(chartWorkspace && chartWorkspace.classList.contains('open') && app.modal){
     app.modal.renderPriceChartContext(d);
@@ -226,7 +291,7 @@ ChainView.prototype.refreshDecisionBoxGuarded = function(d) {
   if (riskPlanEditing) return;
   const engineEl = document.getElementById('decision-engine-card');
   const decisionHoverActive = !!(engineEl && engineEl.querySelector('.decision-evidence-hover:hover, .decision-evidence-hover:focus-within, .verdict-reason-hover:hover, .verdict-reason-hover:focus-within, .verdict-reason-hover.evidence-open'))
-    || !!decEl.querySelector('[data-risk-plan] summary:hover');
+    || !!decEl.querySelector('[data-risk-plan] summary:hover, [data-short-horizon-details] summary:hover, [data-short-horizon-details] summary:focus-within, [data-short-horizon-details] .short-horizon-msg-hover:hover, [data-short-horizon-details] .short-horizon-msg-hover:focus-within');
 
   // Build once, then refresh the docked supporting card independently from
   // the decision anchor so Active Signals stays current.
@@ -262,7 +327,9 @@ ChainView.prototype.refreshDecisionBoxGuarded = function(d) {
     detailNode.contains(document.activeElement) ||
     detailNode.querySelector('summary:hover, summary:focus-within, .dd-strategy-jump:hover, .dd-sig-list:hover')
   );
-  const prevSigListScrollTop = detailNode?.querySelector?.('.dd-sig-list')?.scrollTop || 0;
+  const prevSigList = detailNode?.querySelector?.('.dd-sig-list');
+  const prevSigListScrollTop = prevSigList?.scrollTop || 0;
+  const prevLatestSignalSeq = prevSigList?.dataset?.latestSignalSeq || '';
   if (detailNode && freshDetail && !detailInteractionActive) {
     const oldDetails = [...detailNode.querySelectorAll('details')];
     freshDetail.querySelectorAll('details').forEach((details, index) => {
@@ -283,6 +350,11 @@ ChainView.prototype.refreshDecisionBoxGuarded = function(d) {
         freshRiskPlan.open = Boolean(prevRiskPlan.open);
       }
     }
+    const prevShortHorizon = decEl.querySelector('[data-short-horizon-details]');
+    const freshShortHorizon = freshDecision.querySelector('[data-short-horizon-details]');
+    if (prevShortHorizon && freshShortHorizon) {
+      freshShortHorizon.open = Boolean(prevShortHorizon.open);
+    }
     if (freshRiskPlan) freshRiskPlan.remove();
     decEl.outerHTML = freshDecision.outerHTML;
     if (typeof this._bindDecisionDetailGuard === 'function') this._bindDecisionDetailGuard();
@@ -296,9 +368,11 @@ ChainView.prototype.refreshDecisionBoxGuarded = function(d) {
     if (liveDetail && liveDetail.isConnected) liveDetail.replaceWith(freshDetail);
     else if (typeof detailDock.prepend === 'function') detailDock.prepend(freshDetail);
     else detailDock.appendChild(freshDetail);
-    if (prevSigListScrollTop > 0) {
-      const freshSigList = freshDetail.querySelector?.('.dd-sig-list');
-      if (freshSigList) freshSigList.scrollTop = prevSigListScrollTop;
+    const freshSigList = freshDetail.querySelector?.('.dd-sig-list');
+    if (freshSigList) {
+      const freshSeq = freshSigList.dataset?.latestSignalSeq || '';
+      const hasNewSignal = Boolean(freshSeq && freshSeq !== prevLatestSignalSeq);
+      freshSigList.scrollTop = hasNewSignal ? 0 : prevSigListScrollTop;
     }
   }
 };
@@ -697,7 +771,7 @@ ChainView.prototype.renderDashboard = function(d) {
   // call is needed here.
   const decisionHtml = this.splitDecisionBoxHtml(this.renderDecisionBoxHtml(d));
   h+=this.renderMarketHeaderHtml(d, isBear, decisionHtml);
-  h+=decisionHtml.supportingHtml;
+  this._lastTopBarSymbol = d.symbol;
 
   // Keep destination-specific navigation below the stable top content. This
   // prevents switching from Home to Market from inserting a header above the
@@ -727,9 +801,8 @@ ChainView.prototype.renderDashboard = function(d) {
   // Workspace navigation belongs to the persistent product rail.
   // The old in-content workspace tab strip has been retired.
 
-  h += this.buildMarketOverviewHtml(activeMarketSegment);
-
   h += `<section id="workspace-positioning" class="dashboard-workspace" data-dashboard-workspace="positioning"${workspaceVisible('positioning')?'':' hidden'}>`;
+  h += this.buildMarketOverviewHtml(activeMarketSegment);
 
   // NOTE: Conviction Multiplier Gauge moved into Advanced Analytics
   // (advanced-analytics-view.js) — it's a derived confirm/conflict check
@@ -856,6 +929,7 @@ ChainView.prototype.renderDashboard = function(d) {
   const _prevRiskPlanState = _prevRiskPlanEl
     ? { key: _prevRiskPlanEl.dataset?.riskPlanKey || '', open: Boolean(_prevRiskPlanEl.open) }
     : null;
+  const _prevShortHorizonOpen = Boolean(document.querySelector('[data-short-horizon-details]')?.open);
 
   // The dense Option Chain block is never part of the `h` string above (it
   // only contains a `#chain-anchor` placeholder for it) — it's always the
@@ -907,6 +981,13 @@ ChainView.prototype.renderDashboard = function(d) {
     if (freshRiskPlan && (!freshRiskPlan.dataset?.riskPlanKey || !_prevRiskPlanState.key || freshRiskPlan.dataset.riskPlanKey === _prevRiskPlanState.key)) {
       freshRiskPlan.open = _prevRiskPlanState.open;
     }
+  }
+  const freshShortHorizonEl = document.querySelector('[data-short-horizon-details]');
+  if (freshShortHorizonEl && (_prevShortHorizonOpen || window._marketDisclosureState?.shortHorizon)) {
+    freshShortHorizonEl.open = true;
+  }
+  if (typeof app !== 'undefined' && app.chain && typeof app.chain.renderMiniChartCanvas === 'function') {
+    app.chain.renderMiniChartCanvas();
   }
   if(dashEl) dashEl.dataset.stratsSig = _stratsSig;
   if (window.moveExpirySelectIntoTopBar) moveExpirySelectIntoTopBar();

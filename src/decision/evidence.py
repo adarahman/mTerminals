@@ -6,15 +6,16 @@ from collections.abc import Mapping
 
 
 # Intraday directional baseline weights across active evidence factors.
-# Multi-strike flow/positioning (OI velocity, futures, PCR, capital flow)
-# leads over single-strike ATM buildup (engine_bias) and expiry-only max pain.
+# Empirical validation across 53 symbol-days showed PCR, futures positioning,
+# and ATM combined bias drive the highest directional accuracy, while noisy
+# cumulative capital flow and threshold-muted OI velocity carry smaller weights.
 DECISION_EVIDENCE_WEIGHTS = {
-    "oi_velocity": 0.22,
-    "futures": 0.22,
-    "pcr": 0.20,
-    "capital_flow": 0.16,
-    "engine_bias": 0.15,
-    "max_pain": 0.05,
+    "pcr": 0.28,
+    "futures": 0.26,
+    "engine_bias": 0.24,
+    "oi_velocity": 0.10,
+    "capital_flow": 0.08,
+    "max_pain": 0.04,
 }
 
 OVERSOLD_SUPPORT_WEIGHT = 0.08

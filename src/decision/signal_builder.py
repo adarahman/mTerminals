@@ -10,16 +10,22 @@ no scoring logic, thresholds, or output changed.
 """
 
 from __future__ import annotations
+import math
 import time
+from datetime import datetime, time as dt_time
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 
 from storage.caches import RollingWindow
 from oi.pricing import DEFAULT_BASE_IV
+from analytics.oversold_oi_support import has_sustained_close_above
 
 from core.domain import ActiveSignal, DecisionResult
 from decision.types import T
 from decision.basic_scores import score_engine_bias, score_pcr
+
+_IST = ZoneInfo("Asia/Kolkata")
 
 # DecisionEngine.evaluate() runs on a fresh DecisionEngine() instance every
 # tick (see mTerminals_json.export_dashboard_json()), so per-instance state
@@ -186,10 +192,10 @@ def score_iv_crush(vix: float, fut_signal: str, out: DecisionResult) -> None:
     still_open = "buildup" in sig
 
     severity = "warn" if still_open else "info"
-    open_note = "positions still building — Vega loss likely outweighing Delta gain" \
+    open_note = "positions open — Vega loss risks offsetting Delta" \
                 if still_open else "positions already unwinding"
     out.active_signals.append(ActiveSignal(
-        f"IV crush: VIX {peak:.1f} → {vix:.1f} ({pct_drop:.1f}% drop within "
+        f"IV crush: VIX {peak:.1f} → {vix:.1f} (-{pct_drop:.1f}% in "
         f"{T.IV_CRUSH_WINDOW_SECONDS//60}m) — {open_note}",
         severity, 0 if still_open else 6, "vix:iv-crush"))
 
@@ -284,6 +290,7 @@ def score_oi_velocity(vel_df, spot: float, step: int,
     mild_threshold = T.OI_VEL_MILD if mild_threshold is None else max(0.0, float(mild_threshold))
     annotations = {}
     strike_scores: list[float] = []
+    velocity_signal_candidates: list[tuple[float, str, ActiveSignal]] = []
 
     for _, row in wdf.iterrows():
         strike = int(row.get("strike", 0))
@@ -352,14 +359,42 @@ def score_oi_velocity(vel_df, spot: float, step: int,
                     vol_tag = f" · vol {vol_abs:,} (confirmed)"
                 elif vol_oi_r > 0 and vol_oi_r < _VOL_CONFIRM_WEAK:
                     vol_tag = f" · low vol {vol_abs:,} (weak conviction)"
-                out.active_signals.append(ActiveSignal(
-                    f"{otype} {action} at {strike}{atm_tag} ({pct:+.0%})"
-                    f" — {label} {direction}{vol_tag}",
-                    sev, 15 + len(strike_scores),
-                    f"oi-velocity:{otype.lower()}:{strike}:{action.lower()}"))
+                velocity_signal_candidates.append((
+                    strength * proximity_wt,
+                    otype,
+                    ActiveSignal(
+                        f"{otype} {action} at {strike}{atm_tag} ({pct:+.0%})"
+                        f" — {label} {direction}{vol_tag}",
+                        sev, 15 + len(velocity_signal_candidates),
+                        f"oi-velocity:{otype.lower()}:{strike}:{action.lower()}"),
+                ))
 
         if not active_strikes_only or max(abs(ce_pct), abs(pe_pct)) >= mild_threshold:
             strike_scores.append(max(-1.0, min(1.0, s_score)))
+
+    # Keep only the top 4 strongest near-ATM strike velocity observations
+    # (capped at 2 per side first so both CE and PE pressure remain visible)
+    # instead of flooding Active Signals with every moving strike in the chain.
+    if velocity_signal_candidates:
+        ranked = sorted(velocity_signal_candidates, key=lambda item: item[0], reverse=True)
+        selected: list[ActiveSignal] = []
+        selected_ids: set[str] = set()
+        side_counts = {"CE": 0, "PE": 0}
+        for _, otype, sig in ranked:
+            if side_counts[otype] < 2:
+                selected.append(sig)
+                selected_ids.add(sig.signal_id)
+                side_counts[otype] += 1
+            if len(selected) >= 4:
+                break
+        if len(selected) < 4:
+            for _, _, sig in ranked:
+                if sig.signal_id not in selected_ids:
+                    selected.append(sig)
+                    selected_ids.add(sig.signal_id)
+                if len(selected) >= 4:
+                    break
+        out.active_signals.extend(selected)
 
     out.oi_annotations = annotations
     if not strike_scores:
@@ -430,25 +465,46 @@ def score_smart_money(smart_money_top, spot: float, atm: float,
 
 # ── Verdicts ──────────────────────────────────────────────────────────────
 
-def verdict_pcr(pcr: float, oi_chg_pcr: float, out: DecisionResult):
-    if   pcr >= T.PCR_BULL_EXTREME:
-        v = f"{pcr:.2f} — Extreme put writing · very strong bullish signal · shorts covering aggressively"
-    elif pcr >= T.PCR_BULL:
-        v = f"{pcr:.2f} — Put writing dominant · bullish lean · support expected to hold"
-    elif pcr <= T.PCR_BEAR_EXTREME:
-        v = f"{pcr:.2f} — Extreme call writing · very strong bearish signal · upside heavily capped"
-    elif pcr <= T.PCR_BEAR:
-        v = f"{pcr:.2f} — Call writing dominant · bearish lean · resistance building"
+def verdict_pcr(
+    pcr: float,
+    oi_chg_pcr: float,
+    out: DecisionResult,
+    effective_pcr: float | None = None,
+):
+    eval_pcr = effective_pcr if effective_pcr is not None else pcr
+    adjusted = effective_pcr is not None and abs(effective_pcr - pcr) >= 0.05
+    label = f"{pcr:.2f} (adj {effective_pcr:.2f})" if adjusted else f"{pcr:.2f}"
+    if eval_pcr >= T.PCR_BULL_EXTREME:
+        v = f"{label} — Extreme bullish positioning · put writing / call buying dominant"
+    elif eval_pcr >= T.PCR_BULL:
+        v = f"{label} — Bullish OI lean · put writing / call buying supporting upside"
+    elif eval_pcr <= T.PCR_BEAR_EXTREME:
+        v = f"{label} — Extreme bearish positioning · call writing / put buying dominant"
+    elif eval_pcr <= T.PCR_BEAR:
+        v = f"{label} — Bearish OI lean · call writing / put buying capping upside"
     else:
-        v = f"{pcr:.2f} — Balanced OI · no clear directional edge"
+        v = f"{label} — Balanced OI · no clear directional edge"
     out.verdicts["pcr"] = v
+
+    if pcr >= T.PCR_CONTRARIAN_HIGH:
+        out.verdicts["pcrContrarian"] = "Overbought — stretched put-heavy sentiment (contrarian caution)"
+        out.active_signals.append(ActiveSignal(
+            f"PCR {pcr:.2f} (≥{T.PCR_CONTRARIAN_HIGH:.2f}) — stretched sentiment · contrarian pullback risk",
+            "info", 22, "pcr:contrarian-high"))
+    elif 0 < pcr <= T.PCR_CONTRARIAN_LOW:
+        out.verdicts["pcrContrarian"] = "Oversold — stretched call-heavy sentiment (contrarian bounce watch)"
+        out.active_signals.append(ActiveSignal(
+            f"PCR {pcr:.2f} (≤{T.PCR_CONTRARIAN_LOW:.2f}) — stretched sentiment · contrarian short-covering watch",
+            "info", 22, "pcr:contrarian-low"))
+    else:
+        out.verdicts["pcrContrarian"] = "Normal"
 
     # Intraday drift signal
     if oi_chg_pcr > 0 and abs(oi_chg_pcr - pcr) > 0.25:
         drift = "rising (intraday put writing picking up)" if oi_chg_pcr > pcr \
                 else "falling (intraday call writing picking up)"
         out.active_signals.append(ActiveSignal(
-            f"OI-chg PCR {oi_chg_pcr:.2f} vs total PCR {pcr:.2f} — sentiment {drift}",
+            f"Intraday PCR {oi_chg_pcr:.2f} vs total {pcr:.2f} — {drift}",
             "info", 25, "pcr:intraday-drift"))
 
 
@@ -593,3 +649,428 @@ def detect_traps(
         "atm_skew":    atm_skew,
         "trade_grade": trade_grade,
     }
+
+
+def _expiry_short_covering_alert(
+    *,
+    dte,
+    timestamp,
+    symbol,
+    spot,
+    strike_step,
+    short_oi_df,
+    market_regime,
+    volume_price,
+):
+    """Build a non-trading alert from independent expiry-session evidence."""
+    if dte != 0:
+        return None
+    try:
+        observed_at = datetime.fromisoformat(str(timestamp).replace("Z", "+00:00"))
+        observed_at = (
+            observed_at.replace(tzinfo=_IST)
+            if observed_at.tzinfo is None else observed_at.astimezone(_IST)
+        )
+    except (TypeError, ValueError):
+        return None
+    if not dt_time(15, 5) <= observed_at.time().replace(tzinfo=None) < dt_time(15, 30):
+        return None
+
+    try:
+        spot_value = float(spot)
+        step = float(strike_step)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(spot_value) or not math.isfinite(step) or spot_value <= 0 or step <= 0:
+        return None
+    if short_oi_df is None or getattr(short_oi_df, "empty", True):
+        return None
+
+    rows = []
+    for row in short_oi_df.to_dict("records"):
+        try:
+            strike = float(row.get("strike", 0) or 0)
+            actual_age = float(row.get("actual_age_min", 0) or 0)
+        except (TypeError, ValueError):
+            continue
+        if (
+            row.get("window") == 3
+            and abs(strike - spot_value) <= step * 3
+            and 1.5 <= actual_age <= 5
+        ):
+            rows.append(row)
+    if len(rows) < 3:
+        return None
+
+    call_walls = []
+    for row in rows:
+        try:
+            oi = float(row.get("ceNow", 0) or 0)
+            strike = float(row.get("strike", 0) or 0)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(oi) and math.isfinite(strike) and oi > 0 and strike > 0:
+            call_walls.append((oi, strike))
+    price_breakout = False
+    if call_walls:
+        _, wall_strike = max(call_walls)
+        breakout_level = wall_strike + step * 0.3
+        price_breakout = has_sustained_close_above(
+            symbol, breakout_level, consecutive_minutes=2
+        )
+
+    def side_flow(prefix):
+        valid = []
+        for row in rows:
+            try:
+                oi = float(row.get(prefix + "Now"))
+                doi = float(row.get(prefix + "DOI"))
+                premium_change = float(row.get(prefix + "LTPChangePct"))
+            except (TypeError, ValueError):
+                continue
+            if all(math.isfinite(value) for value in (oi, doi, premium_change)) and oi > 0:
+                valid.append((oi, doi, premium_change))
+        total_oi = sum(oi for oi, _, _ in valid)
+        if total_oi <= 0:
+            return 0.0, 0.0
+        oi_change_pct = sum(doi for _, doi, _ in valid) / total_oi * 100.0
+        premium_change_pct = (
+            sum(oi * change for oi, _, change in valid) / total_oi
+        )
+        return oi_change_pct, premium_change_pct
+
+    ce_oi_change, ce_premium_change = side_flow("ce")
+    pe_oi_change, pe_premium_change = side_flow("pe")
+    factors = []
+    if price_breakout:
+        factors.append("held above nearby CE OI wall")
+    if ce_oi_change <= -0.1 and ce_premium_change >= 0.25:
+        factors.append("CE OI fell as premiums rose")
+    if pe_oi_change >= 0.1 and pe_premium_change <= -0.25:
+        factors.append("PE OI rose as premiums fell")
+    if (
+        str((market_regime or {}).get("regime", "")).lower() == "short covering"
+        and (volume_price or {}).get("state") == "confirms"
+        and (volume_price or {}).get("direction") == "BULLISH"
+    ):
+        factors.append("futures short covering and option-volume confirmation")
+
+    if len(factors) < 3:
+        return None
+    return ActiveSignal(
+        f"Expiry short-covering · {len(factors)}/4 confirmations · "
+        + " · ".join(factors),
+        "warn",
+        0,
+        "expiry:short-covering-breakout",
+    )
+
+
+def _price_action_confirmation(
+    *, session_move_pct, near_term_move_pct, spot, resistance, support,
+    bias_score, near_term_threshold,
+    extended_move_pct=None, extended_threshold=0.20,
+    intraday_reversal_pct=None, intraday_reversal_threshold=0.35,
+):
+    """Score observed price confirmation without changing directional bias."""
+    votes = []
+    session = None
+    try:
+        value = float(session_move_pct)
+        if math.isfinite(value):
+            session = value
+            if value >= 0.25:
+                votes.append((1.0, 1.0, "session_up"))
+            elif value <= -0.25:
+                votes.append((-1.0, 1.0, "session_down"))
+    except (TypeError, ValueError):
+        pass
+
+    near = None
+    near_dir = 0.0
+    try:
+        value = float(near_term_move_pct)
+        if math.isfinite(value):
+            near = value
+            if value >= near_term_threshold:
+                near_dir = 1.0
+                votes.append((1.0, 1.0, "near_term_up"))
+            elif value <= -near_term_threshold:
+                near_dir = -1.0
+                votes.append((-1.0, 1.0, "near_term_down"))
+    except (TypeError, ValueError):
+        pass
+
+    ext = None
+    try:
+        value = float(extended_move_pct)
+        if math.isfinite(value):
+            ext = value
+            if value >= extended_threshold and near_dir <= 0:
+                votes.append((1.0, 1.0, "momentum_15m_up"))
+            elif value <= -extended_threshold and near_dir >= 0:
+                votes.append((-1.0, 1.0, "momentum_15m_down"))
+    except (TypeError, ValueError):
+        pass
+
+    rev = None
+    try:
+        value = float(intraday_reversal_pct)
+        if math.isfinite(value):
+            rev = value
+            if value >= intraday_reversal_threshold:
+                votes.append((1.0, 1.25, "intraday_rally_off_low"))
+            elif value <= -intraday_reversal_threshold:
+                votes.append((-1.0, 1.25, "intraday_selloff_off_high"))
+    except (TypeError, ValueError):
+        pass
+
+    recent_direction = sum(direction * weight for direction, weight, _ in votes)
+    level = "inside_key_levels"
+    try:
+        px, res, sup = float(spot), float(resistance), float(support)
+        if all(math.isfinite(v) and v > 0 for v in (px, res, sup)):
+            if px > res:
+                level = "above_resistance"
+                if recent_direction > 0:
+                    votes.append((1.0, 1.5, "breakout_above_resistance"))
+            elif px < sup:
+                level = "below_support"
+                if recent_direction < 0:
+                    votes.append((-1.0, 1.5, "breakdown_below_support"))
+    except (TypeError, ValueError):
+        pass
+
+    weight_total = sum(weight for _, weight, _ in votes)
+    score = (
+        sum(direction * weight for direction, weight, _ in votes) / weight_total
+        if weight_total else 0.0
+    )
+    if not votes:
+        state, adjustment = "no_clear_confirmation", 0
+    elif abs(score) < 0.25:
+        state, adjustment = "mixed", -3
+    elif score * bias_score > 0:
+        state = "confirms"
+        adjustment = 4 if len(votes) >= 2 else 2
+    elif score * bias_score < 0:
+        state = "conflicts"
+        adjustment = -8 if len(votes) >= 2 else -5
+    else:
+        state, adjustment = "direction_unavailable", 0
+
+    any_available = any(v is not None for v in (session, near, ext, rev))
+    direction = "BULLISH" if score > 0 else "BEARISH" if score < 0 else "MIXED"
+    return {
+        "state": state,
+        "direction": direction,
+        "score": round(score, 3) if votes else (0.0 if any_available else None),
+        "available": any_available,
+        "sessionMovePct": round(session, 3) if session is not None else None,
+        "nearTermMovePct": round(near, 3) if near is not None else None,
+        "extendedMovePct": round(ext, 3) if ext is not None else None,
+        "intradayReversalPct": round(rev, 3) if rev is not None else None,
+        "keyLevelState": level,
+        "evidence": [name for _, _, name in votes],
+        "confidenceAdjustment": adjustment,
+        "weighted": False,
+    }
+
+
+def _volume_price_confirmation(*, chain_rows, spot, strike_step, session_move_pct):
+    """Compare volume-weighted CE/PE premium moves near ATM with spot direction."""
+    result = {
+        "state": "unavailable",
+        "direction": "NEUTRAL",
+        "score": None,
+        "callReturnPct": None,
+        "putReturnPct": None,
+        "matchedStrikes": 0,
+        "available": False,
+        "confidenceAdjustment": 0,
+        "weighted": False,
+    }
+    try:
+        px, step, spot_move = float(spot), float(strike_step), float(session_move_pct)
+    except (TypeError, ValueError):
+        return result
+    if not math.isfinite(px) or not math.isfinite(step) or step <= 0 or not math.isfinite(spot_move):
+        return result
+
+    direction = 1 if spot_move >= 0.25 else -1 if spot_move <= -0.25 else 0
+
+    near_rows = []
+    for row in chain_rows or []:
+        if not isinstance(row, dict):
+            continue
+        try:
+            strike = float(row.get("strike"))
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(strike) and abs(strike - px) <= step * 2.5:
+            near_rows.append(row)
+
+    call_sum = call_volume = put_sum = put_volume = 0.0
+    matched = 0
+    for row in near_rows:
+        side_returns = []
+        for prefix in ("ce", "pe"):
+            if row.get(prefix + "ChgAvailable") is False:
+                side_returns.append(None)
+                continue
+            try:
+                volume = float(row.get(prefix + "Vol"))
+                ltp = float(row.get(prefix + "LTP"))
+                change = float(row.get(prefix + "Chg"))
+                previous = ltp - change
+            except (TypeError, ValueError):
+                side_returns.append(None)
+                continue
+            if not all(math.isfinite(value) for value in (volume, ltp, change, previous)) or volume <= 0 or previous <= 0:
+                side_returns.append(None)
+                continue
+            side_returns.append((volume, change / previous * 100.0))
+        if side_returns[0] is None or side_returns[1] is None:
+            continue
+        (ce_vol, ce_return), (pe_vol, pe_return) = side_returns
+        call_sum += ce_vol * ce_return
+        call_volume += ce_vol
+        put_sum += pe_vol * pe_return
+        put_volume += pe_vol
+        matched += 1
+
+    result["matchedStrikes"] = matched
+    result["available"] = matched >= 3
+    if matched < 3 or call_volume <= 0 or put_volume <= 0:
+        if direction == 0:
+            result["state"] = "waiting_for_price_direction"
+        return result
+
+    call_return = call_sum / call_volume
+    put_return = put_sum / put_volume
+    differential = call_return - put_return
+    result.update({
+        "callReturnPct": round(call_return, 3),
+        "putReturnPct": round(put_return, 3),
+        "score": round(max(-1.0, min(1.0, differential / 5.0)), 3),
+        "direction": "BULLISH" if differential > 0 else "BEARISH" if differential < 0 else "NEUTRAL",
+    })
+
+    if direction == 0:
+        result["state"] = "waiting_for_price_direction"
+        return result
+
+    if direction > 0 and call_return >= 0.25 and differential >= 0.5:
+        result.update(state="confirms", confidenceAdjustment=4)
+    elif direction < 0 and put_return >= 0.25 and differential <= -0.5:
+        result.update(state="confirms", confidenceAdjustment=4)
+    elif direction * differential <= -0.5:
+        result.update(state="conflicts", confidenceAdjustment=-6)
+    else:
+        result["state"] = "mixed"
+    return result
+
+
+def prune_redundant_trap_signals(out: DecisionResult, trap_warn: str) -> None:
+    """Drop ActiveSignals already covered by the Trap Warning banner."""
+    trap_warn_text = str(trap_warn or "")
+    redundant: set[str] = set()
+    if "OI squeeze" in trap_warn_text:
+        redundant.add("wall:range")
+    if "Pin risk" in trap_warn_text:
+        redundant.add("max-pain:pin")
+    if redundant:
+        out.active_signals = [
+            sig for sig in out.active_signals if sig.signal_id not in redundant
+        ]
+
+
+def emit_coi_breakout_signal(out: DecisionResult, coi_breakout: dict) -> None:
+    if coi_breakout.get("state") != "NEUTRAL":
+        out.active_signals.append(ActiveSignal(
+            f"15m COI Breakout ({coi_breakout['direction']}): {coi_breakout['detail']}",
+            "ok" if coi_breakout["direction"] == "UP" else "warn",
+            10,
+            "confirmation:coi-breakout-15m",
+        ))
+
+
+def emit_conflict_signal(out: DecisionResult) -> None:
+    out.active_signals.append(ActiveSignal(
+        "Sub-signals split — reduce size or wait",
+        "warn", 0, "decision:conflict",
+    ))
+
+
+def emit_oversold_support_signal(
+    out: DecisionResult, oversold_support: dict, spot_rsi: float | None
+) -> None:
+    if oversold_support["state"] == "confirmed" and spot_rsi is not None:
+        out.active_signals.append(ActiveSignal(
+            f"Oversold + OI Support confirmed · RSI {spot_rsi:.1f} · "
+            + " · ".join(oversold_support["evidence"]),
+            "ok", 11, "confirmation:oversold-oi-support",
+        ))
+    elif (
+        oversold_support["state"] in {"unconfirmed", "invalidated"}
+        and spot_rsi is not None
+        and spot_rsi <= 30
+    ):
+        out.active_signals.append(ActiveSignal(
+            f"Oversold signal {oversold_support['state']} · RSI {spot_rsi:.1f} · "
+            f"{oversold_support['detail']}",
+            "warn", 11, "confirmation:oversold-oi-support",
+        ))
+
+
+def emit_price_action_signal(out: DecisionResult, price_action: dict) -> None:
+    if price_action["state"] in {"confirms", "conflicts", "mixed"}:
+        description = {
+            "confirms": "Price action confirms directional bias",
+            "conflicts": "Price action conflicts with directional bias",
+            "mixed": "Price action mixed across windows",
+        }[price_action["state"]]
+        out.active_signals.append(ActiveSignal(
+            description,
+            "ok" if price_action["state"] == "confirms" else "warn",
+            12,
+            f"confirmation:price-action:{price_action['state']}",
+        ))
+
+
+def emit_volume_price_signal(out: DecisionResult, volume_price: dict) -> None:
+    if volume_price["state"] in {"confirms", "conflicts"}:
+        description = (
+            "Option volume-price confirms session move"
+            if volume_price["state"] == "confirms"
+            else "Option volume-price conflicts with session move"
+        )
+        out.active_signals.append(ActiveSignal(
+            description,
+            "ok" if volume_price["state"] == "confirms" else "warn",
+            13,
+            f"confirmation:volume-price:{volume_price['state']}",
+        ))
+
+
+def emit_repeated_range_signal(out: DecisionResult, osc_range: dict | None) -> None:
+    if not isinstance(osc_range, dict):
+        return
+    repeated = osc_range.get("repeatedRange")
+    if not isinstance(repeated, dict):
+        return
+    count = int(repeated.get("occasionCount") or 0)
+    if not repeated.get("detected") or count <= 2:
+        return
+    low = repeated.get("lower")
+    high = repeated.get("upper")
+    if low is None or high is None:
+        return
+    status_tag = "hanging now" if repeated.get("activeNow") else "re-entered band"
+    out.active_signals.append(ActiveSignal(
+        f"Price {status_tag} in ₹{float(low):,.0f}–₹{float(high):,.0f} range "
+        f"({count} occasions) — repeated stall alert",
+        "warn",
+        9,
+        f"range-hang:{int(round(float(low)))}-{int(round(float(high)))}",
+    ))

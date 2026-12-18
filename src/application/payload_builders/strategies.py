@@ -1,12 +1,136 @@
 """Dashboard strategy-card payload builder."""
 from __future__ import annotations
 
+import math
 import re
+
+from oi.pricing import (
+    ANNUAL_RISK_FREE_RATE,
+    DEFAULT_BASE_IV,
+    _MIN_T_YEARS,
+    bs_delta,
+    bs_gamma,
+    bs_theta,
+    bs_vega,
+    get_dividend_yield,
+    get_iv_skew,
+)
 
 from .common import integer as _to_int, rounded_number as _r, safe_string as _safe_str
 
 
-def build_strategies(ctx_dict, engine_result=None, chain_rows=None):
+def _build_greeks_lookup(greeks_rows=None, greeks_table=None) -> dict[int, dict]:
+    lookup: dict[int, dict] = {}
+    if isinstance(greeks_rows, list):
+        for row in greeks_rows:
+            if not isinstance(row, dict):
+                continue
+            strike = _to_int(row.get("strike", 0))
+            if strike > 0:
+                lookup[strike] = row
+        if lookup:
+            return lookup
+    if greeks_table is not None and not getattr(greeks_table, "empty", True):
+        for row in greeks_table.to_dict("records"):
+            strike = _to_int(row.get("Strike", row.get("strike", 0)))
+            if strike > 0:
+                lookup[strike] = row
+    return lookup
+
+
+def compute_strategy_greeks(
+    legs: list[dict],
+    *,
+    greeks_rows: list[dict] | None = None,
+    greeks_table=None,
+    spot: float = 0.0,
+    dte: int = 0,
+    base_iv: float = DEFAULT_BASE_IV,
+    lot_size: int = 1,
+    symbol: str = "",
+) -> dict | None:
+    """Aggregate net Black-Scholes Delta, Gamma, Theta, and Vega across strategy legs.
+
+    Returns per-unit and per-lot net Greeks using BUY = +1, SELL = -1 multiplied
+    by leg lots. Prefers live per-strike Greeks from ``greeks_rows`` /
+    ``greeks_table`` and falls back to Black-Scholes when ``spot > 0``.
+    Returns None when legs cannot be priced.
+    """
+    if not legs:
+        return None
+
+    greeks_map = _build_greeks_lookup(greeks_rows=greeks_rows, greeks_table=greeks_table)
+    spot_val = float(spot or 0.0)
+    t_years = max(float(dte or 0.0) / 365.0, _MIN_T_YEARS)
+    eff_iv = float(base_iv or DEFAULT_BASE_IV)
+    if eff_iv > 1.0:
+        eff_iv = eff_iv / 100.0
+    if eff_iv <= 0.0:
+        eff_iv = DEFAULT_BASE_IV
+    q = get_dividend_yield(symbol) if symbol else 0.0
+    eff_lot = max(1, _to_int(lot_size) or 1)
+
+    net_delta = 0.0
+    net_gamma = 0.0
+    net_theta = 0.0
+    net_vega = 0.0
+    priced_legs = 0
+
+    for leg in legs:
+        if not isinstance(leg, dict):
+            continue
+        opt_type = str(leg.get("type") or "").upper()
+        strike = float(leg.get("strike") or 0.0)
+        action = str(leg.get("action") or "BUY").upper()
+        lots = max(1, _to_int(leg.get("lots", 1)) or 1)
+        if opt_type not in ("CE", "PE") or strike <= 0.0:
+            continue
+        sign = (1.0 if action == "BUY" else -1.0) * lots
+        prefix = "c" if opt_type == "CE" else "p"
+        g_row = greeks_map.get(_to_int(strike))
+
+        d_val = g_row.get(prefix + "Delta") if g_row else None
+        g_val = g_row.get(prefix + "Gamma") if g_row else None
+        t_val = g_row.get(prefix + "Theta") if g_row else None
+        v_val = g_row.get(prefix + "Vega") if g_row else None
+
+        if all(x is not None and math.isfinite(float(x)) for x in (d_val, g_val, t_val, v_val)):
+            leg_d, leg_g, leg_t, leg_v = float(d_val), float(g_val), float(t_val), float(v_val)
+        elif spot_val > 0.0:
+            leg_iv = get_iv_skew(strike, spot_val, eff_iv)
+            side_c = "C" if opt_type == "CE" else "P"
+            leg_d = bs_delta(spot_val, strike, t_years, ANNUAL_RISK_FREE_RATE, leg_iv, side_c, q)
+            leg_g = bs_gamma(spot_val, strike, t_years, ANNUAL_RISK_FREE_RATE, leg_iv, q)
+            leg_t = bs_theta(spot_val, strike, t_years, ANNUAL_RISK_FREE_RATE, leg_iv, side_c, q)
+            leg_v = bs_vega(spot_val, strike, t_years, ANNUAL_RISK_FREE_RATE, leg_iv, q)
+        else:
+            continue
+
+        priced_legs += 1
+        net_delta += sign * leg_d
+        net_gamma += sign * leg_g
+        net_theta += sign * leg_t
+        net_vega += sign * leg_v
+
+    if priced_legs == 0:
+        return None
+
+    theta_tag = "Theta+" if net_theta > 0.05 else "Theta−" if net_theta < -0.05 else "Theta~0"
+    vega_tag = "Vega+" if net_vega > 0.05 else "Vega−" if net_vega < -0.05 else "Vega~0"
+    return {
+        "netDelta": round(net_delta, 4),
+        "netGamma": round(net_gamma, 6),
+        "netTheta": round(net_theta, 2),
+        "netVega": round(net_vega, 2),
+        "lotDelta": round(net_delta * eff_lot, 2),
+        "lotTheta": round(net_theta * eff_lot, 2),
+        "lotVega": round(net_vega * eff_lot, 2),
+        "lotSize": eff_lot,
+        "riskProfile": f"{theta_tag} / {vega_tag}",
+    }
+
+
+def build_strategies(ctx_dict, engine_result=None, chain_rows=None, greeks_rows=None):
     """
     Builds strategy cards. Legs always carry: type, strike, action, lots, ltp.
     chain_rows: list of chain dicts — used to resolve live LTPs for each leg.
@@ -331,10 +455,23 @@ def build_strategies(ctx_dict, engine_result=None, chain_rows=None):
                 ),
             ))
 
+    greeks_kw = {
+        "greeks_rows": greeks_rows,
+        "greeks_table": ctx_dict.get("greeks_table") if isinstance(ctx_dict, dict) else None,
+        "spot": _r(ctx_dict.get("spot", 0.0), 2) if isinstance(ctx_dict, dict) else 0.0,
+        "dte": _to_int(ctx_dict.get("dte", 0)) if isinstance(ctx_dict, dict) else 0,
+        "base_iv": float(ctx_dict.get("base_iv", DEFAULT_BASE_IV) or DEFAULT_BASE_IV) if isinstance(ctx_dict, dict) else DEFAULT_BASE_IV,
+        "lot_size": _to_int(ctx_dict.get("lot_size", 1)) or 1 if isinstance(ctx_dict, dict) else 1,
+        "symbol": str(ctx_dict.get("symbol", "") or "") if isinstance(ctx_dict, dict) else "",
+    }
+    for strat in strategies:
+        if isinstance(strat, dict):
+            strat["portfolioGreeks"] = compute_strategy_greeks(strat.get("legs") or [], **greeks_kw)
+
     return strategies
 
 
-def align_strategies_with_auto_strategy(strategies, auto_strategy, fallback_expiry=""):
+def align_strategies_with_auto_strategy(strategies, auto_strategy, fallback_expiry="", greeks_context=None):
     """Align a matching strategy card's legs/metrics with Decision Engine autoStrategy."""
     if not isinstance(strategies, list) or not isinstance(auto_strategy, dict):
         return strategies
@@ -382,5 +519,16 @@ def align_strategies_with_auto_strategy(strategies, auto_strategy, fallback_expi
             strat["maxProfit"] = f"₹{round(float(auto_strategy['maxProfit'])):,}"
         if auto_strategy.get("maxLoss") is not None:
             strat["maxLoss"] = f"₹{round(float(auto_strategy['maxLoss'])):,}"
+        if isinstance(greeks_context, dict):
+            strat["portfolioGreeks"] = compute_strategy_greeks(
+                strat["legs"],
+                greeks_rows=greeks_context.get("greeks_rows"),
+                greeks_table=greeks_context.get("greeks_table"),
+                spot=greeks_context.get("spot", 0.0),
+                dte=greeks_context.get("dte", 0),
+                base_iv=greeks_context.get("base_iv", DEFAULT_BASE_IV),
+                lot_size=greeks_context.get("lot_size", 1),
+                symbol=greeks_context.get("symbol", ""),
+            )
         break
     return strategies

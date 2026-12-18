@@ -5,7 +5,7 @@ This module is an observation layer for the existing DecisionEngine.
 It does NOT alter the existing composite decision, confidence, action,
 strategy selection, or execution recommendation.
 
-Horizon: approximately 2–3 minutes.
+Horizon: 5–15 minutes (using 1-minute spot history + 5m OI velocity + VWAP/futures).
 
 Price history is intentionally read from the existing minute-level spot
 history maintained by analytics.oversold_oi_support; no second price-history
@@ -56,11 +56,11 @@ def detect_short_horizon(
     closes = (
         price_closes
         if price_closes is not None
-        else recent_spot_closes(symbol, max_points=8)
+        else recent_spot_closes(symbol, max_points=16)
     )
 
     base: dict[str, Any] = {
-        "horizon": "2-3m",
+        "horizon": "5-15m",
         "state": "NEUTRAL",
         "direction": "NEUTRAL",
         "probability": 0,
@@ -70,6 +70,8 @@ def detect_short_horizon(
             "move1mPct": 0.0,
             "move2mPct": 0.0,
             "move3mPct": 0.0,
+            "move5mPct": 0.0,
+            "move15mPct": 0.0,
             "velocityPctPerMin": 0.0,
             "accelerationPctPerMin2": 0.0,
         },
@@ -106,15 +108,19 @@ def detect_short_horizon(
     move1 = _pct_change(prices[-1], prices[-2])
     move2 = _pct_change(prices[-1], prices[-3])
     move3 = _pct_change(prices[-1], prices[-4])
+    move5 = _pct_change(prices[-1], prices[-6]) if len(prices) >= 6 else move3
+    move15 = _pct_change(prices[-1], prices[0]) if len(prices) >= 16 else (
+        _pct_change(prices[-1], prices[0]) if len(prices) >= 6 else move3
+    )
 
     velocity_now = move1
     velocity_prev = _pct_change(prices[-2], prices[-3])
     acceleration = velocity_now - velocity_prev
 
-    # Robust smoothing for the score only: the impulse is the median of
-    # the last three 1-minute moves, so a single odd print cannot flip
-    # the read while sustained same-direction moves still register.
-    # Reported velocity, acceleration, and evidence stay on raw values.
+    # Robust smoothing for the score only: the impulse blends the median of
+    # the last three 1-minute moves with the 5-minute trend when 6+ closes exist,
+    # preventing isolated 1-minute pullback spikes from firing high-confidence
+    # breakout calls. Reported velocity, acceleration, and evidence stay raw.
     oldest_move = _pct_change(prices[-3], prices[-4])
     smoothed_move1 = sorted([move1, velocity_prev, oldest_move])[1]
 
@@ -122,14 +128,20 @@ def detect_short_horizon(
         "move1mPct": round(move1, 4),
         "move2mPct": round(move2, 4),
         "move3mPct": round(move3, 4),
+        "move5mPct": round(move5, 4),
+        "move15mPct": round(move15, 4),
         "velocityPctPerMin": round(velocity_now, 4),
         "accelerationPctPerMin2": round(acceleration, 4),
     }
 
-    # Normalised price impulse. The threshold is deliberately conservative:
-    # approximately 0.10% over a minute represents meaningful short-term
-    # movement for an index while still allowing smaller moves to accumulate.
-    price_score = _clamp(smoothed_move1 / 0.10)
+    # Normalised price impulse. When 5m history exists, blend 1m smoothed
+    # impulse with 5m move (~0.20% over 5m) so choppy 1m spikes are damped.
+    impulse_score = _clamp(smoothed_move1 / 0.10)
+    if len(prices) >= 6:
+        trend_5m_score = _clamp(move5 / 0.20)
+        price_score = _clamp((impulse_score * 0.55) + (trend_5m_score * 0.45))
+    else:
+        price_score = impulse_score
 
     if move2 != 0 and move3 != 0:
         if (move1 > 0 and move2 > 0 and move3 > 0):
@@ -253,3 +265,98 @@ def detect_short_horizon(
     )
 
     return base
+
+
+def detect_coi_breakout(
+    *,
+    vel_df: Any,
+    spot: float,
+    strike_step: float,
+    fut_ltp: float = 0.0,
+    fut_vwap: float = 0.0,
+    near_term_move_pct: float | None = None,
+    session_move_pct: float = 0.0,
+) -> dict[str, Any]:
+    """Detect 15-minute COI short-covering breakout confirmed by VWAP and price.
+
+    Bullish trigger: Call OI unwinding (ceDOI < 0) + Put OI building (peDOI > 0)
+    near ATM while price expands upward above VWAP (when VWAP is available).
+    Bearish trigger: Put OI unwinding (peDOI < 0) + Call OI building (ceDOI > 0)
+    near ATM while price expands downward below VWAP.
+    """
+    neutral = {
+        "available": False,
+        "windowMinutes": 15,
+        "state": "NEUTRAL",
+        "direction": "NEUTRAL",
+        "ceDelta15m": 0.0,
+        "peDelta15m": 0.0,
+        "vwapSide": None,
+        "vwapConfirmed": None,
+        "detail": "15m COI history unavailable",
+    }
+    if vel_df is None or getattr(vel_df, "empty", True):
+        return neutral
+    if not spot or spot <= 0 or not strike_step or strike_step <= 0:
+        return neutral
+
+    if "window" not in vel_df.columns:
+        return neutral
+    w15 = vel_df[vel_df["window"] == 15]
+    if w15.empty:
+        return neutral
+
+    band = max(float(strike_step) * 3.0, float(spot) * 0.01)
+    near = w15[(w15["strike"] - float(spot)).abs() <= band]
+    if len(near) < 2:
+        return {**neutral, "detail": "Insufficient near-ATM strikes in 15m COI window"}
+
+    ce_doi = float(near["ceDOI"].sum())
+    pe_doi = float(near["peDOI"].sum())
+
+    vwap_side = None
+    if fut_ltp and fut_vwap and fut_ltp > 0 and fut_vwap > 0:
+        if fut_ltp > fut_vwap:
+            vwap_side = "ABOVE"
+        elif fut_ltp < fut_vwap:
+            vwap_side = "BELOW"
+        else:
+            vwap_side = "AT"
+
+    move_pct = float(near_term_move_pct) if near_term_move_pct is not None else float(session_move_pct or 0.0)
+
+    state = "NEUTRAL"
+    direction = "NEUTRAL"
+    vwap_confirmed: bool | None = None
+    detail = "No 15m COI short-covering divergence near ATM"
+
+    if ce_doi < 0 < pe_doi and move_pct >= 0.05:
+        vwap_confirmed = (vwap_side == "ABOVE") if vwap_side is not None else None
+        if vwap_side in (None, "ABOVE"):
+            state = "BULLISH_COI_BREAKOUT"
+            direction = "UP"
+            detail = (
+                f"15m CE unwinding ({ce_doi:,.0f}) + PE build ({pe_doi:+,.0f})"
+                + (" above VWAP" if vwap_side == "ABOVE" else "")
+            )
+    elif pe_doi < 0 < ce_doi and move_pct <= -0.05:
+        vwap_confirmed = (vwap_side == "BELOW") if vwap_side is not None else None
+        if vwap_side in (None, "BELOW"):
+            state = "BEARISH_COI_BREAKOUT"
+            direction = "DOWN"
+            detail = (
+                f"15m PE unwinding ({pe_doi:,.0f}) + CE build ({ce_doi:+,.0f})"
+                + (" below VWAP" if vwap_side == "BELOW" else "")
+            )
+
+    return {
+        "available": True,
+        "windowMinutes": 15,
+        "state": state,
+        "direction": direction,
+        "ceDelta15m": round(ce_doi, 2),
+        "peDelta15m": round(pe_doi, 2),
+        "vwapSide": vwap_side,
+        "vwapConfirmed": vwap_confirmed,
+        "detail": detail,
+    }

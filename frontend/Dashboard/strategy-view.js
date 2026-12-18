@@ -372,7 +372,58 @@ class StrategyView {
     const rationaleHtml = s.rationale
       ? `<div class="strategy-rationale">${escapeHtml(s.rationale)}</div>`
       : '';
-    const previewHeading = `<div class="strategy-preview-heading">${nameTag}${gradeBadge}${expiryPill}${staleExpiryWarn}${multiExpiryWarn}${pillsHtml}</div>${rationaleHtml}`;
+    const livePortfolioGreeks = (() => {
+      if (offset === 0 && s.portfolioGreeks && typeof s.portfolioGreeks === 'object') {
+        return s.portfolioGreeks;
+      }
+      const greeksArr = Array.isArray(_data && _data.greeks) ? _data.greeks : [];
+      if (!greeksArr.length || !shiftedLegs.length) return s.portfolioGreeks || null;
+      const gMap = new Map(greeksArr.map(g => [Number(g.strike), g]));
+      let dSum = 0, gSum = 0, tSum = 0, vSum = 0, hits = 0;
+      shiftedLegs.forEach(l => {
+        const gRow = gMap.get(Number(l.strike));
+        if (!gRow) return;
+        const pfx = String(l.type || '').toUpperCase() === 'PE' ? 'p' : 'c';
+        const dV = Number(gRow[pfx + 'Delta']), gV = Number(gRow[pfx + 'Gamma']);
+        const tV = Number(gRow[pfx + 'Theta']), vV = Number(gRow[pfx + 'Vega']);
+        if (![dV, gV, tV, vV].every(Number.isFinite)) return;
+        const sign = (String(l.action || 'BUY').toUpperCase() === 'BUY' ? 1 : -1) * (Number(l.lots) || 1);
+        dSum += sign * dV; gSum += sign * gV; tSum += sign * tV; vSum += sign * vV;
+        hits += 1;
+      });
+      if (!hits) return s.portfolioGreeks || null;
+      const thetaTag = tSum > 0.05 ? 'Theta+' : tSum < -0.05 ? 'Theta−' : 'Theta~0';
+      const vegaTag = vSum > 0.05 ? 'Vega+' : vSum < -0.05 ? 'Vega−' : 'Vega~0';
+      return {
+        netDelta: dSum, netGamma: gSum, netTheta: tSum, netVega: vSum,
+        lotDelta: dSum * lotSize, lotTheta: tSum * lotSize, lotVega: vSum * lotSize,
+        lotSize, riskProfile: `${thetaTag} / ${vegaTag}`,
+      };
+    })();
+    const portfolioGreeksHtml = (() => {
+      const pg = livePortfolioGreeks;
+      if (!pg || typeof pg !== 'object') return '';
+      const fmtSigned = (v, digits = 2) => {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return '—';
+        return `${n > 0 ? '+' : n < 0 ? '−' : ''}${fmtN(Math.abs(n), digits)}`;
+      };
+      const fmtLotRupee = (v) => {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return '—';
+        return `${n >= 0 ? '+' : '−'}₹${fmtI(Math.round(Math.abs(n)))}`;
+      };
+      const thetaClr = Number(pg.netTheta) >= 0 ? 'var(--green)' : 'var(--red)';
+      const vegaClr = Number(pg.netVega) >= 0 ? 'var(--green)' : 'var(--amber)';
+      return `<div class="strategy-portfolio-greeks" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;width:100%;padding:6px 8px;border-radius:6px;background:var(--bg2);border:1px solid var(--border);font-size:11px;font-family:var(--font-mono);">
+        <span style="font-family:inherit;font-weight:700;color:var(--txt2);">Portfolio Greeks <small style="color:var(--muted);">(${pg.riskProfile || 'net'})</small></span>
+        <span>Net Δ <strong>${fmtSigned(pg.netDelta, 3)}</strong> <small style="color:var(--muted);">(${fmtSigned(pg.lotDelta, 1)} qty)</small></span>
+        <span>Net Γ <strong>${fmtSigned(pg.netGamma, 5)}</strong></span>
+        <span>Θ/day <strong style="color:${thetaClr};">${fmtLotRupee(pg.lotTheta)}/lot</strong></span>
+        <span>Vega/1% <strong style="color:${vegaClr};">${fmtLotRupee(pg.lotVega)}/lot</strong></span>
+      </div>`;
+    })();
+    const previewHeading = `<div class="strategy-preview-heading">${nameTag}${gradeBadge}${expiryPill}${staleExpiryWarn}${multiExpiryWarn}${pillsHtml}</div>${rationaleHtml}${portfolioGreeksHtml}`;
     setHtmlIfChanged(legsEl, previewHeading + enginePickHtml);
   }
 }

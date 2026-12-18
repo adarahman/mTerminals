@@ -29,15 +29,41 @@ function _volIvRankHtml(d) {
   const hasIv = d.atmIV != null && Number.isFinite(Number(d.atmIV));
   const hasHv = d.hv30 != null && Number.isFinite(Number(d.hv30));
   const hasSkew = d.atmSkew != null && Number.isFinite(Number(d.atmSkew));
+  const skewMetrics = d.ivSkewMetrics && typeof d.ivSkewMetrics === 'object' ? d.ivSkewMetrics : null;
+  const wingSkew = skewMetrics && skewMetrics.wingSkew25d != null && Number.isFinite(Number(skewMetrics.wingSkew25d))
+    ? Number(skewMetrics.wingSkew25d)
+    : null;
+  const smileSlope = skewMetrics && skewMetrics.smileSlope != null && Number.isFinite(Number(skewMetrics.smileSlope))
+    ? Number(skewMetrics.smileSlope)
+    : null;
   const ivVsHv = hasIv && hasHv ? Number(d.atmIV) - Number(d.hv30) : null;
   const richCheap = ivVsHv == null ? '' : ivVsHv >= 0 ? 'rich' : 'cheap';
+  const termPts = Array.isArray(d.ivTermStructure)
+    ? d.ivTermStructure.filter((pt) => pt && pt.atmIV != null && Number.isFinite(Number(pt.atmIV)))
+    : [];
+  let termHtml = '';
+  if (termPts.length >= 2) {
+    const first = termPts[0];
+    const last = termPts[termPts.length - 1];
+    const slope = Number(last.atmIV) - Number(first.atmIV);
+    const shape = slope >= 0.35 ? 'Contango' : slope <= -0.35 ? 'Backwardation' : 'Flat';
+    const shapeCls = slope >= 0.35 ? 'bull' : slope <= -0.35 ? 'bear' : '';
+    const chips = termPts
+      .map((pt) => `<span>${escapeHtml(String(pt.expiry || ''))} (${Number(pt.dte || 0)}d) <strong>${fmtN(pt.atmIV, 1)}%</strong></span>`)
+      .join('<span style="color:var(--border);">→</span>');
+    termHtml = `<div class="vol-term-strip" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px;padding-top:6px;border-top:1px solid var(--border);font-size:11px;color:var(--txt3);">
+      <span>Term: <strong class="${shapeCls}">${shape}</strong></span>
+      <span style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${chips}</span>
+    </div>`;
+  }
   return `<div class="metric-strip">
       <div class="metric-cell"><div class="k">IV Rank</div><div class="v">${hasRank ? `${Math.round(Number(d.ivRank))}/100` : '—'}</div></div>
       <div class="metric-cell"><div class="k">ATM IV</div><div class="v">${hasIv ? `${fmtN(d.atmIV, 2)}%` : '—'}</div></div>
       <div class="metric-cell"><div class="k">HV (30d)</div><div class="v">${hasHv ? `${fmtN(d.hv30, 2)}%` : '—'}</div></div>
       <div class="metric-cell"><div class="k">IV vs HV</div><div class="v ${ivVsHv == null ? '' : ivVsHv >= 0 ? 'bear' : 'bull'}">${ivVsHv == null ? '—' : `${fmtN(ivVsHv, 2)}% ${richCheap}`}</div></div>
-      <div class="metric-cell"><div class="k">Skew</div><div class="v">${hasSkew ? `${fmtN(d.atmSkew, 2)}%` : '—'}</div></div>
-    </div>`;
+      <div class="metric-cell"><div class="k">25Δ Wing Skew</div><div class="v ${wingSkew == null ? '' : wingSkew >= 1 ? 'bear' : wingSkew <= -1 ? 'bull' : ''}" title="OTM 25-delta Put IV minus OTM 25-delta Call IV">${wingSkew == null ? (hasSkew ? `${fmtN(d.atmSkew, 2)}%` : '—') : `${wingSkew > 0 ? '+' : ''}${fmtN(wingSkew, 2)}%`}</div></div>
+      ${smileSlope != null ? `<div class="metric-cell"><div class="k">Smile Slope</div><div class="v" title="Average 25-delta wing IV minus ATM IV">${smileSlope > 0 ? '+' : ''}${fmtN(smileSlope, 2)}%</div></div>` : ''}
+    </div>${termHtml}`;
 }
 
 // ── top-level wrapper ──

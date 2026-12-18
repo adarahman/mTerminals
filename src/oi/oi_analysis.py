@@ -59,19 +59,29 @@ def signal_strength(price_chg, oi_pct, vol, is_atm, high_volume_threshold=HIGH_V
 
 def combined_view(ce_signal, pe_signal, ce_strength, pe_strength):
     total = ce_strength + pe_strength
-    if "Writing" in ce_signal and "Writing" in pe_signal:
+    ce_sig = str(ce_signal or "")
+    pe_sig = str(pe_signal or "")
+    if "Writing" in ce_sig and "Writing" in pe_sig:
         return "Range Bound"
-    if "Buying" in ce_signal and "Buying" in pe_signal:
+    if "Buying" in ce_sig and "Buying" in pe_sig:
         return "Mixed / Neutral"
-    if ce_signal == "Short Covering" and pe_signal == "Short Covering":
+    if ce_sig == "Short Covering" and pe_sig == "Short Covering":
         return "Mixed / Neutral"
-    if ce_signal == "Short Covering" and pe_signal == "Writing BuildUp" and total >= 8:
-        return "Strong Bullish"
-    if "Writing" in pe_signal or ce_signal == "Short Covering":
+    # CE Buying and CE Short Covering are bullish; PE Writing is bullish.
+    # CE Writing is bearish; PE Buying and PE Short Covering are bearish.
+    ce_bull = "Buying" in ce_sig or ce_sig == "Short Covering"
+    pe_bull = "Writing" in pe_sig
+    ce_bear = "Writing" in ce_sig
+    pe_bear = "Buying" in pe_sig or pe_sig == "Short Covering"
+    if ce_bull and pe_bull:
+        return "Strong Bullish" if total >= 8 else "Bullish"
+    if ce_bear and pe_bear:
+        return "Strong Bearish" if total >= 8 else "Bearish"
+    if (ce_bull and pe_bear) or (ce_bear and pe_bull):
+        return "Mixed / Neutral"
+    if ce_bull or pe_bull:
         return "Bullish"
-    if "Writing" in ce_signal and pe_signal == "Short Covering" and total >= 8:
-        return "Strong Bearish"
-    if "Writing" in ce_signal or pe_signal == "Short Covering":
+    if ce_bear or pe_bear:
         return "Bearish"
     return "Mixed / Neutral"
 
@@ -695,6 +705,8 @@ def get_oi_velocity(current_df, symbol, expiry, windows=(5, 15, 30), lot_size=1,
     wildly-swinging, nonsense delta values.
     """
     _ensure_history_loaded(log_path)
+    if current_df is None or current_df.empty:
+        return pd.DataFrame()
     bucket = _HISTORY_BY_KEY.get((symbol, expiry))
     if not bucket:
         return pd.DataFrame()
@@ -712,7 +724,24 @@ def get_oi_velocity(current_df, symbol, expiry, windows=(5, 15, 30), lot_size=1,
 
     now_ts = pd.Timestamp.now()
     snap_times = hist["snapshot_time"].unique()
-    current_by_strike = {r["StrikePrice"]: r for r in current_df.to_dict("records")}
+    if "StrikePrice" in current_df.columns:
+        current_by_strike = {r["StrikePrice"]: r for r in current_df.to_dict("records")}
+        current_oi_scale = lot_size
+    elif "strike" in current_df.columns:
+        current_by_strike = {
+            r["strike"]: {
+                "StrikePrice": r["strike"],
+                "CE_OI": r.get("ce_oi", 0),
+                "PE_OI": r.get("pe_oi", 0),
+                "CE_LTP": r.get("ce_ltp", 0),
+                "PE_LTP": r.get("pe_ltp", 0),
+            }
+            for r in current_df.to_dict("records")
+        }
+        # master's ce_oi/pe_oi are already scaled by lot_size in build_master_table_nse.
+        current_oi_scale = 1
+    else:
+        return pd.DataFrame()
 
     rows = []
     for w in windows:
@@ -740,8 +769,8 @@ def get_oi_velocity(current_df, symbol, expiry, windows=(5, 15, 30), lot_size=1,
             if prev is None:
                 continue
 
-            ce_now = float(cur.get("CE_OI", 0) or 0) * lot_size
-            pe_now = float(cur.get("PE_OI", 0) or 0) * lot_size
+            ce_now = float(cur.get("CE_OI", 0) or 0) * current_oi_scale
+            pe_now = float(cur.get("PE_OI", 0) or 0) * current_oi_scale
             ce_doi = (ce_now - float(prev.get("CE_OI", 0) or 0) * lot_size) * scale
             pe_doi = (pe_now - float(prev.get("PE_OI", 0) or 0) * lot_size) * scale
             ce_ltp = float(cur.get("CE_LTP", 0) or 0)

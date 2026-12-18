@@ -66,6 +66,8 @@ def build_http_runtime(
     currency_quote=None,
     currency_option_chain=None,
     short_horizon_calibration=None,
+    chain_replay=None,
+    broker_external_sync=None,
     starter=start_http_server,
 ) -> HttpRuntime:
     """Assemble HTTP routes and bind configuration from app-level handlers."""
@@ -98,6 +100,8 @@ def build_http_runtime(
             currency_quote=currency_quote,
             currency_option_chain=currency_option_chain,
             short_horizon_calibration=short_horizon_calibration,
+            chain_replay=chain_replay,
+            broker_external_sync=broker_external_sync,
         ),
         host=host,
         port=port,

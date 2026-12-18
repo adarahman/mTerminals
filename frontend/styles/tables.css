@@ -245,15 +245,15 @@
 #pt-live-orders-table th:nth-child(8),#pt-live-orders-table td:nth-child(8){width:10%; text-align:center;}
 #pt-live-orders-table th:nth-child(9),#pt-live-orders-table td:nth-child(9){width:9%; text-align:center;}
 
-#pt-live-positions-table th:nth-child(1),#pt-live-positions-table td:nth-child(1){width:20%; text-align:left;}
+#pt-live-positions-table th:nth-child(1),#pt-live-positions-table td:nth-child(1){width:19%; text-align:left;}
 #pt-live-positions-table th:nth-child(2),#pt-live-positions-table td:nth-child(2){width:7%; text-align:center;}
-#pt-live-positions-table th:nth-child(3),#pt-live-positions-table td:nth-child(3){width:12%;}
+#pt-live-positions-table th:nth-child(3),#pt-live-positions-table td:nth-child(3){width:10%;}
 #pt-live-positions-table th:nth-child(4),#pt-live-positions-table td:nth-child(4){width:8%;}
 #pt-live-positions-table th:nth-child(5),#pt-live-positions-table td:nth-child(5){width:8%;}
 #pt-live-positions-table th:nth-child(6),#pt-live-positions-table td:nth-child(6){width:7%;}
-#pt-live-positions-table th:nth-child(7),#pt-live-positions-table td:nth-child(7){width:12%;}
-#pt-live-positions-table th:nth-child(8),#pt-live-positions-table td:nth-child(8){width:9%;}
-#pt-live-positions-table th:nth-child(9),#pt-live-positions-table td:nth-child(9){width:17%; text-align:center;}
+#pt-live-positions-table th:nth-child(7),#pt-live-positions-table td:nth-child(7){width:10%;}
+#pt-live-positions-table th:nth-child(8),#pt-live-positions-table td:nth-child(8){width:8%;}
+#pt-live-positions-table th:nth-child(9),#pt-live-positions-table td:nth-child(9){width:23%; text-align:center;}
 
 /* ── STRIKE DETAIL v2 ──
    Restyle of the Strike Detail table (institutional near/far band report)

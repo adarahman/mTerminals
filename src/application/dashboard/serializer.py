@@ -88,7 +88,11 @@ def _build_signals(ctx_dict, engine_result=None):
 from application.payload_builders.export_sections import (
     apply_expiry_context,
     build_extra_chains,
+    build_iv_term_structure,
     build_vol_oi_ratios,
+    classify_pcr_contrarian,
+    format_iv_skew_metrics,
+    format_synthetic_future_details,
 )
 
 from analytics.smart_money_summary import compute_smart_money_summary
@@ -223,7 +227,12 @@ def export_dashboard_json(
     ctx_dict["expiry_label"] = str(EXPIRY)
 
     signals    = _build_signals(ctx_dict, engine_result)
-    strategies = _build_strategies(ctx_dict, engine_result, chain_rows=chain_rows)
+    strategies = _build_strategies(
+        ctx_dict,
+        engine_result,
+        chain_rows=chain_rows,
+        greeks_rows=greeks_rows,
+    )
     risk       = _build_risk(ctx_dict, engine_result)
 
     # ── 9c. Chain-wide capital-weighted rollup (Executive Card) ────────
@@ -376,6 +385,9 @@ def export_dashboard_json(
         "futureChange":  _r(ctx_dict.get("fut_change", 0), 2),
         "futureChgPct":  _r(ctx_dict.get("fut_chg_pct", 0), 2),
         "futureDepth":   ctx_dict.get("fut_depth") or None,
+        "syntheticFuture": _nullable_r(ctx_dict.get("synthetic_future"), 2),
+        "syntheticBasis":  _nullable_r(ctx_dict.get("synthetic_basis"), 2),
+        "syntheticFutureDetails": format_synthetic_future_details(ctx_dict.get("synthetic_future_details")),
 
         "maxPain":       _to_int(ctx_dict.get("max_pain",      0)),
         "maxPainDist":   _r(ctx_dict.get("max_pain_dist",      0), 2),
@@ -392,6 +404,7 @@ def export_dashboard_json(
         "totalPCR":      _r(ctx_dict.get("total_pcr",    1.0), 2),
         "oiChgPCR":      _nullable_r(ctx_dict.get("oi_chg_pcr"), 2),
         "pcrSentiment":  str(ctx_dict.get("pcr_sentiment", "Balanced")),
+        "pcrContrarian": classify_pcr_contrarian(ctx_dict.get("total_pcr", 1.0)),
 
         # ── capital-weighted chain rollup (Executive Card / Smart Money) ──
         # PE/CE ratio weighted by premium locked rather than raw OI count —
@@ -429,6 +442,7 @@ def export_dashboard_json(
         "atmCeIV":       atm_ce_iv,
         "atmPeIV":       atm_pe_iv,
         "atmSkew":       _r(ctx_dict.get("atm_skew", 0.0), 2),
+        "ivSkewMetrics": format_iv_skew_metrics(ctx_dict.get("iv_skew_metrics")),
         "ivRank":        _r(ctx_dict.get("iv_rank",  35.0), 2),
         "hv30":          _r(ctx_dict.get("hv30",     15.0), 1),
         "indiaVix":      _r(ctx_dict.get("india_vix",14.0), 1),
@@ -522,6 +536,7 @@ def export_dashboard_json(
 
     vol_oi_ratios = build_vol_oi_ratios(chain_rows, lot_size=lot_size)
     payload["volOiRatios"] = vol_oi_ratios
+    payload["ivTermStructure"] = build_iv_term_structure(payload, payload.get("chainMeta") or {})
 
     # ── 11. ExpiryContext (current / near / monthly / far) ─────────────────
     apply_expiry_context(payload, expiry_dates, EXPIRY)
@@ -548,6 +563,15 @@ def export_dashboard_json(
             strategies,
             (payload.get("decision") or {}).get("autoStrategy"),
             fallback_expiry=payload.get("expiry", ""),
+            greeks_context={
+                "greeks_rows": greeks_rows,
+                "greeks_table": ctx_dict.get("greeks_table"),
+                "spot": spot,
+                "dte": dte,
+                "base_iv": ctx_dict.get("base_iv", DEFAULT_BASE_IV),
+                "lot_size": lot_size,
+                "symbol": SYMBOL,
+            },
         )
 
 

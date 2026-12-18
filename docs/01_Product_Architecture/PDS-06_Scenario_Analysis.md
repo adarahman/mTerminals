@@ -48,6 +48,18 @@ Scenario state is local analytical state. It SHALL NOT overwrite:
 A scenario SHOULD be representable by explicit inputs so results can be
 recomputed and compared.
 
+## Interactive Historical Option-Chain Replay
+
+Chronological snapshots logged by `backtest/snapshot_logger.py`
+(`option_price_snapshots`, including `ce_chg_oi`, `pe_chg_oi`, `ce_iv`, `pe_iv`,
+and paired `market_decision_snapshots`) are assembled by
+`backtest/chain_replay.py` (`build_chain_replay()`) and served via
+`GET /api/chain-replay`. Each frame computes `ATM`, `DTE`, `totalPCR`,
+`ceWall`, `peWall`, `maxPain`, `syntheticFuture`, step-to-step OI deltas, and
+vectorized Black-Scholes Greeks (`bs_greeks_vectorized`). The **Chain Replay**
+tab in `frontend/Dashboard/backtest-view.js` provides transport playback and
+timeline scrubbing isolated from live `MarketStore` state.
+
 ## Acceptance
 
 1. Running a scenario does not mutate live dashboard metrics.

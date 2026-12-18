@@ -9,13 +9,36 @@
   border:1px solid var(--border); border-radius:var(--radius-md);
   box-shadow:var(--shadow-lg);
 }
+.bt-panel--wide{width:min(1080px, calc(100vw - 32px));}
 
 .bt-bar{
   display:flex; align-items:center; justify-content:space-between;
   padding:var(--space-4) var(--space-5);
   border-bottom:1px solid var(--border);
-  position:sticky; top:0; background:var(--bg-1); z-index:1;
+  position:sticky; top:0; background:var(--bg-1); z-index:2;
 }
+.bt-bar-left{display:flex;align-items:center;gap:14px;flex-wrap:wrap;}
+.bt-tabs{display:inline-flex;gap:4px;background:var(--bg-2);padding:3px;border-radius:var(--radius-sm);border:1px solid var(--border);}
+.bt-tab{background:transparent;border:0;color:var(--text-secondary);font-size:var(--fs-xs);font-weight:700;padding:4px 10px;border-radius:4px;cursor:pointer;}
+.bt-tab.is-active{background:var(--accent,#3b82f6);color:#fff;}
+.bt-field select{background:var(--bg-2);padding:6px 8px;font-size:var(--fs-sm);font-family:var(--font-mono);width:100%;border:1px solid var(--border);border-radius:var(--radius-sm);color:var(--text-primary);}
+.cr-controls{display:flex;flex-direction:column;gap:10px;margin-bottom:12px;padding:10px 12px;background:var(--bg-2);border:1px solid var(--border);border-radius:var(--radius-sm);}
+.cr-transport{display:flex;align-items:center;gap:6px;flex-wrap:wrap;}
+.cr-btn{background:var(--bg-1);border:1px solid var(--border);color:var(--text-primary);padding:4px 10px;border-radius:4px;font-size:12px;font-weight:700;cursor:pointer;}
+.cr-btn-play{background:var(--accent,#3b82f6);border-color:var(--accent,#3b82f6);color:#fff;}
+.cr-speed{background:var(--bg-1);border:1px solid var(--border);color:var(--text-primary);padding:4px 6px;border-radius:4px;font-size:11px;font-family:var(--font-mono);}
+.cr-scrubber{display:flex;align-items:center;gap:12px;}
+.cr-scrubber input[type="range"]{flex:1 1 auto;}
+.cr-time{font-family:var(--font-mono);font-size:11px;color:var(--text-secondary);white-space:nowrap;}
+.cr-table-wrap{overflow-x:auto;max-height:48vh;overflow-y:auto;border:1px solid var(--border);border-radius:var(--radius-sm);}
+.cr-table th,.cr-table td{font-family:var(--font-mono);font-size:11px;white-space:nowrap;text-align:right;}
+.cr-table th:nth-child(5),.cr-table td.cr-strike{text-align:center;}
+.cr-row-atm{background:rgba(250,204,21,0.08);}
+.cr-ltp.ce{color:var(--ce,var(--neg));font-weight:700;}
+.cr-ltp.pe{color:var(--pe,var(--pos));font-weight:700;}
+.cr-badges{display:flex;gap:3px;justify-content:center;flex-wrap:wrap;margin-top:2px;}
+.cr-badge{font-size:9px;font-weight:700;padding:1px 4px;border-radius:3px;background:var(--bg-2);border:1px solid var(--border);}
+.cr-badge.atm{color:var(--warn);border-color:var(--warn);}.cr-badge.ce{color:var(--ce,var(--neg));border-color:var(--ce,var(--neg));}.cr-badge.pe{color:var(--pe,var(--pos));border-color:var(--pe,var(--pos));}.cr-badge.mp{color:#a855f7;border-color:#a855f7;}
 .bt-title{font-weight:800; font-size:var(--fs-base);}
 /* 16px sits exactly between --fs-base (14px) and --fs-lg (18px) — an
    exact tie, resolved the same way theme.css's migration map already

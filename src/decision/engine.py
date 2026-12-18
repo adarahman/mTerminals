@@ -69,6 +69,8 @@ from oi.chain_metrics import (
     _summarize_gex,
     compute_max_pain,
     compute_max_pain_details,
+    compute_synthetic_future,
+    compute_iv_skew_metrics,
     compute_total_pcr,
     compute_oi_change_pcr,
 )
@@ -352,6 +354,10 @@ class EngineResult:
     fut_ltp: float = 0.0
     fut_depth: "dict | None" = None
     max_pain_details: dict = field(default_factory=dict)
+    synthetic_future: "float | None" = None
+    synthetic_basis: "float | None" = None
+    synthetic_future_details: dict = field(default_factory=dict)
+    iv_skew_metrics: dict = field(default_factory=dict)
     # Canonical chain rows for contract-specific quality checks in the
     # decision layer. Kept optional for legacy callers and replay fixtures.
     chain_rows: list[dict] = field(default_factory=list)
@@ -404,6 +410,10 @@ class EngineResult:
             "fut_change": self.fut_change,
             "fut_chg_pct": self.fut_chg_pct,
             "fut_depth": self.fut_depth,
+            "synthetic_future": self.synthetic_future,
+            "synthetic_basis": self.synthetic_basis,
+            "synthetic_future_details": self.synthetic_future_details,
+            "iv_skew_metrics": self.iv_skew_metrics,
         }
 
 
@@ -474,6 +484,9 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
     # ── Greeks table (full chain — window is kept as a compatibility alias) ──
     greeks_table = _build_greeks_table(master, spot, base_iv, dte, lot_size, q=q)
     gex_summary = _summarize_gex(greeks_table)
+    iv_skew_metrics = compute_iv_skew_metrics(
+        df_clean, greeks_table=greeks_table, spot=spot, atm_strike=atm
+    )
 
     # ── ATM Greeks (lot-adjusted, for KPI strip / exec summary / risk) ────
     t_param = max(dte / 365.0, _MIN_T_YEARS)
@@ -514,6 +527,15 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
     max_pain_details = compute_max_pain_details(df_clean)
     max_pain = max_pain_details["strike"]
     max_pain_dist = abs(spot - max_pain)
+    synthetic_future_details = compute_synthetic_future(
+        df_clean,
+        spot=spot,
+        atm_strike=atm,
+        dte=dte,
+        risk_free_rate=ANNUAL_RISK_FREE_RATE,
+    )
+    synthetic_future = synthetic_future_details.get("price")
+    synthetic_basis = synthetic_future_details.get("basis")
 
     # ── futures basis ───────────────────────────────────────────────────
     # BUG FIX: this used to fall back to `spot` whenever df_fut was missing
@@ -736,4 +758,8 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
         fut_ltp=float(futures_ltp or 0.0),
         fut_depth=_fut_depth,
         max_pain_details=max_pain_details,
+        synthetic_future=synthetic_future,
+        synthetic_basis=synthetic_basis,
+        synthetic_future_details=synthetic_future_details,
+        iv_skew_metrics=iv_skew_metrics,
     )

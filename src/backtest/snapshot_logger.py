@@ -99,6 +99,14 @@ def _ensure_market_schema(db_path: str) -> None:
             "ON option_price_snapshots (symbol, snapshot_time)"
         )
         columns = {row[1] for row in conn.execute("PRAGMA table_info(option_price_snapshots)")}
+        for col_name, col_type in (
+            ("ce_chg_oi", "INTEGER"),
+            ("pe_chg_oi", "INTEGER"),
+            ("ce_iv", "REAL"),
+            ("pe_iv", "REAL"),
+        ):
+            if col_name not in columns:
+                conn.execute(f"ALTER TABLE option_price_snapshots ADD COLUMN {col_name} {col_type}")
         if "decision_json" in columns:
             # Migrate early development archives that stored the same decision
             # JSON once per strike; keep only one copy per chain timestamp.
@@ -165,6 +173,10 @@ def log_option_price_snapshot(
                 optional_number(item.get("PE_Volume"), integer=True),
                 optional_number(item.get("CE_OI"), integer=True),
                 optional_number(item.get("PE_OI"), integer=True),
+                optional_number(item.get("CE_ChgOI"), integer=True),
+                optional_number(item.get("PE_ChgOI"), integer=True),
+                optional_number(item.get("CE_IV")),
+                optional_number(item.get("PE_IV")),
             ))
         if not rows:
             return
@@ -179,7 +191,8 @@ def log_option_price_snapshot(
             conn.executemany(
                 "INSERT OR REPLACE INTO option_price_snapshots "
                 "(snapshot_time,symbol,expiry,strike,spot,ce_ltp,pe_ltp,"
-                "ce_volume,pe_volume,ce_oi,pe_oi) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                "ce_volume,pe_volume,ce_oi,pe_oi,ce_chg_oi,pe_chg_oi,ce_iv,pe_iv) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 rows,
             )
             now = datetime.now()
@@ -217,6 +230,7 @@ def load_option_price_snapshots(
     query = (
         "SELECT p.snapshot_time,p.symbol,p.expiry,p.strike,p.spot,"
         "p.ce_ltp,p.pe_ltp,p.ce_volume,p.pe_volume,p.ce_oi,p.pe_oi,"
+        "p.ce_chg_oi,p.pe_chg_oi,p.ce_iv,p.pe_iv,"
         "d.decision_json AS decision_json FROM option_price_snapshots p "
         "LEFT JOIN market_decision_snapshots d "
         "ON p.snapshot_time=d.snapshot_time AND p.symbol=d.symbol AND p.expiry=d.expiry "

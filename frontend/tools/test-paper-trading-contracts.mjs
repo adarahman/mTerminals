@@ -67,6 +67,16 @@ assert.match(tracker, /if\(_ptLiveMode\).*Live square-off blocked/s,
   'paper positions must never generate real square-off orders');
 assert.match(tracker, /LIVE FUNDS · PAPER POSITIONS/,
   'portfolio must identify its mixed live-funds and paper-position sources');
+assert.match(tracker, /ptResolveBrokerExitLtp[\s\S]*if\(isLimit\)[\s\S]*price\.value = \(Math\.round\(ltp \* 20\) \/ 20\)\.toFixed\(2\)/,
+  'switching position exit from Market to Limit must populate the current market price snapped to 0.05');
+assert.match(tracker, /data-live-exit-price[^>]*min="0\.05" step="0\.05"/,
+  'position exit limit price input must step in 0.05 increments from a 0.05 base');
+assert.match(tracker, /data-live-price type="number" min="0\.05" step="0\.05"/,
+  'live order modify limit price input must step in 0.05 increments');
+assert.match(tracker, /function ptOpenOrderForBrokerPosition[\s\S]*data-live-exit-type[\s\S]*order_type:\s*rowOrderType/,
+  'Order button on a broker position row must carry over selected Market/Limit order type and price');
+assert.match(paperTradingCss, /#pt-portfolio-panel #pt-live-positions-table th:last-child,#pt-portfolio-panel #pt-live-positions-table td:last-child\{position:sticky;right:0;[^}]*overflow:visible;/,
+  'broker position action column must stay sticky-visible on the right edge without clipping the Exit button');
 assert.match(tracker, /function _ptBrokerTradeCharges\(trades\)/,
   'broker trade-book fills must receive brokerage once per order id');
 assert.match(tracker, /const c = tradeCharges\[i\]/,
@@ -81,22 +91,26 @@ assert.match(orderEntry, /qty_units \/ lotSize/,
   'paper order form must convert valid units to internal lots');
 assert.match(orderEntry, /pt-qp-qty.*placeholder="Units"/s,
   'quick order must label its quantity input in units');
+assert.match(orderEntry, /id="pt-qp-ordtype-toggle"[^>]*role="group"[\s\S]*data-value="MARKET"[\s\S]*data-value="LIMIT"/,
+  'quick order popover must use MARKET/LIMIT click-toggle buttons instead of a visible dropdown');
+assert.match(paperTradingCss, /#pt-quick-popover #pt-qp-ordtype-toggle \.pt-toggle-btn\.active\{background:linear-gradient\(135deg,#2563eb,#3b82f6\); color:#fff;\}/,
+  'quick order popover MARKET/LIMIT toggle must style its active button with high-contrast text');
 assert.match(tracker, /Number\(o\.qty_lots\) \* lotSize/,
   'paper order table must display lot-adjusted unit quantities');
 assert.match(tracker, /Number\(p\.net_qty_lots\) \* lotSize/,
   'paper positions table must display lot-adjusted net units');
 assert.match(tracker, /New quantity in units:/,
   'paper order modification must request units');
-assert.match(priceChart, /id="pc-order-qty" type="number" value="1" min="1" step="1"/,
-  'Price Chart order form must accept units');
+assert.match(priceChart, /id="pc-order-buy"[\s\S]*id="pc-order-sell"[\s\S]*ptOpenOrderFormForSpec/,
+  'Price Chart Buy and Sell links must open the unified Order Entry form');
 assert.match(orderEntry, /const quantity = Number\(payload\.quantity\)/,
   'Price Chart order submission must convert units at the paper order boundary');
 assert.match(orderEntry, /ptSyncQuantityStep\(qtyInput,\s*lot/,
   'main order form must sync quantity min/step with lot size');
 assert.match(orderEntry, /ptSyncQuantityStep\(qpQty,\s*lot/,
   'quick buy/sell popover must sync quantity min/step with lot size');
-assert.match(priceChart, /window\.ptSyncQuantityStep\(quantityInput,\s*lotSize/,
-  'Price Chart quick order must sync quantity min/step with lot size');
+assert.match(orderEntry, /ptShowOrderPanelPreservingForm[\s\S]*trade-panel-foreground/,
+  'Order Entry opened from modals must stack cleanly in the foreground');
 assert.match(tracker, /data-live-quantity type="number" min="'\+ptEscAttr\(String\(liveStep\)\)\+'" step="'\+ptEscAttr\(String\(liveStep\)\)/,
   'live broker order quantity modify input must step by lot size when known');
 assert.match(paperTradingCss, /#pt-quick-popover\{[^}]*width:min\(340px/,
@@ -109,12 +123,14 @@ assert.match(orderEntry, /if\(rect\.height <= below\) top = anchorRect\.bottom \
   'quick order popover must choose the visible side of its LTP anchor');
 assert.match(orderEntry, /<details class="pt-qp-depth">/,
   'quick order popover must keep optional market depth collapsed by default');
-assert.match(priceChartCss, /\.pc-order-qty\{\s*width:72px/,
-  'Price Chart quick-order quantity input must have standard readable width');
+assert.match(orderEntry, /class="pt-qp-depth-chev"/,
+  'quick order market depth summary must show an expand/collapse chevron indicator');
+assert.match(priceChartCss, /\.pc-order-link\.pc-buy[\s\S]*\.pc-order-link\.pc-sell/,
+  'Price Chart header must style plain Buy and Sell links cleanly');
 assert.match(orderEntry, /ptRenderMarketDepthHtml[\s\S]*class="pt-qp-depth"/,
   'quick buy/sell popover must render live Market Depth ladder');
-assert.match(priceChart, /id="pc-order-depth-btn"[\s\S]*id="pc-order-depth-pop"/,
-  'Price Chart order bar must expose Market Depth control and ladder popover');
+assert.match(priceChart, /host\.querySelector\('#pc-order-panel'\)[\s\S]*orderHost\.replaceChildren\(orderPanel\)/,
+  'Price Chart header links must mount into the modal header host');
 const strikeDetail = fs.readFileSync(new URL('../Dashboard/strike-detail-report-view.js', import.meta.url), 'utf8');
 assert.match(strikeDetail, /Market Depth[\s\S]*_depthLeg\('CALL', row, 'ce'\)/,
   'Strike Detail modal must render Top-5 Market Depth for CALL and PUT');

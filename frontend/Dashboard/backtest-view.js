@@ -32,15 +32,29 @@ function btMountModal(){
   overlay.id = 'backtest-modal';
   overlay.className = 'u-modal-overlay';
   overlay.innerHTML = `
-    <div class="bt-panel">
+    <div class="bt-panel bt-panel--wide">
       <div class="bt-bar">
-        <span class="bt-title">📈 Backtest — decision engine replay</span>
+        <div class="bt-bar-left">
+          <span class="bt-title" id="bt-modal-title">📈 Backtest &amp; Chain Replay</span>
+          <div class="bt-tabs" role="tablist" aria-label="Backtest and Chain Replay modes">
+            <button type="button" class="bt-tab is-active" data-bt-tab="backtest" role="tab" aria-selected="true" onclick="btSwitchTab('backtest')">Decision Backtest</button>
+            <button type="button" class="bt-tab" data-bt-tab="replay" role="tab" aria-selected="false" onclick="btSwitchTab('replay')">Chain Replay</button>
+          </div>
+        </div>
         <button type="button" class="bt-close" onclick="toggleBacktestModal(false)" aria-label="Close backtest">✕</button>
       </div>
       <div class="bt-body">
-        <div class="bt-form" id="bt-form"></div>
-        <div class="bt-results" id="bt-results">
-          <div class="bt-empty">Set your parameters above and run a backtest to see results here.</div>
+        <div id="bt-backtest-pane">
+          <div class="bt-form" id="bt-form"></div>
+          <div class="bt-results" id="bt-results">
+            <div class="bt-empty">Set your parameters above and run a backtest to see results here.</div>
+          </div>
+        </div>
+        <div id="bt-replay-pane" hidden>
+          <div class="bt-form" id="cr-form"></div>
+          <div class="bt-results" id="cr-results">
+            <div class="bt-empty">Load captured snapshots to scrub or play back historical OI, IV, Greeks, and Max Pain.</div>
+          </div>
         </div>
       </div>
     </div>
@@ -51,6 +65,7 @@ function btMountModal(){
   overlay.addEventListener('click', (e) => { if(e.target === overlay) toggleBacktestModal(false); });
 
   btRenderForm();
+  crRenderForm();
 }
 
 // Rebuilt fresh every time the modal opens (not just once at mount) so
@@ -290,12 +305,281 @@ function toggleBacktestModal(open){
   const opening = open !== undefined ? open : !el.classList.contains('open');
   if(opening){
     btRenderForm(); // refresh symbol default each time it's opened
+    crRenderForm();
     app.modal._openModal(el, () => toggleBacktestModal(false), { dialog: true });
   } else {
+    crStopPlayback();
     app.modal._closeModal(el);
   }
 }
 window.toggleBacktestModal = toggleBacktestModal;
+
+const _crState = {
+  frames: [],
+  expiries: [],
+  selectedExpiry: '',
+  index: 0,
+  playing: false,
+  timerId: 0,
+  speedMs: 800,
+};
+
+function btSwitchTab(tab){
+  const isReplay = tab === 'replay';
+  const backPane = $i('bt-backtest-pane');
+  const replayPane = $i('bt-replay-pane');
+  if(backPane) backPane.hidden = isReplay;
+  if(replayPane) replayPane.hidden = !isReplay;
+  if(!isReplay) crStopPlayback();
+  document.querySelectorAll('[data-bt-tab]').forEach((btn) => {
+    const active = btn.dataset.btTab === (isReplay ? 'replay' : 'backtest');
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-selected', String(active));
+  });
+}
+window.btSwitchTab = btSwitchTab;
+
+function crRenderForm(){
+  const form = $i('cr-form');
+  if(!form) return;
+  const currentSymbol = (AppState.wsState && AppState.wsState.symbol) || 'NIFTY';
+  const expOptions = _crState.expiries.length
+    ? ['<option value="">Auto (most active)</option>']
+      .concat(_crState.expiries.map((exp) => `<option value="${ptEscAttr(exp)}"${exp === _crState.selectedExpiry ? ' selected' : ''}>${ptEscAttr(exp)}</option>`))
+      .join('')
+    : '<option value="">Auto (most active)</option>';
+  form.innerHTML = `
+    <div class="bt-field">
+      <label>Symbol</label>
+      <input id="cr-symbol" type="text" value="${ptEscAttr(currentSymbol)}" />
+    </div>
+    <div class="bt-field">
+      <label>Expiry</label>
+      <select id="cr-expiry">${expOptions}</select>
+    </div>
+    <div class="bt-field">
+      <label>Start date</label>
+      <input id="cr-start" type="date" />
+    </div>
+    <div class="bt-field">
+      <label>End date</label>
+      <input id="cr-end" type="date" />
+    </div>
+    <div class="bt-field bt-field-run">
+      <button id="cr-load-btn" type="button" onclick="crLoadReplay()">Load replay</button>
+    </div>
+  `;
+}
+
+function crStopPlayback(){
+  _crState.playing = false;
+  if(_crState.timerId){
+    clearInterval(_crState.timerId);
+    _crState.timerId = 0;
+  }
+  const btn = $i('cr-play-btn');
+  if(btn) btn.textContent = '▶ Play';
+}
+
+function crTogglePlay(){
+  if(!_crState.frames.length) return;
+  if(_crState.playing){
+    crStopPlayback();
+    return;
+  }
+  if(_crState.index >= _crState.frames.length - 1){
+    _crState.index = 0;
+  }
+  _crState.playing = true;
+  const btn = $i('cr-play-btn');
+  if(btn) btn.textContent = '⏸ Pause';
+  _crState.timerId = setInterval(() => {
+    if(_crState.index >= _crState.frames.length - 1){
+      crStopPlayback();
+      return;
+    }
+    crSeekFrame(_crState.index + 1);
+  }, _crState.speedMs);
+}
+window.crTogglePlay = crTogglePlay;
+
+function crSetSpeed(ms){
+  const parsed = parseInt(ms, 10);
+  _crState.speedMs = Number.isFinite(parsed) && parsed > 0 ? parsed : 800;
+  if(_crState.playing){
+    crStopPlayback();
+    crTogglePlay();
+  }
+}
+window.crSetSpeed = crSetSpeed;
+
+function crSeekFrame(idx){
+  if(!_crState.frames.length) return;
+  const clamped = Math.max(0, Math.min(_crState.frames.length - 1, Number(idx) || 0));
+  _crState.index = clamped;
+  const slider = $i('cr-slider');
+  if(slider && Number(slider.value) !== clamped) slider.value = String(clamped);
+  _crRenderCurrentFrame();
+}
+window.crSeekFrame = crSeekFrame;
+
+async function crLoadReplay(){
+  crStopPlayback();
+  const resultsEl = $i('cr-results');
+  const loadBtn = $i('cr-load-btn');
+  if(!resultsEl) return;
+
+  const val = (id) => { const el = $i(id); return el ? el.value : ''; };
+  const params = new URLSearchParams();
+  params.set('symbol', (val('cr-symbol') || 'NIFTY').trim().toUpperCase());
+  if(val('cr-expiry')) params.set('expiry', val('cr-expiry'));
+  if(val('cr-start')) params.set('start', val('cr-start'));
+  if(val('cr-end')) params.set('end', val('cr-end'));
+
+  resultsEl.innerHTML = '<div class="bt-loading">Loading historical option-chain snapshots…</div>';
+  if(loadBtn){ loadBtn.disabled = true; loadBtn.textContent = 'Loading…'; }
+
+  try{
+    const resp = await fetch('/api/chain-replay?' + params.toString());
+    const data = await resp.json();
+    if(!resp.ok){
+      resultsEl.innerHTML = `<div class="bt-error">⚠ ${ptEscAttr(data.error || ('HTTP ' + resp.status))}</div>`;
+      return;
+    }
+    _crState.frames = Array.isArray(data.frames) ? data.frames : [];
+    _crState.expiries = Array.isArray(data.expiries) ? data.expiries : [];
+    _crState.selectedExpiry = data.selectedExpiry || '';
+    _crState.index = 0;
+
+    const expSel = $i('cr-expiry');
+    if(expSel){
+      expSel.innerHTML = ['<option value="">Auto (most active)</option>']
+        .concat(_crState.expiries.map((exp) => `<option value="${ptEscAttr(exp)}"${exp === _crState.selectedExpiry ? ' selected' : ''}>${ptEscAttr(exp)}</option>`))
+        .join('');
+    }
+    _crRenderReplayShell();
+  } catch(e){
+    resultsEl.innerHTML = `<div class="bt-error">⚠ Request failed: ${ptEscAttr(String(e && e.message || e))}</div>`;
+  } finally{
+    if(loadBtn){ loadBtn.disabled = false; loadBtn.textContent = 'Load replay'; }
+  }
+}
+window.crLoadReplay = crLoadReplay;
+
+function _crRenderReplayShell(){
+  const resultsEl = $i('cr-results');
+  if(!resultsEl) return;
+  if(!_crState.frames.length){
+    resultsEl.innerHTML = '<div class="bt-empty">No captured option-chain snapshots found for this filter. Start live polling to archive snapshots into decision_market_history.db.</div>';
+    return;
+  }
+  const maxIdx = _crState.frames.length - 1;
+  resultsEl.innerHTML = `
+    <div class="cr-controls">
+      <div class="cr-transport">
+        <button type="button" class="cr-btn" onclick="crSeekFrame(0)" title="First frame">⏮</button>
+        <button type="button" class="cr-btn" onclick="crSeekFrame(_crState.index - 1)" title="Previous frame">◀</button>
+        <button type="button" class="cr-btn cr-btn-play" id="cr-play-btn" onclick="crTogglePlay()">▶ Play</button>
+        <button type="button" class="cr-btn" onclick="crSeekFrame(_crState.index + 1)" title="Next frame">▶</button>
+        <button type="button" class="cr-btn" onclick="crSeekFrame(${maxIdx})" title="Last frame">⏭</button>
+        <select class="cr-speed" aria-label="Replay speed" onchange="crSetSpeed(this.value)">
+          <option value="1200">0.7x</option>
+          <option value="800" selected>1x</option>
+          <option value="400">2x</option>
+          <option value="200">4x</option>
+        </select>
+      </div>
+      <div class="cr-scrubber">
+        <input id="cr-slider" type="range" min="0" max="${maxIdx}" value="0" oninput="crSeekFrame(this.value)" aria-label="Replay timeline" />
+        <span class="cr-time" id="cr-time-label">—</span>
+      </div>
+    </div>
+    <div class="bt-summary" id="cr-frame-summary"></div>
+    <div class="cr-table-wrap" id="cr-frame-table"></div>
+  `;
+  _crRenderCurrentFrame();
+}
+
+function _crFormatStamp(ts){
+  if(!ts) return '—';
+  const dt = new Date(ts);
+  if(Number.isNaN(dt.getTime())) return String(ts);
+  return dt.toLocaleString('en-IN', {
+    day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  });
+}
+
+function _crRenderCurrentFrame(){
+  const frame = _crState.frames[_crState.index];
+  if(!frame) return;
+  const timeEl = $i('cr-time-label');
+  if(timeEl){
+    timeEl.textContent = `${_crState.index + 1} / ${_crState.frames.length} · ${_crFormatStamp(frame.timestamp)}`;
+  }
+  const fmtNum = (v, d = 2) => (v != null && Number.isFinite(Number(v)) ? fmtN(Number(v), d) : '—');
+  const fmtStrike = (v) => (v != null && Number.isFinite(Number(v)) ? fmtI(Number(v)) : '—');
+  const dec = frame.decision && typeof frame.decision === 'object' ? frame.decision : null;
+  const decText = dec && dec.bias ? `${dec.bias}${dec.confidence != null ? ` (${dec.confidence}%)` : ''}` : '—';
+
+  const summaryEl = $i('cr-frame-summary');
+  if(summaryEl){
+    summaryEl.innerHTML = `
+      <div class="bt-stat"><span class="bt-stat-label">Spot</span><span class="bt-stat-value">${fmtNum(frame.spot, 2)}</span></div>
+      <div class="bt-stat"><span class="bt-stat-label">ATM · DTE</span><span class="bt-stat-value">${fmtStrike(frame.atm)} · ${frame.dte ?? '—'}d</span></div>
+      <div class="bt-stat"><span class="bt-stat-label">PCR</span><span class="bt-stat-value">${fmtNum(frame.totalPCR, 2)}</span></div>
+      <div class="bt-stat"><span class="bt-stat-label">Max Pain</span><span class="bt-stat-value">${fmtStrike(frame.maxPain)}</span></div>
+      <div class="bt-stat"><span class="bt-stat-label">CE / PE Wall</span><span class="bt-stat-value">${fmtStrike(frame.ceWall)} / ${fmtStrike(frame.peWall)}</span></div>
+      <div class="bt-stat"><span class="bt-stat-label">Syn Fut</span><span class="bt-stat-value">${fmtNum(frame.syntheticFuture, 2)}</span></div>
+      <div class="bt-stat"><span class="bt-stat-label">Decision</span><span class="bt-stat-value">${ptEscAttr(decText)}</span></div>
+    `;
+  }
+
+  const tableEl = $i('cr-frame-table');
+  if(!tableEl) return;
+  const rows = Array.isArray(frame.rows) ? frame.rows : [];
+  if(!rows.length){
+    tableEl.innerHTML = '<div class="bt-empty">No strike rows in this frame.</div>';
+    return;
+  }
+  const fmtDelta = (v) => {
+    if(v == null || !Number.isFinite(Number(v)) || Number(v) === 0) return '';
+    const n = Number(v);
+    const cls = n > 0 ? 'bt-pos' : 'bt-neg';
+    return `<small class="${cls}">(${n > 0 ? '+' : ''}${fmtCrLK(n)})</small>`;
+  };
+  const bodyHtml = rows.map((r) => {
+    const badges = [];
+    if(r.atm) badges.push('<span class="cr-badge atm">ATM</span>');
+    if(frame.ceWall && r.strike === frame.ceWall) badges.push('<span class="cr-badge ce">CE WALL</span>');
+    if(frame.peWall && r.strike === frame.peWall) badges.push('<span class="cr-badge pe">PE WALL</span>');
+    if(frame.maxPain && r.strike === frame.maxPain) badges.push('<span class="cr-badge mp">MP</span>');
+    const ceDeltaOi = r.ceDeltaOi != null ? r.ceDeltaOi : r.ceChgOI;
+    const peDeltaOi = r.peDeltaOi != null ? r.peDeltaOi : r.peChgOI;
+    return `<tr class="${r.atm ? 'cr-row-atm' : ''}">
+      <td>${fmtNum(r.cDelta, 2)}</td>
+      <td>${r.ceIV != null ? `${fmtNum(r.ceIV, 1)}%` : '—'}</td>
+      <td>${r.ceOI != null ? fmtCrLK(r.ceOI) : '—'} ${fmtDelta(ceDeltaOi)}</td>
+      <td class="cr-ltp ce">${fmtNum(r.ceLTP, 2)}</td>
+      <td class="cr-strike"><strong>${fmtStrike(r.strike)}</strong>${badges.length ? `<div class="cr-badges">${badges.join('')}</div>` : ''}</td>
+      <td class="cr-ltp pe">${fmtNum(r.peLTP, 2)}</td>
+      <td>${r.peOI != null ? fmtCrLK(r.peOI) : '—'} ${fmtDelta(peDeltaOi)}</td>
+      <td>${r.peIV != null ? `${fmtNum(r.peIV, 1)}%` : '—'}</td>
+      <td>${fmtNum(r.pDelta, 2)}</td>
+      <td>${fmtNum(r.cTheta, 1)} / ${fmtNum(r.cVega, 1)}</td>
+    </tr>`;
+  }).join('');
+
+  tableEl.innerHTML = `
+    <table class="bt-table cr-table">
+      <thead><tr>
+        <th>CE Δ</th><th>CE IV</th><th>CE OI (Δ)</th><th>CE LTP</th>
+        <th>Strike</th>
+        <th>PE LTP</th><th>PE OI (Δ)</th><th>PE IV</th><th>PE Δ</th><th>Θ / Vega</th>
+      </tr></thead>
+      <tbody>${bodyHtml}</tbody>
+    </table>
+  `;
+}
 
 window.addEventListener('DOMContentLoaded', btMountModal);
 window.addEventListener('keydown', (e) => {

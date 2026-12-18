@@ -33,6 +33,8 @@ __all__ = [
     "compute_max_pain_from_oi",
     "compute_total_pcr",
     "compute_oi_change_pcr",
+    "compute_synthetic_future",
+    "compute_iv_skew_metrics",
     "_build_greeks_table",
     "_summarize_gex",
     "_build_smart_money_top",
@@ -205,6 +207,245 @@ def compute_total_pcr(df: pd.DataFrame) -> float:
     total_ce = df['CE_OI'].fillna(0).sum()
     total_pe = df['PE_OI'].fillna(0).sum()
     return round(total_pe / total_ce, 2) if total_ce > 0 else 0.0
+
+
+def compute_synthetic_future(
+    df: pd.DataFrame,
+    spot: float = 0.0,
+    atm_strike: float | None = None,
+    dte: float = 0.0,
+    risk_free_rate: float = ANNUAL_RISK_FREE_RATE,
+) -> dict:
+    """Estimate the expiry's synthetic futures price via Put-Call Parity.
+
+    Uses F_syn = K + exp(r * T) * (C - P) across up to the 3 closest valid
+    near-ATM strikes (median to resist single-strike tick outliers). Prefers
+    two-sided mid-prices when both Call and Put bid/ask are valid; falls back
+    to LTP otherwise. Fails closed (price=None) when no valid pair exists.
+    """
+    unavailable = {
+        "price": None,
+        "basis": None,
+        "strike": None,
+        "price_basis": "unavailable",
+        "strikes_used": 0,
+    }
+    if df is None or getattr(df, "empty", True):
+        return unavailable
+
+    def _pick_col(*names: str) -> str | None:
+        for name in names:
+            if name in df.columns:
+                return name
+        return None
+
+    strike_col = _pick_col("StrikePrice", "strike")
+    ce_ltp_col = _pick_col("CE_LTP", "ce_ltp", "ceLTP")
+    pe_ltp_col = _pick_col("PE_LTP", "pe_ltp", "peLTP")
+    if not strike_col or not ce_ltp_col or not pe_ltp_col:
+        return unavailable
+
+    ce_bid_col = _pick_col("CE_BidPrice", "ce_bid", "ceBid")
+    ce_ask_col = _pick_col("CE_AskPrice", "ce_ask", "ceAsk")
+    pe_bid_col = _pick_col("PE_BidPrice", "pe_bid", "peBid")
+    pe_ask_col = _pick_col("PE_AskPrice", "pe_ask", "peAsk")
+
+    t_years = max(float(dte or 0.0), 0.0) / 365.0
+    carry = math.exp(float(risk_free_rate) * t_years) if t_years > 0 else 1.0
+
+    candidates = []
+    for row in df.to_dict("records"):
+        strike = _safe_num(row.get(strike_col), 0.0)
+        if not math.isfinite(strike) or strike <= 0:
+            continue
+
+        ce_bid = _safe_num(row.get(ce_bid_col), 0.0) if ce_bid_col else 0.0
+        ce_ask = _safe_num(row.get(ce_ask_col), 0.0) if ce_ask_col else 0.0
+        pe_bid = _safe_num(row.get(pe_bid_col), 0.0) if pe_bid_col else 0.0
+        pe_ask = _safe_num(row.get(pe_ask_col), 0.0) if pe_ask_col else 0.0
+
+        has_mid = (
+            ce_bid > 0.0 and ce_ask >= ce_bid and ce_ask > 0.0
+            and pe_bid > 0.0 and pe_ask >= pe_bid and pe_ask > 0.0
+        )
+        if has_mid:
+            ce_px = (ce_bid + ce_ask) * 0.5
+            pe_px = (pe_bid + pe_ask) * 0.5
+            basis_label = "mid-price"
+        else:
+            ce_px = _safe_num(row.get(ce_ltp_col), 0.0)
+            pe_px = _safe_num(row.get(pe_ltp_col), 0.0)
+            if not (math.isfinite(ce_px) and math.isfinite(pe_px) and ce_px > 0.0 and pe_px > 0.0):
+                continue
+            basis_label = "LTP"
+
+        syn_val = strike + carry * (ce_px - pe_px)
+        if math.isfinite(syn_val) and syn_val > 0.0:
+            candidates.append((strike, syn_val, basis_label))
+
+    if not candidates:
+        return unavailable
+
+    ref = _safe_num(atm_strike, 0.0)
+    if ref <= 0.0:
+        ref = _safe_num(spot, 0.0)
+    if ref > 0.0:
+        candidates.sort(key=lambda item: (abs(item[0] - ref), item[0]))
+        selected = candidates[:3]
+    else:
+        candidates.sort(key=lambda item: item[0])
+        mid_idx = len(candidates) // 2
+        lo = max(0, mid_idx - 1)
+        selected = candidates[lo : lo + 3]
+
+    syn_price = float(np.median([item[1] for item in selected]))
+    basis_labels = {item[2] for item in selected}
+    price_basis = next(iter(basis_labels)) if len(basis_labels) == 1 else "mixed"
+    spot_val = _safe_num(spot, 0.0)
+    syn_basis = round(syn_price - spot_val, 2) if spot_val > 0.0 else None
+    ref_strike = selected[0][0]
+    ref_strike_out = int(ref_strike) if float(ref_strike).is_integer() else round(ref_strike, 2)
+
+    return {
+        "price": round(syn_price, 2),
+        "basis": syn_basis,
+        "strike": ref_strike_out,
+        "price_basis": price_basis,
+        "strikes_used": len(selected),
+    }
+
+
+def _iv_pct(value) -> float | None:
+    parsed = _safe_num(value, 0.0)
+    if not math.isfinite(parsed) or parsed <= 0.0:
+        return None
+    return parsed * 100.0 if parsed <= 1.0 else parsed
+
+
+def compute_iv_skew_metrics(
+    df: pd.DataFrame,
+    greeks_table: pd.DataFrame | None = None,
+    spot: float = 0.0,
+    atm_strike: float | None = None,
+) -> dict:
+    """Compute live option-IV skew (ATM PE-CE spread, 25D wing skew, smile slope).
+
+    Convention:
+      - ``wing_skew_25d = otm_put_iv_25d - otm_call_iv_25d`` (positive = downside
+        put protection bid richer than upside calls).
+      - ``atm_iv_skew = atm_pe_iv - atm_ce_iv``.
+      - ``smile_slope = avg(otm_put_iv_25d, otm_call_iv_25d) - atm_avg_iv``
+        (positive = wings priced above ATM, classic volatility smile).
+    """
+    empty = {
+        "atm_ce_iv": None,
+        "atm_pe_iv": None,
+        "atm_iv_skew": None,
+        "otm_put_iv_25d": None,
+        "otm_call_iv_25d": None,
+        "wing_skew_25d": None,
+        "smile_slope": None,
+        "skew_regime": "Unavailable",
+    }
+    if df is None or getattr(df, "empty", True):
+        return empty
+
+    strike_col = "StrikePrice" if "StrikePrice" in df.columns else ("strike" if "strike" in df.columns else None)
+    ce_iv_col = "CE_IV" if "CE_IV" in df.columns else ("ce_iv" if "ce_iv" in df.columns else ("ceIV" if "ceIV" in df.columns else None))
+    pe_iv_col = "PE_IV" if "PE_IV" in df.columns else ("pe_iv" if "pe_iv" in df.columns else ("peIV" if "peIV" in df.columns else None))
+    if not strike_col or not ce_iv_col or not pe_iv_col:
+        return empty
+
+    rows = []
+    for row in df.to_dict("records"):
+        strike = _safe_num(row.get(strike_col), 0.0)
+        if not math.isfinite(strike) or strike <= 0.0:
+            continue
+        rows.append((strike, _iv_pct(row.get(ce_iv_col)), _iv_pct(row.get(pe_iv_col))))
+    if not rows:
+        return empty
+    rows.sort(key=lambda item: item[0])
+
+    ref = _safe_num(atm_strike, 0.0)
+    if ref <= 0.0:
+        ref = _safe_num(spot, 0.0)
+    if ref <= 0.0:
+        ref = rows[len(rows) // 2][0]
+
+    atm_row = min(rows, key=lambda item: abs(item[0] - ref))
+    atm_k, atm_ce_iv, atm_pe_iv = atm_row
+    atm_vals = [v for v in (atm_ce_iv, atm_pe_iv) if v is not None]
+    atm_avg = sum(atm_vals) / len(atm_vals) if atm_vals else None
+    atm_iv_skew = (
+        round(atm_pe_iv - atm_ce_iv, 2)
+        if atm_ce_iv is not None and atm_pe_iv is not None
+        else None
+    )
+
+    delta_by_strike = {}
+    if greeks_table is not None and not getattr(greeks_table, "empty", True):
+        g_strike_col = "Strike" if "Strike" in greeks_table.columns else ("strike" if "strike" in greeks_table.columns else None)
+        if g_strike_col:
+            for g in greeks_table.to_dict("records"):
+                gk = _safe_num(g.get(g_strike_col), 0.0)
+                if gk > 0:
+                    delta_by_strike[gk] = (
+                        _safe_num(g.get("cDelta"), float("nan")),
+                        _safe_num(g.get("pDelta"), float("nan")),
+                    )
+
+    put_25d_cands = []
+    call_25d_cands = []
+    for strike, ce_iv, pe_iv in rows:
+        cd, pd_val = delta_by_strike.get(strike, (float("nan"), float("nan")))
+        if pe_iv is not None and strike < atm_k and math.isfinite(pd_val) and -0.45 <= pd_val <= -0.05:
+            put_25d_cands.append((abs(abs(pd_val) - 0.25), pe_iv))
+        if ce_iv is not None and strike > atm_k and math.isfinite(cd) and 0.05 <= cd <= 0.45:
+            call_25d_cands.append((abs(cd - 0.25), ce_iv))
+
+    otm_put_iv = min(put_25d_cands, key=lambda x: x[0])[1] if put_25d_cands else None
+    otm_call_iv = min(call_25d_cands, key=lambda x: x[0])[1] if call_25d_cands else None
+
+    if otm_put_iv is None:
+        otm_puts = [(strike, pe_iv) for strike, _, pe_iv in rows if strike < atm_k and pe_iv is not None]
+        if otm_puts:
+            idx = max(0, len(otm_puts) - min(2, len(otm_puts)))
+            otm_put_iv = otm_puts[idx][1]
+    if otm_call_iv is None:
+        otm_calls = [(strike, ce_iv) for strike, ce_iv, _ in rows if strike > atm_k and ce_iv is not None]
+        if otm_calls:
+            idx = min(len(otm_calls) - 1, 1)
+            otm_call_iv = otm_calls[idx][1]
+
+    wing_skew_25d = (
+        round(otm_put_iv - otm_call_iv, 2)
+        if otm_put_iv is not None and otm_call_iv is not None
+        else None
+    )
+    smile_slope = (
+        round(((otm_put_iv + otm_call_iv) * 0.5) - atm_avg, 2)
+        if otm_put_iv is not None and otm_call_iv is not None and atm_avg is not None
+        else None
+    )
+    if wing_skew_25d is None:
+        skew_regime = "Unavailable"
+    elif wing_skew_25d >= 1.0:
+        skew_regime = "Put Skew"
+    elif wing_skew_25d <= -1.0:
+        skew_regime = "Call Skew"
+    else:
+        skew_regime = "Flat"
+
+    return {
+        "atm_ce_iv": round(atm_ce_iv, 2) if atm_ce_iv is not None else None,
+        "atm_pe_iv": round(atm_pe_iv, 2) if atm_pe_iv is not None else None,
+        "atm_iv_skew": atm_iv_skew,
+        "otm_put_iv_25d": round(otm_put_iv, 2) if otm_put_iv is not None else None,
+        "otm_call_iv_25d": round(otm_call_iv, 2) if otm_call_iv is not None else None,
+        "wing_skew_25d": wing_skew_25d,
+        "smile_slope": smile_slope,
+        "skew_regime": skew_regime,
+    }
 
 
 # ===========================================================================

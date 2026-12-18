@@ -1,6 +1,40 @@
 # Architecture Changelog
 
-## Unreleased — current documentation alignment
+## Unreleased
+
+### Advanced Option Chain Analytics
+
+- **Synthetic Futures & Put-Call Parity:** Added
+  `oi.chain_metrics.compute_synthetic_future()` (`F_syn = K + e^{rT}(C - P)`),
+  exposed `syntheticFuture` / `syntheticBasis` on dashboard and `chainMeta`
+  payloads, and surfaced live `SYN` top-bar and Focus Context readouts.
+- **Price Chart OI Overlays:** Added `PriceChartEngine.setOiLevels()`,
+  `ChartRenderer.drawOiLevels()`, `#pc-oi-quick` / `#pc-oi-toggle` controls,
+  live `CE Wall`, `PE Wall`, `Max Pain`, and `Gamma Flip` overlays on
+  `EQ` / `MCX_FUT` price charts, and matching in-range OI lines + compact
+  indications (`Syn`, `Put/Call Skew`, `PCR Overbought/Oversold`, `γFlip`) on
+  the Decision Engine mini chart (`_buildMiniChartHtml`).
+- **IV Smile, 25Δ Wing Skew & Term Structure:** Added
+  `compute_iv_skew_metrics()` and `build_iv_term_structure()`, plus an inline
+  SVG IV Smile curve and Contango/Backwardation Term Structure panel in the
+  IV Surface modal (`buildIvSurfaceHtml`) and Volatility card.
+- **Strategy Portfolio Greeks & Contrarian PCR:** Added
+  `compute_strategy_greeks()` (`portfolioGreeks` on strategy cards + live
+  Strategy Payoff strip) and non-breaking `pcrContrarian` extreme sentiment
+  alerts (`Overbought` ≥ 1.65, `Oversold` ≤ 0.50).
+- **Unified Commodity (`MCX_FUT`) Parity:** Reused the shared helpers
+  (`compute_synthetic_future()`, `compute_iv_skew_metrics()`,
+  `build_iv_term_structure()`, `compute_strategy_greeks()`,
+  `classify_pcr_contrarian()`, `format_synthetic_future_details()`,
+  `format_iv_skew_metrics()`, plus shared `patchTopBarSynSegment()` and
+  `CommodityPricesView._toSharedDashboardData()`) across MCX chains without
+  duplicating formulas per segment.
+- **Interactive Historical Option-Chain Replay:** Enriched
+  `snapshot_logger.py` with `ce_chg_oi`/`pe_chg_oi`/`ce_iv`/`pe_iv`, added
+  `backtest/chain_replay.py` + `GET /api/chain-replay`, and added the
+  **Chain Replay** timeline scrubber tab in `frontend/Dashboard/backtest-view.js`.
+
+### Current documentation alignment
 
 - Reviewed the active documentation entry points against the post-v1.6.0
   repository on 2026-08-31.

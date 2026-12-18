@@ -550,12 +550,18 @@ simRenderVolGrid(gexData, simVel) {
   // the modal is current the instant it's opened rather than waiting for
   // the next tick.
   var el = document.getElementById('sdt-rows');
-  var atm = this.simState.atm;
-  var step = this.simState.step || 50;
-  var ratios = this.simState.volOiRatios || {};
+  var atm = this.simState.atm || (_data && (_data.atm || (_data.ctx && _data.ctx.atm))) || 0;
+  var step = this.simState.step || (_data && (_data.strikeStep || _data.step)) || 50;
+  var ratios = this.simState.volOiRatios || (_data && _data.volOiRatios) || {};
   // Do not let missing/partial Greeks erase valid option-chain strikes.
   // Build the report universe from the canonical chain and merge whatever
   // Greek enrichment exists for each strike.
+  var rankedScoreByStrike = {};
+  ((_data && _data.footprintRanked) || []).forEach(function(item) {
+    var k = Number(item && item.strike);
+    var v = Number(item && item.footprintScore);
+    if (Number.isFinite(k) && Number.isFinite(v)) rankedScoreByStrike[k] = v;
+  });
   var greekByStrike = {};
   (gexData || []).forEach(function(g) { greekByStrike[Number(g.strike)] = g; });
   var chainRows = ((_data && _data.chain) || []);
@@ -564,7 +570,8 @@ simRenderVolGrid(gexData, simVel) {
       var g = greekByStrike[Number(r.strike)] || {};
       var rowIv = r.ceIV != null && r.peIV != null ? (Number(r.ceIV) + Number(r.peIV)) / 2
         : r.ceIV != null ? Number(r.ceIV) : r.peIV != null ? Number(r.peIV) : simIV;
-      return Object.assign({ strike:Number(r.strike), iv:rowIv, cDelta:null, pDelta:null, footprintScore:r.footprintScore }, g);
+      var score = r.footprintScore != null ? Number(r.footprintScore) : rankedScoreByStrike[Number(r.strike)];
+      return Object.assign({ strike:Number(r.strike), iv:rowIv, cDelta:null, pDelta:null, footprintScore:Number.isFinite(score) ? score : null }, g);
     }).filter(function(g) { return Number.isFinite(g.strike); });
   }
   // Real per-strike open interest lives on the chain rows (ceOI/peOI), not

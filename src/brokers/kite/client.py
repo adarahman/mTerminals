@@ -498,7 +498,7 @@ def get_fno_underlyings(force_refresh: bool = False) -> dict:
 # ── 5. Orders ─────────────────────────────────────────────────────────
 def place_order(tradingsymbol, symboltoken, exchange, transaction_type,
                  quantity, order_type="MARKET", product_type="INTRADAY",
-                 price=0.0, variety="NORMAL", order_tag=None):
+                 price=0.0, variety="NORMAL", order_tag=None, trigger_price=0.0):
     """Broker-neutral shared signature (matches smartapi_client.py /
     shoonya_client.py / upstox_execution_adapter.py). Kite identifies
     the contract via exchange + tradingsymbol (unlike Upstox's
@@ -509,21 +509,30 @@ def place_order(tradingsymbol, symboltoken, exchange, transaction_type,
 
     product_map = {"INTRADAY": kite.PRODUCT_MIS, "DELIVERY": kite.PRODUCT_CNC,
                    "MARGIN": kite.PRODUCT_CNC, "CARRYFORWARD": kite.PRODUCT_NRML}
-    order_type_map = {"MARKET": kite.ORDER_TYPE_MARKET, "LIMIT": kite.ORDER_TYPE_LIMIT}
+    order_type_map = {
+        "MARKET": kite.ORDER_TYPE_MARKET,
+        "LIMIT": kite.ORDER_TYPE_LIMIT,
+        "SL": kite.ORDER_TYPE_SL,
+        "SL-M": kite.ORDER_TYPE_SLM,
+    }
+    normalized_type = order_type.upper()
 
     try:
-        order_id = _kite_call_with_retry("place_order", kite.place_order,
+        call_kwargs = dict(
             tradingsymbol=tradingsymbol,
             exchange=exchange,
             transaction_type=(kite.TRANSACTION_TYPE_BUY if transaction_type.upper() == "BUY"
-                               else kite.TRANSACTION_TYPE_SELL),
+                              else kite.TRANSACTION_TYPE_SELL),
             quantity=int(quantity),
             variety=kite.VARIETY_REGULAR,
-            order_type=order_type_map.get(order_type.upper(), kite.ORDER_TYPE_MARKET),
+            order_type=order_type_map.get(normalized_type, kite.ORDER_TYPE_MARKET),
             product=product_map.get((product_type or "").upper(), kite.PRODUCT_MIS),
-            price=float(price) if order_type.upper() == "LIMIT" else None,
+            price=float(price) if normalized_type in ("LIMIT", "SL") else None,
             tag=order_tag,
         )
+        if normalized_type in ("SL", "SL-M"):
+            call_kwargs["trigger_price"] = float(trigger_price)
+        order_id = _kite_call_with_retry("place_order", kite.place_order, **call_kwargs)
     except Exception as exc:
         raise KiteError(f"Kite place_order failed: {exc}") from exc
     return str(order_id)

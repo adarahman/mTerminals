@@ -60,6 +60,9 @@ def _hit(predicted: str, actual: str) -> int | None:
     return int(predicted == actual)
 
 
+_HORIZONS = (1, 2, 3, 5, 10, 15)
+
+
 def _ensure_schema(db_path: str) -> None:
     if db_path in _schema_ready_for:
         return
@@ -98,9 +101,27 @@ def _ensure_schema(db_path: str) -> None:
                 outcome_3m_direction   TEXT,
                 hit_3m                INTEGER,
 
+                outcome_5m_spot        REAL,
+                outcome_5m_pct         REAL,
+                outcome_5m_direction   TEXT,
+                hit_5m                INTEGER,
+
+                outcome_10m_spot       REAL,
+                outcome_10m_pct        REAL,
+                outcome_10m_direction  TEXT,
+                hit_10m               INTEGER,
+
+                outcome_15m_spot       REAL,
+                outcome_15m_pct        REAL,
+                outcome_15m_direction  TEXT,
+                hit_15m               INTEGER,
+
                 resolved_1m            INTEGER NOT NULL DEFAULT 0,
                 resolved_2m            INTEGER NOT NULL DEFAULT 0,
                 resolved_3m            INTEGER NOT NULL DEFAULT 0,
+                resolved_5m            INTEGER NOT NULL DEFAULT 0,
+                resolved_10m           INTEGER NOT NULL DEFAULT 0,
+                resolved_15m           INTEGER NOT NULL DEFAULT 0,
 
                 prediction_json       TEXT NOT NULL,
 
@@ -108,6 +129,22 @@ def _ensure_schema(db_path: str) -> None:
             )
             """
         )
+        existing_cols = {
+            row[1]
+            for row in conn.execute("PRAGMA table_info(short_horizon_observations)").fetchall()
+        }
+        for horizon in _HORIZONS:
+            for col_name, col_type in (
+                (f"outcome_{horizon}m_spot", "REAL"),
+                (f"outcome_{horizon}m_pct", "REAL"),
+                (f"outcome_{horizon}m_direction", "TEXT"),
+                (f"hit_{horizon}m", "INTEGER"),
+                (f"resolved_{horizon}m", "INTEGER NOT NULL DEFAULT 0"),
+            ):
+                if col_name not in existing_cols:
+                    conn.execute(
+                        f"ALTER TABLE short_horizon_observations ADD COLUMN {col_name} {col_type}"
+                    )
         conn.execute(
             """
             CREATE INDEX IF NOT EXISTS
@@ -124,23 +161,18 @@ def _resolve_pending(
     symbol: str,
 ) -> None:
     """Resolve every pending exact-minute outcome currently available."""
-
+    resolved_cols = ", ".join(f"resolved_{h}m" for h in _HORIZONS)
+    pending_pred = " OR ".join(f"resolved_{h}m = 0" for h in _HORIZONS)
     rows = conn.execute(
-        """
+        f"""
         SELECT
             observation_minute,
             spot,
             direction,
-            resolved_1m,
-            resolved_2m,
-            resolved_3m
+            {resolved_cols}
         FROM short_horizon_observations
         WHERE symbol = ?
-          AND (
-              resolved_1m = 0
-              OR resolved_2m = 0
-              OR resolved_3m = 0
-          )
+          AND ({pending_pred})
         ORDER BY observation_minute
         """,
         (symbol,),
@@ -153,21 +185,11 @@ def _resolve_pending(
     if not closes:
         return
 
-    for (
-        observation_minute,
-        signal_spot,
-        direction,
-        resolved_1m,
-        resolved_2m,
-        resolved_3m,
-    ) in rows:
+    for row in rows:
+        observation_minute, signal_spot, direction, *resolved_flags = row
         updates: dict[str, object] = {}
 
-        for horizon, resolved in (
-            (1, resolved_1m),
-            (2, resolved_2m),
-            (3, resolved_3m),
-        ):
+        for horizon, resolved in zip(_HORIZONS, resolved_flags):
             if resolved:
                 continue
 
@@ -389,7 +411,7 @@ def calibration_stats(
 
     horizons: dict[str, dict] = {}
     with sqlite3.connect(db_path) as conn:
-        for horizon in (1, 2, 3):
+        for horizon in _HORIZONS:
             rows = conn.execute(
                 f"""
                 SELECT ABS(score) AS abs_score, hit_{horizon}m AS hit

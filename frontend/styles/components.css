@@ -738,6 +738,7 @@ button.section-header.nav-card-header{
 
 .mt-select-caret,
 #expirySelect,
+#commodity-expiry,
 .symbol-select,
 .price-source-select{
   outline:none;

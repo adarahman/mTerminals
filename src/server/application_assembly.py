@@ -82,6 +82,7 @@ def build_server_application(
     live_trading_enabled: bool,
     get_fno_symbols: Callable[[], Any],
     kill_switch_active: Callable[[], bool] | None = None,
+    account_guard: Callable[[], Any] | None = None,
 ) -> ServerApplication:
     commodity_prices = CommodityPricesApi()
     history_api = MarketHistoryApi(
@@ -117,6 +118,7 @@ def build_server_application(
         kill_switch_active=kill_switch_active or (
             lambda: bool(getattr(runtime_state, "LIVE_TRADING_KILL_SWITCH_ACTIVE", False))
         ),
+        account_guard=account_guard,
     )
     runtime_state.HTTP_ROUTE_HANDLERS = handlers
     http = build_http_runtime(
@@ -147,6 +149,8 @@ def build_server_application(
         currency_quote=handlers.currency_quote,
         currency_option_chain=handlers.currency_option_chain,
         short_horizon_calibration=handlers.short_horizon_calibration,
+        chain_replay=handlers.chain_replay,
+        broker_external_sync=handlers.broker_external_sync,
         host=host,
         port=http_port,
         symbol=lambda: runtime_state.MARKET_SELECTION.symbol,

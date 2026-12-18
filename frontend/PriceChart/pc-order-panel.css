@@ -5,74 +5,34 @@
    silently running on the fallback hex values only. Now points at the
    real shared tokens. */
 
-/* ── Quick-order controls beside the Price Chart modal title ── */
+/* Plain Buy / Sell action links on the right of the Price Chart modal top bar */
 .price-chart-order-host{
   display:flex;
   align-items:center;
-  flex:1 1 500px;
+  flex:0 0 auto;
   min-width:0;
-  margin-left:10px;
+  margin-left:auto;
 }
 .pc-order-panel{
-  flex:1 1 auto;
+  flex:0 0 auto;
   min-width:0;
-  max-width:100%;
-  font-size:12px;
 }
+.pc-order-panel[hidden]{ display:none; }
 .pc-order-body{
-  display:flex; align-items:center; gap:5px; flex-wrap:wrap;
+  display:flex; align-items:center; gap:10px; flex-wrap:nowrap;
 }
-.pc-order-body>*{ flex:0 0 auto; }
-.pc-order-lbl{ color:var(--text-secondary); font-size:11px; }
-.pc-order-qty{ width:72px; text-align:center; padding:3px 4px; }
-.pc-order-price{ width:78px; }
-.pc-order-body select{ min-width:64px; }
-.pc-order-strike{ width:210px; max-width:100%; }
-.pc-order-type-toggle{ white-space:nowrap; }
-
-.pc-order-panel .pc-seg{
-  display:flex; border:1px solid var(--border);
-  border-radius:var(--radius-sm); overflow:hidden;
-  align-items:center; justify-content:center;
-}
-.pc-order-panel .pc-seg.pc-toggle{
-  border:none; background:transparent; color:var(--text-secondary);
-  padding:4px 7px; font-size:11px; font-weight:600; font-family:inherit; cursor:pointer;
-}
-/* #1FAE8A (buy) and #7C5CFF (neutral/spread leg) are deliberately their
-   own shades, not --pos/--info — kept distinct rather than force-fit
-   into the shared palette. Flag for a follow-up decision if you'd
-   rather they match --pos exactly. */
-.pc-order-panel .pc-seg.pc-toggle.pc-active.pc-buy{ background:#1FAE8A; color:#fff; }
-.pc-order-panel .pc-seg.pc-toggle.pc-active.pc-sell{ background:var(--neg); color:#fff; }
-.pc-order-panel .pc-seg.pc-toggle.pc-active:not(.pc-buy):not(.pc-sell){ background:#7C5CFF; color:#fff; }
-
-.pc-order-submit{
-  background:#1FAE8A; color:#fff; border:none;
-  border-radius:var(--radius-sm); padding:5px 8px; font-size:11px; font-weight:700;
+.pc-order-link{
+  background:transparent;
+  border:none;
+  padding:3px 6px;
+  font:700 13px/1.2 var(--font-sans, inherit);
   cursor:pointer;
+  text-decoration:underline;
+  text-underline-offset:3px;
+  border-radius:var(--radius-sm, 4px);
 }
-.pc-order-submit.pc-sell{ background:var(--neg); }
-.pc-order-depth-wrap{ position:relative; }
-.pc-order-panel .pc-seg.pc-order-depth-btn{
-  padding:4px 7px; font-size:10px; font-family:var(--font-mono);
-  color:var(--text-primary); background:var(--bg-0); cursor:pointer;
-  white-space:nowrap;
-}
-.pc-order-panel .pc-seg.pc-order-depth-btn:hover{ border-color:var(--info); }
-.pc-order-depth-pop{
-  position:absolute; right:0; top:calc(100% + 6px); z-index:calc(var(--z-modal) + 4);
-  width:min(310px, 92vw); padding:10px 12px; border-radius:8px;
-  background:var(--bg-1); border:1px solid var(--border);
-  box-shadow:var(--shadow-lg);
-}
-.pc-depth-sec-title{
-  font-size:10px; font-weight:700; text-transform:uppercase;
-  letter-spacing:.05em; color:var(--text-secondary); margin-bottom:2px;
-}
-
-@media (max-width:600px){
-  .price-chart-order-host{ flex:1 1 100%; margin:4px 0 0; }
-  .pc-order-panel{ flex-basis:100%; }
-  .pc-order-strike{ width:min(210px, 100%); }
-}
+.pc-order-link.pc-buy{ color:var(--pos, #1FAE8A); }
+.pc-order-link.pc-sell{ color:var(--neg, #EF5350); }
+.pc-order-link.pc-buy:hover{ background:var(--pos-dim, rgba(31,174,138,.14)); }
+.pc-order-link.pc-sell:hover{ background:var(--neg-dim, rgba(239,83,80,.14)); }
+.pc-order-link:focus-visible{ outline:2px solid var(--info, #339AF0); outline-offset:2px; }
