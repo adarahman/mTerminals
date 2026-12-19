@@ -10,6 +10,8 @@ from application.lifecycle import ApplicationLifecycle
 from server.backtest_api import handle_backtest
 from server.commodity_prices_api import CommodityPricesApi
 from server.currency_rates_api import CurrencyRatesApi
+from server.market_breadth_api import MarketBreadthApi
+from server.equity_stock_api import EquityStockApi
 from server.health_api import (
     broker_health,
     build_health_snapshot,
@@ -85,6 +87,9 @@ def build_server_application(
     account_guard: Callable[[], Any] | None = None,
 ) -> ServerApplication:
     commodity_prices = CommodityPricesApi()
+    market_breadth = MarketBreadthApi()
+    if hasattr(bridge, "set_market_breadth"):
+        bridge.set_market_breadth(market_breadth)
     history_api = MarketHistoryApi(
         state=lambda: {
             "symbol": runtime_state.MARKET_SELECTION.symbol,
@@ -114,6 +119,8 @@ def build_server_application(
         symbols=get_fno_symbols,
         commodity_prices=commodity_prices,
         currency_rates=CurrencyRatesApi(),
+        market_breadth=market_breadth,
+        equity_quote=EquityStockApi(),
         live_trading_enabled=live_trading_enabled,
         kill_switch_active=kill_switch_active or (
             lambda: bool(getattr(runtime_state, "LIVE_TRADING_KILL_SWITCH_ACTIVE", False))
@@ -148,9 +155,13 @@ def build_server_application(
         paper_import_broker=handlers.paper_import_broker,
         currency_quote=handlers.currency_quote,
         currency_option_chain=handlers.currency_option_chain,
+        market_breadth=handlers.market_breadth,
+        equity_quote=handlers.equity_quote,
+        equity_financials=handlers.equity_financials,
         short_horizon_calibration=handlers.short_horizon_calibration,
         chain_replay=handlers.chain_replay,
         broker_external_sync=handlers.broker_external_sync,
+        historical_experience=handlers.historical_experience,
         host=host,
         port=http_port,
         symbol=lambda: runtime_state.MARKET_SELECTION.symbol,

@@ -20,8 +20,9 @@ const strikeReport = read('Dashboard/strike-detail-report-view.js');
 const marketRenderer = read('Dashboard/chain/chain-dashboard-renderer.js');
 const advancedAnalytics = read('Dashboard/advanced-analytics-view.js');
 const panelsCss = read('styles/panels.css');
+const dashboardHtml = read('Dashboard/DashboardPro.html');
 const chartSources = [
-  read('Dashboard/DashboardPro.html'),
+  dashboardHtml,
   read('PriceChart/price-chart-engine.js'), read('Dashboard/chain/chain-dashboard-renderer.js'),
 ].join('\n').replace(/<!--[\s\S]*?-->/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
 const docsDir = path.join(root, '../docs/03_UI_System');
@@ -47,6 +48,7 @@ const checks = [
   ['Indian compact totals use one shared formatter', formatterContext.fmtCrLK(12_500_000) === '1.25Cr' && formatterContext.fmtCrLK(-250_000) === '-2.50L' && !chainTemplate.includes('const fmtCrLK =')],
   ['Advanced Analytics groups regime, capital vote, and futures-options divergence in an equal 3-column grid', advancedAnalytics.includes('advanced-analytics-grid--3col') && advancedAnalytics.includes('advanced-analytics-grid--full') && /advanced-analytics-grid--3col[\s\S]*buildMarketRegimeCard[\s\S]*_aaCapitalConfirmationHtml[\s\S]*_aaFuturesOptionsDivergenceHtml/.test(advancedAnalytics) && !advancedAnalytics.includes('_aaOscillatingRangeHtml') && panelsCss.includes('grid-template-columns:repeat(3,minmax(0,1fr))')],
   ['Commodity mode mounts shared Analytics workspaces and projects uniform option-chain analytics fields', commodityView.includes('_ensureAnalyticsWorkspaces') && commodityView.includes('buildAnalyticsWorkspacesHtml') && commodityView.includes('footprintRanked') && commodityView.includes('capitalConcentration') && commodityView.includes('marketRegime') && commodityView.includes('futuresOptionsDivergence') && commodityView.includes('suggestedStrategy: resolvedSuggestedStrategy') && commodityCss.includes(':not(.analytics-overview)') && commodityCss.includes('body.commodity-mode[data-dashboard-destination="analytics"] #dashboard .dashboard-workspace:not([hidden])')],
+  ['Market news mounts above Timeframe analysis on the Home destination across all segments', !/<details\s+class="commodity-news"[^>]*data-dashboard-workspace/.test(dashboardHtml) && commodityView.includes("document.querySelector('.commodity-news')") && commodityView.includes('techAnalysis.before(newsCard)') && commodityCss.includes('body[data-dashboard-destination="home"] #dashboard > .market-header-grid > .commodity-news') && commodityCss.includes(':not(.commodity-news)')],
 ];
 
 let failed = 0;

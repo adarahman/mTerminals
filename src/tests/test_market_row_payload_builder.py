@@ -73,3 +73,31 @@ def test_depth_extractor_supports_5level_smartapi_and_shoonya_and_empty():
     assert empty["sell"] == []
     assert empty["bidPrice"] is None
     assert empty["askPrice"] is None
+
+    kotak = extract_quote_depth({
+        "total_buy": "78600",
+        "total_sell": "58700",
+        "depth": {
+            "buy": [{"price": "7439.0000", "quantity": "200", "orders": "1"}],
+            "sell": [{"price": "7440.0000", "quantity": "100", "orders": "1"}],
+        },
+    })
+    assert kotak["bidPrice"] == 7439.0
+    assert kotak["bidQty"] == 200
+    assert kotak["askPrice"] == 7440.0
+    assert kotak["askQty"] == 100
+    assert kotak["totalBidQty"] == 78600
+    assert kotak["totalAskQty"] == 58700
+
+    smart_ws = extract_quote_depth({
+        "total_buy_quantity": 793.0,
+        "total_sell_quantity": 577.0,
+        "best_5_buy_data": [{"quantity": 4, "price": 7442.0, "no of orders": 3}],
+        "best_5_sell_data": [{"quantity": 11, "price": 7444.0, "no of orders": 4}],
+    })
+    assert smart_ws["bidPrice"] == 7442.0
+    assert smart_ws["buy"][0] == {"price": 7442.0, "qty": 4, "orders": 3}
+    assert smart_ws["askPrice"] == 7444.0
+    assert smart_ws["sell"][0] == {"price": 7444.0, "qty": 11, "orders": 4}
+    assert smart_ws["totalBidQty"] == 793
+    assert smart_ws["totalAskQty"] == 577

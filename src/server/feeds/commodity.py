@@ -6,6 +6,7 @@ from datetime import datetime
 import logging
 from typing import Any, Callable
 
+from market.depth import extract_quote_depth
 from server import feed_manager
 
 _LOGGER = logging.getLogger("mterminals.server.feeds.commodity")
@@ -24,17 +25,21 @@ def configure_broadcast(broadcast: Callable[..., Any] | None) -> None:
     _BROADCAST = broadcast
 
 
+_COMMODITY_FUTURE_SLOTS = ("NEAR", "NEXT", "FAR")
+
+
 def _resolve_smartapi_contracts():
     from brokers.smartapi.instruments import get_commodity_futures_contract
     from server.broker_services import EXCHANGE_TYPE
 
     contracts = {}
     for symbol in COMMODITY_SYMBOLS:
-        contract = get_commodity_futures_contract(symbol, which="NEAR")
-        if not contract or not contract.get("token"):
-            continue
-        token = str(contract["token"])
-        contracts[token] = {"symbol": symbol, "contract": contract}
+        for which in _COMMODITY_FUTURE_SLOTS:
+            contract = get_commodity_futures_contract(symbol, which=which)
+            if not contract or not contract.get("token"):
+                continue
+            token = str(contract["token"])
+            contracts.setdefault(token, {"symbol": symbol, "contract": contract})
     return contracts, lambda stream, items: stream.subscribe(EXCHANGE_TYPE["MCX_FO"], list(items))
 
 
@@ -53,20 +58,20 @@ def _resolve_upstox_contracts():
             key=lambda pair: pair[0],
         )
         live = [(exp, row) for exp, row in dated if exp.date() >= today]
-        chosen = (live or dated)[0] if (live or dated) else None
-        if chosen is None:
-            continue
-        exp_dt, row = chosen
-        token = str(row["instrument_key"])
-        tsym = row.get("trading_symbol") or row.get("tradingsymbol") or symbol
-        contracts[token] = {
-            "symbol": symbol,
-            "contract": {
-                "symbol": tsym,
-                "lotsize": row.get("lot_size"),
-                "expiry": exp_dt.strftime("%d-%b-%Y"),
-            },
-        }
+        for exp_dt, row in (live or dated)[:len(_COMMODITY_FUTURE_SLOTS)]:
+            token = str(row["instrument_key"])
+            tsym = row.get("trading_symbol") or row.get("tradingsymbol") or symbol
+            contracts.setdefault(
+                token,
+                {
+                    "symbol": symbol,
+                    "contract": {
+                        "symbol": tsym,
+                        "lotsize": row.get("lot_size"),
+                        "expiry": exp_dt.strftime("%d-%b-%Y"),
+                    },
+                },
+            )
     return contracts, lambda stream, items: stream.subscribe(list(items))
 
 
@@ -87,16 +92,19 @@ def _resolve_kotak_contracts():
         if not candidates:
             continue
         candidates.sort(key=lambda pair: pair[0])
-        _exp_dt, row = candidates[0]
-        token = str(row["token"])
-        contracts[token] = {
-            "symbol": symbol,
-            "contract": {
-                "symbol": row.get("tradingsymbol") or symbol,
-                "lotsize": row.get("lot_size"),
-                "expiry": row.get("expiry"),
-            },
-        }
+        for _exp_dt, row in candidates[:len(_COMMODITY_FUTURE_SLOTS)]:
+            token = str(row["token"])
+            contracts.setdefault(
+                token,
+                {
+                    "symbol": symbol,
+                    "contract": {
+                        "symbol": row.get("tradingsymbol") or symbol,
+                        "lotsize": row.get("lot_size"),
+                        "expiry": row.get("expiry"),
+                    },
+                },
+            )
     return contracts, lambda stream, items: stream.subscribe([
         {"instrument_token": tok, "exchange_segment": "mcx_fo", "isIndex": False}
         for tok in items
@@ -109,31 +117,37 @@ def _resolve_shoonya_contracts():
 
     contracts = {}
     for symbol in COMMODITY_SYMBOLS:
-        contract = get_commodity_futures_contract(symbol, which="NEAR")
-        if not contract:
-            continue
-        result = _session.api.searchscrip(exchange="MCX", searchtext=symbol)
-        expiry_dt = datetime.strptime(contract["expiry"], "%d%b%Y")
-        expiry_short = expiry_dt.strftime("%d%b%y").upper()
-        values = (result or {}).get("values") or []
-        candidates = [
-            row for row in values
-            if str(row.get("tsym") or "").upper().startswith(symbol + expiry_short)
-            and str(row.get("tsym") or "").upper().endswith(("F", "FUT"))
-            and row.get("token")
-        ]
-        if not candidates:
-            continue
-        row = candidates[0]
-        token = f"MCX|{row['token']}"
-        contracts[token] = {
-            "symbol": symbol,
-            "contract": {
-                "symbol": row.get("tsym"),
-                "lotsize": contract.get("lotsize"),
-                "expiry": expiry_dt.strftime("%d-%b-%Y"),
-            },
-        }
+        values = None
+        for which in _COMMODITY_FUTURE_SLOTS:
+            contract = get_commodity_futures_contract(symbol, which=which)
+            if not contract:
+                continue
+            if values is None:
+                result = _session.api.searchscrip(exchange="MCX", searchtext=symbol)
+                values = (result or {}).get("values") or []
+            expiry_dt = datetime.strptime(contract["expiry"], "%d%b%Y")
+            expiry_short = expiry_dt.strftime("%d%b%y").upper()
+            candidates = [
+                row for row in values
+                if str(row.get("tsym") or "").upper().startswith(symbol + expiry_short)
+                and str(row.get("tsym") or "").upper().endswith(("F", "FUT"))
+                and row.get("token")
+            ]
+            if not candidates:
+                continue
+            row = candidates[0]
+            token = f"MCX|{row['token']}"
+            contracts.setdefault(
+                token,
+                {
+                    "symbol": symbol,
+                    "contract": {
+                        "symbol": row.get("tsym"),
+                        "lotsize": contract.get("lotsize"),
+                        "expiry": expiry_dt.strftime("%d-%b-%Y"),
+                    },
+                },
+            )
     return contracts, lambda stream, items: stream.subscribe(list(items))
 
 
@@ -152,7 +166,7 @@ def subscribe_commodity_futures(
     *,
     report: Callable[[str], None] | None = None,
 ) -> None:
-    """Subscribe a provider's active stream to MCX near-month futures."""
+    """Subscribe a provider's active stream to NEAR, NEXT, and FAR MCX futures."""
     provider = str(provider or "").upper()
     stream = getattr(state, "stream", None)
     if stream is None or getattr(stream, "add_tick_listener", None) is None:
@@ -221,6 +235,16 @@ def handle_commodity_tick(
         "OI": tick.get("open_interest"),
         "FutSource": f"{provider}_WS",
     }
+    depth = extract_quote_depth(tick)
+    if (
+        depth["buy"]
+        or depth["sell"]
+        or depth["bidPrice"] is not None
+        or depth["askPrice"] is not None
+        or depth["totalBidQty"] is not None
+        or depth["totalAskQty"] is not None
+    ):
+        quote["Depth"] = depth
     loop = getattr(state, "loop", None)
     if loop is None:
         return

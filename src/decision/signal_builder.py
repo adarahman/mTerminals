@@ -23,7 +23,7 @@ from analytics.oversold_oi_support import has_sustained_close_above
 
 from core.domain import ActiveSignal, DecisionResult
 from decision.types import T
-from decision.basic_scores import score_engine_bias, score_pcr
+from decision.basic_scores import classify_oi_flow_direction, score_engine_bias, score_pcr
 
 _IST = ZoneInfo("Asia/Kolkata")
 
@@ -246,6 +246,16 @@ def score_max_pain(spot, max_pain, dist, dte, atm_theta,
         return max(-0.50, min(0.50, raw))
 
 
+def has_oi_price_evidence(vel_df, window: int = 5) -> bool:
+    """Whether the selected window has usable option price changes."""
+    if vel_df is None or vel_df.empty:
+        return False
+    rows = vel_df[vel_df["window"] == window] if "window" in vel_df.columns else vel_df
+    columns = [c for c in ("ceLTPChangePct", "peLTPChangePct") if c in rows.columns]
+    return any(math.isfinite(float(value)) for column in columns
+               for value in pd.to_numeric(rows[column], errors="coerce").dropna())
+
+
 def score_oi_velocity(vel_df, spot: float, step: int,
                        out: DecisionResult,
                        vol_oi_ratios: dict | None = None,
@@ -312,9 +322,11 @@ def score_oi_velocity(vel_df, spot: float, step: int,
         ce_vol_abs = int(vol_entry.get("ce_vol", 0))
         pe_vol_abs = int(vol_entry.get("pe_vol", 0))
 
+        ce_ltp_chg = row.get("ceLTPChangePct")
+        pe_ltp_chg = row.get("peLTPChangePct")
         annotations[str(strike)] = {
-            "ce": _vel_verdict(ce_doi, ce_pct, "CE"),
-            "pe": _vel_verdict(pe_doi, pe_pct, "PE"),
+            "ce": _vel_verdict(ce_doi, ce_pct, "CE", ce_ltp_chg),
+            "pe": _vel_verdict(pe_doi, pe_pct, "PE", pe_ltp_chg),
             "ceVolOI": round(ce_vol_oi, 3),
             "peVolOI": round(pe_vol_oi, 3),
         }
@@ -322,9 +334,9 @@ def score_oi_velocity(vel_df, spot: float, step: int,
         s_score = 0.0
         atm_tag = " [ATM]" if is_atm else ""
 
-        for otype, doi, pct, vol_mul, vol_oi_r, vol_abs in [
-            ("CE", ce_doi, ce_pct, ce_vol_mul, ce_vol_oi, ce_vol_abs),
-            ("PE", pe_doi, pe_pct, pe_vol_mul, pe_vol_oi, pe_vol_abs),
+        for otype, doi, pct, ltp_chg, vol_mul, vol_oi_r, vol_abs in [
+            ("CE", ce_doi, ce_pct, ce_ltp_chg, ce_vol_mul, ce_vol_oi, ce_vol_abs),
+            ("PE", pe_doi, pe_pct, pe_ltp_chg, pe_vol_mul, pe_vol_oi, pe_vol_abs),
         ]:
             strength = abs(pct)
             if strength < mild_threshold:
@@ -334,23 +346,14 @@ def score_oi_velocity(vel_df, spot: float, step: int,
             dist_steps = abs(strike - spot) / step if step > 0 else 1
             proximity_wt = max(0.3, 1.0 - dist_steps * 0.15)
 
-            if   otype == "CE" and doi > 0:    # CE writing → bearish
-                contrib = -strength * proximity_wt * vol_mul
-                label, direction, sev = "resistance", "building", "warn"
-            elif otype == "PE" and doi > 0:    # PE writing → bullish
-                contrib = +strength * proximity_wt * vol_mul
-                label, direction, sev = "support", "building", "ok"
-            elif otype == "CE" and doi < 0:    # CE unwinding → mild bullish
-                contrib = +strength * proximity_wt * 0.5 * vol_mul
-                label, direction, sev = "resistance", "weakening", "ok"
-            else:                               # PE unwinding → mild bearish
-                contrib = -strength * proximity_wt * 0.5 * vol_mul
-                label, direction, sev = "support", "weakening", "warn"
+            action, dir_mul, impl, sev = classify_oi_flow_direction(otype, doi, ltp_chg)
+            if action == "Unknown":
+                continue
+            contrib = dir_mul * strength * proximity_wt * vol_mul
 
             s_score += contrib
 
             if strength >= T.OI_VEL_MODERATE:
-                action = "Writing" if doi > 0 else "Unwinding"
                 # Enrich signal text with volume context when available
                 vol_tag = ""
                 if vol_oi_r >= _VOL_CONFIRM_STRONG:
@@ -359,14 +362,15 @@ def score_oi_velocity(vel_df, spot: float, step: int,
                     vol_tag = f" · vol {vol_abs:,} (confirmed)"
                 elif vol_oi_r > 0 and vol_oi_r < _VOL_CONFIRM_WEAK:
                     vol_tag = f" · low vol {vol_abs:,} (weak conviction)"
+                action_slug = action.lower().replace(" ", "-")
                 velocity_signal_candidates.append((
                     strength * proximity_wt,
                     otype,
                     ActiveSignal(
                         f"{otype} {action} at {strike}{atm_tag} ({pct:+.0%})"
-                        f" — {label} {direction}{vol_tag}",
+                        f" — {impl}{vol_tag}",
                         sev, 15 + len(velocity_signal_candidates),
-                        f"oi-velocity:{otype.lower()}:{strike}:{action.lower()}"),
+                        f"oi-velocity:{otype.lower()}:{strike}:{action_slug}"),
                 ))
 
         if not active_strikes_only or max(abs(ce_pct), abs(pe_pct)) >= mild_threshold:
@@ -403,17 +407,13 @@ def score_oi_velocity(vel_df, spot: float, step: int,
     return max(-1.0, min(1.0, sum(strike_scores) / len(strike_scores)))
 
 
-def _vel_verdict(doi: float, pct: float, otype: str) -> str:
+def _vel_verdict(doi: float, pct: float, otype: str, ltp_chg_pct: float | None = None) -> str:
     if doi == 0:
         return "Unchanged"
-    action   = "Writing" if doi > 0 else "Unwinding"
+    action, _, impl, _ = classify_oi_flow_direction(otype, doi, ltp_chg_pct)
     strength = ("aggressive" if abs(pct) > T.OI_VEL_STRONG
                 else "moderate" if abs(pct) > T.OI_VEL_MODERATE
                 else "mild")
-    if   otype == "CE" and doi > 0: impl = "resistance building"
-    elif otype == "CE" and doi < 0: impl = "resistance weakening"
-    elif otype == "PE" and doi > 0: impl = "support building"
-    else:                           impl = "support weakening"
     return f"{action} ({pct:+.0%}) · {strength} · {impl}"
 
 
@@ -578,9 +578,11 @@ def detect_traps(
             pe_doi = float(row.get("peDOI", 0) or 0)
             ce_oi  = float(row.get("ceNow", 1) or 1)
             pe_oi  = float(row.get("peNow", 1) or 1)
-            if abs(strike - ce_wall) <= strike_step * wall_proximity_pts and ce_doi > 0 and ce_doi / ce_oi > 0.05:
+            ce_act, _, _, _ = classify_oi_flow_direction("CE", ce_doi, row.get("ceLTPChangePct"))
+            pe_act, _, _, _ = classify_oi_flow_direction("PE", pe_doi, row.get("peLTPChangePct"))
+            if abs(strike - ce_wall) <= strike_step * wall_proximity_pts and ce_doi > 0 and ce_doi / ce_oi > 0.05 and ce_act == "Writing":
                 ce_writing_near_wall = True
-            if abs(strike - pe_wall) <= strike_step * wall_proximity_pts and pe_doi > 0 and pe_doi / pe_oi > 0.05:
+            if abs(strike - pe_wall) <= strike_step * wall_proximity_pts and pe_doi > 0 and pe_doi / pe_oi > 0.05 and pe_act == "Writing":
                 pe_writing_near_wall = True
         net_ce = wdf["ceDOI"].fillna(0).sum() if "ceDOI" in wdf.columns else 0
         net_pe = wdf["peDOI"].fillna(0).sum() if "peDOI" in wdf.columns else 0

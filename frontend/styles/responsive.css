@@ -13,7 +13,7 @@
 /* PDS-01 Compact layout: below 1280px every multi-column Dashboard zone
    becomes a single-column stack while preserving DOM/source order. */
 @media (max-width:1279px){
-  .short-horizon-column{padding:12px;border:1px solid var(--border-2);}
+  .short-horizon-column{padding:10px 12px;border:1px solid var(--border-2);}
   .short-horizon-context-column .short-horizon-glance{grid-template-columns:repeat(2,minmax(0,1fr));}
   .capital-flow-grid,
   .capital-flow-support-grid,
@@ -24,13 +24,9 @@
   .two-col,
   .three-col{grid-template-columns:1fr;}
   .decision-flow{grid-template-columns:1fr 1fr;row-gap:16px;}
-  .short-horizon-grid{
+  .short-horizon-primary-column .short-horizon-grid{
     grid-template-columns:repeat(3,minmax(0,1fr));
-    row-gap:14px;
-  }
-  .short-horizon-metric:nth-child(4){
-    padding-left:0;
-    border-left:0;
+    gap:7px;
   }
   .market-segment-nav{grid-template-columns:repeat(2,minmax(120px,1fr));overflow-x:visible;}
   body[data-dashboard-destination="analytics"] .analytics-research-nav{grid-template-columns:repeat(2,minmax(0,1fr));}
@@ -44,8 +40,9 @@
 }
 
 @media (max-width:1024px){
-  .short-horizon-three-grid,
-  body[data-dashboard-destination="analytics"] .short-horizon-three-grid{grid-template-columns:minmax(0,1fr);margin-left:0;margin-right:0;}
+  .short-horizon-layout,
+  body[data-dashboard-destination="home"] .short-horizon-layout,
+  body[data-dashboard-destination="analytics"] .short-horizon-layout{grid-template-columns:minmax(0,1fr);margin-left:0;margin-right:0;}
   .market-header-instrument-row{grid-template-columns:minmax(0,1fr);}
   .market-header-instrument-row .top-bar{width:auto;grid-column:1!important;grid-row:auto;}
   .market-header-instrument-row #decision-engine-card,
@@ -54,6 +51,7 @@
   #decision-strategy-dock,
   #decision-confirmation-dock{grid-column:1!important;grid-row:auto;}
   .short-horizon-summary-bar{grid-template-columns:minmax(0,1fr);gap:8px;}
+  .short-horizon-summary-mid,.short-horizon-summary-end{flex-wrap:wrap;}
   .short-horizon-details[open] .short-horizon-summary-primary,
   .short-horizon-details[open] .short-horizon-summary-end{grid-column:1!important;}
   .short-horizon-summary-mid,.short-horizon-summary-end{padding-left:0;border-left:0;padding-top:6px;border-top:1px solid var(--border-2);}
@@ -93,43 +91,22 @@
   .verdict-top{grid-template-columns:1fr;}
   .market-header-instrument-row #decision-engine-card .verdict-reason-hover{position:static;}
   .verdict-reason-hover>.decision-engine-evidence{left:0;right:0;width:auto;max-width:none;top:44px;}
+  .market-header-instrument-row #decision-engine-card .decision-history-hover{position:static;}
+  .decision-history-hover>.decision-history-popover{left:0;right:0;width:auto;max-width:none;top:auto;}
+  .decision-history-columns{grid-template-columns:1fr;}
+  .decision-history-col--right{padding-left:0;padding-top:8px;border-left:0;border-top:1px solid var(--border-2);}
   .verdict-top>.verdict-conf{grid-column:auto;justify-self:start;}
   .short-horizon-summary-item{padding-left:0;border-left:0;}
   .short-horizon-head{
     gap:14px;
   }
-  .short-horizon-grid{
-    grid-template-columns:repeat(2,minmax(0,1fr));
-    row-gap:14px;
-  }
   .short-horizon-osc{
     grid-template-columns:minmax(0,1fr);
     gap:10px;
   }
-  .short-horizon-osc-stats{
-    width:100%;
-    grid-template-columns:repeat(2,minmax(0,1fr));
-    row-gap:10px;
-  }
-  .short-horizon-osc-note{grid-column:1;}
-  .short-horizon-osc-stats>.short-horizon-metric:nth-child(3){
-    padding-left:0;
-    border-left:0;
-  }
-  .short-horizon-osc-column .short-horizon-osc-stats>.short-horizon-metric:nth-child(3){
-    padding:6px 8px;
-    border:1px solid var(--border-2);
-  }
   .short-horizon-osc-column .short-horizon-osc-stats{
+    width:100%;
     grid-template-columns:repeat(3,minmax(0,1fr));
-  }
-  .short-horizon-metric:nth-child(3){
-    padding-left:0;
-    border-left:0;
-  }
-  .short-horizon-metric:nth-child(4){
-    padding-left:12px;
-    border-left:1px solid var(--border-2);
   }
   .decision-flow-block{grid-column:auto;border-left:0;border-top:1px solid var(--border-2);padding:14px 0 0;margin-top:2px;}
   .decision-flow-block:first-child{border-top:0;padding-top:0;}
@@ -288,12 +265,11 @@
     margin-top:10px;
     text-align:left;
   }
-  .short-horizon-grid{
-    grid-template-columns:1fr 1fr;
+  .short-horizon-primary-column .short-horizon-grid{
+    grid-template-columns:repeat(2,minmax(0,1fr));
   }
-  .short-horizon-metric:nth-child(4){
-    padding-left:12px;
-    border-left:1px solid var(--border-2);
+  .short-horizon-context-records{
+    margin-left:0;
   }
 }
 

@@ -321,6 +321,9 @@ function togglePortfolioPanel(){
   ptPlaceDecisionRiskPlanForDestination();
   ptSyncToggleBtnActive('pt-portfolio-panel', null);
   document.body.classList.add('focus-workspace-open');
+  if(document.body.dataset.dashboardDestination === 'trade' && typeof updateStickyOffsets === 'function'){
+    requestAnimationFrame(() => updateStickyOffsets());
+  }
   if(_ptPortfolioView === 'live') ptRefreshLiveView();
   else ptRefreshBrokerPositions();
   if(AppState.wsState) renderPaperTradingPanel(AppState.wsState);

@@ -177,6 +177,19 @@ body[data-dashboard-destination="trade"] #pt-order-panel.open{
   body[data-dashboard-destination="trade"] #pt-portfolio-panel .oc-modal-panel{border:0;border-radius:0;}
   body[data-dashboard-destination="trade"] #pt-order-panel.open{left:12px!important;right:12px!important;bottom:12px!important;top:auto!important;width:auto;max-height:82dvh;}
 }
+body.trade-flow-scroll.focus-workspace-open{overflow-y:auto;}
+body.trade-flow-scroll[data-dashboard-destination="trade"] #pt-portfolio-panel.oc-modal.open{
+  position:static;
+  inset:auto;
+  width:100%;
+  height:auto;
+  margin-top:8px;
+  overflow:visible;
+}
+body.trade-flow-scroll[data-dashboard-destination="trade"] #pt-portfolio-panel .oc-modal-panel{
+  height:auto;
+  min-height:420px;
+}
 #pt-portfolio-panel .oc-modal-bar{min-width:0;box-sizing:border-box;}
 #pt-portfolio-panel .oc-modal-id{min-width:0;flex:0 0 auto;}
 #pt-portfolio-panel .pt-portfolio-header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;flex:1;min-width:0;max-width:100%;color:#e8fffa;letter-spacing:.02em;}

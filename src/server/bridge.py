@@ -44,6 +44,7 @@ class DashboardBridge:
         market_api: Any,
         broker_futures_fetcher: Callable[[str, str], Any],
         public_futures_fetcher: Callable[[str, str], Any],
+        market_breadth: Any | None = None,
     ) -> None:
         self._state = state
         self._origin_allowed = origin_allowed
@@ -51,6 +52,7 @@ class DashboardBridge:
         self._market_api = market_api
         self._broker_futures_fetcher = broker_futures_fetcher
         self._public_futures_fetcher = public_futures_fetcher
+        self._market_breadth = market_breadth
         self._clients = WebSocketClientHub()
         self._sectors = {"value": [], "fetched_at": 0.0}
         self._oi = {"ratio": None, "value": None, "fetched_at": 0.0}
@@ -130,7 +132,57 @@ class DashboardBridge:
         )
         return [[index / max(len(strikes) - 1, 1), iv] for index, (_, iv) in enumerate(strikes)]
 
+    def set_market_breadth(self, market_breadth: Any) -> None:
+        """Attach shared MarketBreadthApi so sector heatmap is dynamic and cached."""
+        self._market_breadth = market_breadth
+
+    @staticmethod
+    def _format_dynamic_sectors(payload: dict[str, Any]) -> list[dict[str, Any]]:
+        result = []
+        for group, default_cls, default_dir in (
+            (payload.get("topRising") or [], "tag-long", "up"),
+            (payload.get("topDeclining") or [], "tag-short", "down"),
+        ):
+            for sector in group:
+                try:
+                    pct = float(sector.get("percentChange") or 0.0)
+                except (TypeError, ValueError):
+                    pct = 0.0
+                name = str(sector.get("label") or sector.get("index") or "SECTOR").strip().upper()
+                tag = f"{'+' if pct >= 0 else ''}{pct:.1f}%"
+                cls = "tag-long" if pct > 0 else ("tag-short" if pct < 0 else default_cls)
+                stocks = []
+                for driver in sector.get("drivers") or []:
+                    try:
+                        d_pct = float(driver.get("pctChange") or 0.0)
+                    except (TypeError, ValueError):
+                        d_pct = 0.0
+                    symbol = str(driver.get("symbol") or "").strip().upper()
+                    if not symbol:
+                        continue
+                    stocks.append({
+                        "n": symbol,
+                        "v": f"{'+' if d_pct >= 0 else ''}{d_pct:.1f}%",
+                        "dir": "up" if d_pct > 0 else ("down" if d_pct < 0 else default_dir),
+                    })
+                result.append({
+                    "name": name,
+                    "tag": tag,
+                    "cls": cls,
+                    "stocks": stocks,
+                })
+        return result
+
     def _fetch_sectors(self):
+        if self._market_breadth is not None:
+            try:
+                payload = self._market_breadth.get_snapshot()
+                if isinstance(payload, dict):
+                    dynamic = self._format_dynamic_sectors(payload)
+                    if dynamic:
+                        return dynamic
+            except Exception as exc:
+                logger.warning(f"dynamic sector breadth fetch failed: {exc}")
         try:
             rows = self._market_api.fetch_all_indices([self._market_api.FNO_STOCK_INDEX])
             by_symbol = {row.get("Symbol"): row for row in rows.to_dict("records")}

@@ -57,18 +57,17 @@ def test_decision_contract_has_provenance_and_visible_evidence():
 
     assert result["decisionTimestamp"] == "2026-08-08T10:00:00+05:30"
     assert result["stateVersion"].startswith("NIFTY:")
-    assert result["evidenceCoverage"] == 81
+    assert result["evidenceCoverage"] == 77
     assert result["degraded"] is False
     assert set(result["missingInputs"]) == {
         "oi_velocity",
         "capital_flow",
-        "oversold_oi_support",
     }
     assert len(result["contributors"]) == 7
     by_key = {item["key"]: item for item in result["contributors"]}
     assert by_key["capital_flow"]["available"] is False
     assert by_key["capital_flow"]["score"] is None
-    assert by_key["capital_flow"]["baseWeight"] == 8.0
+    assert by_key["capital_flow"]["baseWeight"] == 7.0
     assert by_key["capital_flow"]["weight"] == 0.0
     assert round(sum(c["weight"] for c in result["contributors"]), 1) == 100.0
     assert by_key["max_pain"]["available"] is True
@@ -87,7 +86,7 @@ def test_decision_contract_has_provenance_and_visible_evidence():
 
     # Canonical confidence contract shared by desktop and mobile.
     assert result["confidenceVersion"] == "v1"
-    assert result["confidenceBasis"]["evidenceCoverage"] == 81
+    assert result["confidenceBasis"]["evidenceCoverage"] == 77
     assert result["confidenceBasis"]["criticalInputsMissing"] is False
 
     # Canonical market package comes from the backend decision layer.
@@ -150,7 +149,7 @@ def test_capital_flow_score_is_normalized_and_ignores_small_flows():
     assert score_capital_flow(10_000, 0) == 0.0
 
 
-def test_capital_flow_contributes_ten_percent_without_being_required():
+def test_capital_flow_contributes_seven_percent_without_being_required():
     engine = DecisionEngine()
     neutral = engine.evaluate(
         _engine_result(capital_metrics=_capital_metrics(200)), {}
@@ -167,10 +166,10 @@ def test_capital_flow_contributes_ten_percent_without_being_required():
     bearish_flow = next(c for c in bearish["contributors"] if c["key"] == "capital_flow")
     assert neutral_flow["available"] is True
     assert neutral_flow["score"] == 0.0
-    assert bullish_flow["baseWeight"] == 8.0
-    assert bullish_flow["weight"] == 9.3
+    assert bullish_flow["baseWeight"] == 7.0
+    assert bullish_flow["weight"] == 8.7
     assert bullish_flow["score"] == 1.0
-    assert bullish_flow["weightedContribution"] == 0.09302
+    assert bullish_flow["weightedContribution"] == 0.08642
     assert bearish_flow["score"] == -1.0
     assert bullish["confidenceBasis"]["composite"] > neutral["confidenceBasis"]["composite"]
     assert bearish["confidenceBasis"]["composite"] < neutral["confidenceBasis"]["composite"]
@@ -181,8 +180,8 @@ def test_evidence_coverage_and_oversold_reserve_avoid_zero_drag():
     reset_spot_rsi_history()
     vel_df = pd.DataFrame([{
         "window": 5, "strike": 24000,
-        "ceNow": 1_000_000, "ceDOI": -100_000,
-        "peNow": 1_000_000, "peDOI": 150_000,
+        "ceNow": 1_000_000, "ceDOI": -100_000, "ceLTPChangePct": 2.0,
+        "peNow": 1_000_000, "peDOI": 150_000, "peLTPChangePct": -2.0,
     }])
     start = datetime(2026, 8, 8, 9, 15, tzinfo=timezone.utc)
     for idx in range(15):
@@ -563,6 +562,23 @@ def test_decision_engine_adds_expiry_alert_to_active_signals(monkeypatch):
     assert "3/4 confirmations" in alert["text"]
 
 
+def test_inactive_max_pain_does_not_degrade_decision():
+    normal = DecisionEngine().evaluate(_engine_result(dte=3, max_pain=0), {}).to_dict()
+    expiry = DecisionEngine().evaluate(_engine_result(dte=2, max_pain=0), {}).to_dict()
+    assert "max_pain" not in normal["missingInputs"]
+    assert normal["degraded"] is False
+    assert "max_pain" in expiry["missingInputs"]
+    assert expiry["degraded"] is True
+
+
+def test_confirmation_cannot_override_missing_input_confidence_cap(monkeypatch):
+    monkeypatch.setattr("decision.decision_engine.compute_confidence", lambda *a, **kw: 95)
+    result = DecisionEngine().evaluate(_engine_result(total_pcr=0), {}).to_dict()
+    assert result["degraded"] is True
+    assert result["confidence"] <= 35
+    assert result["confidenceBasis"]["confidenceCap"] == 35
+
+
 def test_evidence_coverage_reduces_confidence():
     complete = compute_confidence(.6, False, "NORMAL", 4, 0, 4, .7, .3, .3,
                                   evidence_coverage=1.0)
@@ -636,3 +652,57 @@ def test_decision_engine_emits_alert_when_price_hangs_in_range_over_two_occasion
     assert alert["severity"] == "warn"
     assert "3 occasions" in alert["text"]
     assert "25,542" in alert["text"]
+
+
+def test_atm_bias_basket_smooths_single_strike_boundary_flips():
+    from decision.basic_scores import score_atm_bias_basket
+
+    master = pd.DataFrame([
+        {"strike": 23900, "combined_view": "Bullish"},
+        {"strike": 23950, "combined_view": "Bullish"},
+        {"strike": 24000, "combined_view": "Bearish"},
+        {"strike": 24050, "combined_view": "Bullish"},
+        {"strike": 24100, "combined_view": "Bullish"},
+    ])
+    basket_score = score_atm_bias_basket(master, spot=24000, strike_step=50, fallback_bias="Bearish")
+    # Surrounding Bullish strikes dampen an isolated Bearish print at the exact ATM strike
+    assert basket_score > 0.0
+    assert -0.60 < basket_score < 0.60
+
+
+def test_static_pcr_extreme_does_not_stack_extra_confidence_bonus():
+    low_pcr = compute_confidence(0.5, False, "NORMAL", 3, 0, 4, pcr_score=0.2, oi_score=0.0)
+    high_pcr = compute_confidence(0.5, False, "NORMAL", 3, 0, 4, pcr_score=0.9, oi_score=0.0)
+    assert low_pcr == high_pcr
+
+
+def test_directional_capital_flow_accounts_for_buying_buildup():
+    from oi.capital_metrics import compute_chain_metrics
+
+    df = pd.DataFrame([{
+        "strike": 24000,
+        "ce_premium_locked": 5_000.0,
+        "pe_premium_locked": 5_000.0,
+        "ce_capital_flow": 5_000.0,
+        "pe_capital_flow": 0.0,
+        "ce_signal": "Buying BuildUp",
+        "pe_signal": "Neutral",
+        "ce_gamma_exposure": None,
+        "pe_gamma_exposure": None,
+        "net_delta_exposure": None,
+        "ce_notional_exposure": 0.0,
+        "pe_notional_exposure": 0.0,
+        "ce_notional_exposure_spot": 0.0,
+        "pe_notional_exposure_spot": 0.0,
+        "ce_premium_turnover": 0.0,
+        "pe_premium_turnover": 0.0,
+    }])
+    summary = compute_chain_metrics(df, spot=24000)
+    assert summary["net_capital_flow"] == -5_000.0
+    assert summary["directional_capital_flow"] > 0
+
+    res = DecisionEngine().evaluate(
+        _engine_result(capital_metrics=df), {}
+    ).to_dict()
+    cf = next(c for c in res["contributors"] if c["key"] == "capital_flow")
+    assert cf["score"] > 0

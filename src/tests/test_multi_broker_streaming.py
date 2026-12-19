@@ -47,10 +47,15 @@ def test_commit_selection_and_data_source_reset_baseline_and_provider(monkeypatc
     monkeypatch.setattr(runtime_state, "LAST_SENT", {"expiry": "10DEC2026"}, raising=False)
     monkeypatch.setattr(runtime_state, "BASELINE_ID", "base-456", raising=False)
 
+    cleared = []
+    from server.feeds import live_updates
+
+    monkeypatch.setattr(live_updates, "clear_pending", lambda provider=None: cleared.append(provider))
     feed_manager._commit_symbol_selection("BANKNIFTY", "17DEC2026")
     assert runtime_state.BASELINE_ID is None
     assert runtime_state.LAST_PAYLOAD is None
     assert runtime_state.LAST_SENT is None
+    assert cleared == ["KOTAK"]
 
 
 def test_runtime_controls_follow_active_data_source():
@@ -542,4 +547,63 @@ def test_live_updates_clear_pending_resolves_waiters_without_broadcast(monkeypat
         assert sent == []
 
     asyncio.run(run())
+
+
+def test_subscribe_commodity_futures_covers_near_next_far_slots(monkeypatch):
+    from server.feeds import commodity as commodity_feeds
+
+    loop = asyncio.new_event_loop()
+    broadcasts = []
+
+    async def fake_broadcast(msg):
+        broadcasts.append(msg)
+
+    try:
+        contracts_by_slot = {
+            "NEAR": {"token": "576264", "symbol": "CRUDEOIL18DEC26FUT", "expiry": "18DEC2026", "lotsize": "100"},
+            "NEXT": {"token": "580377", "symbol": "CRUDEOIL19JAN27FUT", "expiry": "19JAN2027", "lotsize": "100"},
+            "FAR": {"token": "582828", "symbol": "CRUDEOIL19FEB27FUT", "expiry": "19FEB2027", "lotsize": "100"},
+        }
+        monkeypatch.setattr(
+            "brokers.smartapi.instruments.get_commodity_futures_contract",
+            lambda sym, which="NEAR": contracts_by_slot.get(which) if sym == "CRUDEOIL" else None,
+        )
+        monkeypatch.setattr(
+            feed_manager,
+            "_feed_allowed",
+            lambda provider: provider == "SMARTAPI",
+        )
+
+        subscribed = []
+        listeners = []
+        stream = SimpleNamespace(
+            add_tick_listener=lambda fn: listeners.append(fn),
+            subscribe=lambda exch, items: subscribed.append((exch, list(items))),
+        )
+        state = SimpleNamespace(stream=stream, loop=loop)
+
+        commodity_feeds.configure_broadcast(fake_broadcast)
+        commodity_feeds.subscribe_commodity_futures("SMARTAPI", state, loop)
+        assert len(subscribed) == 1
+        assert subscribed[0][1] == ["576264", "580377", "582828"]
+        assert len(listeners) == 1
+
+        # A live tick on NEXT contract must resolve to NEXT's expiry and broadcast.
+        listeners[0]({
+            "token": "580377",
+            "last_traded_price": 7441.0,
+            "closed_price": 7489.0,
+            "volume_trade_for_the_day": 7293,
+            "open_interest": 723800,
+        })
+        loop.run_until_complete(asyncio.sleep(0))
+
+        assert len(broadcasts) == 1
+        assert broadcasts[0]["type"] == "commodityQuote"
+        assert broadcasts[0]["payload"]["quote"]["Contract"] == "CRUDEOIL19JAN27FUT"
+        assert broadcasts[0]["payload"]["quote"]["Expiry"] == "19JAN2027"
+        assert broadcasts[0]["payload"]["quote"]["LTP"] == 7441.0
+    finally:
+        commodity_feeds.configure_broadcast(None)
+        loop.close()
 

@@ -101,14 +101,41 @@ class DataService {
         if (typeof window.applyDataSourceStatus === 'function') {
           window.applyDataSourceStatus('unknown', raw.error);
         }
+      } else if (raw && raw.type === 'control_ack' && raw.action === 'switch_symbol') {
+        const ackSymbol = String(raw.symbol || '').trim().toUpperCase();
+        if (raw.result === null && (!this.pendingSymbol || !ackSymbol || ackSymbol === this.pendingSymbol)) {
+          this.pendingSymbol = null;
+          this.awaitingMarketSnapshot = false;
+          if (typeof window.endSymbolSwitch === 'function') window.endSymbolSwitch();
+          this._markFeedMessage();
+          this._restoreSpotDisplay();
+        }
+      } else if (raw && raw.type === 'control_error' && raw.action === 'switch_symbol') {
+        const errSymbol = String(raw.symbol || '').trim().toUpperCase();
+        if (!this.pendingSymbol || !errSymbol || errSymbol === this.pendingSymbol) {
+          this.pendingSymbol = null;
+          this.awaitingMarketSnapshot = false;
+          if (typeof window.endSymbolSwitch === 'function') window.endSymbolSwitch();
+          this._setFeedStatus(AppState.wsState ? 'LIVE' : 'RECOVERING', raw.error || `Failed to switch to ${errSymbol || 'symbol'}`);
+          this._restoreSpotDisplay();
+          err(`Symbol switch failed${errSymbol ? ` for ${errSymbol}` : ''}${raw.error ? `: ${raw.error}` : ''}.`);
+        }
       }
 
       const commodityQuotePayload = raw && raw.type === 'commodityQuote'
         ? (raw.payload || raw) : null;
       const commodityQuoteLtp = Number(commodityQuotePayload?.quote?.LTP);
+      const normExpiry = typeof window.commodityPrices?._normalizeExpiry === 'function'
+        ? (v) => window.commodityPrices._normalizeExpiry(v)
+        : (v) => String(v || '').trim().toUpperCase();
+      const activeCommodityExpiry = normExpiry(window.commodityPrices?.futureExpiry);
+      const incomingCommodityExpiry = normExpiry(commodityQuotePayload?.quote?.Expiry);
+      const commodityExpiryMatches = !activeCommodityExpiry || !incomingCommodityExpiry
+        || activeCommodityExpiry === incomingCommodityExpiry;
       const selectedCommodityQuote = window.dashboardInstrumentMode === 'commodity'
         && commodityQuotePayload
         && Number.isFinite(commodityQuoteLtp) && commodityQuoteLtp > 0
+        && commodityExpiryMatches
         && String(commodityQuotePayload.symbol || '').trim().toUpperCase()
           === String(window.commodityActiveSymbol || '').trim().toUpperCase();
 
@@ -120,7 +147,7 @@ class DataService {
         const isFull = !raw || !raw.type || raw.type === 'full';
         const payload = raw && raw.type === 'full' ? raw.payload : raw;
         const incomingSymbol = payload && payload.symbol
-          ? String(payload.symbol).toUpperCase() : '';
+          ? String(payload.symbol).trim().toUpperCase() : '';
         if (!isFull || incomingSymbol !== this.pendingSymbol) return;
         this.pendingSymbol = null;
         if (typeof window.endSymbolSwitch === 'function') window.endSymbolSwitch();
@@ -455,6 +482,19 @@ class DataService {
     });
   }
 
+  _restoreSpotDisplay(){
+    const state = AppState.wsState;
+    if (!state) return;
+    if (window.patchTopBarAndDecision && typeof window.patchTopBarAndDecision === 'function') {
+      window.patchTopBarAndDecision(state);
+      return;
+    }
+    const spotEl = $i('topbar-spot');
+    if (spotEl && state.spot != null && Number.isFinite(Number(state.spot))) {
+      spotEl.textContent = typeof fmtI === 'function' ? fmtI(state.spot) : String(state.spot);
+    }
+  }
+
   endSymbolSwitch(){
     if (this.symbolSwitchTimer !== null) {
       window.clearTimeout(this.symbolSwitchTimer);
@@ -629,7 +669,7 @@ class DataService {
     // Commodity quotes and option-chain data come from CommodityPricesView's
     // MCX endpoints. Equity WebSocket ticks must not replace its shared
     // `_data` payload or repaint the chain modal's underlying price.
-    if (window.dashboardInstrumentMode === 'commodity') {
+    if (window.dashboardInstrumentMode === 'commodity' || window.dashboardInstrumentMode === 'stock') {
       this.lastRenderedSymbol = AppState.wsState.symbol || this.lastRenderedSymbol;
       if (window.renderPaperTradingPanel) window.renderPaperTradingPanel(AppState.wsState);
       if (window.renderAlgoStatusPanel) window.renderAlgoStatusPanel(AppState.wsState);

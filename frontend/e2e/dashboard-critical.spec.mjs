@@ -26,6 +26,7 @@ test('dashboard loads and exposes primary tools without page errors', async ({ p
 });
 
 test('Home places Participation after structure metrics and Market Pulse has no duplicate rows', async ({ page }) => {
+  await page.routeWebSocket('**/ws', () => {});
   await openDashboard(page);
   await page.evaluate(() => {
     window.parseAndRender(JSON.stringify({
@@ -125,6 +126,18 @@ test('Home places Participation after structure metrics and Market Pulse has no 
   expect(oscLayout.metrics[0].left).toBeLessThan(oscLayout.metrics[1].left);
   expect(oscLayout.metrics[1].left).toBeLessThan(oscLayout.metrics[2].left);
   expect(oscLayout.metrics.every((m) => !m.truncated)).toBe(true);
+
+  const shLayout = await page.evaluate(() => {
+    const primary = document.querySelector('.short-horizon-primary-column')?.getBoundingClientRect();
+    const osc = document.querySelector('.short-horizon-osc-column')?.getBoundingClientRect();
+    const ctx = document.querySelector('.short-horizon-context-column')?.getBoundingClientRect();
+    return { primary, osc, ctx };
+  });
+  expect(Math.abs(shLayout.primary.top - shLayout.osc.top)).toBeLessThanOrEqual(4);
+  expect(shLayout.primary.right).toBeLessThanOrEqual(shLayout.osc.left + 2);
+  expect(shLayout.ctx.top).toBeGreaterThanOrEqual(Math.max(shLayout.primary.bottom, shLayout.osc.bottom) - 2);
+  expect(Math.abs(shLayout.ctx.left - shLayout.primary.left)).toBeLessThanOrEqual(2);
+  expect(Math.abs(shLayout.ctx.right - shLayout.osc.right)).toBeLessThanOrEqual(2);
 
   await page.locator('button[data-primary-nav="market"]').click();
   await page.locator('.market-segment-nav [data-market-key="pulse"]').click();
@@ -231,7 +244,19 @@ test('Commodities workspace shows a live compact price chart', async ({ page }) 
   });
   await expect(page.locator('#commodity-option-chain')).toBeHidden();
   await expect(page.locator('#commodity-market-overview-host .market-overview')).toBeHidden();
+  const homeNews = page.locator('#dashboard .commodity-news');
+  await expect(homeNews).toBeVisible();
+  const [instrumentRowBox, newsBox, techBox] = await Promise.all([
+    page.locator('#dashboard .market-header-instrument-row').boundingBox(),
+    homeNews.boundingBox(),
+    page.locator('#home-technical-analysis').boundingBox(),
+  ]);
+  expect(newsBox.y).toBeGreaterThanOrEqual(instrumentRowBox.y + instrumentRowBox.height - 1);
+  if (techBox && techBox.height > 0) {
+    expect(techBox.y).toBeGreaterThanOrEqual(newsBox.y + newsBox.height - 1);
+  }
   await page.locator('button[data-primary-nav="market"]').click();
+  await expect(homeNews).toBeHidden();
   await expect(page.locator('#commodity-market-overview-host .market-overview')).toBeVisible();
   await expect(page.locator('#commodity-option-chain')).toBeVisible();
   await expect(page.locator('#commodity-capital-flow')).toHaveCount(0);
@@ -974,9 +999,11 @@ test('clicking a commodity world benchmark pill opens its live USD Price Chart',
   await expect(modal.locator('#price-chart-context-grid')).toContainText('$3.175');
 
   const rangeSelect = modal.locator('#pc-range-select');
-  await expect(rangeSelect.locator('option[value="4h"]')).toHaveCount(1);
-  await rangeSelect.selectOption('4h');
-  await expect(rangeSelect).toHaveValue('4h');
+  for (const tf of ['3m', '30m', '2h', '4h']) {
+    await expect(rangeSelect.locator(`option[value="${tf}"]`)).toHaveCount(1);
+    await rangeSelect.selectOption(tf);
+    await expect(rangeSelect).toHaveValue(tf);
+  }
 
   const drawRail = modal.locator('#pc-draw-rail');
   await expect(drawRail).toBeVisible();
@@ -1282,6 +1309,7 @@ test('commodity strategy and active signals remain visible across quote and chai
   await expect(simCard).toBeVisible();
   await expect(simCard).toHaveAttribute('open', '');
   await expect(secStrats).toBeVisible();
+  await expect(page.locator('#dashboard .commodity-news')).toBeHidden();
   await page.evaluate(async () => {
     window.commodityPrices.applyLiveQuote({
       symbol: 'CRUDEOIL',
@@ -1300,6 +1328,10 @@ test('commodity strategy and active signals remain visible across quote and chai
   await expect(secStrats).toBeHidden();
   await expect(activeSignals).toBeVisible();
   await expect(strategyDock.locator('.dd-strategy-summary')).toHaveCount(0);
+  await expect(page.locator('#dashboard .commodity-news')).toBeVisible();
+  await page.evaluate(() => window.setDashboardInstrumentMode('equity'));
+  await expect(page.locator('#dashboard .commodity-news')).toBeVisible();
+  await expect(page.locator('#commodity-inventory-outlook')).toBeHidden();
   expect(pageErrors).toEqual([]);
 });
 
@@ -2000,5 +2032,264 @@ test('Home tab keeps Active Signals docked cleanly across symbol switches and co
   await page.locator('#decision-engine-card .verdict-tradeability').click();
   const evBox = await page.locator('#decision-engine-evidence').boundingBox();
   expect(evBox && evBox.x).toBeGreaterThanOrEqual(0);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Price Chart supports 3m, 30m, and 2h intervals and fetches their history', async ({ page }) => {
+  await page.routeWebSocket('**/ws', () => {});
+  const historyRanges = [];
+  await page.route('**/api/history?**', (route) => {
+    const url = new URL(route.request().url());
+    const range = url.searchParams.get('range') || '1m';
+    historyRanges.push(range);
+    const now = Date.now();
+    const stepMs = range === '3m' ? 180000 : range === '30m' ? 1800000 : 7200000;
+    return route.fulfill({
+      json: [
+        { t: now - 2 * stepMs, o: 24780, h: 24805, l: 24775, c: 24795, v: 100 },
+        { t: now - stepMs, o: 24795, h: 24815, l: 24790, c: 24810, v: 120 },
+        { t: now, o: 24810, h: 24825, l: 24800, c: 24820, v: 90 },
+      ],
+    });
+  });
+
+  const pageErrors = await openDashboard(page);
+  await page.evaluate(() => {
+    window.setDashboardInstrumentMode('equity');
+    window.parseAndRender(JSON.stringify({
+      symbol: 'NIFTY', expiry: '31-DEC-2099', spot: 24815, atm: 24800,
+      maxPain: 24800, ceWall: 24900, peWall: 24700,
+      chain: [{ strike: 24800, ceLTP: 110, peLTP: 95, ceOI: 10000, peOI: 12000 }],
+      greeks: [{ strike: 24800, cTheta: -10, pTheta: -10, netGEX: 1000 }],
+      lastUpdated: new Date().toISOString(),
+    }));
+  });
+
+  await page.evaluate(() => window.openPriceChartModal());
+  const modal = page.locator('#price-chart-modal');
+  await expect(modal).toHaveClass(/open/);
+
+  const rangeSelect = modal.locator('#pc-range-select');
+  const optionValues = await rangeSelect.locator('option').evaluateAll((opts) => opts.map((o) => o.value));
+  expect(optionValues).toEqual(['1m', '3m', '5m', '15m', '30m', '1h', '2h', '4h', '1d', 'all']);
+
+  for (const tf of ['3m', '30m', '2h']) {
+    await rangeSelect.selectOption(tf);
+    await expect(rangeSelect).toHaveValue(tf);
+    await expect.poll(() => historyRanges.includes(tf)).toBe(true);
+  }
+  expect(pageErrors).toEqual([]);
+});
+
+test('Home mini-chart and Price Chart keep top info and canvas DOM stable on partial ticks', async ({ page }) => {
+  await page.routeWebSocket('**/ws', () => {});
+  await page.route('**/api/history?**', (route) => {
+    const now = Date.now();
+    return route.fulfill({
+      json: [
+        { t: now - 120000, o: 24780, h: 24805, l: 24775, c: 24795, v: 100 },
+        { t: now - 60000, o: 24795, h: 24825, l: 24790, c: 24815, v: 120 },
+      ],
+    });
+  });
+
+  const pageErrors = await openDashboard(page);
+  await page.evaluate(() => {
+    window.setDashboardInstrumentMode('equity');
+    window.parseAndRender(JSON.stringify({
+      symbol: 'NIFTY', expiry: '31-DEC-2099', spot: 24815, atm: 24800,
+      dayOpen: 24760, dayHigh: 24840, dayLow: 24740,
+      maxPain: 24800, ceWall: 24900, peWall: 24700, syntheticBasis: 14.2,
+      chain: [{ strike: 24800, ceLTP: 110, peLTP: 95, ceOI: 10000, peOI: 12000, ceVol: 500, peVol: 600 }],
+      greeks: [{ strike: 24800, cTheta: -10, pTheta: -10, netGEX: 1000 }],
+      lastUpdated: new Date().toISOString(),
+    }));
+  });
+
+  const homeStability = await page.evaluate(() => {
+    const canvasBefore = document.getElementById('verdict-mini-chart-canvas');
+    const stageBefore = document.querySelector('#verdict-mini-chart .verdict-mini-chart-stage')?.getBoundingClientRect();
+    window.parseAndRender(JSON.stringify({
+      symbol: 'NIFTY', expiry: '31-DEC-2099', spot: 24820, atm: 24800,
+      chain: [], greeks: [], lastUpdated: new Date().toISOString(),
+    }));
+    const canvasAfter = document.getElementById('verdict-mini-chart-canvas');
+    const stageAfter = document.querySelector('#verdict-mini-chart .verdict-mini-chart-stage')?.getBoundingClientRect();
+    const metaText = document.querySelector('#verdict-mini-chart .verdict-mini-chart-meta')?.textContent || '';
+    return {
+      canvasPreserved: canvasBefore === canvasAfter,
+      heightDelta: Math.abs((stageBefore?.height || 0) - (stageAfter?.height || 0)),
+      metaText,
+    };
+  });
+  expect(homeStability.canvasPreserved).toBe(true);
+  expect(homeStability.heightDelta).toBeLessThanOrEqual(1);
+  expect(homeStability.metaText).toContain('24,840');
+  expect(homeStability.metaText).toContain('Syn +14.2');
+
+  await page.evaluate(() => window.openPriceChartModal());
+  const modal = page.locator('#price-chart-modal');
+  await expect(modal).toHaveClass(/open/);
+  await expect(modal.locator('#pc-market-meta')).toBeVisible();
+
+  const modalStability = await page.evaluate(() => {
+    const primaryBefore = document.querySelector('#price-chart-context-grid [data-fc="primary"]');
+    const canvasBefore = document.getElementById('price-chart-canvas');
+    window.parseAndRender(JSON.stringify({
+      symbol: 'NIFTY', expiry: '31-DEC-2099', spot: 24825, atm: 24800,
+      chain: [], greeks: [], lastUpdated: new Date().toISOString(),
+    }));
+    const primaryAfter = document.querySelector('#price-chart-context-grid [data-fc="primary"]');
+    const canvasAfter = document.getElementById('price-chart-canvas');
+    const metaEl = document.getElementById('pc-market-meta');
+    return {
+      primaryCardPreserved: primaryBefore === primaryAfter,
+      canvasPreserved: canvasBefore === canvasAfter,
+      metaHidden: Boolean(metaEl?.hidden),
+      metaText: metaEl?.textContent || '',
+    };
+  });
+  expect(modalStability.primaryCardPreserved).toBe(true);
+  expect(modalStability.canvasPreserved).toBe(true);
+  expect(modalStability.metaHidden).toBe(false);
+  expect(modalStability.metaText).toContain('24,840');
+  expect(pageErrors).toEqual([]);
+});
+
+test('Commodity Home tab mounts news at the bottom with inventory outlook and hides it on other tabs', async ({ page }) => {
+  await page.routeWebSocket('**/ws*', () => {});
+  await page.route('**/api/commodities/**', (route) => {
+    const url = route.request().url();
+    if (url.includes('/api/commodities/symbols')) {
+      return route.fulfill({ json: { symbols: ['CRUDEOIL'] } });
+    }
+    if (url.includes('/api/commodities/quote')) {
+      return route.fulfill({
+        json: {
+          provider: 'SMARTAPI',
+          symbol: 'CRUDEOIL',
+          quote: {
+            Underlying: 'CRUDEOIL', Contract: 'CRUDEOIL20JUL26FUT',
+            LTP: 6012, Change: 45, PctChange: 0.75, LotSize: 100,
+            Expiry: '20-Jul-2026', Open: 5980, High: 6030, Low: 5960,
+            Volume: 12000, OI: 8400,
+          },
+        },
+      });
+    }
+    if (url.includes('/api/commodities/option-chain')) {
+      return route.fulfill({
+        json: {
+          provider: 'SMARTAPI',
+          symbol: 'CRUDEOIL',
+          expiry: '20JUL2026',
+          expiries: ['20JUL2026'],
+          chain: {
+            symbol: 'CRUDEOIL',
+            expiry: '20JUL2026',
+            spot: 6012,
+            atm_strike: 6000,
+            strike_step: 50,
+            lot_size: 100,
+            rows: [
+              { strike: 6000, type: 'CE', oi: 800, oi_change: 50, ltp: 62, net_change: -4, volume: 200 },
+              { strike: 6000, type: 'PE', oi: 1100, oi_change: 220, ltp: 60, net_change: -7.5, volume: 250 },
+            ],
+          },
+          analysis: {
+            verdict: 'BULLISH',
+            confidence: 70,
+            evidence_coverage: 80,
+            put_call_oi_ratio: 1.38,
+            active_signals: [{ id: 'regime:long', text: 'Long Build-up', severity: 'ok' }],
+          },
+        },
+      });
+    }
+    if (url.includes('/api/commodities/news')) {
+      const requestedSymbol = new URL(url).searchParams.get('symbol') || 'CRUDEOIL';
+      return route.fulfill({
+        json: {
+          symbol: requestedSymbol,
+          source: 'GDELT',
+          items: [
+            { title: `${requestedSymbol} rallies on tightening supply outlook`, url: 'https://example.com/1', source: 'Reuters', published_at: new Date().toISOString() },
+            { title: 'Refinery runs tick higher ahead of peak demand', url: 'https://example.com/2', source: 'Bloomberg', published_at: new Date().toISOString() },
+            { title: 'OPEC output discipline steady in latest survey', url: 'https://example.com/3', source: 'WSJ', published_at: new Date().toISOString() },
+          ],
+        },
+      });
+    }
+    if (url.includes('/api/commodities/inventory')) {
+      return route.fulfill({
+        json: {
+          symbol: 'CRUDEOIL',
+          report_date: '2026-12-11',
+          release_date: '2026-12-16',
+          actual: -3200,
+          expected: -1500,
+          previous: -900,
+          surprise: -1700,
+          week_over_week_change: -3200,
+          outlook: 'Bullish',
+          unit: 'thousand barrels',
+        },
+      });
+    }
+    return route.fulfill({ json: {} });
+  });
+
+  const pageErrors = await openDashboard(page);
+  await page.evaluate(() => window.setDashboardInstrumentMode('commodity'));
+
+  const newsCard = page.locator('#dashboard > .market-header-grid > .commodity-news');
+  await expect(newsCard).toBeVisible();
+  await expect(newsCard).toContainText('CRUDEOIL rallies on tightening supply outlook');
+  await expect(newsCard.locator('#commodity-inventory-outlook')).toBeVisible();
+  await expect(newsCard.locator('#commodity-inventory-summary')).toContainText('Positive');
+  await expect(newsCard.locator('#commodity-inventory-summary')).toHaveAttribute('data-tone', 'bullish');
+
+  const toggle = newsCard.locator('#commodity-news-toggle');
+  await expect(toggle).toBeVisible();
+  await expect(toggle).toContainText('Show all 3 stories');
+  await toggle.click();
+  await expect(toggle).toContainText('Show less');
+
+  const [headerBox, shortHorizonBox, newsBox, techBox] = await Promise.all([
+    page.locator('#dashboard > .market-header-grid').boundingBox(),
+    page.locator('#decision-short-horizon-dock').boundingBox(),
+    newsCard.boundingBox(),
+    page.locator('#home-technical-analysis').boundingBox(),
+  ]);
+  expect(newsBox.y).toBeGreaterThanOrEqual(shortHorizonBox.y + shortHorizonBox.height - 1);
+  expect(newsBox.width).toBeGreaterThanOrEqual(headerBox.width - 2);
+  if (techBox && techBox.height > 0) {
+    expect(techBox.y).toBeGreaterThanOrEqual(newsBox.y + newsBox.height - 1);
+  }
+
+  for (const dest of ['market', 'analytics', 'trade']) {
+    await page.locator(`button[data-primary-nav="${dest}"]`).click();
+    await expect(newsCard).toBeHidden();
+  }
+  await page.locator('button[data-primary-nav="home"]').click();
+  await expect(newsCard).toBeVisible();
+
+  await page.evaluate(() => {
+    window.setDashboardInstrumentMode('equity');
+    window.parseAndRender(JSON.stringify({
+      symbol: 'NIFTY', expiry: '31-DEC-2099', spot: 24800, atm: 24800,
+      chain: [{
+        strike: 24800, ceBid: 9, ceAsk: 11, peBid: 19, peAsk: 21,
+        ceLTP: 10, peLTP: 20, ceOI: 1000, peOI: 1200, ceVolChg: 5, peVolChg: 4,
+      }],
+      greeks: [], lastUpdated: new Date().toISOString(),
+    }));
+  });
+  await expect(page.locator('#dashboard > .market-header-grid > .commodity-news')).toBeVisible();
+  await expect(page.locator('#dashboard > .market-header-grid > .commodity-news')).toContainText('NIFTY rallies on tightening supply outlook');
+  await expect(page.locator('#commodity-inventory-outlook')).toBeHidden();
+  await page.evaluate(() => window.setDashboardInstrumentMode('commodity'));
+  await expect(page.locator('#dashboard > .market-header-grid > .commodity-news')).toBeVisible();
+  await expect(page.locator('#dashboard > .market-header-grid > .commodity-news')).toContainText('CRUDEOIL rallies on tightening supply outlook');
   expect(pageErrors).toEqual([]);
 });

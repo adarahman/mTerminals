@@ -39,6 +39,7 @@ from decision.signal_builder import (
     score_pcr, score_capital_flow, score_engine_bias, score_futures,
     score_vix, score_iv_crush, score_max_pain, score_oi_velocity,
     score_walls, score_smart_money,
+    has_oi_price_evidence,
     verdict_pcr, verdict_iv, verdict_dte,
     _expiry_short_covering_alert,
     _price_action_confirmation,
@@ -52,7 +53,7 @@ from decision.signal_builder import (
     emit_volume_price_signal,
 )
 from oi.capital_metrics import compute_chain_metrics
-from decision.basic_scores import effective_pcr
+from decision.basic_scores import effective_pcr, score_atm_bias_basket
 from decision.confidence import derive_bias, compute_confidence
 from decision.evidence import (
     DECISION_EVIDENCE_LABELS,
@@ -133,7 +134,9 @@ class DecisionEngine:
         # ── Sub-scores  (all in [-1, +1]; positive = bullish) ─────────────────
         eff_pcr, pcr_flow_meta = effective_pcr(total_pcr, getattr(er, "master", None))
         pcr_score  = score_pcr(eff_pcr)
-        bias_score = score_engine_bias(bias_str)
+        bias_score = score_atm_bias_basket(
+            getattr(er, "master", None), spot, strike_step, bias_str
+        )
         fut_score  = score_futures(fut_signal, basis)
         vix_tag    = score_vix(india_vix, out)
         score_iv_crush(india_vix, fut_signal, out)
@@ -161,7 +164,11 @@ class DecisionEngine:
         capital_flow_available = total_premium_locked > 0
         capital_flow_score = (
             score_capital_flow(
-                capital_summary["net_capital_flow"], total_premium_locked
+                capital_summary.get(
+                    "directional_capital_flow",
+                    capital_summary["net_capital_flow"],
+                ),
+                total_premium_locked,
             )
             if capital_flow_available else 0.0
         )
@@ -270,7 +277,7 @@ class DecisionEngine:
             OVERSOLD_SUPPORT_KEY: OVERSOLD_SUPPORT_WEIGHT if oversold_triggered else 0.0,
         }
         availability = {
-            "oi_velocity": vel_df is not None and not getattr(vel_df, "empty", False),
+            "oi_velocity": has_oi_price_evidence(vel_df),
             # A valid futures quote with flat OI is neutral evidence, not a
             # missing required input. Only absence of futures OI degrades.
             "futures": futures_oi > 0,
@@ -290,7 +297,9 @@ class DecisionEngine:
             OVERSOLD_SUPPORT_KEY: float(oversold_support["score"]),
         }
         labels = DECISION_EVIDENCE_LABELS
-        required = {"pcr", "engine_bias", "futures", "max_pain"}
+        required = {"pcr", "engine_bias", "futures"}
+        if max_pain_active:
+            required.add("max_pain")
         evidence = aggregate_evidence(
             weights=weights,
             scores=score_map,
@@ -458,8 +467,10 @@ class DecisionEngine:
             composite, conflict, vix_tag, pos, neg, dte, pcr_score, oi_score, sm_score,
             evidence_coverage=out.evidence_coverage / 100.0,
             critical_inputs_missing=critical_missing)
-        out.confidence = max(0, min(95,
-            out.confidence + price_action["confidenceAdjustment"]
+        base_confidence = out.confidence
+        confidence_cap = 35 if critical_missing else 40 if conflict else 95
+        out.confidence = max(0, min(confidence_cap, 40 if conflict else 95,
+            base_confidence + price_action["confidenceAdjustment"]
             + volume_price["confidenceAdjustment"]))
 
         # Canonical confidence provenance, including the separate
@@ -470,6 +481,8 @@ class DecisionEngine:
             "evidenceCoverage": out.evidence_coverage,
             "conflict": conflict,
             "criticalInputsMissing": critical_missing,
+            "baseConfidence": base_confidence,
+            "confidenceCap": min(confidence_cap, 40 if conflict else 95),
             "priceActionAdjustment": price_action["confidenceAdjustment"],
             "volumePriceAdjustment": volume_price["confidenceAdjustment"],
             "positiveContributors": pos,

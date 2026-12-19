@@ -6,15 +6,15 @@ from collections.abc import Mapping
 
 
 # Intraday directional baseline weights across active evidence factors.
-# Empirical validation across 53 symbol-days showed PCR, futures positioning,
-# and ATM combined bias drive the highest directional accuracy, while noisy
-# cumulative capital flow and threshold-muted OI velocity carry smaller weights.
+# Heuristic allocation: PCR, engine bias and capital flow share 51% of the
+# baseline. Futures receive 30% and intraday OI velocity 15%. Active weights
+# are renormalized after expiry and availability checks.
 DECISION_EVIDENCE_WEIGHTS = {
-    "pcr": 0.28,
-    "futures": 0.26,
-    "engine_bias": 0.24,
-    "oi_velocity": 0.10,
-    "capital_flow": 0.08,
+    "futures": 0.30,
+    "pcr": 0.24,
+    "engine_bias": 0.20,
+    "oi_velocity": 0.15,
+    "capital_flow": 0.07,
     "max_pain": 0.04,
 }
 
@@ -29,6 +29,16 @@ DECISION_EVIDENCE_LABELS = {
     "engine_bias": "Combined market bias",
     "max_pain": "Max-pain gravity",
     "oversold_oi_support": "Oversold + OI Support",
+}
+
+DECISION_EVIDENCE_RATIONALE = {
+    "futures": "Price and open-interest positioning provide a directional cross-check.",
+    "pcr": "Put/call positioning gives broader context, adjusted for option buying when available.",
+    "engine_bias": "Nearby strikes smooth the combined market view across the ATM basket.",
+    "oi_velocity": "Recent changes in nearby open interest help identify shifts in positioning.",
+    "capital_flow": "Premium-weighted positioning adds context on the size of the flow.",
+    "max_pain": "Expiry-related price attraction is considered only within two days of expiry.",
+    "oversold_oi_support": "RSI and put-wall positioning provide a situational support check.",
 }
 
 
@@ -69,7 +79,7 @@ def aggregate_evidence(
             active_total_weight += weight
             if available:
                 available_weight += weight
-        if not available:
+        if not available and weight > 0.0:
             missing.append(key)
 
     norm_denom = available_weight if (normalize and available_weight > 0.0) else 1.0
@@ -99,6 +109,7 @@ def aggregate_evidence(
         contributors.append({
             "key": key,
             "label": labels.get(key, key),
+            "rationale": DECISION_EVIDENCE_RATIONALE.get(key, ""),
             "available": available,
             "baseWeight": round(base_weight * 100, 1),
             "weight": round(effective_weight * 100, 1),

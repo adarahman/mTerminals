@@ -33,9 +33,13 @@ class ServerRoutes:
     paper_import_broker: Callable[..., Any] | None = None
     currency_quote: Callable[..., Any] | None = None
     currency_option_chain: Callable[..., Any] | None = None
+    market_breadth: Callable[..., Any] | None = None
+    equity_quote: Callable[..., Any] | None = None
+    equity_financials: Callable[..., Any] | None = None
     short_horizon_calibration: Callable[..., Any] | None = None
     chain_replay: Callable[..., Any] | None = None
     broker_external_sync: Callable[..., Any] | None = None
+    historical_experience: Callable[..., Any] | None = None
 
 class HttpRouteHandlers:
     """Adapt HTTP requests to injected server services."""
@@ -55,6 +59,8 @@ class HttpRouteHandlers:
         symbols,
         commodity_prices=None,
         currency_rates=None,
+        market_breadth=None,
+        equity_quote=None,
         live_trading_enabled: bool = False,
         kill_switch_active: Callable[[], bool] | None = None,
         account_guard: Callable[[], Any] | None = None,
@@ -71,6 +77,8 @@ class HttpRouteHandlers:
         self._symbols = symbols
         self._commodity_prices = commodity_prices
         self._currency_rates = currency_rates
+        self._market_breadth = market_breadth
+        self._equity_quote = equity_quote
         self._live_trading_enabled = bool(live_trading_enabled)
         self._kill_switch_active = kill_switch_active or (lambda: False)
         self._account_guard = account_guard or (lambda: None)
@@ -86,6 +94,24 @@ class HttpRouteHandlers:
         if self._currency_rates is None:
             return web.json_response({"error": "Currency rates are not configured."}, status=501)
         return await self._currency_rates.option_chain(request)
+
+    async def market_breadth(self, request):
+        from aiohttp import web
+        if self._market_breadth is None:
+            return web.json_response({"error": "Market breadth is not configured."}, status=501)
+        return await self._market_breadth.breadth(request)
+
+    async def equity_quote(self, request):
+        from aiohttp import web
+        if self._equity_quote is None:
+            return web.json_response({"error": "Equity quote API is not configured."}, status=501)
+        return await self._equity_quote.quote(request)
+
+    async def equity_financials(self, request):
+        from aiohttp import web
+        if self._equity_quote is None:
+            return web.json_response({"error": "Equity financials API is not configured."}, status=501)
+        return await self._equity_quote.financials(request)
 
 
     async def spot_history(self, request):
@@ -677,6 +703,50 @@ class HttpRouteHandlers:
             request,
             default_symbol=self._default_symbol(),
         )
+
+    async def historical_experience(self, request):
+        """Read-only empirical analogue outcomes for the current setup."""
+        import asyncio
+
+        from aiohttp import web
+
+        from backtest.historical_experience import query_historical_experience
+
+        q = request.query
+        symbol = str(q.get("symbol") or self._default_symbol() or "").strip().upper()
+        action_type = str(q.get("action_type") or "WAIT").strip().upper()
+        bias = str(q.get("bias") or "NEUTRAL").strip().upper()
+        regime = str(q.get("regime") or "Indeterminate").strip()
+        traps = str(q.get("traps") or "").strip()
+        pa_state = str(q.get("pa_state") or "").strip()
+
+        def _opt_int(val):
+            if val is None or str(val).strip() == "":
+                return None
+            try:
+                return int(float(val))
+            except (TypeError, ValueError):
+                return None
+
+        dte = _opt_int(q.get("dte"))
+        confidence = _opt_int(q.get("confidence"))
+        try:
+            payload = await asyncio.to_thread(
+                query_historical_experience,
+                symbol,
+                action_type=action_type,
+                bias=bias,
+                regime=regime,
+                dte=dte,
+                confidence=confidence,
+                traps=traps,
+                pa_state=pa_state,
+            )
+        except Exception as exc:
+            return web.json_response(
+                {"error": f"Historical experience unavailable: {exc}"}, status=502
+            )
+        return web.json_response(payload)
 
     async def broker_external_sync(self, request):
         """Read or update external/split-broker P&L & open lots (e.g. Groww)."""

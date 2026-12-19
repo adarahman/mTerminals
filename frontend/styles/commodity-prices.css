@@ -16,15 +16,21 @@ body.commodity-mode #dashboard{display:block!important;}
 .symbol-switch-banner{display:flex;align-items:center;gap:9px;margin:0 0 10px;padding:9px 12px;border:1px solid color-mix(in srgb,var(--warn) 32%,var(--border));border-radius:var(--radius-sm,6px);background:color-mix(in srgb,var(--warn) 8%,var(--bg-1));color:var(--text-secondary);font-size:var(--fs-xs);line-height:1.4;}
 .symbol-switch-indicator{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 3px color-mix(in srgb,var(--warn) 14%,transparent);animation:symbol-switch-pulse 1.5s ease-in-out infinite;}
 @keyframes symbol-switch-pulse{50%{opacity:.4;}}
-body.commodity-mode #dashboard>*:not(#symbol-switch-banner):not(.market-header-grid):not(#sec-topbar):not(#sec-decision):not(#decision-detail-dock):not(#decision-risk-plan-dock):not(#commodity-dashboard-slot):not(.commodity-price-card):not(.dashboard-workspace):not(.analytics-overview){display:none!important;}
+body.commodity-mode #dashboard>*:not(#symbol-switch-banner):not(.market-header-grid):not(#sec-topbar):not(#sec-decision):not(#decision-detail-dock):not(#decision-risk-plan-dock):not(#commodity-dashboard-slot):not(.commodity-price-card):not(.dashboard-workspace):not(.analytics-overview):not(.commodity-news){display:none!important;}
 body.commodity-mode #dashboard .dashboard-workspace[hidden]{display:none!important;}
 body.commodity-mode[data-dashboard-destination="analytics"] #dashboard .dashboard-workspace:not([hidden]){display:block!important;}
 .commodity-topbar-status{flex:0 0 auto;min-height:0;margin:0 0 0 auto;text-align:right;white-space:nowrap;font-size:var(--fs-xs);}
+.instrument-mode-stack{display:flex;flex-direction:column;align-items:flex-start;gap:3px;flex:0 0 auto;}
 .instrument-mode-switch{display:flex;gap:2px;padding:3px;background:var(--bg-0);border:1px solid var(--border);border-radius:999px;}
 .instrument-mode-option{display:flex;min-width:0;flex-direction:column;align-items:flex-start;gap:3px;}
 .instrument-mode-switch button{padding:4px 8px;border:0;border-radius:999px;background:transparent;color:var(--text-secondary);font:inherit;font-size:var(--fs-xs);cursor:pointer;white-space:nowrap;}
 .instrument-mode-switch button.active{background:var(--bg-2);color:var(--text-primary);}
 .instrument-mode-switch button:focus-visible{outline:1px solid var(--info);outline-offset:1px;}
+.instrument-subfilter{display:inline-flex;align-items:center;gap:2px;padding:1px 2px;background:var(--bg-0);border:1px solid var(--border);border-radius:999px;}
+.instrument-subfilter button{padding:1px 7px;border:0;border-radius:999px;background:transparent;color:var(--text-tertiary);font:inherit;font-size:10px;line-height:1.4;font-weight:600;letter-spacing:.02em;cursor:pointer;white-space:nowrap;}
+.instrument-subfilter button:hover{color:var(--text-primary);}
+.instrument-subfilter button.active{background:var(--bg-2);color:var(--info);}
+.instrument-subfilter button:focus-visible{outline:1px solid var(--info);outline-offset:1px;}
 .instrument-picker-stack{display:flex;flex-direction:column;align-items:flex-start;align-self:flex-start;gap:3px;flex:0 0 auto;}
 .equity-topbar .instrument-picker-stack,.currency-topbar .instrument-picker-stack,.commodity-topbar .instrument-picker-stack{position:relative;padding-top:0;}
 .instrument-picker-stack .instrument-mode-switch{align-self:flex-start;}
@@ -245,10 +251,20 @@ body.currency-mode #dashboard{display:block!important;}
 body.commodity-mode .equity-momentum-stats{display:none!important;}
 
 .commodity-news{
-  margin-top:12px;
+  display:none;
+  margin:8px 0 20px;
   background:var(--bg-1);
   border:1px solid var(--border);
   border-radius:var(--radius);
+}
+body:not([data-dashboard-destination]) #dashboard > .market-header-grid > .commodity-news,
+body[data-dashboard-destination="home"] #dashboard > .market-header-grid > .commodity-news,
+body:not([data-dashboard-destination]) #dashboard > .commodity-news,
+body[data-dashboard-destination="home"] #dashboard > .commodity-news{
+  display:block;
+}
+#dashboard > .market-header-grid > .commodity-news{
+  margin:0;
 }
 
 .commodity-news summary{
@@ -353,7 +369,7 @@ body.commodity-mode .commodity-prices-content .oi-snap-toolbar{grid-area:tools}
 /* Only the actual grid items span full width — a universal * rule would also
    hit items of inner grids (.oi-snap-grid cards, .oi-snap-toolbar columns)
    and break them. */
-body.commodity-mode .commodity-prices-content>:is(#commodity-inventory-card,#commodity-expiry-holder,#commodity-futures-expiry-holder,#commodity-market-pulse-section,.commodity-news),
+body.commodity-mode .commodity-prices-content>:is(#commodity-inventory-card,#commodity-expiry-holder,#commodity-futures-expiry-holder,#commodity-market-pulse-section),
 body.commodity-mode #commodity-chain-shared :is(#option-chain-table,.dd-empty){grid-column:1/-1}
 @media (max-width:1200px){body.commodity-mode .commodity-prices-content{display:block}}
 

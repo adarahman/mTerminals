@@ -71,13 +71,13 @@ def compute_confidence(
     if vix_tag == "LOW"  and composite > 0:   base +=  5
     if vix_tag in ("VERY_HIGH", "PANIC"):      base -=  8
 
-    # OI velocity confirms (volume-boosted so worth slightly more than before)
+    # Intraday OI velocity confirms real-time strike flow
     if (oi_score < 0 and composite < 0) or (oi_score > 0 and composite > 0):
-        base += 8   # was 7; +1 because oi_score is now volume-confirmed
+        base += 6
 
-    # PCR extreme confirms
-    if (pcr_score >= 0.65 and composite > 0) or (pcr_score <= -0.65 and composite < 0):
-        base += 8
+    # Static PCR already drives composite magnitude and confluence_bonus, so do
+    # not stack an extra PCR-extreme bonus on top (avoids static OI inflation).
+    _ = pcr_score
 
     # `sm_score` remains in the signature for compatibility with callers,
     # but smart-money turnover/OI rankings are descriptive only. They do not

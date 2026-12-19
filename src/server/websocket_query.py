@@ -30,6 +30,7 @@ class WebSocketQueryController:
         current_futures_expiry: Callable[[], str],
         set_futures_expiry: Callable[[str], Any],
         invalidate_market_baseline: Callable[[], Any],
+        symbol_allowed: Callable[[str], bool] | None = None,
     ):
         self._current_symbol = current_symbol
         self._switch_symbol = switch_symbol
@@ -39,12 +40,25 @@ class WebSocketQueryController:
         self._current_futures_expiry = current_futures_expiry
         self._set_futures_expiry = set_futures_expiry
         self._invalidate_market_baseline = invalidate_market_baseline
+        self._symbol_allowed = symbol_allowed
 
     async def apply(self, query: Mapping[str, str]) -> QueryControlResult:
         symbol = query.get("symbol")
         expiry = query.get("expiry")
         if symbol or expiry:
-            self._switch_symbol(symbol or self._current_symbol(), expiry)
+            requested_symbol = symbol or self._current_symbol()
+            if (
+                symbol
+                and self._symbol_allowed is not None
+                and not self._symbol_allowed(symbol)
+            ):
+                logger.warning(
+                    "ignoring unsupported ?symbol=%r on WebSocket connect; keeping %s",
+                    symbol,
+                    self._current_symbol(),
+                )
+            else:
+                self._switch_symbol(requested_symbol, expiry)
 
         data_source = query.get("dataSource")
         if data_source:

@@ -22,7 +22,7 @@ assert.match(source, /price_action_confirmation/,
   'decision evidence must expose the price-action confirmation factor');
 assert.match(source, /volume_price_confirmation/,
   'decision evidence must expose the volume/price confirmation factor');
-assert.match(source, /\['futures', 'Futures positioning', 26\]/,
+assert.match(source, /\['futures', 'Futures positioning'\]/,
   'decision detail must retain a visible futures-positioning row when evidence is missing');
 assert.match(source, /dec\.degraded/, 'decision view must expose degraded state');
 assert.match(source, /dec\.missingInputs/, 'decision view must expose missing inputs');
@@ -102,6 +102,14 @@ assert.match(source, /Minute Impulse &amp; VWAP[\s\S]*1m Move[\s\S]*2m Move[\s\S
   'expanded Short Horizon column 1 must show non-duplicated minute impulse and VWAP metrics');
 assert.doesNotMatch(source, /class="short-horizon-osc-kicker">Momentum &amp; Flow</,
   'expanded Short Horizon body must not repeat Momentum & Flow summary already in the header');
+assert.match(source, /class="short-horizon-layout"[\s\S]*short-horizon-primary-column[\s\S]*short-horizon-osc-column[\s\S]*short-horizon-context-column/,
+  'expanded Short Horizon must use the 2-column primary+osc layout with full-width signals footer');
+assert.doesNotMatch(source, /short-horizon-three-grid/,
+  'expanded Short Horizon must not use the old cramped 3-column outer grid');
+assert.match(panelsCss, /\.short-horizon-layout\{[\s\S]*grid-template-columns:minmax\(0,1fr\) minmax\(0,1\.25fr\)/,
+  'Short Horizon layout must allocate balanced 2-column widths above the full-width context band');
+assert.match(panelsCss, /\.short-horizon-context-column\{[\s\S]*grid-column:1\/-1;/,
+  'Signals & Track Record footer band must span the full Short Horizon width');
 const rendererSrc = fs.readFileSync(new URL('../Dashboard/chain/chain-dashboard-renderer.js', import.meta.url), 'utf8');
 assert.match(rendererSrc, /id="decision-overview-dock"[\s\S]*id="decision-strategy-dock"[\s\S]*id="decision-confirmation-dock"[\s\S]*id="decision-short-horizon-dock"/,
   'short horizon dock must render below mini chart (overview), strategy/context, and confirmation docks');
@@ -493,6 +501,25 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
     'Decision Evidence popup must place factor elements on the left before context',
   );
   assert.match(eqHtml, /verdict-mini-chart-meta/, 'Mini chart must render Vol/OI in .verdict-mini-chart-meta');
+
+  // Sticky mini-chart meta preserves last non-empty metadata across partial live ticks for the same contract
+  const fullMetaHtml = cv._buildMiniChartHtml({
+    symbol: 'NIFTY',
+    spot: 24810,
+    dayOpen: 24750,
+    dayHigh: 24840,
+    dayLow: 24730,
+    syntheticBasis: 12.5,
+    chain: [{ strike: 24800, ceOI: 1000, peOI: 1200, ceVol: 500, peVol: 600 }],
+  });
+  assert.match(fullMetaHtml, /Syn \+12\.5/, 'full snapshot populates mini-chart indications');
+  const partialMetaHtml = cv._buildMiniChartHtml({
+    symbol: 'NIFTY',
+    spot: 24815,
+    chain: [],
+  });
+  assert.match(partialMetaHtml, /24,840[\s\S]*Syn \+12\.5/,
+    'partial tick for same contract preserves top mini-chart metadata without blinking out');
 
   // Key Levels Max Pain tile exposes above/below worth-zero premium summary tooltip
   const mpHtml = cv.renderDecisionBoxHtml({
@@ -1093,6 +1120,81 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
     'renderDashboard must record _lastTopBarSymbol so the next same-symbol tick patches in place');
   assert.match(source, /String\(rawPayload\.symbol \|\| ''\)\.toUpperCase\(\) === String\(d\.symbol \|\| ''\)\.toUpperCase\(\)/,
     'mini-chart history hydration callback must not revert a switched symbol using stale _data');
+
+  // 11. Decision Engine Historical Experience strip + popover + escaping contract
+  const histCtx = vm.createContext({
+    ...formattersMod,
+    ChainView: function ChainView() {},
+    window: { dashboardInstrumentMode: 'equity' },
+    document: { createElement: () => ({ innerHTML: '', content: { querySelector: () => null } }) },
+    localStorage: { getItem: () => null, setItem: () => {} },
+    _shCal: {},
+    app: { ui: {} },
+  });
+  vm.runInContext(`${source}\n${dashboardRenderer}\nthis.ChainView = ChainView;`, histCtx);
+  const histCv = new histCtx.ChainView();
+  const sampleD = {
+    symbol: 'NIFTY',
+    dte: 4,
+    marketRegime: { regime: 'Long Unwinding' },
+  };
+  const sampleDec = {
+    actionType: 'SPREAD_BEAR',
+    bias: 'BEARISH',
+    confidence: 52,
+    market: { regime: 'Long Unwinding' },
+    activeSignals: [{ id: 'wall:pe', text: 'PE wall nearby' }],
+  };
+  const q = histCv._extractHistoricalSetupQuery(sampleD, sampleDec);
+  assert.equal(q.cacheKey, 'NIFTY|SPREAD_BEAR|BEARISH|Long Unwinding|2+|40-59|wall:pe|');
+
+  histCv._histExp = {
+    [q.cacheKey]: {
+      available: true,
+      symbol: 'NIFTY',
+      historyWindow: { tradingDays: 28, minuteBars: 7838 },
+      match: {
+        label: 'SPREAD_BEAR · <img src=x onerror=alert(1)>',
+        exactLabel: 'SPREAD_BEAR · Long Unwinding',
+        spells: 4,
+        days: 3,
+      },
+      spotOutcomes: {
+        '15m': { winRatePct: 44.2, meanSignedPts: -10.73 },
+        '60m': { winRatePct: 30.6, meanSignedPts: -27.02 },
+        eod: { winRatePct: 22.5, meanSignedPts: -56.7 },
+      },
+      strategyOutcomes: {
+        eod: { winRatePct: 0.0, meanPts: -5.62 },
+      },
+      modifiers: [
+        { tone: 'caution', label: 'PE Wall <script>', detail: '38.1% win @ +15m' },
+      ],
+      recentAnalogues: [
+        { date: '2026-12-17', time: '11:42', spot: 25570.45, spot15mPts: -51.05, spotEodPts: -92.1, strategyEodPts: -2.8 },
+      ],
+      verdict: {
+        tone: 'caution" onmouseover="alert(1)',
+        headline: 'Caution <b>test</b>: 44% win (-10.7 pts) @ +15m',
+        summary: 'Matched 4 spell(s)',
+      },
+    },
+  };
+  const histHtml = histCv._buildHistoricalExperienceHtml(sampleD, sampleDec);
+  assert.match(histHtml, /decision-history-strip--neutral/,
+    'hostile verdict tone must be sanitized to safe neutral class');
+  assert.ok(!histHtml.includes('onmouseover="alert'),
+    'hostile verdict tone must not break out of class attribute');
+  histCv._histExp[q.cacheKey].verdict.tone = 'caution';
+  const cautionHistHtml = histCv._buildHistoricalExperienceHtml(sampleD, sampleDec);
+  assert.match(cautionHistHtml, /decision-history-strip--caution/,
+    'clean caution verdict tone must render caution strip modifier');
+  assert.ok(!histHtml.includes('<img') && !histHtml.includes('<script') && !histHtml.includes('<b>test'),
+    'historical experience markup must escape all backend strings');
+  assert.match(histHtml, /id="decision-history-popover"/,
+    'historical experience popover must be mounted for hover/click inspection');
+  assert.match(histHtml, /2026-12-17 11:42/,
+    'recent similar historical instances must render in popover');
 }
 
 console.log('Decision contracts passed');

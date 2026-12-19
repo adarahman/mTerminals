@@ -207,10 +207,29 @@ class UiControls {
   const panelTop = topBarTop + topBarH + STICKY_GAP;
   root.setProperty('--panel-top', panelTop + 'px');
   const decisionPanel = document.getElementById('sec-decision');
-  const decisionPanelBottom = decisionPanel
-    ? decisionPanel.getBoundingClientRect().bottom + STICKY_GAP
-    : panelTop + STICKY_GAP;
-  root.setProperty('--trade-workspace-top', `${Math.max(panelTop + STICKY_GAP, decisionPanelBottom)}px`);
+  const isTradeDest = document.body?.dataset?.dashboardDestination === 'trade';
+  const topAnchors = [
+    topBar,
+    document.getElementById('decision-engine-card'),
+    document.getElementById('decision-detail-dock'),
+    decisionPanel,
+    document.querySelector?.('.market-header-instrument-row'),
+    document.querySelector?.('.market-header-grid'),
+  ].filter(el => el && typeof el.getBoundingClientRect === 'function' && el.getBoundingClientRect().height > 0);
+  const maxAnchorBottom = topAnchors.reduce(
+    (max, el) => Math.max(max, el.getBoundingClientRect().bottom),
+    panelTop
+  );
+  const tradeWorkspaceTop = Math.max(
+    panelTop + STICKY_GAP,
+    Math.ceil(maxAnchorBottom) + STICKY_GAP
+  );
+  root.setProperty('--trade-workspace-top', `${tradeWorkspaceTop}px`);
+  if (document.body?.classList) {
+    const viewportH = typeof window !== 'undefined' ? (window.innerHeight || 0) : 0;
+    const useFlowScroll = Boolean(isTradeDest && viewportH > 0 && tradeWorkspaceTop > viewportH * 0.58);
+    document.body.classList.toggle('trade-flow-scroll', useFlowScroll);
+  }
 
   // The old standalone `.head` bar above the chain table was removed
   // (see DashboardPro.html), so there is no local header height to add
@@ -315,6 +334,10 @@ class UiControls {
 
   this.dashboardDestination = next;
   document.body.dataset.dashboardDestination = next;
+  if(next === 'home') window.syncHomeTechnicalAnalysis?.();
+  if(next === 'trade' && prevDestination !== 'trade' && !this._restoringUiState && !this._preservingJumpReturn && typeof window !== 'undefined' && typeof window.scrollTo === 'function'){
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }
   window.ptPlaceDecisionRiskPlanForDestination?.();
   this._persistNavState();
 

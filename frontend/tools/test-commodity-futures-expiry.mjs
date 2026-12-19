@@ -714,4 +714,174 @@ assert.ok(dockEl.querySelector('#decision-detail-card'), '#decision-detail-card 
   assert.equal(closedSourcePill.textContent, 'AVAILABLE');
 }
 
+{
+  // Per-expiry cache isolation + live WS updates for NEXT contract
+  const cacheCtx = {
+    COMMODITY_SYMBOLS: ['CRUDEOIL', 'SILVER', 'NATURALGAS', 'GOLD'],
+    window: {
+      dashboardInstrumentMode: 'commodity',
+      setInterval() { return 1; },
+      clearInterval() {},
+      setTimeout,
+      clearTimeout,
+    },
+    AbortController,
+    URLSearchParams,
+    Option: context.Option,
+    document: {
+      hidden: false,
+      getElementById() { return null; },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+    },
+  };
+  vm.runInNewContext(`${source}\nglobalThis.CommodityPricesView = CommodityPricesView;`, cacheCtx);
+  const view = new cacheCtx.CommodityPricesView();
+  assert.equal(view.wsStaleThresholdMs, 6000);
+  assert.equal(view.fallbackPollIntervalMs, 2000);
+
+  view.symbol = 'CRUDEOIL';
+  view.futureExpiries = [
+    { which: 'NEAR', expiry: '18-Dec-2026' },
+    { which: 'NEXT', expiry: '19-Jan-2027' },
+  ];
+  view.futureExpiry = '19-Jan-2027';
+  view._refreshQuote = () => {};
+
+  // A NEAR tick arriving while NEXT is selected must not overwrite NEXT's latestQuote.
+  view.applyLiveQuote({
+    symbol: 'CRUDEOIL',
+    provider: 'KOTAK',
+    quote: {
+      Contract: 'CRUDEOIL18DEC26FUT',
+      Underlying: 'CRUDEOIL',
+      Expiry: '18-Dec-2026',
+      LTP: 7453,
+      FutSource: 'KOTAK_WS',
+    },
+  });
+  assert.equal(view.latestQuote, null);
+
+  // A NEXT tick updates latestQuote and populates per-expiry cache.
+  view.applyLiveQuote({
+    symbol: 'CRUDEOIL',
+    provider: 'KOTAK',
+    quote: {
+      Contract: 'CRUDEOIL19JAN27FUT',
+      Underlying: 'CRUDEOIL',
+      Expiry: '19-Jan-2027',
+      LTP: 7441,
+      FutSource: 'KOTAK_WS',
+    },
+  });
+  assert.equal(view.latestQuote?.LTP, 7441);
+  assert.equal(view.latestQuote?.Contract, 'CRUDEOIL19JAN27FUT');
+
+  // Switching symbol back to SILVER and then back to CRUDEOIL preserves NEXT quote.
+  view.applyLiveQuote({
+    symbol: 'SILVER',
+    provider: 'KOTAK',
+    quote: {
+      Contract: 'SILVER05MAR27FUT',
+      Underlying: 'SILVER',
+      Expiry: '05-Mar-2027',
+      LTP: 150101,
+      FutSource: 'KOTAK_WS',
+    },
+  });
+  assert.equal(view._getCachedQuote('CRUDEOIL', '19-Jan-2027')?.quote?.LTP, 7441);
+}
+
+// Verify news resolves the active scrip across equity, currency, and commodity segments.
+{
+  const newsRequests = [];
+  const statusEl = { textContent: '' };
+  const toggleEl = { hidden: true, textContent: '', dataset: {}, addEventListener() {} };
+  const listEl = {
+    children: [],
+    classList: { toggle() {} },
+    replaceChildren(...nodes) { this.children = nodes; },
+    querySelectorAll() { return this.children; },
+  };
+  const invEl = { hidden: false };
+  const mkNode = () => ({
+    textContent: '',
+    href: '',
+    target: '',
+    rel: '',
+    children: [],
+    appendChild(child) { this.children.push(child); },
+  });
+  const newsCtx = {
+    window: {
+      dashboardInstrumentMode: 'equity',
+      commodityActiveSymbol: 'CRUDEOIL',
+      currencyActiveSymbol: 'USDINR',
+      currencyRates: { symbol: 'EURINR' },
+      AppState: { wsState: { symbol: 'RELIANCE' } },
+      location: { origin: 'http://localhost' },
+      setInterval() { return 1; },
+      clearInterval() {},
+      setTimeout() { return 1; },
+      clearTimeout() {},
+    },
+    URL,
+    AbortController,
+    URLSearchParams,
+    Option: context.Option,
+    fetch: async (url) => {
+      newsRequests.push(String(url));
+      const sym = new URL(url, 'http://localhost').searchParams.get('symbol');
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          symbol: sym,
+          source: 'Google News',
+          updated_at: 1700000000,
+          items: [{ title: `${sym} story`, url: 'https://example.com/a', source: 'Wire' }],
+        }),
+      };
+    },
+    document: {
+      hidden: false,
+      createDocumentFragment() {
+        return { children: [], appendChild(c) { this.children.push(c); } };
+      },
+      createElement: mkNode,
+      getElementById(id) {
+        if (id === 'commodity-news-status') return statusEl;
+        if (id === 'commodity-news-list') return listEl;
+        if (id === 'commodity-news-toggle') return toggleEl;
+        if (id === 'commodity-inventory-outlook') return invEl;
+        return null;
+      },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+    },
+  };
+  vm.runInNewContext(`${source}\nglobalThis.newsView = window.commodityPrices;`, newsCtx);
+  const nv = newsCtx.newsView;
+  assert.equal(nv.getActiveNewsSymbol(), 'RELIANCE');
+  await nv.refreshNews();
+  assert.equal(newsRequests.at(-1), '/api/commodities/news?symbol=RELIANCE');
+  assert.ok(statusEl.textContent.startsWith('RELIANCE · 1 recent story'));
+
+  newsCtx.window.dashboardInstrumentMode = 'currency';
+  assert.equal(nv.getActiveNewsSymbol(), 'EURINR');
+  await nv.refreshNews();
+  assert.equal(newsRequests.at(-1), '/api/commodities/news?symbol=EURINR');
+  assert.ok(statusEl.textContent.startsWith('EURINR · 1 recent story'));
+
+  nv._placeInventoryOutlook();
+  assert.equal(invEl.hidden, true);
+
+  newsCtx.window.dashboardInstrumentMode = 'commodity';
+  nv.symbol = 'GOLD';
+  assert.equal(nv.getActiveNewsSymbol(), 'GOLD');
+  await nv.refreshNews();
+  assert.equal(newsRequests.at(-1), '/api/commodities/news?symbol=GOLD');
+  assert.ok(statusEl.textContent.startsWith('GOLD · 1 recent story'));
+}
+
 console.log('Commodity futures expiry selection: passed');

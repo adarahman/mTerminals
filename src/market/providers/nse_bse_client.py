@@ -1115,6 +1115,46 @@ def dump_bse_to_excel(expiry_str: str = "02 Jul 2026",
 
 # ── 8. __main__ smoke-test ────────────────────────────────────────────────────
 
+def fetch_market_breadth_snapshot() -> dict | None:
+    """Fetch NSE market-wide stocks traded / advances / declines / unchanged counts."""
+    stats_url = _cache_bust(
+        "https://www.nseindia.com/api/NextApi/apiClient?functionName=getMarketStatistics"
+    )
+    stats = nse_request(stats_url, referer="https://www.nseindia.com/market-data/stocks-traded")
+    data = stats.get("data") if isinstance(stats, dict) else None
+    cm = data.get("snapshotCapitalMarket") if isinstance(data, dict) else None
+    if isinstance(cm, dict) and (cm.get("total") or cm.get("advances") or cm.get("declines")):
+        advances = int(cm.get("advances", 0) or 0)
+        declines = int(cm.get("declines", 0) or 0)
+        unchanged = int(cm.get("unchange", cm.get("unchanged", 0)) or 0)
+        total = int(cm.get("total", 0) or 0) or (advances + declines + unchanged)
+        return {
+            "advances": advances,
+            "declines": declines,
+            "unchanged": unchanged,
+            "total": total,
+            "asOnDate": str(data.get("asOnDate") or data.get("timestamp") or ""),
+        }
+
+    adv_url = _cache_bust("https://www.nseindia.com/api/live-analysis-advance")
+    adv_payload = nse_request(adv_url, referer="https://www.nseindia.com/market-data/advance")
+    adv_node = adv_payload.get("advance") if isinstance(adv_payload, dict) else None
+    counts = adv_node.get("count") if isinstance(adv_node, dict) else None
+    if isinstance(counts, dict) and (counts.get("Total") or counts.get("Advances") or counts.get("Declines")):
+        advances = int(counts.get("Advances", 0) or 0)
+        declines = int(counts.get("Declines", 0) or 0)
+        unchanged = int(counts.get("Unchange", counts.get("Unchanged", 0)) or 0)
+        total = int(counts.get("Total", 0) or 0) or (advances + declines + unchanged)
+        return {
+            "advances": advances,
+            "declines": declines,
+            "unchanged": unchanged,
+            "total": total,
+            "asOnDate": str(adv_payload.get("timestamp") or ""),
+        }
+    return None
+
+
 def fetch_all_indices_snapshot() -> pd.DataFrame:
     """
     Fetch https://www.nseindia.com/api/allIndices and return a normalised

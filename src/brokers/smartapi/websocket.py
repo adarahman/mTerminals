@@ -137,6 +137,12 @@ class SmartTickStream:
         for field in self._PRICE_FIELDS_PAISE:
             if field in tick and tick[field] is not None:
                 tick[field] = tick[field] / 100.0
+        for depth_key in ("best_5_buy_data", "best_5_sell_data"):
+            levels = tick.get(depth_key)
+            if isinstance(levels, list):
+                for entry in levels:
+                    if isinstance(entry, dict) and entry.get("price") is not None:
+                        entry["price"] = entry["price"] / 100.0
         return tick
 
     def _handle_data(self, _wsapp, message):

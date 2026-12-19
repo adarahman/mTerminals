@@ -26,6 +26,8 @@ const checks = [
       && simulator.includes('this.simRenderTable(simGEX')
       && !view.includes('simState')],
   ['option-chain strike action opens the in-page report', sync.includes('openStrikeDetailReportModal(n)')],
+  ['futures investigation report renders top-5 bid/ask and links to chart',
+    view.includes('renderFutures()') && modal.includes('openFuturesDetailReportModal()') && view.includes('openPriceChartModal()')],
   ['production bundle includes report view', build.includes('Dashboard/strike-detail-report-view.js')],
 ];
 

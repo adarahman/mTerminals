@@ -58,6 +58,10 @@ const pages = [
       "PriceChart/pc-order-panel.css",
       "styles/fiidii-report.css",
       "styles/commodity-prices.css",
+      "styles/market-breadth.css",
+      "styles/equity-stock.css",
+      "styles/technical-analysis.css",
+      "styles/equity-financials.css",
     ],
 
     js: [
@@ -123,6 +127,10 @@ const pages = [
         "Dashboard/algo-status.js",
         "Dashboard/backtest-view.js",
         "Dashboard/commodity-prices.js",
+        "Dashboard/market-breadth-view.js",
+        "Dashboard/equity-stock-view.js",
+        "Dashboard/technical-analysis-view.js",
+        "Dashboard/equity-financials-view.js",
       ],
     ],
   },

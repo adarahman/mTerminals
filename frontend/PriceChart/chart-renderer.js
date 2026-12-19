@@ -468,9 +468,12 @@ class ChartRenderer {
   _drawTimeLabels(ctx, range, zoomState, tmap, xScale, PAD, PW, PH, W, H, C, showGrid = true) {
     const LABEL_STEP_MS = {
       '1m': 10 * 60 * 1000,
+      '3m': 30 * 60 * 1000,
       '5m': 60 * 60 * 1000,
       '15m': 60 * 60 * 1000,
+      '30m': 2 * 60 * 60 * 1000,
       '1h': 6 * 60 * 60 * 1000,
+      '2h': 12 * 60 * 60 * 1000,
       '4h': 24 * 60 * 60 * 1000,
       '1d': 14 * 24 * 60 * 60 * 1000,
     };

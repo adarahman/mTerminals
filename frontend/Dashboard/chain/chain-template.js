@@ -52,9 +52,20 @@ ChainView.prototype.renderSymbolOptions = function(active, fnoSymbols, mode) {
 
     let indices = universe.indices || [];
     const stocks = universe.stocks || [];
+    const subFilter = String(window.fnoSubFilter || 'all').toLowerCase();
+    const opt = s => `<option value="${s}"${s===active?' selected':''}>${s}</option>`;
+    if (subFilter === 'indices') {
+      const inList = indices.includes(active);
+      return `${!inList ? `<option value="${active}" selected hidden>${active}</option>` : ''}`
+        + `<optgroup label="Indices">${indices.map(opt).join('')}</optgroup>`;
+    }
+    if (subFilter === 'stocks') {
+      const inList = stocks.includes(active);
+      return `${!inList ? `<option value="${active}" selected hidden>${active}</option>` : ''}`
+        + `<optgroup label="Stocks">${stocks.map(opt).join('')}</optgroup>`;
+    }
     if (!indices.includes(active) && !stocks.includes(active)) indices = [active, ...indices];
 
-    const opt = s => `<option value="${s}"${s===active?' selected':''}>${s}</option>`;
     return `<optgroup label="Indices">${indices.map(opt).join('')}</optgroup>`
       + `<optgroup label="Stocks">${stocks.map(opt).join('')}</optgroup>`
       + `<option value="__other__">Other…</option>`;
@@ -252,10 +263,20 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
             <b id="topbar-syn-basis" class="${synBasisCls}" style="font-size:var(--fs-2xs);">${synBasisVal != null ? `${synBasisVal >= 0 ? '+' : '−'}${fmtN(Math.abs(synBasisVal), 1)}` : ''}</b>
           </span>`;
   const expiryRowHtml = (slotId, extraClass = '') => `<div class="topbar-expiry-row${extraClass ? ` ${extraClass}` : ''}"><span class="expiry-pill-label">Expiry · <b id="dte-display">${Number(d.dte) || 0}d</b></span><span id="${slotId}"></span></div>`;
-  const modeSwitch = `<div class="instrument-mode-switch" role="group" aria-label="Instrument category">
-    <div class="instrument-mode-option"><button type="button" data-mode="equity" class="${mode === 'equity' ? 'active' : ''}" aria-pressed="${mode === 'equity'}" onclick="setDashboardInstrumentMode('equity')">Equity</button></div>
-    <div class="instrument-mode-option"><button type="button" data-mode="commodity" class="${mode === 'commodity' ? 'active' : ''}" aria-pressed="${mode === 'commodity'}" onclick="setDashboardInstrumentMode('commodity')">Commodities</button></div>
-    <div class="instrument-mode-option"><button type="button" data-mode="currency" class="${mode === 'currency' ? 'active' : ''}" aria-pressed="${mode === 'currency'}" onclick="setDashboardInstrumentMode('currency')">Currency</button></div>
+  const fnoSubFilter = String(window.fnoSubFilter || 'all').toLowerCase();
+  const fnoSubFilterHtml = mode === 'equity'
+    ? `<div class="instrument-subfilter" role="group" aria-label="Filter F&amp;O symbols by type">
+      <button type="button" data-subfilter="indices" class="${fnoSubFilter === 'indices' ? 'active' : ''}" aria-pressed="${fnoSubFilter === 'indices'}" onclick="setFnoSubFilter('indices')">Indices</button>
+      <button type="button" data-subfilter="stocks" class="${fnoSubFilter === 'stocks' ? 'active' : ''}" aria-pressed="${fnoSubFilter === 'stocks'}" onclick="setFnoSubFilter('stocks')">Stocks</button>
+    </div>`
+    : '';
+  const modeSwitch = `<div class="instrument-mode-stack">
+    <div class="instrument-mode-switch" role="group" aria-label="Instrument category">
+      <div class="instrument-mode-option"><button type="button" data-mode="equity" class="${mode === 'equity' ? 'active' : ''}" aria-pressed="${mode === 'equity'}" onclick="setDashboardInstrumentMode('equity')">F&amp;O</button></div>
+      <div class="instrument-mode-option"><button type="button" data-mode="stock" class="${mode === 'stock' ? 'active' : ''}" aria-pressed="${mode === 'stock'}" onclick="setDashboardInstrumentMode('stock')">Equity</button></div>
+      <div class="instrument-mode-option"><button type="button" data-mode="commodity" class="${mode === 'commodity' ? 'active' : ''}" aria-pressed="${mode === 'commodity'}" onclick="setDashboardInstrumentMode('commodity')">Commodities</button></div>
+      <div class="instrument-mode-option"><button type="button" data-mode="currency" class="${mode === 'currency' ? 'active' : ''}" aria-pressed="${mode === 'currency'}" onclick="setDashboardInstrumentMode('currency')">Currency</button></div>
+    </div>${fnoSubFilterHtml}
   </div>`;
   if (mode === 'commodity') {
     const commoditySession = d.marketSession
@@ -307,10 +328,11 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
         <div class="topbar-instrument-grid">
         <div class="instrument-picker-stack">
           <div class="active-symbol-pill" title="${escapeHtml(activeSymbol)} · MCX Futures"><select id="symbolSelect" class="symbol symbol-select" title="Select commodity" onchange="onSymbolPicked(this.value)">${this.renderSymbolOptions(activeSymbol, d.fnoSymbols, mode)}</select><span class="symbol-name">MCX Futures</span></div>
+          <button type="button" class="home-technical-link" data-symbol="${escapeHtml(activeSymbol)}" data-mode="commodity" onclick="openTechnicalAnalysisForSymbol(this.dataset.symbol,this.dataset.mode)">Technical Analysis ↗</button>
         </div>
         <div class="commodity-topbar-quote">
           <div class="commodity-topbar-price-row" ${spotChartTrigger}><strong id="commodity-price-ltp" class="commodity-topbar-ltp${commodityDirCls}">${commodityLtpText}</strong><span id="commodity-price-change" class="commodity-price-change commodity-topbar-change${commodityDirCls}">${commodityChgText}</span></div>
-          <div class="commodity-topbar-contract-row"><span id="commodity-futures-expiry-slot" class="commodity-topbar-contract-slot"></span><span class="commodity-topbar-lot">Lot size <b id="commodity-price-lot-size">${commodityLotText}</b></span>${synPillHtml}</div>
+          <div class="commodity-topbar-contract-row"><span id="commodity-futures-expiry-slot" class="commodity-topbar-contract-slot"></span><span class="commodity-topbar-lot">Lot size <b id="commodity-price-lot-size">${commodityLotText}</b></span><button type="button" class="topbar-fut-detail-btn" id="commodity-fut-detail-btn" onclick="event.stopPropagation();openFuturesDetailReportModal()" title="Open Futures Bid/Ask depth &amp; Investigation Report">Bid / Ask</button>${synPillHtml}</div>
         </div>
         </div>
         ${expiryRowHtml('commodity-expiry-slot', 'topbar-commodity-expiry')}
@@ -386,6 +408,7 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
         <span class="symbol-name">${escapeHtml(symbolName)}</span>
 
         </div>
+        <button type="button" class="home-technical-link" data-symbol="${escapeHtml(activeSymbol)}" data-mode="${escapeHtml(mode)}" onclick="openTechnicalAnalysisForSymbol(this.dataset.symbol,this.dataset.mode)">Technical Analysis ↗</button>
       </div>
       <span class="spot-block">
         <span class="spot-row" ${spotChartTrigger}>
@@ -403,9 +426,11 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
             ${isCurrency ? '' : `
             <b id="topbar-future" class="spot-meta-fut-price">${futPriceNum > 0 ? fmtI(futPriceNum) : '—'}</b>
             <b id="topbar-fut-chg" class="${futChgCls}">${futChgPctNum >= 0 ? '+' : ''}${futChgPctNum.toFixed(2)}%</b>`}
+            ${isCurrency ? `<button type="button" class="topbar-fut-detail-btn" onclick="event.stopPropagation();openFuturesDetailReportModal()" title="Open futures market depth">Bid / Ask</button>` : ''}
           </span>
           ${synPillHtml}
           <span class="spot-meta">Lot <b id="topbar-lot-size">${d.lotSize ? Number(d.lotSize).toLocaleString('en-IN') : '—'}</b></span>
+          ${!isCurrency ? `<button type="button" class="topbar-fut-detail-btn" id="equity-fut-detail-btn" onclick="event.stopPropagation();openMarketInvestigation('spot')" title="Open Spot, Futures and Options investigation">Bid / Ask</button>` : ''}
           ${!isCurrency ? (() => {
             const vixDisplay = this._getIndiaVixDisplay(d);
             return `<span class="spot-meta spot-meta-vix" id="topbar-vix" title="${escapeHtml(vixDisplay.title)}">India VIX <b class="decision-vix-value">${vixDisplay.valueHtml}</b></span>`;
@@ -458,12 +483,26 @@ const MINI_CHART_WINDOWS_MS = {
 };
 const MINI_CHART_RANGE_MS = {
   '1m': 60 * 60 * 1000,
+  '3m': 80 * 3 * 60 * 1000,
   '5m': 75 * 5 * 60 * 1000,
   '15m': 25 * 15 * 60 * 1000,
+  '30m': 26 * 30 * 60 * 1000,
   '1h': 32 * 60 * 60 * 1000,
+  '2h': 48 * 2 * 60 * 60 * 1000,
   '4h': 90 * 4 * 60 * 60 * 1000,
   '1d': 90 * 24 * 60 * 60 * 1000,
   'all': Infinity,
+};
+const MINI_CHART_BUCKET_MS = {
+  '1m': 60 * 1000,
+  '3m': 3 * 60 * 1000,
+  '5m': 5 * 60 * 1000,
+  '15m': 15 * 60 * 1000,
+  '30m': 30 * 60 * 1000,
+  '1h': 60 * 60 * 1000,
+  '2h': 2 * 60 * 60 * 1000,
+  '4h': 4 * 60 * 60 * 1000,
+  '1d': 24 * 60 * 60 * 1000,
 };
 const MINI_INDIA_OFFSET_MS = 330 * 60 * 1000;
 
@@ -602,9 +641,44 @@ function renderChartMetaHtml(meta, { rangePrefix = '' } = {}) {
   return `${meta.volOiHtml ? `<div class="verdict-mini-chart-voi">${meta.volOiHtml}</div>` : ''}${rangeHtml}${indicationsHtml}`;
 }
 
+function mergeChartMarketMeta(cache, cacheKey, freshMeta, rawData) {
+  const safeMeta = freshMeta && typeof freshMeta === 'object'
+    ? freshMeta
+    : { volOiHtml: '', dayRange: null, indications: [] };
+  const activeKey = String(cacheKey || '');
+  const nextCache = cache && typeof cache === 'object' && cache.key === activeKey
+    ? cache
+    : { key: activeKey, volOiHtml: '', dayRange: null, indications: [] };
+  const raw = rawData && typeof rawData === 'object' ? rawData : {};
+  const hasFreshIndSource = raw.syntheticBasis != null
+    || Boolean(raw.ivSkewMetrics && raw.ivSkewMetrics.wingSkew25d != null)
+    || raw.pcrContrarian === 'Overbought'
+    || raw.pcrContrarian === 'Oversold';
+  const isPartialSnapshot = !safeMeta.volOiHtml && !safeMeta.dayRange && !hasFreshIndSource;
+  const freshInds = Array.isArray(safeMeta.indications) ? safeMeta.indications : [];
+  const merged = {
+    key: activeKey,
+    volOiHtml: safeMeta.volOiHtml || nextCache.volOiHtml || '',
+    dayRange: safeMeta.dayRange || nextCache.dayRange || null,
+    indications: freshInds.length
+      ? freshInds
+      : ((isPartialSnapshot || (!hasFreshIndSource && nextCache.indications.length && raw.syntheticBasis === undefined && !raw.ivSkewMetrics && !raw.pcrContrarian))
+        ? nextCache.indications
+        : []),
+  };
+  if (cache && typeof cache === 'object') {
+    cache.key = merged.key;
+    cache.volOiHtml = merged.volOiHtml;
+    cache.dayRange = merged.dayRange;
+    cache.indications = merged.indications;
+  }
+  return merged;
+}
+
 if (typeof window !== 'undefined') {
   window.buildChartMarketMeta = buildChartMarketMeta;
   window.renderChartMetaHtml = renderChartMetaHtml;
+  window.mergeChartMarketMeta = mergeChartMarketMeta;
 }
 
 ChainView.prototype._buildMiniChartHtml = function(d, options = {}) {
@@ -687,14 +761,7 @@ ChainView.prototype._buildMiniChartHtml = function(d, options = {}) {
       // so a selected 5m candle marched horizontally every second. Keep
       // one fixed timestamp per interval bucket and update that candle's
       // H/L/C in place; only the first tick of the next bucket advances X.
-      const intervalMs = {
-        '1m': 60 * 1000,
-        '5m': 5 * 60 * 1000,
-        '15m': 15 * 60 * 1000,
-        '1h': 60 * 60 * 1000,
-        '4h': 4 * 60 * 60 * 1000,
-        '1d': 24 * 60 * 60 * 1000,
-      }[chartPrefs.range] || 60 * 1000;
+      const intervalMs = MINI_CHART_BUCKET_MS[chartPrefs.range] || 60 * 1000;
       const bucketStart = Math.floor(Date.now() / intervalMs) * intervalMs;
       if (last && last.t === bucketStart) {
         const open = Number.isFinite(last.o) ? last.o : last.p;
@@ -887,9 +954,11 @@ ChainView.prototype._buildMiniChartHtml = function(d, options = {}) {
       ? computeGammaFlip(d.greeks, d.atm)
       : null;
     const gammaFlipStrike = gammaFlipRes && gammaFlipRes.strike != null ? Number(gammaFlipRes.strike) : null;
-    const chartMeta = buildChartMarketMeta(d, rawPtsForMeta, spotNum);
+    const computedMeta = buildChartMarketMeta(d, rawPtsForMeta, spotNum);
+    if (!this._miniChartMetaCache) this._miniChartMetaCache = { key: '', volOiHtml: '', dayRange: null, indications: [] };
+    const chartMeta = mergeChartMarketMeta(this._miniChartMetaCache, miniChartContextKey, computedMeta, d);
     const rangeConfig = (typeof PRICE_CHART_RANGES !== 'undefined' && PRICE_CHART_RANGES[chartPrefs.range]) || {
-      bucketMs: ({ '1m': 60000, '5m': 300000, '15m': 900000, '1h': 3600000, '4h': 14400000, '1d': 86400000 }[chartPrefs.range] || 60000),
+      bucketMs: (MINI_CHART_BUCKET_MS[chartPrefs.range] || 60000),
       candles: 60,
     };
     const windowStart = series.length ? series[0].t : Date.now() - rangeConfig.bucketMs;
@@ -922,9 +991,7 @@ ChainView.prototype._buildMiniChartHtml = function(d, options = {}) {
       ? 'role="button" tabindex="0" aria-label="Open Commodity Price Chart" title="Open Commodity Price Chart" onclick="if(event.target.closest(\'.verdict-mini-chart-popovers,.max-pain-popover\'))return;openPriceChartModal()" onkeydown="if(event.target.closest(\'.verdict-mini-chart-popovers,.max-pain-popover\'))return;if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();openPriceChartModal();}"'
       : 'role="button" tabindex="0" aria-label="Open Price Chart" title="Open Price Chart" onclick="if(event.target.closest(\'.verdict-mini-chart-popovers,.max-pain-popover\'))return;openPriceChartModal()" onkeydown="if(event.target.closest(\'.verdict-mini-chart-popovers,.max-pain-popover\'))return;if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();openPriceChartModal();}"';
     const metaInner = renderChartMetaHtml(chartMeta);
-    const chartMetaHtml = metaInner
-      ? `<div class="verdict-mini-chart-meta">${metaInner}</div>`
-      : '';
+    const chartMetaHtml = `<div class="verdict-mini-chart-meta"${metaInner ? '' : ' data-empty="true"'}>${metaInner}</div>`;
     return `
       <div id="verdict-mini-chart" class="verdict-mini-chart" data-has-series="${series.length >= 2 ? 'true' : 'false'}" ${chartTrigger}>
         ${chartMetaHtml}
@@ -1050,19 +1117,58 @@ ChainView.prototype.renderMiniChartCanvas = function() {
     renderer.drawLastPriceMarker(renderResult, livePrice, '', markerColor);
 };
 
+ChainView.prototype._patchMiniChartDom = function(dockEl, nextHtml) {
+    if (!dockEl || typeof document === 'undefined') return false;
+    const currentChart = dockEl.querySelector('#verdict-mini-chart');
+    const currentMeta = currentChart && currentChart.querySelector('.verdict-mini-chart-meta');
+    const currentCanvas = currentChart && currentChart.querySelector('#verdict-mini-chart-canvas');
+    if (!currentChart || !currentMeta || !currentCanvas) {
+      dockEl.innerHTML = nextHtml || '';
+      return true;
+    }
+    const template = document.createElement('template');
+    template.innerHTML = String(nextHtml || '').trim();
+    const nextChart = template.content.querySelector('#verdict-mini-chart');
+    const nextMeta = nextChart && nextChart.querySelector('.verdict-mini-chart-meta');
+    if (!nextChart || !nextMeta) {
+      dockEl.innerHTML = nextHtml || '';
+      return true;
+    }
+    currentChart.dataset.hasSeries = nextChart.dataset.hasSeries || 'false';
+    for (const attr of ['aria-label', 'title', 'onclick', 'onkeydown']) {
+      const nextVal = nextChart.getAttribute(attr);
+      if (nextVal != null && currentChart.getAttribute(attr) !== nextVal) {
+        currentChart.setAttribute(attr, nextVal);
+      }
+    }
+    if (nextMeta.hasAttribute('data-empty')) currentMeta.setAttribute('data-empty', 'true');
+    else currentMeta.removeAttribute('data-empty');
+    if (currentMeta.innerHTML !== nextMeta.innerHTML) {
+      currentMeta.innerHTML = nextMeta.innerHTML;
+    }
+    const currentPopovers = currentChart.querySelector('.verdict-mini-chart-popovers');
+    const nextPopovers = nextChart.querySelector('.verdict-mini-chart-popovers');
+    if (nextPopovers) {
+      if (currentPopovers) {
+        const openWrap = currentPopovers.querySelector('.max-pain-hover.popover-open');
+        if (!openWrap && currentPopovers.innerHTML !== nextPopovers.innerHTML) {
+          currentPopovers.innerHTML = nextPopovers.innerHTML;
+        }
+      } else {
+        currentChart.append(nextPopovers);
+      }
+    }
+    return true;
+};
+
 ChainView.prototype.patchCommodityMiniChart = function(d) {
     if (window.dashboardInstrumentMode !== 'commodity') return;
     const current = document.getElementById('verdict-mini-chart');
-    if (!current) return;
+    if (!current || !current.parentElement) return;
     const popoversEl = current.querySelector('.verdict-mini-chart-popovers');
     const keyLevelsHtml = popoversEl ? popoversEl.outerHTML : '';
-    const template = document.createElement('template');
-    template.innerHTML = this._buildMiniChartHtml(d, { keyLevelsHtml }).trim();
-    const chart = template.content.firstElementChild;
-    if (chart) {
-      current.replaceWith(chart);
-      this.renderMiniChartCanvas();
-    }
+    this._patchMiniChartDom(current.parentElement, this._buildMiniChartHtml(d, { keyLevelsHtml }).trim());
+    this.renderMiniChartCanvas();
 };
 
 ChainView.prototype._mergeActiveSignalTimeline = function(d, rawSigs) {
@@ -1278,19 +1384,19 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
     // normalized effective weights (summing active available factors to 100%)
     // plus baseline target weights (`baseWeight`) across the unified model.
     const requiredEvidence = [
-      ['pcr', 'PCR positioning', 28],
-      ['futures', 'Futures positioning', 26],
-      ['engine_bias', 'Combined market bias', 24],
-      ['oi_velocity', 'OI velocity', 10],
-      ['capital_flow', 'Capital flow', 8],
-      ['max_pain', 'Max-pain gravity', 4],
-      ...(!isCommodity ? [['oversold_oi_support', 'Oversold + OI Support', 0]] : []),
+      ['pcr', 'PCR positioning'],
+      ['futures', 'Futures positioning'],
+      ['engine_bias', 'Combined market bias'],
+      ['oi_velocity', 'OI velocity'],
+      ['capital_flow', 'Capital flow'],
+      ['max_pain', 'Max-pain gravity'],
+      ...(!isCommodity ? [['oversold_oi_support', 'Oversold + OI Support']] : []),
     ];
     const visibleContributors = contributors.slice();
     const contributorKeys = new Set(visibleContributors.map(c => c && c.key));
-    requiredEvidence.forEach(([key, label, weight]) => {
+    requiredEvidence.forEach(([key, label]) => {
       if (!contributorKeys.has(key)) {
-        visibleContributors.push({ key, label, weight, available: false });
+        visibleContributors.push({ key, label, available: false });
       }
     });
     // Confirmation factors are deliberately outside the weighted directional
@@ -1484,12 +1590,15 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
             const value = contextOnly
               ? 'Context only'
               : available ? `${contribution > 0 ? '+' : ''}${contribution.toFixed(5)}` : 'Unavailable';
-            const weightTitle = Number.isFinite(baseWeightPct) && baseWeightPct > 0 && baseWeightPct !== weightPct
-              ? ` title="${escapeHtml(`Effective ${weightPct}% (baseline ${baseWeightPct}%)`)}"`
-              : '';
-            return `<div class="decision-engine-evidence-factor-row"${weightTitle}><span class="decision-engine-evidence-factor-name">${escapeHtml(c.label || c.key || 'Evidence')}</span><span class="decision-engine-evidence-factor-value" style="color:${color};">${value}</span><strong class="decision-engine-evidence-factor-weight">${weightPct}%</strong></div>`;
+            const weightTitle = ` title="${escapeHtml([c.rationale, Number.isFinite(baseWeightPct) ? `Baseline ${baseWeightPct}%. Effective ${weightPct}%.` : 'Weight unavailable.'].filter(Boolean).join(' '))}"`;
+            return `<div class="decision-engine-evidence-factor-row"${weightTitle}><span class="decision-engine-evidence-factor-name">${escapeHtml(c.label || c.key || 'Evidence')}</span><span class="decision-engine-evidence-factor-value" style="color:${color};">${value}</span><strong class="decision-engine-evidence-factor-weight">${available ? `${weightPct}%` : '—'}</strong></div>`;
           }).join('')}
             </div>
+            <details class="decision-engine-evidence-reason">
+              <summary>How weights are applied</summary>
+              <p>Baseline weights are heuristic. Available active factors are rescaled to 100%. Expiry and oversold checks can change the allocation. Confirmation factors adjust confidence separately.</p>
+              ${visibleContributors.filter(c => c.role !== 'confirmation' && c.rationale).map(c => `<p><strong>${escapeHtml(c.label)}</strong> · ${escapeHtml(c.rationale)}${c.baseWeight != null ? ` Baseline ${Number(c.baseWeight)}%.` : ''}</p>`).join('')}
+            </details>
           </section>
           <section class="decision-engine-evidence-context" aria-label="Decision context and readiness">
             <div class="decision-engine-evidence-reason">${escapeHtml(visibleTradeabilityReason)}</div>
@@ -1863,8 +1972,8 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
     const actionSubText = enginePickName
       ? (actionLabel.toLowerCase().includes(enginePickName.toLowerCase()) ? '\u00a0' : enginePickName)
       : (waitState ? 'Standby' : 'Signal active');
-    const weightedTotal = visibleContributors.some(c => c && c.role !== 'confirmation' && c.available !== false && Number.isFinite(Number(c.weightedContribution)))
-      ? visibleContributors.reduce((sum, c) => sum + ((c && c.role !== 'confirmation' && c.available !== false && Number.isFinite(Number(c.weightedContribution))) ? Number(c.weightedContribution) : 0), 0)
+    const weightedTotal = visibleContributors.some(c => c && c.role !== 'confirmation' && c.available !== false && c.weightedContribution != null && Number.isFinite(Number(c.weightedContribution)))
+      ? visibleContributors.reduce((sum, c) => sum + ((c && c.role !== 'confirmation' && c.available !== false && c.weightedContribution != null && Number.isFinite(Number(c.weightedContribution))) ? Number(c.weightedContribution) : 0), 0)
       : (Number.isFinite(Number(dec.compositeScore)) ? Number(dec.compositeScore) : null);
     const netScoreText = weightedTotal != null ? `${weightedTotal >= 0 ? '+' : '−'}${Math.abs(weightedTotal).toFixed(2)}` : '—';
     const netScoreColor = weightedTotal == null
@@ -1904,6 +2013,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
         </div>
       </div>
       ${hasTrapWarn ? `<div class="decision-engine-trap-pill" title="${escapeHtml(risk.trapWarn)}">⚠ Trap: ${escapeHtml(risk.trapWarn)}</div>` : ''}`;
+    const historicalExperienceHtml = this._buildHistoricalExperienceHtml(d, dec);
 
     return `
 <!-- Single root wrapper is required here: chain-renderer.js's live-tick
@@ -1949,6 +2059,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
         <div class="verdict-call verdict-bias">${bias}${str?` · <span class="verdict-bias-strength">${str}</span>`:''}${conflict?' ⚡':''}</div>
         ${d.futSignal && d.futSignal !== bias ? `<div class="verdict-fut">Fut: <strong style="color:${biasCls(d.futSignal).includes('bull')?'var(--pos)':biasCls(d.futSignal).includes('bear')?'var(--neg)':'var(--warn)'}">${d.futSignal}</strong></div>` : ''}
         ${decisionEngineCriticalHtml}
+        ${historicalExperienceHtml}
       </div>
       ${(() => {
         const mpVal = d.maxPain != null ? Number(d.maxPain) : null;
@@ -2119,13 +2230,14 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
             <span class="short-horizon-summary-toggle" aria-hidden="true"><span>Details</span><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
           </div>
         </summary>
-      <div class="short-horizon-three-grid">
+      <div class="short-horizon-layout">
       <div class="short-horizon-column short-horizon-primary-column">
       <div class="short-horizon-osc-head">
         <span class="short-horizon-osc-kicker">Minute Impulse &amp; VWAP</span>
+        ${shAvailable ? `<span class="short-horizon-comp-badge${shCompression.active || shCompression.expanding ? ' is-active' : ''}">Comp · ${escapeHtml(shCompressionText)}</span>` : ''}
       </div>
       ${shAvailable ? `
-      <div class="short-horizon-grid short-horizon-grid--row-one">
+      <div class="short-horizon-grid" aria-label="Minute impulse and VWAP metrics">
         <div class="short-horizon-metric">
           <span>1m Move</span>
           <strong style="color:${shMoveColor(shPrice.move1mPct)};">${shPct(shPrice.move1mPct)}</strong>
@@ -2140,8 +2252,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
           <span>3m Move</span>
           <strong style="color:${shMoveColor(shPrice.move3mPct)};">${shPct(shPrice.move3mPct)}</strong>
         </div>
-      </div>
-      <div class="short-horizon-grid short-horizon-grid--row-two">
+
         <div class="short-horizon-metric" title="Change in 1-minute velocity">
           <span>Acceleration</span>
           <strong>${shAcceleration >= 0 ? '+' : ''}${shAcceleration.toFixed(3)}%/min²</strong>
@@ -2157,15 +2268,15 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
           <strong>${Number.isFinite(Number(shCompression.range3mPct)) ? `${Number(shCompression.range3mPct).toFixed(2)}%${Number(shCompression.previousRange3mPct) > 0 ? ` / ${Number(shCompression.previousRange3mPct).toFixed(2)}%` : ''}` : '—'}</strong>
         </div>
       </div>
-      ` : (window.dashboardInstrumentMode === 'commodity' ? `
+      ` : `
       <div class="short-horizon-grid short-horizon-grid--unavailable" aria-label="Short horizon data availability">
         <div class="short-horizon-metric"><span>1m Move</span><strong>—</strong></div>
         <div class="short-horizon-metric"><span>2m Move</span><strong>—</strong></div>
         <div class="short-horizon-metric"><span>3m Move</span><strong>—</strong></div>
         <div class="short-horizon-metric"><span>Acceleration</span><strong>—</strong></div>
-        <div class="short-horizon-metric"><span>Fut vs VWAP</span><strong>Unavailable</strong></div>
-        <div class="short-horizon-metric"><span>3m Range</span><strong>Unavailable</strong></div>
-      </div>` : '')}
+        <div class="short-horizon-metric"><span>Fut vs VWAP</span><strong>${window.dashboardInstrumentMode === 'commodity' ? 'Unavailable' : 'Waiting'}</strong></div>
+        <div class="short-horizon-metric"><span>3m Range</span><strong>${window.dashboardInstrumentMode === 'commodity' ? 'Unavailable' : 'Waiting'}</strong></div>
+      </div>`}
       </div>
       <div class="short-horizon-column short-horizon-osc-column">
       ${shHasOsc ? `
@@ -2196,12 +2307,15 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
       <div class="short-horizon-column short-horizon-context-column">
       ${shGlanceChips ? `<div class="short-horizon-glance">${shGlanceChips}</div>` : ''}
       <div class="short-horizon-context-summary">
-        <div class="short-horizon-osc-head">
+        <div class="short-horizon-context-signals">
           <span class="short-horizon-osc-kicker">Signals &amp; Track Record</span>
+          ${shEvidence.length ? `<div class="short-horizon-evidence">${shEvidence.map(e => `<span class="short-horizon-evidence-chip">${escapeHtml(e)}</span>`).join('')}</div>` : '<span class="short-horizon-osc-note">No directional short-horizon triggers active.</span>'}
         </div>
-        ${shEvidence.length ? `<div class="short-horizon-evidence">${shEvidence.map(e => `<span class="short-horizon-evidence-chip">${escapeHtml(e)}</span>`).join('')}</div>` : '<div class="short-horizon-osc-note">No directional short-horizon triggers active.</div>'}
-        ${shCalLine ? `<div class="short-horizon-cal" title="${escapeHtml(shCalTitle)}">${escapeHtml(shCalLine)}</div>` : ''}
-        ${shRepeated && shRepeated.recorded ? `<div class="short-horizon-cal">Recorded range occasions: <strong>${Number(shRepeated.occasionCount) || 0}</strong>${shRepeated.lower != null ? ` (${fmtN(shRepeated.lower, 0)}–${fmtN(shRepeated.upper, 0)})` : ''}</div>` : ''}
+        ${(shCalLine || (shRepeated && shRepeated.recorded)) ? `
+        <div class="short-horizon-context-records">
+          ${shCalLine ? `<span class="short-horizon-cal" title="${escapeHtml(shCalTitle)}">${escapeHtml(shCalLine)}</span>` : ''}
+          ${shRepeated && shRepeated.recorded ? `<span class="short-horizon-cal">Recorded range occasions: <strong>${Number(shRepeated.occasionCount) || 0}</strong>${shRepeated.lower != null ? ` (${fmtN(shRepeated.lower, 0)}–${fmtN(shRepeated.upper, 0)})` : ''}</span>` : ''}
+        </div>` : ''}
       </div>
       </div>
       </div>
@@ -2881,6 +2995,7 @@ ChainView.prototype._ensureShCalibration = function(symbol) {
   if ((cached && Date.now() - (cached._fetchedAt || 0) < 300000)
       || this._shCalInflight[symbol]) return;
   this._shCalInflight[symbol] = true;
+  if (typeof fetch !== 'function') { delete this._shCalInflight[symbol]; return; }
   fetch(`/api/short-horizon/calibration?symbol=${encodeURIComponent(symbol)}`)
     .then(r => (r.ok ? r.json() : null))
     .then(data => {
@@ -2897,6 +3012,207 @@ ChainView.prototype._ensureShCalibration = function(symbol) {
     })
     .catch(() => {})
     .finally(() => { delete this._shCalInflight[symbol]; });
+};
+
+ChainView.prototype._extractHistoricalSetupQuery = function(d, dec) {
+  const symbol = String(d?.symbol || '').trim().toUpperCase();
+  const actionType = String(dec?.actionType || 'WAIT').trim().toUpperCase();
+  const bias = String(dec?.bias || 'NEUTRAL').trim().toUpperCase();
+  const regime = String((dec?.market && dec.market.regime) || (d?.marketRegime && d.marketRegime.regime) || 'Indeterminate').trim();
+  const dte = Number.isFinite(Number(d?.dte)) ? Math.max(0, Math.round(Number(d.dte))) : null;
+  const confidence = Number.isFinite(Number(dec?.confidence)) ? Math.round(Number(dec.confidence)) : 0;
+  const paState = String((dec?.priceActionConfirmation && dec.priceActionConfirmation.state) || '').trim();
+  const trapPrefixes = ['max-pain:pin', 'wall:pe', 'wall:ce', 'range-hang', 'confirmation:oversold-oi-support', 'iv-crush'];
+  const trapsSet = new Set();
+  (Array.isArray(dec?.activeSignals) ? dec.activeSignals : []).forEach((sig) => {
+    const sid = String((sig && sig.id) || '').trim().toLowerCase();
+    for (const prefix of trapPrefixes) {
+      if (sid.startsWith(prefix)) {
+        trapsSet.add(prefix === 'confirmation:oversold-oi-support' ? 'oversold-oi-support' : prefix);
+        break;
+      }
+    }
+  });
+  const traps = [...trapsSet].sort().join(',');
+  const dteBucket = dte == null ? '2+' : dte <= 0 ? '0' : dte === 1 ? '1' : '2+';
+  const confBucket = confidence >= 60 ? '60+' : confidence >= 40 ? '40-59' : '<40';
+  const cacheKey = [symbol, actionType, bias, regime, dteBucket, confBucket, traps, paState].join('|');
+  return { symbol, actionType, bias, regime, dte, confidence, traps, paState, cacheKey };
+};
+
+ChainView.prototype._ensureHistoricalExperience = function(query) {
+  if (!query || !query.symbol || typeof fetch !== 'function') return;
+  this._histExp = this._histExp || {};
+  this._histExpInflight = this._histExpInflight || {};
+  const cached = this._histExp[query.cacheKey];
+  if ((cached && Date.now() - (cached._fetchedAt || 0) < 300000)
+      || this._histExpInflight[query.cacheKey]) return;
+  this._histExpInflight[query.cacheKey] = true;
+  const params = [
+    `symbol=${encodeURIComponent(query.symbol)}`,
+    `action_type=${encodeURIComponent(query.actionType)}`,
+    `bias=${encodeURIComponent(query.bias)}`,
+    `regime=${encodeURIComponent(query.regime)}`,
+    query.dte != null ? `dte=${encodeURIComponent(String(query.dte))}` : '',
+    `confidence=${encodeURIComponent(String(query.confidence))}`,
+    query.traps ? `traps=${encodeURIComponent(query.traps)}` : '',
+    query.paState ? `pa_state=${encodeURIComponent(query.paState)}` : '',
+  ].filter(Boolean).join('&');
+  fetch(`/api/decision/historical-experience?${params}`)
+    .then(r => (r.ok ? r.json() : null))
+    .then(data => {
+      if (data && !data.error) {
+        data._fetchedAt = Date.now();
+        this._histExp[query.cacheKey] = data;
+        this._histExpLastBySymbol = this._histExpLastBySymbol || {};
+        this._histExpLastBySymbol[query.symbol] = data;
+        const payload = (typeof _data !== 'undefined' && _data) ? _data : null;
+        if (payload && String(payload.symbol || '').trim().toUpperCase() === query.symbol
+            && (window.dashboardInstrumentMode || 'equity') === 'equity'
+            && typeof this.refreshDecisionBoxGuarded === 'function') {
+          this.refreshDecisionBoxGuarded(payload);
+        }
+      }
+    })
+    .catch(() => {})
+    .finally(() => { delete this._histExpInflight[query.cacheKey]; });
+};
+
+ChainView.prototype._buildHistoricalExperienceHtml = function(d, dec) {
+  if ((window.dashboardInstrumentMode || 'equity') !== 'equity' || d?._currencyPayload) return '';
+  const query = this._extractHistoricalSetupQuery(d, dec);
+  if (!query.symbol) return '';
+  this._ensureHistoricalExperience(query);
+  const exact = (this._histExp && this._histExp[query.cacheKey]) || null;
+  // A previous setup for this symbol can have different action/regime filters.
+  const hist = exact;
+  if (!hist || hist.available === false) {
+    if (!hist) {
+      return `<div class="decision-history-hover"><button type="button" class="decision-history-strip decision-history-strip--neutral" aria-expanded="false" aria-describedby="decision-history-popover" title="Loading past market analogues for this setup"><span class="decision-history-badge">Past Exp</span><span class="decision-history-headline">Scanning similar past setups…</span></button></div>`;
+    }
+    return '';
+  }
+
+  const rawTone = String(hist?.verdict?.tone || 'neutral').toLowerCase();
+  const toneCls = (rawTone === 'positive' || rawTone === 'caution') ? rawTone : 'neutral';
+  const badgeLabel = toneCls === 'positive' ? 'Past Edge' : toneCls === 'caution' ? 'Past Caution' : 'Past Exp';
+  const match = hist.match || {};
+  const winInfo = hist.historyWindow || {};
+  const spotOutcomes = hist.spotOutcomes || {};
+  const stratOutcomes = hist.strategyOutcomes || {};
+  const modifiers = Array.isArray(hist.modifiers) ? hist.modifiers : [];
+  const analogues = Array.isArray(hist.recentAnalogues) ? hist.recentAnalogues : [];
+  const validation = hist.validation || {};
+
+  const fmtPts = (v) => (v != null && Number.isFinite(Number(v)))
+    ? `${Number(v) >= 0 ? '+' : '−'}${Math.abs(Number(v)).toFixed(1)}`
+    : '—';
+  const ptsTone = (v) => (v != null && Number.isFinite(Number(v)) && Number(v) !== 0)
+    ? (Number(v) > 0 ? 'var(--pos)' : 'var(--neg)')
+    : 'var(--text-secondary)';
+  const fmtWin = (v) => (v != null && Number.isFinite(Number(v))) ? `${Math.round(Number(v))}%` : '—';
+
+  const s15 = spotOutcomes['15m'];
+  const s60 = spotOutcomes['60m'];
+  const sEod = spotOutcomes.eod;
+  const optEod = stratOutcomes.eod;
+  const metaBits = [];
+  if (Number.isFinite(Number(match.spells))) metaBits.push(`${Number(match.spells)} spells`);
+  if (Number.isFinite(Number(match.days))) metaBits.push(`${Number(match.days)}d`);
+  if (optEod && Number.isFinite(Number(optEod.meanPts))) {
+    metaBits.push(`Opt EOD ${fmtPts(optEod.meanPts)}`);
+  } else if (sEod && Number.isFinite(Number(sEod.meanSignedPts))) {
+    metaBits.push(`EOD ${fmtPts(sEod.meanSignedPts)}`);
+  }
+  const metaLabel = metaBits.join(' · ');
+
+  const horizonRows = [['15m', '+15m'], ['30m', '+30m'], ['60m', '+60m'], ['eod', 'EOD']]
+    .map(([key, label]) => {
+      const s = spotOutcomes[key];
+      const o = stratOutcomes[key];
+      if (!s && !o) return '';
+      const sText = s ? `${fmtWin(s.winRatePct)} (${fmtPts(s.meanSignedPts)})` : '—';
+      const oText = o ? `${fmtWin(o.winRatePct)} (${fmtPts(o.meanPts)})` : '—';
+      return `<div class="decision-history-row">
+        <span>${label}</span>
+        <strong style="color:${ptsTone(s?.meanSignedPts)};">${escapeHtml(sText)}${s ? `<small class="decision-history-sample">n=${Number(s.samples) || 0} · ${Number(s.spells) || 0} spells</small>` : ''}</strong>
+        <strong style="color:${ptsTone(o?.meanPts)};">${escapeHtml(oText)}</strong>
+      </div>`;
+    })
+    .filter(Boolean)
+    .join('');
+
+  const modifiersHtml = modifiers.length
+    ? `<div class="decision-history-modifiers">${modifiers.slice(0, 3).map((m) => {
+        const mTone = m?.tone === 'positive' ? 'positive' : m?.tone === 'caution' ? 'caution' : 'neutral';
+        return `<div class="decision-history-mod decision-history-mod--${mTone}"><strong>${escapeHtml(m?.label || 'Context')}</strong><span>${escapeHtml(m?.detail || '')}</span></div>`;
+      }).join('')}</div>`
+    : '';
+
+  const validationRows = [['15m', '+15m'], ['30m', '+30m'], ['60m', '+60m'], ['eod', 'EOD']]
+    .map(([key, label]) => {
+      const v = validation.horizons?.[key];
+      if (!v) return '';
+      const interval = Array.isArray(v.liftInterval95) ? ` · 95% range ${fmtPts(v.liftInterval95[0])} to ${fmtPts(v.liftInterval95[1])}` : ' · 95% range unavailable';
+      return `<div class="decision-history-mod"><strong>${label} · Lift ${escapeHtml(fmtPts(v.lift))} pts</strong><span>Baseline ${escapeHtml(fmtPts(v.baselineMean))} · Setup ${escapeHtml(fmtPts(v.meanMove))} · ${Number(v.spells) || 0} spells / ${Number(v.days) || 0} days${escapeHtml(interval)}</span></div>`;
+    }).filter(Boolean).join('');
+  const validationHtml = validationRows
+    ? `<div class="decision-history-col-title">Walk-forward comparison</div><div class="decision-history-modifiers">${validationRows}</div><div class="decision-history-empty">Prior-day matching; baseline uses the same day and hour. Day-clustered intervals require at least 5 days. Positive lift means a larger signed move than baseline.</div>`
+    : `<div class="decision-history-empty">Walk-forward comparison unavailable until enough prior days and completed outcomes exist.</div>`;
+
+  const analoguesHtml = analogues.length
+    ? analogues.slice(0, 5).map((a) => `
+      <div class="decision-history-analogue-row">
+        <span>${escapeHtml(`${a?.date || ''} ${a?.time || ''}`.trim())}</span>
+        <strong>${a?.spot != null && Number.isFinite(Number(a.spot)) ? fmtI(Number(a.spot)) : '—'}</strong>
+        <strong style="color:${ptsTone(a?.spot15mPts)};">${escapeHtml(fmtPts(a?.spot15mPts))}</strong>
+        <strong style="color:${ptsTone(a?.spotEodPts)};">${escapeHtml(fmtPts(a?.spotEodPts))}</strong>
+        <strong style="color:${ptsTone(a?.strategyEodPts)};">${escapeHtml(fmtPts(a?.strategyEodPts))}</strong>
+      </div>`).join('')
+    : '<div class="decision-history-empty">No spaced spell analogues found for this setup yet.</div>';
+
+  const staleNotice = !exact ? ' (updating for current setup…)' : '';
+
+  return `
+    <div class="decision-history-hover">
+      <button type="button" class="decision-history-strip decision-history-strip--${toneCls}" aria-expanded="false" aria-describedby="decision-history-popover" title="${escapeHtml(hist?.verdict?.summary || 'Click or hover for past similar-setup outcomes')}">
+        <span class="decision-history-badge">${badgeLabel}</span>
+        <span class="decision-history-headline">${escapeHtml(hist?.verdict?.headline || match.label || 'Past history')}${staleNotice}</span>
+        ${metaLabel ? `<span class="decision-history-meta">${escapeHtml(metaLabel)}</span>` : ''}
+        <span class="decision-history-caret" aria-hidden="true">▾</span>
+      </button>
+      <div id="decision-history-popover" class="decision-history-popover" role="tooltip">
+        <div class="decision-history-popover-head">
+          <div>
+            <strong>Past Experience · ${escapeHtml(match.label || 'Setup')}</strong>
+            <small>${escapeHtml(hist?.verdict?.summary || '')}</small>
+          </div>
+          <span class="decision-history-window">Archive ${Number(winInfo.tradingDays) || 0}d · ${Number(winInfo.minuteBars) || 0}m</span>
+        </div>
+        <div class="decision-history-columns">
+          <section class="decision-history-col">
+            <div class="decision-history-col-title">Outcome by Horizon</div>
+            <div class="decision-history-empty">${Number(match.bars) || 0} matched minutes · ${Number(match.spells) || 0} spells · ${Number(match.days) || 0} days</div>
+            <div class="decision-history-empty">${match.spotOutcomeMode === 'spot_change' ? 'Spot up rate and average price change.' : 'Positive directional outcome rate and average signed move.'} Spells may overlap in forward time.</div>
+            <div class="decision-history-empty">Matching uses the criteria shown below. Confidence and price action are context only.</div>
+            <div class="decision-history-table">
+              <div class="decision-history-row decision-history-row--head"><span>Horizon</span><span>${match.spotOutcomeMode === 'spot_change' ? 'Spot up (avg)' : 'Spot positive (avg)'}</span><span>Opt/Spread</span></div>
+              ${horizonRows || '<div class="decision-history-empty">Insufficient forward horizon bars.</div>'}
+            </div>
+            ${validationHtml}
+            ${modifiersHtml}
+          </section>
+          <section class="decision-history-col decision-history-col--right">
+            <div class="decision-history-col-title">Recent Similar Instances</div>
+            <div class="decision-history-analogue-table">
+              <div class="decision-history-analogue-row decision-history-analogue-row--head"><span>Date / Time</span><span>Spot</span><span>+15m</span><span>EOD</span><span>Opt</span></div>
+              ${analoguesHtml}
+            </div>
+          </section>
+        </div>
+        <div class="decision-history-popover-foot">Observation-only · Matched: ${escapeHtml(match.label || '')}${match.priceActionContext && match.priceActionContext !== 'unavailable' ? ` · Current PA: ${escapeHtml(match.priceActionContext)} (context only)` : ''} · Never alters live confidence or action</div>
+      </div>
+    </div>`;
 };
 
 // Compact market-context chips rendered inside the Short Horizon card

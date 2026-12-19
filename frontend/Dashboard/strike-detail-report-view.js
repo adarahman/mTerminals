@@ -1,13 +1,23 @@
 // PDS-03: canonical, single-strike investigation report.
 // The live chain row is the base record; Greeks only enrich it when present.
 class StrikeDetailReportView {
-  constructor() { this.selectedStrike = null; }
+  constructor() {
+    this.selectedStrike = null;
+    this.viewMode = 'strike';
+  }
+
+  _setModalTitle(text) {
+    const title = document.querySelector('#single-strike-detail-modal .oc-modal-title');
+    if (title) title.textContent = text;
+  }
 
   render(strike) {
     const n = Number(strike != null ? strike : this.selectedStrike);
     const root = document.getElementById('strike-detail-report-content');
     if (!root || !Number.isFinite(n)) return false;
+    this.viewMode = 'strike';
     this.selectedStrike = n;
+    this._setModalTitle('🏛️ Single Strike Investigation');
 
     const d = _data || {};
     const row = (d.chain || []).find((r) => Number(r.strike) === n);
@@ -82,8 +92,125 @@ class StrikeDetailReportView {
     return true;
   }
 
-  refresh() { if (this.selectedStrike != null) this.render(this.selectedStrike); }
-  clear() { this.selectedStrike = null; }
+  renderFutures(selectedQuote = null, target = null) {
+    const root = target || document.getElementById('strike-detail-report-content');
+    if (!root) return false;
+    this.viewMode = selectedQuote ? 'futures-picker' : 'futures';
+    this._setModalTitle('🏛️ Futures Investigation');
+
+    const isCommodity = window.dashboardInstrumentMode === 'commodity';
+    const isCurrency = window.dashboardInstrumentMode === 'currency';
+    const d = (isCommodity && window.commodityPrices && typeof window.commodityPrices._toSharedDashboardData === 'function')
+      ? window.commodityPrices._toSharedDashboardData()
+      : (typeof _data !== 'undefined' && _data ? _data : {});
+    const quote = selectedQuote || (isCommodity && window.commodityPrices && window.commodityPrices.latestQuote)
+      || (isCurrency && window.currencyRates && window.currencyRates.latestQuote)
+      || {};
+    const fs = (window.AppState && AppState.feedState) || {};
+    const feedLabel = selectedQuote ? (quote.FutSource || 'Broker') : isCommodity
+      ? ((window.commodityPrices && window.commodityPrices.getEffectiveMarketSession && window.commodityPrices.getEffectiveMarketSession()) || d.marketSession || 'LIVE')
+      : this._feedLabel(fs);
+    const symbol = String(d.symbol || quote.Underlying || '—').toUpperCase();
+    const contract = String(selectedQuote ? quote.Contract : d.futureContract || quote.Contract || (isCommodity ? `${symbol} MCX FUT` : `${symbol} ${d.futuresExpiry || 'NEAR'} FUT`));
+    const expiry = String(selectedQuote ? quote.Expiry || '—' : d.futureExpiry || quote.Expiry || d.expiry || '—');
+    const ltp = selectedQuote ? this._number(quote.LTP) : isCommodity || isCurrency ? this._number(quote.LTP ?? d.spot) : this._number(d.future ?? d.spot);
+    const spot = this._number(selectedQuote ? quote.Spot ?? (isCommodity ? null : d.spot) : d.spot);
+    const chg = selectedQuote ? this._number(quote.Change) : isCommodity || isCurrency ? this._number(quote.Change ?? d.spotChange) : this._number(d.futureChange);
+    const chgPct = selectedQuote ? this._number(quote.PctChange) : isCommodity || isCurrency ? this._number(quote.PctChange ?? d.spotChgPct) : this._number(d.futureChgPct);
+    const basis = selectedQuote ? this._number(quote.Basis) : isCommodity
+      ? (d.syntheticFuture != null && ltp != null ? ltp - Number(d.syntheticFuture) : null)
+      : this._number(d.basis);
+    const openPx = this._number(selectedQuote ? quote.Open : quote.Open ?? d.dayOpen);
+    const highPx = this._number(selectedQuote ? quote.High : quote.High ?? d.dayHigh);
+    const lowPx = this._number(selectedQuote ? quote.Low : quote.Low ?? d.dayLow);
+    const prevClose = this._number(selectedQuote ? quote.PrevClose : quote.PrevClose ?? d.prevClose);
+    const rangePct = highPx != null && lowPx != null && highPx > lowPx && ltp != null
+      ? Math.max(0, Math.min(100, ((ltp - lowPx) / (highPx - lowPx)) * 100))
+      : null;
+
+    const rawDepth = selectedQuote ? quote.Depth || null : quote.Depth || quote.depth || d.futureDepth || d.depth || null;
+    const depth = typeof window.ptNormalizeDepth === 'function' ? window.ptNormalizeDepth(rawDepth, rawDepth) : null;
+    const spread = depth && depth.bidPrice != null && depth.askPrice != null ? Math.max(0, depth.askPrice - depth.bidPrice) : null;
+    const spreadPct = spread != null && ltp ? (spread / ltp) * 100 : null;
+    const totBid = depth && depth.totalBidQty != null ? depth.totalBidQty : (depth?.buy || []).reduce((s, r) => s + (r.qty || 0), 0);
+    const totAsk = depth && depth.totalAskQty != null ? depth.totalAskQty : (depth?.sell || []).reduce((s, r) => s + (r.qty || 0), 0);
+    const totalBook = totBid + totAsk;
+    const bidShare = totalBook > 0 ? Math.round((totBid / totalBook) * 100) : null;
+    const bookBias = bidShare == null ? '—' : bidShare >= 58 ? 'Buyer-heavy book' : bidShare <= 42 ? 'Seller-heavy book' : 'Balanced book';
+    const depthHtml = typeof window.ptRenderMarketDepthHtml === 'function'
+      ? window.ptRenderMarketDepthHtml(depth, { compact: false })
+      : '<div class="mt-depth-empty">Depth unavailable.</div>';
+
+    const regime = (d.marketRegime && typeof d.marketRegime === 'object') ? d.marketRegime : {};
+    const dec = (d.decision && typeof d.decision === 'object') ? d.decision : {};
+    const fiveMin = (quote.FiveMinute && typeof quote.FiveMinute === 'object') ? quote.FiveMinute : null;
+    const stamp = d.lastUpdated ? new Date(d.lastUpdated) : (fs.lastMessageAt ? new Date(fs.lastMessageAt) : null);
+    const asOf = selectedQuote ? 'Retrieved ' + new Date().toLocaleTimeString('en-IN') : d.quoteUpdatedAt
+      || (stamp && !Number.isNaN(stamp.getTime())
+        ? stamp.toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        : '—');
+    const signed = (v, decimals = 2, suffix = '') => {
+      const n = this._number(v);
+      return n == null ? '—' : `${n >= 0 ? '+' : ''}${this._fmt(n, decimals)}${suffix}`;
+    };
+
+    root.innerHTML = `
+      ${selectedQuote ? '' : `<header class="sdr-hero" aria-labelledby="sdr-report-title">
+        <div>
+          <div class="sdr-kicker">${this._escape(symbol)} · ${this._escape(expiry)} · FUTURES</div>
+          <h2 id="sdr-report-title">${this._escape(contract)}</h2>
+          <div class="sdr-sub">LTP ₹${this._fmt(ltp, 2)} · ${signed(chg, 2)} (${signed(chgPct, 2, '%')}) ${selectedQuote ? '' : `<button type="button" class="pt-qp-chart" style="margin-left:8px;font-size:11px;padding:3px 8px;border-radius:4px;border:1px solid var(--border);background:var(--bg-0);color:var(--info);cursor:pointer;" onclick="openPriceChartModal()">📈 Chart</button>`}</div>
+        </div>
+        <div class="sdr-live"><strong>${this._escape(String(feedLabel).replaceAll('_', ' '))}</strong><span>Timestamp ${this._escape(asOf)}</span><span>Lot size ${this._fmt(selectedQuote ? quote.LotSize : d.lotSize ?? quote.LotSize, 0)}</span></div>
+      </header>`}
+      <section class="sdr-section"><h3>Market Depth <span class="sdr-qualifier">Top-5 bid / ask &amp; order-book imbalance</span></h3>
+        <div class="sdr-grid sdr-grid-4" style="margin-bottom:10px;">
+          ${this._metric('Best Bid', depth && depth.bidPrice != null ? `₹${this._fmt(depth.bidPrice, 2)}${depth.bidQty ? ` × ${this._fmt(depth.bidQty, 0)}` : ''}` : null)}
+          ${this._metric('Best Ask', depth && depth.askPrice != null ? `₹${this._fmt(depth.askPrice, 2)}${depth.askQty ? ` × ${this._fmt(depth.askQty, 0)}` : ''}` : null)}
+          ${this._metric('Bid / Ask Spread', spread != null ? `₹${this._fmt(spread, 2)}${spreadPct != null ? ` (${this._fmt(spreadPct, 3)}%)` : ''}` : null)}
+          ${this._metric('Order Book Read', bidShare != null ? `${bidShare}% Bid · ${bookBias}` : bookBias)}
+        </div>
+        ${depthHtml}
+      </section>
+      <section class="sdr-section"><h3>Contract Pricing &amp; Range</h3><div class="sdr-grid sdr-grid-4">
+        ${this._metric('Futures LTP', ltp, 2, '')}
+        ${this._metric(isCommodity ? 'Futures − Syn' : 'Basis (Fut − Spot)', basis != null ? signed(basis, 2) : null)}
+        ${this._metric('Synthetic Future', d.syntheticFuture, 2)}
+        ${this._metric('Spot / Ref', spot, 2)}
+        ${this._metric('Day Open', openPx, 2)}
+        ${this._metric('Day High', highPx, 2)}
+        ${this._metric('Day Low', lowPx, 2)}
+        ${this._metric('Prev Close / Range %', prevClose != null ? `${this._fmt(prevClose, 2)}${rangePct != null ? ` · ${Math.round(rangePct)}%` : ''}` : (rangePct != null ? `${Math.round(rangePct)}%` : null))}
+      </div></section>
+      <section class="sdr-section"><h3>Positioning &amp; Regime</h3><div class="sdr-grid sdr-grid-4">
+        ${this._metric('Volume', this._number(selectedQuote ? quote.Volume : quote.Volume ?? d.quoteVolume), 0)}
+        ${this._metric('Open Interest', this._number(selectedQuote ? quote.OI : quote.OI ?? d.quoteOI ?? d.futOi), 0)}
+        ${this._metric('Session ΔOI %', !selectedQuote && d.futOiChgPct != null ? signed(d.futOiChgPct, 2, '%') : null)}
+        ${this._metric('Market Regime', regime.regime || d.futSignal || 'Indeterminate')}
+        ${this._metric('5m Price Move', fiveMin && fiveMin.available ? signed(fiveMin.price_change, 2) : null)}
+        ${this._metric('5m OI Δ', fiveMin && fiveMin.available ? signed(fiveMin.oi_change, 0) : null)}
+        ${this._metric('5m Vol Δ', fiveMin && fiveMin.available ? signed(fiveMin.volume_change, 0) : null)}
+        ${this._metric('Source', quote.FutSource || d.quoteProvider || d.dataSource || '—')}
+      </div></section>
+      <section class="sdr-section"><h3>Options Structure Context</h3><div class="sdr-grid sdr-grid-4">
+        ${this._metric('Decision Bias', dec.bias ? `${dec.bias}${dec.biasStrength ? ` · ${dec.biasStrength}` : ''}` : 'WAIT')}
+        ${this._metric('Confidence', dec.confidence != null ? `${this._fmt(dec.confidence, 0)}%` : null)}
+        ${this._metric('OI PCR', d.totalPCR, 2)}
+        ${this._metric('ATM IV', d.atmIV != null ? `${this._fmt(d.atmIV, 2)}%` : null)}
+        ${this._metric('Call Wall', d.ceWall, 0)}
+        ${this._metric('Put Wall', d.peWall, 0)}
+        ${this._metric('Max Pain', d.maxPain, 0)}
+        ${this._metric('Option Expiry', d.expiry || '—')}
+      </div></section>`;
+    return true;
+  }
+
+  refresh() {
+    if (this.viewMode === 'futures') return this.renderFutures();
+    if (this.selectedStrike != null) return this.render(this.selectedStrike);
+    return false;
+  }
+  clear() { this.selectedStrike = null; this.viewMode = 'strike'; }
 
   _leg(label, r, p, iv, d) {
     const oi = r[p + 'OI'], chg = r[p + 'ChgOI'], vol = r[p + 'Vol'];

@@ -46,6 +46,28 @@ def test_successful_pipeline_publishes_live_status():
     assert service.in_flight is False
 
 
+def test_empty_pipeline_result_publishes_delayed_status():
+    statuses = []
+
+    async def publish(*args):
+        statuses.append(args)
+
+    service = MarketPipelineService(
+        run_pipeline=lambda: asyncio.sleep(0, result=None),
+        publish_status=publish,
+        pipeline_status={},
+        timeout_seconds=1,
+        delayed_reason=lambda timeout: f"delayed {timeout}",
+        delayed_overlay=lambda: "polling",
+    )
+
+    result = asyncio.run(service.collect(time.monotonic()))
+
+    assert result is None
+    assert statuses == [("DELAYED", "Analytics pipeline returned no snapshot")]
+    assert service.in_flight is False
+
+
 def test_stale_chain_payload_is_published_with_delayed_status():
     statuses = []
     payload = {
@@ -215,6 +237,48 @@ def test_tick_pacer_wakes_for_symbol_switch_and_clears_event():
 
     assert symbol_switch.is_set() is False
     assert tick_activity.is_set() is False
+
+
+def test_tick_pacer_skips_minimum_recompute_floor_on_symbol_switch():
+    async def scenario():
+        symbol_switch = asyncio.Event()
+        symbol_switch.set()
+        pacer = MarketTickPacer(
+            poll_seconds=5.0,
+            minimum_recompute_seconds=2.0,
+            symbol_switch_event=symbol_switch,
+            tick_activity_event=asyncio.Event(),
+        )
+        started = time.monotonic()
+        await pacer.wait(started, pipeline_elapsed=0.01)
+        return time.monotonic() - started, symbol_switch.is_set()
+
+    elapsed, still_set = asyncio.run(scenario())
+    assert elapsed < 0.1
+    assert still_set is False
+
+
+def test_tick_pacer_interrupts_floor_sleep_when_symbol_switches_mid_wait():
+    async def scenario():
+        symbol_switch = asyncio.Event()
+        pacer = MarketTickPacer(
+            poll_seconds=5.0,
+            minimum_recompute_seconds=2.0,
+            symbol_switch_event=symbol_switch,
+            tick_activity_event=asyncio.Event(),
+        )
+
+        async def trigger():
+            await asyncio.sleep(0.05)
+            symbol_switch.set()
+
+        started = time.monotonic()
+        await asyncio.gather(pacer.wait(started, pipeline_elapsed=0.01), trigger())
+        return time.monotonic() - started, symbol_switch.is_set()
+
+    elapsed, still_set = asyncio.run(scenario())
+    assert elapsed < 0.5
+    assert still_set is False
 
 
 def test_tick_pacer_wakes_for_tick_activity_and_clears_event():

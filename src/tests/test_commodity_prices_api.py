@@ -233,11 +233,11 @@ def test_commodity_option_chain_defaults_to_nearest_expiry():
     assert analysis["call_oi_wall"] == 6000
     assert analysis["put_oi_wall"] == 6000
     contributors = {item["key"]: item for item in analysis["evidence_weights"]}
-    assert contributors["pcr"]["baseWeight"] == 28.0
-    assert contributors["pcr"]["weight"] == 51.9
+    assert contributors["pcr"]["baseWeight"] == 24.0
+    assert contributors["pcr"]["weight"] == 44.4
     assert contributors["pcr"]["direction"] == "BULLISH"
-    assert contributors["futures"]["baseWeight"] == 26.0
-    assert contributors["futures"]["weight"] == 48.1
+    assert contributors["futures"]["baseWeight"] == 30.0
+    assert contributors["futures"]["weight"] == 55.6
     assert contributors["futures"]["direction"] == "BULLISH"
     assert contributors["oi_velocity"]["available"] is False
     assert "oi_velocity" in analysis["missing_inputs"]
@@ -688,6 +688,9 @@ def test_tradingview_cfd_benchmark_parser_handles_streaming_rows():
 def test_benchmark_history_4h_supports_tradingview_240_and_yahoo_fallback(monkeypatch):
     from server.commodity_prices_api import BENCHMARK_HISTORY_RANGES
 
+    assert BENCHMARK_HISTORY_RANGES["3m"][0] == "3"
+    assert BENCHMARK_HISTORY_RANGES["30m"][0] == "30"
+    assert BENCHMARK_HISTORY_RANGES["2h"][0] == "120"
     assert BENCHMARK_HISTORY_RANGES["4h"][0] == "240"
 
     api = CommodityPricesApi()
@@ -704,9 +707,12 @@ def test_benchmark_history_4h_supports_tradingview_240_and_yahoo_fallback(monkey
 
     monkeypatch.setattr(api, "_fetch_tradingview_chart_history", no_tv)
     monkeypatch.setattr(api, "_fetch_yahoo_benchmark_history", yahoo_hourly)
-    bars = asyncio.run(api.benchmark_history("WTI", "4h"))
-    assert len(bars) == 1
-    assert bars[0] == {"t": base_ms, "o": 87.0, "h": 88.1, "l": 86.8, "c": 87.9, "v": 12.0}
+    bars_4h = asyncio.run(api.benchmark_history("WTI", "4h"))
+    bars_2h = asyncio.run(api.benchmark_history("WTI", "2h"))
+    assert len(bars_4h) == 1
+    assert bars_4h[0] == {"t": base_ms, "o": 87.0, "h": 88.1, "l": 86.8, "c": 87.9, "v": 12.0}
+    assert len(bars_2h) == 1
+    assert bars_2h[0] == {"t": base_ms, "o": 87.0, "h": 88.1, "l": 86.8, "c": 87.9, "v": 12.0}
 
 
 def test_inventory_coalesces_concurrent_requests_and_respects_disk_cache_age(monkeypatch, tmp_path):
@@ -1256,3 +1262,148 @@ def test_commodity_quote_and_chain_include_market_session_metadata():
     assert chain_payload["marketSession"] in {"OPEN", "MARKET_CLOSED", "HOLIDAY"}
     assert chain_payload["sessionHours"]["open"] == "09:00"
     assert chain_payload["sessionHours"]["close"] in {"23:30", "23:55"}
+
+
+def test_stabilize_commodity_analysis_blocks_transient_neutral_bearish_swings(monkeypatch):
+    import server.commodity_prices_api as cpa
+
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(cpa.time, "monotonic", lambda: clock["now"])
+    api = CommodityPricesApi(market_data=lambda: None)
+
+    bear_strong = {"verdict": "BEARISH", "bias_strength": "STRONG", "confidence": 68}
+    neutral_weak = {"verdict": "NEUTRAL", "bias_strength": "WEAK", "confidence": 28}
+
+    # Initial BEARISH STRONG commits immediately
+    r1 = api._stabilize_commodity_analysis("CRUDEOIL", "15JAN2027", bear_strong)
+    assert (r1["verdict"], r1["bias_strength"]) == ("BEARISH", "STRONG")
+
+    # Transient 1-2 poll swing to NEUTRAL WEAK within <25s stays held at BEARISH STRONG
+    clock["now"] = 1010.0
+    r2 = api._stabilize_commodity_analysis("CRUDEOIL", "15JAN2027", neutral_weak)
+    assert (r2["verdict"], r2["bias_strength"]) == ("BEARISH", "STRONG")
+
+    clock["now"] = 1020.0
+    r3 = api._stabilize_commodity_analysis("CRUDEOIL", "15JAN2027", neutral_weak)
+    assert (r3["verdict"], r3["bias_strength"]) == ("BEARISH", "STRONG")
+
+    # Swings back to BEARISH STRONG -> pending resets cleanly
+    clock["now"] = 1025.0
+    r4 = api._stabilize_commodity_analysis("CRUDEOIL", "15JAN2027", bear_strong)
+    assert (r4["verdict"], r4["bias_strength"]) == ("BEARISH", "STRONG")
+
+    # Sustained NEUTRAL WEAK across >=3 polls and >=25s commits cleanly
+    clock["now"] = 1030.0
+    api._stabilize_commodity_analysis("CRUDEOIL", "15JAN2027", neutral_weak)
+    clock["now"] = 1045.0
+    api._stabilize_commodity_analysis("CRUDEOIL", "15JAN2027", neutral_weak)
+    clock["now"] = 1056.0
+    r5 = api._stabilize_commodity_analysis("CRUDEOIL", "15JAN2027", neutral_weak)
+    assert (r5["verdict"], r5["bias_strength"]) == ("NEUTRAL", "WEAK")
+
+
+def test_next_slot_quote_does_not_pollute_near_quote_metrics_history():
+    contracts = {
+        "NEAR": {"Contract": "CRUDEOIL-NEAR", "LTP": 7420.0, "OI": 605000, "Volume": 2600},
+        "NEXT": {"Contract": "CRUDEOIL-NEXT", "LTP": 7419.0, "OI": 723400, "Volume": 6975},
+    }
+    provider = _Provider(expiries=["15JAN2027"])
+    provider.get_commodity_futures_quote = lambda symbol, which="NEAR": contracts.get(which)
+    api = CommodityPricesApi(market_data=lambda: provider)
+
+    asyncio.run(api.quote(SimpleNamespace(query={"symbol": "CRUDEOIL", "which": "NEAR"})))
+    asyncio.run(api.quote(SimpleNamespace(query={"symbol": "CRUDEOIL", "which": "NEXT"})))
+
+    near_hist = list(api._quote_metrics_history.get("CRUDEOIL", ()))
+    assert len(near_hist) == 1
+    assert near_hist[0][1]["oi"] == 605000.0
+    assert "CRUDEOIL:NEXT" in api._alt_quote_metrics_history
+
+
+def test_decision_stabilizer_preserves_committed_reason_while_holding():
+    api = CommodityPricesApi(market_data=lambda: _Provider())
+    bear_strong = {
+        "verdict": "BEARISH",
+        "bias_strength": "STRONG",
+        "confidence": 49,
+        "reason": "Shared evidence leans bearish on Futures day direction, PCR positioning.",
+        "momentum_conflict": False,
+    }
+    neutral_weak = {
+        "verdict": "NEUTRAL",
+        "bias_strength": "WEAK",
+        "confidence": 35,
+        "reason": "Available evidence points in different directions; wait for confirmation.",
+        "momentum_conflict": False,
+    }
+    api._stabilize_commodity_analysis("CRUDEOIL", "15JAN2027", bear_strong)
+    held = api._stabilize_commodity_analysis("CRUDEOIL", "15JAN2027", neutral_weak)
+    assert held["verdict"] == "BEARISH"
+    assert held["bias_strength"] == "STRONG"
+    assert held["reason"] == bear_strong["reason"]
+
+
+def test_build_news_query_supports_all_segments_and_rejects_invalid_symbols():
+    from server.commodity_prices_api import build_news_query
+
+    assert "crude oil" in build_news_query("crudeoil")
+    assert "Nifty 50" in build_news_query("NIFTY")
+    assert "Bank Nifty" in build_news_query("BANKNIFTY")
+    assert "USD/INR" in build_news_query("USDINR")
+    assert "AUD/INR" in build_news_query("AUDINR")
+    assert '"RELIANCE stock"' in build_news_query("RELIANCE")
+    assert '"M&M stock"' in build_news_query("M&M")
+    assert '"BAJAJ-AUTO stock"' in build_news_query("BAJAJ-AUTO")
+    assert build_news_query("") is None
+    assert build_news_query('BAD"QUERY') is None
+    assert build_news_query("../etc") is None
+
+
+def test_news_endpoint_serves_non_commodity_symbols_and_rejects_invalid():
+    api = CommodityPricesApi(market_data=lambda: _Provider())
+    captured = []
+
+    async def _fake_google_news(symbol, query):
+        captured.append((symbol, query))
+        return (
+            [{"title": f"{symbol} headline", "url": "https://example.com/1", "source": "Example", "published_at": None}],
+            "Google News",
+        )
+
+    api._fetch_google_news = _fake_google_news
+    api._last_news_fetch = time.monotonic() - 10.0
+
+    class _FailingSession:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            raise RuntimeError("offline")
+
+        async def __aexit__(self, *args):
+            return False
+
+    from server import commodity_prices_api
+
+    orig_session = commodity_prices_api.aiohttp.ClientSession
+    commodity_prices_api.aiohttp.ClientSession = _FailingSession
+    try:
+        eq_resp = asyncio.run(api.news(SimpleNamespace(query={"symbol": "RELIANCE"})))
+        fx_resp = asyncio.run(api.news(SimpleNamespace(query={"symbol": "USDINR"})))
+        idx_resp = asyncio.run(api.news(SimpleNamespace(query={"symbol": "NIFTY"})))
+        bad_resp = asyncio.run(api.news(SimpleNamespace(query={"symbol": 'BAD"INPUT'})))
+    finally:
+        commodity_prices_api.aiohttp.ClientSession = orig_session
+
+    assert eq_resp.status == 200
+    assert json.loads(eq_resp.text)["symbol"] == "RELIANCE"
+    assert json.loads(eq_resp.text)["items"][0]["title"] == "RELIANCE headline"
+    assert fx_resp.status == 200
+    assert json.loads(fx_resp.text)["symbol"] == "USDINR"
+    assert idx_resp.status == 200
+    assert json.loads(idx_resp.text)["symbol"] == "NIFTY"
+    assert bad_resp.status == 400
+    assert [sym for sym, _ in captured] == ["RELIANCE", "USDINR", "NIFTY"]
+    assert '"RELIANCE stock"' in captured[0][1]
+    assert "USD/INR" in captured[1][1]
+    assert "Nifty 50" in captured[2][1]

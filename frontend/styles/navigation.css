@@ -352,7 +352,7 @@ body[data-dashboard-destination="home"] #decision-short-horizon-dock .verdict.ve
 .verdict-key-levels .gex-support-group>.glance-chip{min-height:46px;}
 /* Analytics keeps the same upper and lower three-column tracks as Home/Market. */
 body[data-dashboard-destination="analytics"] .decision-secondary-grid{grid-template-columns:repeat(3,minmax(0,1fr));column-gap:4px;}
-body[data-dashboard-destination="analytics"] .short-horizon-three-grid{grid-template-columns:repeat(3,minmax(0,1fr));column-gap:4px;}
+body[data-dashboard-destination="analytics"] .short-horizon-layout{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);margin-left:0;margin-right:0;}
 .top-bar>.expiry-strip{justify-self:start;}
 
 /* Active underlying mirrors the bordered FUT reference pill. */
@@ -1035,7 +1035,7 @@ body:not([data-dashboard-destination="trade"]) #decision-risk-plan-dock{display:
 body[data-dashboard-destination="home"] .dashboard-workspace{
   display:none !important;
 }
-body[data-dashboard-destination="home"] .short-horizon-three-grid{grid-template-columns:repeat(3,minmax(0,1fr));margin-left:0;margin-right:0;}
+body[data-dashboard-destination="home"] .short-horizon-layout{grid-template-columns:minmax(0,1fr) minmax(0,1.25fr);margin-left:0;margin-right:0;}
 body[data-dashboard-destination="home"] .verdict.verdict-supporting-card{padding:0;overflow:hidden;}
 body[data-dashboard-destination="home"] .verdict.verdict-supporting-card::before{display:none;}
 body[data-dashboard-destination="home"] .verdict.verdict-supporting-card .short-horizon{border-top:0;padding-bottom:0;}
@@ -1318,4 +1318,31 @@ body[data-dashboard-destination="market"] .zone-divider-subtitle{color:var(--tex
 
 .strategy-inline-action:hover span:last-child{
   transform:translateX(2px);
+}
+
+.home-technical-link {
+  display: none;
+  padding: 2px 3px;
+  border: 0;
+  background: transparent;
+  color: var(--info);
+  font: 600 11px/1.3 var(--font-sans, sans-serif);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+body.stock-mode[data-dashboard-destination="home"] .home-technical-link,
+body.stock-mode:not([data-dashboard-destination]) .home-technical-link {
+  display: inline-flex;
+}
+.home-technical-analysis { display: none; }
+body.stock-mode[data-dashboard-destination="home"] #eqs-tech-slot > .home-technical-analysis:not(:empty),
+body.stock-mode:not([data-dashboard-destination]) #eqs-tech-slot > .home-technical-analysis:not(:empty) {
+  display: block;
+  margin-top: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 8px);
+  background: var(--bg-1);
+  scroll-margin-top: 70px;
 }

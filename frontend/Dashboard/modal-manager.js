@@ -106,7 +106,9 @@ class ModalManager {
       this.openVolOiVelocityModal();
       return;
     case 'single-strike-detail-modal':
-      if (Number.isFinite(Number(desc.strike))) this.openStrikeDetailReportModal(desc.strike);
+      if (desc.mode === 'spot' || desc.mode === 'options') this.openMarketInvestigation(desc.mode, desc.strike);
+      else if (desc.mode === 'futures') this.openFuturesDetailReportModal();
+      else if (Number.isFinite(Number(desc.strike))) this.openStrikeDetailReportModal(desc.strike);
       return;
     case 'strike-detail-report-modal':
       this.openInstitutionalStrikeReportModal();
@@ -373,6 +375,37 @@ class ModalManager {
   // cards[0] (primary price), cards[1] (futures reference) and cards[2]
   // (positioning rows) by index, so keep primary → futures → positioning
   // first in that order.
+  _futureDepthCardBodyHtml(d, esc, num){
+  const raw = d && (d.futureDepth || d.depth);
+  const norm = typeof window.ptNormalizeDepth === 'function' ? window.ptNormalizeDepth(raw, raw) : null;
+  const hasBidAsk = norm && (norm.bidPrice != null || norm.askPrice != null || (norm.buy && norm.buy.length) || (norm.sell && norm.sell.length));
+  if (!hasBidAsk) {
+    return `<div class="focus-context-row"><span>Best Bid</span><b>—</b></div>
+      <div class="focus-context-row"><span>Best Ask</span><b>—</b></div>
+      <small>Awaiting live futures market depth</small>`;
+  }
+  const qtyText = (q) => q != null && Number.isFinite(Number(q)) && Number(q) > 0 ? ` × ${Math.round(Number(q)).toLocaleString('en-IN')}` : '';
+  const bidTxt = norm.bidPrice != null ? `₹${num(norm.bidPrice, 2)}${qtyText(norm.bidQty)}` : '—';
+  const askTxt = norm.askPrice != null ? `₹${num(norm.askPrice, 2)}${qtyText(norm.askQty)}` : '—';
+  const crossed = norm.bidPrice != null && norm.askPrice != null && Number(norm.askPrice) < Number(norm.bidPrice);
+  const spread = norm.bidPrice != null && norm.askPrice != null && !crossed ? Number(norm.askPrice) - Number(norm.bidPrice) : null;
+  const depthTime = Number(d.futureDepthReceivedAt);
+  const depthAge = Number.isFinite(depthTime) && depthTime > 0 ? Math.max(0, Math.floor((Date.now() - depthTime) / 1000)) : null;
+  const depthStatus = depthAge == null ? 'Depth receipt time unavailable'
+    : `${depthAge > 15 ? 'Stale · ' : ''}Received ${depthAge}s ago · ${d.futureDepthSource || 'Unknown source'}`;
+  const totBid = norm.totalBidQty != null ? norm.totalBidQty : (norm.buy || []).reduce((s, r) => s + (r.qty || 0), 0);
+  const totAsk = norm.totalAskQty != null ? norm.totalAskQty : (norm.sell || []).reduce((s, r) => s + (r.qty || 0), 0);
+  const totalBook = totBid + totAsk;
+  const bidPct = totalBook > 0 ? Math.round((totBid / totalBook) * 100) : null;
+  const spreadRow = `<div class="focus-context-row"><span>Spread${bidPct != null ? ' · Book' : ''}</span><b>${spread != null ? `₹${num(spread, 2)}` : '—'}${bidPct != null ? ` · ${esc(`${bidPct}% Bid`)}` : ''}</b></div>`;
+  const ratioBar = bidPct != null
+    ? `<div class="mt-depth-bar" aria-label="Futures bid ask ratio"><i class="buy" style="width:${bidPct}%"></i><i class="sell" style="width:${100 - bidPct}%"></i></div>`
+    : '';
+  return `<div class="focus-context-row"><span>Best Bid</span><b class="positive">${esc(bidTxt)}</b></div>
+    <div class="focus-context-row"><span>Best Ask</span><b class="negative">${esc(askTxt)}</b></div>
+    ${spreadRow}${ratioBar}${d.instrument === 'MCX_FUT' ? `<small>${esc(crossed ? 'Crossed book · spread unavailable' : depthStatus)}</small>` : ''}`;
+}
+
   _focusContextCardsHtml(d, options = {}){
   const omitChartLevels = Boolean(options && options.omitChartLevels);
   if (window.dashboardInstrumentMode === 'currency' && window.currencyRates) {
@@ -410,7 +443,7 @@ class ModalManager {
       </div>
     </section>
     <section class="focus-context-card" data-fc="futures">
-      <span class="focus-context-label">${isCommodity?'Futures contract':'Futures reference'}</span>
+      <div class="focus-context-futures-head"><span class="focus-context-label">${isCommodity?'Futures contract':'Futures reference'}</span></div>
       <strong>${esc(isCommodity?(d.futureContract||d.futureExpiry):(d.futuresExpiry||'NEAR'))}${isCommodity?'':` · ₹${num(isFutures?d.spot:d.future,2)}`}</strong>
       ${isCommodity?'':`<div class="focus-context-row"><span>Basis</span><b>${signed(d.basis)}</b></div>
       <div class="focus-context-row"><span>Syn Fut</span><b>${d.syntheticFuture!=null?`₹${num(d.syntheticFuture,2)}`:'—'}</b></div>
@@ -433,7 +466,11 @@ class ModalManager {
       <div class="focus-context-row"><span>ATM IV</span><b>${num(d.atmIV,2)}%</b></div>
       <div class="focus-context-row"><span>IV Rank</span><b>${num(d.ivRank,0)}</b></div>
       <div class="focus-context-row"><span>India VIX</span><b>${num(d.indiaVix,2)}</b></div>
-    </section>`;
+    </section>
+    ${(isCommodity || isCurrency || d.futureDepth || (Number(d.future) > 0)) ? `<section class="focus-context-card" data-fc="future-depth">
+      <div class="focus-context-futures-head"><span class="focus-context-label">Futures Bid / Ask</span><button type="button" class="focus-context-depth-btn" onclick="openFuturesDetailReportModal()" title="Open Top-5 Bid/Ask depth &amp; Futures Investigation">5-Level →</button></div>
+      <div class="focus-context-depth-body">${this._futureDepthCardBodyHtml(d, esc, num)}</div>
+    </section>` : ''}`;
   }
 
   renderOptionChainContext(d){
@@ -609,6 +646,9 @@ class ModalManager {
   updateOptionChartContext(d,ctxOverride=null,fallback=null){
   const host=document.getElementById('price-chart-context-grid');
   if(!host)return;
+  if(!host.dataset) host.dataset={};
+  host.dataset.contextKind='option';
+  host.dataset.liveContextKey='';
   const ctx=ctxOverride||(window.priceChart&&window.priceChart._getContext?window.priceChart._getContext():null);
   if(!ctx||ctx.instrument!=='OPT')return;
   const esc=v=>String(v==null?'—':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
@@ -665,6 +705,9 @@ class ModalManager {
   updateEquityTickerChartContext(symbol,price,changePct){
   const host=document.getElementById('price-chart-context-grid');
   if(!host)return;
+  if(!host.dataset) host.dataset={};
+  host.dataset.contextKind='ticker';
+  host.dataset.liveContextKey='';
   const esc=value=>String(value==null?'—':value).replace(/[&<>"']/g,char=>({
     '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
   })[char]);
@@ -677,6 +720,13 @@ class ModalManager {
   const updated=new Date().toLocaleTimeString('en-IN',{
     timeZone:'Asia/Kolkata',hour:'2-digit',minute:'2-digit',second:'2-digit',
   });
+  const currentSnapshot = typeof _data !== 'undefined' && _data ? _data : (window.AppState?.wsState || null);
+  const matchingSym = currentSnapshot && String(currentSnapshot.symbol || '').toUpperCase() === String(symbol || '').toUpperCase();
+  const hasFut = Boolean(matchingSym && (currentSnapshot.futureDepth || Number(currentSnapshot.future) > 0));
+  const num=(v,digits=2)=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))
+    ? Number(v).toLocaleString('en-IN',{maximumFractionDigits:digits}) : '—';
+  const signed=(v,digits=2)=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))
+    ? `${Number(v)>=0?'+':''}${num(v,digits)}` : '—';
   host.innerHTML=`
     <section class="focus-context-card focus-context-primary" data-fc="primary">
       <div class="focus-context-head"><div><span class="focus-context-label">Equity index</span><strong>${esc(symbol)} <em>SPOT</em></strong></div></div>
@@ -687,7 +737,17 @@ class ModalManager {
       <div class="focus-context-row"><span>Feed</span><b>Index ticker</b></div>
       <div class="focus-context-row"><span>Updated</span><b>${esc(updated)} IST</b></div>
       <div class="focus-context-row"><span>Refresh</span><b>Live feed</b></div>
-    </section>`;
+    </section>
+    ${hasFut ? `<section class="focus-context-card" data-fc="futures">
+      <div class="focus-context-futures-head"><span class="focus-context-label">Futures reference</span></div>
+      <strong>${esc(currentSnapshot.futuresExpiry || 'NEAR')} · ₹${num(currentSnapshot.future, 2)}</strong>
+      <div class="focus-context-row"><span>Basis</span><b>${signed(currentSnapshot.basis)}</b></div>
+      <div class="focus-context-row"><span>Syn Fut</span><b>${currentSnapshot.syntheticFuture != null ? `₹${num(currentSnapshot.syntheticFuture, 2)}` : '—'}</b></div>
+    </section>
+    <section class="focus-context-card" data-fc="future-depth">
+      <div class="focus-context-futures-head"><span class="focus-context-label">Futures Bid / Ask</span><button type="button" class="focus-context-depth-btn" onclick="openFuturesDetailReportModal()" title="Open Top-5 Bid/Ask depth &amp; Futures Investigation">5-Level →</button></div>
+      <div class="focus-context-depth-body">${this._futureDepthCardBodyHtml(currentSnapshot, esc, num)}</div>
+    </section>` : ''}`;
 }
 
   openBenchmarkChartModal(benchmarkKey){
@@ -723,6 +783,9 @@ class ModalManager {
   updateBenchmarkChartLiveContext(activeKey,benchmarks){
   const host=document.getElementById('price-chart-context-grid');
   if(!host)return;
+  if(!host.dataset) host.dataset={};
+  host.dataset.contextKind='benchmark';
+  host.dataset.liveContextKey='';
   const map=benchmarks||{};
   const specs=window.GLOBAL_BENCHMARK_SPECS||{};
   const activeSpec=specs[activeKey]||{label:activeKey,unit:'USD',decimals:2};
@@ -816,6 +879,7 @@ class ModalManager {
 
   renderPriceChartContext(d){
   const activeCtx=window.priceChart&&window.priceChart._getContext?window.priceChart._getContext():null;
+  const host=document.getElementById('price-chart-context-grid');
   if(activeCtx&&activeCtx.instrument==='OPT'){
     window.priceChart.setMarketMeta?.(null);
     this.updateOptionChartContext(d,activeCtx);
@@ -825,12 +889,23 @@ class ModalManager {
     window.priceChart.setMarketMeta?.(null);
     return;
   }
+  if(host && host.dataset?.contextKind==='ticker') return;
+  if(activeCtx && activeCtx.symbol && d && d.symbol
+      && String(activeCtx.symbol).toUpperCase()!==String(d.symbol).toUpperCase()) return;
   if(window.priceChart&&typeof window.priceChart.setOiLevels==='function'){
     window.priceChart.setOiLevels(activeCtx&&activeCtx.instrument==='CDS_FUT'?null:this._extractPriceChartOiLevels(d));
   }
   window.priceChart?.setMarketMeta?.(d);
-  const host=document.getElementById('price-chart-context-grid');
   if(!host||!d)return;
+  if(!host.dataset) host.dataset={};
+  const hasFut = Boolean(d.futureDepth || Number(d.future) > 0 || d.instrument === 'MCX_FUT' || d.instrument === 'CDS_FUT') ? '1' : '0';
+  const liveKey=activeCtx?`${activeCtx.instrument}|${activeCtx.symbol}|${activeCtx.expiry}|${hasFut}`:`EQ|${d.symbol||''}|${d.expiry||''}|${hasFut}`;
+  if(host.dataset.contextKind==='spot' && host.dataset.liveContextKey===liveKey && typeof host.querySelector==='function' && host.querySelector('.focus-context-card')){
+    this.updatePriceChartLiveContext(d);
+    return;
+  }
+  host.dataset.contextKind='spot';
+  host.dataset.liveContextKey=liveKey;
   const omitChartLevels = !activeCtx || ['EQ', 'MCX_FUT'].includes(activeCtx.instrument);
   host.innerHTML=this._focusContextCardsHtml(d, { omitChartLevels });
 }
@@ -910,6 +985,11 @@ class ModalManager {
       decision.className=`focus-context-decision ${tone}`;
       const strong=decision.querySelector('strong');
       if(strong) strong.textContent=`${dec.bias||'WAIT'} · ${num(dec.confidence,0)}%`;
+    }
+    const depthBody=host.querySelector('[data-fc="future-depth"] .focus-context-depth-body');
+    if(depthBody){
+      const esc=v=>String(v==null?'—':v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+      depthBody.innerHTML=this._futureDepthCardBodyHtml(d,esc,num);
     }
 }
 
@@ -1183,6 +1263,7 @@ class ModalManager {
   var n = Number(strike);
   if(!modal || !Number.isFinite(n)) return false;
   if(!app.strikeDetail.render(n)) return false;
+  this._selectMarketInvestigationTab('options', n);
   if(window.eventBus) window.eventBus.emit('strike:select', { strike: n, source: 'strike-detail' });
   this._openModal(modal, () => this.closeStrikeDetailReportModal(), {
     reopenFn: () => this.openStrikeDetailReportModal(n),
@@ -1192,7 +1273,182 @@ class ModalManager {
   return true;
 }
 
+  _selectMarketInvestigationTab(tab, strike){
+    const nav = document.getElementById('market-investigation-tabs');
+    if(!nav) return;
+    this._marketInvestigationTab = tab;
+    clearInterval(this._marketSpotTimer);
+    clearInterval(this._marketFuturesTimer);
+    if(strike != null) this._marketInvestigationStrike = Number(strike);
+    const futurePicker = document.getElementById('market-investigation-future');
+    const summary = document.getElementById('market-investigation-contract-summary');
+    if(summary){
+      summary.hidden = tab !== 'futures';
+      if(tab !== 'futures') summary.textContent = '';
+    }
+    if(futurePicker){
+      futurePicker.hidden = tab !== 'futures';
+      futurePicker.value = this._marketFutureSlot || 'NEAR';
+      futurePicker.onchange = () => {
+        this._marketFutureSlot = futurePicker.value;
+        this._renderMarketInvestigation('futures');
+      };
+    }
+    const picker = document.getElementById('market-investigation-strike');
+    if(picker){
+      picker.hidden = tab !== 'options';
+      if(tab === 'options'){
+        const d = typeof _data !== 'undefined' && _data ? _data : {};
+        picker.replaceChildren();
+        for(const row of d.chain || []){
+          const option = document.createElement('option');
+          option.value = row.strike;
+          option.textContent = 'Strike ' + row.strike;
+          picker.append(option);
+        }
+        picker.value = String(this._marketInvestigationStrike ?? d.atm);
+        picker.onchange = () => {
+          this._marketInvestigationStrike = Number(picker.value);
+          this._renderMarketInvestigation('options');
+        };
+      }
+    }
+    for(const button of nav.querySelectorAll('[data-market-tab]')){
+      button.setAttribute('aria-selected', String(button.dataset.marketTab === tab));
+      button.onclick = () => this._renderMarketInvestigation(button.dataset.marketTab);
+    }
+  }
+
+  _renderMarketInvestigation(tab){
+    const root = document.getElementById('strike-detail-report-content');
+    if(!root) return false;
+    this._selectMarketInvestigationTab(tab);
+    const d = typeof _data !== 'undefined' && _data ? _data : {};
+    if(tab === 'futures') return this._renderFutureContractInvestigation(root, d);
+    if(tab === 'options'){
+      const rows = d.chain || [];
+      const selected = this._marketInvestigationStrike ?? Number(d.atm);
+      const row = rows.find(r => Number(r.strike) === selected)
+        || rows.find(r => Number(r.strike) === Number(d.atm)) || rows[0];
+      if(!row){
+        app.strikeDetail.viewMode = 'spot';
+        root.textContent = 'No option chain available for this symbol.';
+        return false;
+      }
+      this._marketInvestigationStrike = Number(row.strike);
+      const picker = document.getElementById('market-investigation-strike');
+      if(picker) picker.value = String(row.strike);
+      return app.strikeDetail.render(Number(row.strike));
+    }
+    app.strikeDetail.viewMode = 'spot';
+    app.strikeDetail.selectedStrike = null;
+    const title = document.querySelector('#single-strike-detail-modal .oc-modal-title');
+    if(title) title.textContent = 'Market Investigation';
+    root.replaceChildren();
+    const heading = document.createElement('h3');
+    heading.textContent = (d.symbol || 'Selected symbol') + ' · Spot market depth';
+    const body = document.createElement('div');
+    body.textContent = 'Loading spot depth…';
+    root.append(heading, body);
+    const refresh = async () => {
+      if(this._marketInvestigationTab !== 'spot' || !body.isConnected) return;
+      try{
+        const response = await fetch('/api/history?' + new URLSearchParams({spotQuote:'1', symbol:d.symbol || ''}));
+        if(!response.ok) throw new Error('Quote unavailable');
+        const quote = await response.json();
+        if(!body.isConnected || this._marketInvestigationTab !== 'spot') return;
+        body.replaceChildren();
+        const ltp = document.createElement('p');
+        ltp.textContent = 'Spot LTP · ' + (Number(quote.ltp) > 0 ? '₹' + Number(quote.ltp).toFixed(2) : '—');
+        const depth = document.createElement('div');
+        depth.innerHTML = typeof window.ptRenderMarketDepthHtml === 'function'
+          ? window.ptRenderMarketDepthHtml(quote.depth) : 'Depth unavailable.';
+        body.append(ltp, depth);
+      }catch(error){ if(body.isConnected) body.textContent = 'Spot depth unavailable.'; }
+    };
+    refresh();
+    clearInterval(this._marketSpotTimer);
+    this._marketSpotTimer = setInterval(refresh, 10000);
+    return true;
+  }
+
+  _renderFutureContractInvestigation(root, snapshot){
+    app.strikeDetail.viewMode = 'futures-picker';
+    app.strikeDetail.selectedStrike = null;
+    const title = document.querySelector('#single-strike-detail-modal .oc-modal-title');
+    if(title) title.textContent = 'Market Investigation';
+    const commodity = window.dashboardInstrumentMode === 'commodity';
+    const d = commodity && window.commodityPrices?._toSharedDashboardData
+      ? window.commodityPrices._toSharedDashboardData() : snapshot;
+    const slot = this._marketFutureSlot || 'NEAR';
+    root.replaceChildren();
+    const body = document.createElement('div');
+    body.textContent = 'Loading futures contract…';
+    root.append(body);
+    const refresh = async () => {
+      if(!body.isConnected || this._marketInvestigationTab !== 'futures') return;
+      try{
+        const params = new URLSearchParams({futuresQuotes:'1', symbol:d.symbol || '', commodity:commodity ? '1' : '0'});
+        const response = await fetch('/api/history?' + params);
+        if(!response.ok) throw new Error('Futures quote unavailable');
+        const data = await response.json();
+        if(!body.isConnected || this._marketInvestigationTab !== 'futures') return;
+        const picker = document.getElementById('market-investigation-future');
+        if(picker) for(const option of picker.options){
+          const contract = data.contracts?.[option.value];
+          const name = option.value[0] + option.value.slice(1).toLowerCase();
+          option.textContent = name + (contract?.expiry ? ' · ' + contract.expiry : '');
+        }
+        const contract = data.contracts?.[slot];
+        const summary = document.getElementById('market-investigation-contract-summary');
+        body.replaceChildren();
+        if(!contract){
+          if(summary) summary.textContent = slot + ' · Unavailable';
+          body.textContent = 'This futures contract is unavailable from the current data source.';
+          return;
+        }
+        if(summary){
+          const fmt = value => value == null ? '—' : Number(value).toLocaleString('en-IN', {maximumFractionDigits:2});
+          summary.textContent = contract.contract + ' · ' + (contract.expiry || '—')
+            + ' · LTP ₹' + fmt(contract.ltp) + ' · Change ' + fmt(contract.change)
+            + (contract.pctChange == null ? '' : ' (' + fmt(contract.pctChange) + '%)')
+            + ' · Lot ' + fmt(contract.lotSize) + ' · ' + contract.source;
+        }
+        app.strikeDetail.renderFutures({
+          Contract:contract.contract, Expiry:contract.expiry, LTP:contract.ltp,
+          Change:contract.change, PctChange:contract.pctChange, Open:contract.open,
+          High:contract.high, Low:contract.low, PrevClose:contract.prevClose,
+          LotSize:contract.lotSize, Spot:contract.spot, Basis:contract.basis,
+          Volume:contract.volume, OI:contract.oi, Depth:contract.depth, FutSource:contract.source
+        }, body);
+      }catch(error){ if(body.isConnected) body.textContent = 'Futures quote unavailable.'; }
+    };
+    refresh();
+    this._marketFuturesTimer = setInterval(refresh, 15000);
+    return true;
+  }
+
+  openMarketInvestigation(tab = 'spot', strike){
+    const modal = document.getElementById('single-strike-detail-modal');
+    if(!modal) return false;
+    this._selectMarketInvestigationTab(tab, strike);
+    this._renderMarketInvestigation(tab);
+    this._openModal(modal, () => this.closeStrikeDetailReportModal(), {
+      reopenFn: () => this.openMarketInvestigation(tab, strike),
+      persistDescriptor: {id:'single-strike-detail-modal', mode:tab, strike},
+    });
+    document.addEventListener('keydown', _strikeDetailReportEscHandler);
+    return true;
+  }
+
+  openFuturesDetailReportModal(){
+  return this.openMarketInvestigation('futures');
+}
+
   closeStrikeDetailReportModal(){
+  clearInterval(this._marketSpotTimer);
+  clearInterval(this._marketFuturesTimer);
+  this._marketInvestigationTab = null;
   var modal = document.getElementById('single-strike-detail-modal');
   if(!modal) return;
   this._closeModal(modal);

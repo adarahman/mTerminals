@@ -45,6 +45,7 @@ ChainView.prototype.renderMarketHeaderHtml = function(d, isBear = isBearBias(d),
       <div id="decision-confirmation-dock">${decisionParts.confirmationHtml || ''}</div>
       <div id="decision-short-horizon-dock">${decisionParts.supportingHtml || decisionParts.shortHorizonHtml || ''}</div>
     </div>
+    <section id="home-technical-analysis" class="home-technical-analysis" aria-label="Technical Analysis"></section>
   </div>`;
 };
 
@@ -81,13 +82,23 @@ ChainView.prototype.patchDecisionSupplementalDocks = function(parts) {
     }
     return true;
   };
-  if (patchDock(document.getElementById('decision-overview-dock'), parts.overviewHtml) !== false) {
+  const overviewDock = document.getElementById('decision-overview-dock');
+  if (overviewDock && typeof this._patchMiniChartDom === 'function') {
+    if (!overviewDock.querySelector(':active')) {
+      this._patchMiniChartDom(overviewDock, parts.overviewHtml);
+      if (typeof this.renderMiniChartCanvas === 'function') this.renderMiniChartCanvas();
+    }
+  } else if (patchDock(overviewDock, parts.overviewHtml) !== false) {
     if (typeof this.renderMiniChartCanvas === 'function') this.renderMiniChartCanvas();
   }
   patchDock(document.getElementById('decision-strategy-dock'), parts.strategyHtml);
   patchDock(document.getElementById('decision-confirmation-dock'), parts.confirmationHtml);
   const shDock = document.getElementById('decision-short-horizon-dock');
-  if (shDock && !shDock.querySelector('#sec-decision') && !shDock.querySelector('[data-short-horizon-details] summary:hover')) {
+  if (
+    shDock
+    && !shDock.querySelector('#sec-decision')
+    && !shDock.querySelector(':active, [data-short-horizon-details] summary:hover, [data-short-horizon-details] summary:focus-within, .short-horizon-msg-hover:hover, .short-horizon-msg-hover:focus-within, .advanced-analytics-info:hover, .advanced-analytics-info:focus-within')
+  ) {
     const prevOpen = Boolean(shDock.querySelector('[data-short-horizon-details]')?.open)
       || Boolean(window._marketDisclosureState?.shortHorizon);
     shDock.innerHTML = parts.supportingHtml || parts.shortHorizonHtml || '';
@@ -128,16 +139,23 @@ ChainView.prototype.patchTopBarAndDecision = function(d) {
   this.patchTopBarDte(d);
   // MCX quotes and chain data arrive through the commodity instrument adapter.
   // Do not let the equity websocket repaint their shared dashboard components.
-  if (window.dashboardInstrumentMode === 'commodity') return;
+  if (window.dashboardInstrumentMode === 'commodity' || window.dashboardInstrumentMode === 'stock') {
+    if (window.dashboardInstrumentMode === 'commodity') window.syncHomeTechnicalAnalysis?.(d);
+    return;
+  }
   const topBarEl = document.getElementById('sec-topbar');
   const symbolChanged = !topBarEl || d.symbol !== this._lastTopBarSymbol;
   this._lastTopBarSymbol = d.symbol;
 
   if (symbolChanged) {
     const headerEl = topBarEl?.closest?.('.market-header-grid');
+    const _oldNewsCard = document.querySelector?.('.commodity-news') || null;
+    const _oldBreadthPanel = document.getElementById?.('market-breadth-panel') || null;
     const prevShortHorizonOpen = Boolean(document.querySelector?.('[data-short-horizon-details]')?.open)
       || Boolean(window._marketDisclosureState?.shortHorizon);
     if (headerEl) {
+      if (_oldNewsCard && headerEl.contains(_oldNewsCard)) _oldNewsCard.remove();
+      if (_oldBreadthPanel && headerEl.contains(_oldBreadthPanel)) _oldBreadthPanel.remove();
       headerEl.outerHTML = this.renderMarketHeaderHtml(d, isBearBias(d));
       const detailDock = document.getElementById('decision-detail-dock');
       const freshDetail = document.querySelector?.('#sec-decision #decision-detail-card');
@@ -156,6 +174,20 @@ ChainView.prototype.patchTopBarAndDecision = function(d) {
       }
     }
     else if (topBarEl) topBarEl.outerHTML = this.renderTopBarHtml(d);
+    if (_oldNewsCard) {
+      const _dashEl = document.getElementById('dashboard');
+      const _freshHeaderGrid = _dashEl?.querySelector?.('.market-header-grid');
+      const _techAnalysis = _freshHeaderGrid?.querySelector?.('#home-technical-analysis');
+      if (_techAnalysis) _techAnalysis.before(_oldNewsCard);
+      else if (_freshHeaderGrid) _freshHeaderGrid.after(_oldNewsCard);
+      else if (_dashEl) _dashEl.append(_oldNewsCard);
+    }
+    if (window.commodityPrices?.placeNewsCard) window.commodityPrices.placeNewsCard();
+    if (window.commodityPrices?.refreshNewsIfSymbolChanged) window.commodityPrices.refreshNewsIfSymbolChanged(d.symbol);
+    if (_oldBreadthPanel) {
+      _oldBreadthPanel.hidden = true;
+    }
+    if (window.marketBreadth?.syncVisibility) window.marketBreadth.syncVisibility();
     // The expiry <select> is a persistent node re-parented into the fresh
     // top-bar's #expiry-slot — only needed right after a full rebuild.
     if (window.moveExpirySelectIntoTopBar) moveExpirySelectIntoTopBar();
@@ -226,6 +258,10 @@ ChainView.prototype.patchTopBarAndDecision = function(d) {
     this.patchTopBarSynSegment(d, { isCas: Boolean(spotDisplay.isCas) });
     const lotEl = document.getElementById('topbar-lot-size');
     if (lotEl && d.lotSize) lotEl.textContent = Number(d.lotSize).toLocaleString('en-IN');
+    const eqFutBtn = document.getElementById('equity-fut-detail-btn');
+    if (eqFutBtn) {
+      eqFutBtn.hidden = mode === 'currency';
+    }
     const vixEl = document.getElementById('topbar-vix');
     if (vixEl && mode !== 'currency' && typeof this._getIndiaVixDisplay === 'function') {
       const vixDisplay = this._getIndiaVixDisplay(d);
@@ -271,10 +307,14 @@ ChainView.prototype.patchTopBarAndDecision = function(d) {
   // updates) instead of rebuilding every tick and racing to patch `open`
   // back on afterward.
   if (!symbolChanged) this.refreshDecisionBoxGuarded(d);
+  if (document.body?.dataset?.dashboardDestination === 'trade' && typeof updateStickyOffsets === 'function' && typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(updateStickyOffsets);
+  }
   const chartWorkspace = document.getElementById('price-chart-modal');
   if(chartWorkspace && chartWorkspace.classList.contains('open') && app.modal){
     app.modal.renderPriceChartContext(d);
   }
+  window.syncHomeTechnicalAnalysis?.(d);
 };
 
 // Extracted from patchTopBarAndDecision so any other caller (e.g.
@@ -290,8 +330,8 @@ ChainView.prototype.refreshDecisionBoxGuarded = function(d) {
   const riskPlanEditing = !!document.querySelector('[data-risk-plan]:focus-within');
   if (riskPlanEditing) return;
   const engineEl = document.getElementById('decision-engine-card');
-  const decisionHoverActive = !!(engineEl && engineEl.querySelector('.decision-evidence-hover:hover, .decision-evidence-hover:focus-within, .verdict-reason-hover:hover, .verdict-reason-hover:focus-within, .verdict-reason-hover.evidence-open'))
-    || !!decEl.querySelector('[data-risk-plan] summary:hover, [data-short-horizon-details] summary:hover, [data-short-horizon-details] summary:focus-within, [data-short-horizon-details] .short-horizon-msg-hover:hover, [data-short-horizon-details] .short-horizon-msg-hover:focus-within');
+  const decisionHoverActive = !!(engineEl && engineEl.querySelector('.decision-evidence-hover:hover, .decision-evidence-hover:focus-within, .verdict-reason-hover:hover, .verdict-reason-hover:focus-within, .verdict-reason-hover.evidence-open, .decision-history-hover:hover, .decision-history-hover:focus-within, .decision-history-hover.history-open'))
+    || !!decEl.querySelector(':active, [data-risk-plan] summary:hover, [data-short-horizon-details] summary:hover, [data-short-horizon-details] summary:focus-within, [data-short-horizon-details] .short-horizon-msg-hover:hover, [data-short-horizon-details] .short-horizon-msg-hover:focus-within, [data-short-horizon-details] .advanced-analytics-info:hover, [data-short-horizon-details] .advanced-analytics-info:focus-within');
 
   // Build once, then refresh the docked supporting card independently from
   // the decision anchor so Active Signals stays current.
@@ -314,12 +354,16 @@ ChainView.prototype.refreshDecisionBoxGuarded = function(d) {
     const currentEvidence = engineEl && engineEl.querySelector('#decision-engine-evidence');
     const freshEvidence = freshEngineCard && freshEngineCard.querySelector('#decision-engine-evidence');
     if (currentEvidence && freshEvidence) currentEvidence.replaceWith(freshEvidence);
+    const currentHistory = engineEl && engineEl.querySelector('#decision-history-popover');
+    const freshHistory = freshEngineCard && freshEngineCard.querySelector('#decision-history-popover');
+    if (currentHistory && freshHistory) currentHistory.replaceWith(freshHistory);
     return;
   }
 
   const liveEngineCard = document.getElementById('decision-engine-card');
   if (freshEngineCard && liveEngineCard) liveEngineCard.replaceWith(freshEngineCard);
   else freshEngineCard?.remove();
+  if (typeof this._bindDecisionDetailGuard === 'function') this._bindDecisionDetailGuard();
 
   // Preserve expanded observations and avoid replacing a summary while it
   // has focus or is being activated by a pointer or keyboard.
@@ -424,6 +468,30 @@ ChainView.prototype._bindDecisionDetailGuard = function() {
       } else if (e.key === 'Escape') {
         evidenceWrap.classList.remove('evidence-open');
         syncExpanded();
+      }
+    });
+  }
+
+  const historyTrigger = document.querySelector('#decision-engine-card .decision-history-strip');
+  const historyWrap = historyTrigger?.closest('.decision-history-hover');
+  if (historyTrigger && historyWrap && historyTrigger.dataset.historyBound !== '1') {
+    historyTrigger.dataset.historyBound = '1';
+    const syncHistoryExpanded = () => {
+      historyTrigger.setAttribute('aria-expanded', historyWrap.classList.contains('history-open') ? 'true' : 'false');
+    };
+    historyTrigger.addEventListener('click', (e) => {
+      e.stopPropagation();
+      historyWrap.classList.toggle('history-open');
+      syncHistoryExpanded();
+    });
+    historyTrigger.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        historyWrap.classList.toggle('history-open');
+        syncHistoryExpanded();
+      } else if (e.key === 'Escape') {
+        historyWrap.classList.remove('history-open');
+        syncHistoryExpanded();
       }
     });
   }
@@ -719,10 +787,9 @@ ChainView.prototype.renderDashboard = function(d) {
     // only the instrument values with the selected CDS quote and chain.
     d = window.currencyRates ? window.currencyRates.projectPayload(d) : d;
   }
-  if (window.dashboardInstrumentMode === 'commodity') {
-    // The selected MCX instrument owns the dashboard payload while this mode
-    // is active. The commodity adapter normalizes it into the shared decision
-    // and top-bar renderers; equity websocket snapshots are not a fallback.
+  if (window.dashboardInstrumentMode === 'commodity' || window.dashboardInstrumentMode === 'stock') {
+    // The selected MCX or cash-equity instrument owns the dashboard payload
+    // while this mode is active; F&O websocket snapshots are not a fallback.
     return;
   }
   if (d.symbol && d.lotSize && typeof window.ptSetAuthoritativeLotSize === 'function') {
@@ -938,6 +1005,8 @@ ChainView.prototype.renderDashboard = function(d) {
   // data binding survive full rebuilds unconditionally (not just when the
   // strategy list is unchanged).
   const _chainSection    = document.getElementById('sec-chain');
+  const _newsCard        = document.querySelector?.('.commodity-news') || null;
+  const _breadthPanel    = document.getElementById?.('market-breadth-panel') || null;
 
   const _prevScrollY = window.scrollY;
   // Full rebuild replaces the chain table too, which would otherwise reset
@@ -957,6 +1026,21 @@ ChainView.prototype.renderDashboard = function(d) {
   }
   
   $i('dashboard').innerHTML = h;
+  window.syncHomeTechnicalAnalysis?.(d);
+  if (_newsCard && dashEl) {
+    const _headerGrid = dashEl.querySelector?.('.market-header-grid');
+    const _techAnalysis = _headerGrid?.querySelector?.('#home-technical-analysis');
+    if (_techAnalysis) _techAnalysis.before(_newsCard);
+    else if (_headerGrid) _headerGrid.after(_newsCard);
+    else dashEl.append(_newsCard);
+  }
+  if (window.commodityPrices?.refreshNewsIfSymbolChanged) {
+    window.commodityPrices.refreshNewsIfSymbolChanged(d.symbol);
+  }
+  if (_breadthPanel) _breadthPanel.hidden = true;
+  if (window.marketBreadth?.syncVisibility) {
+    window.marketBreadth.syncVisibility();
+  }
   const renderedChainTable = document.getElementById('option-chain-table');
   if (renderedChainTable) {
     renderedChainTable._syncedPayload = d;

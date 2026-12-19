@@ -9,8 +9,15 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from analytics.market_regime import classify_market_regime
 from analytics.oscillating_range import analyze_oscillating_range
-from decision.basic_scores import score_engine_bias, score_pcr
+from decision.basic_scores import (
+    atm_proximity_weight,
+    classify_oi_flow_direction,
+    effective_pcr_from_legs,
+    score_engine_bias,
+    score_pcr,
+)
 from decision.confidence import compute_confidence, derive_bias
 from decision.evidence import (
     DECISION_EVIDENCE_LABELS,
@@ -18,12 +25,17 @@ from decision.evidence import (
     aggregate_evidence,
 )
 from decision.short_horizon import detect_short_horizon
-from decision.signal_builder import score_capital_flow, score_max_pain, score_oi_velocity
+from decision.signal_builder import score_capital_flow, score_futures, score_max_pain, score_oi_velocity
 from oi.chain_metrics import compute_max_pain_details_from_oi, compute_max_pain_from_oi
 from oi.oi_analysis import classify_buildup, combined_view, signal_strength
 
 _HISTORY_WINDOW_SECONDS = 300
 _SHORT_HORIZON_WINDOW_SECONDS = 180
+# Minimum 5-minute movement required before classifying an option leg's delta
+# as directional buildup/flow; prevents bid-ask bounce from swinging engine_bias
+# and capital_flow between extremes on near-flat intervals.
+_FIVE_MIN_MIN_PRICE_PCT = 0.5
+_FIVE_MIN_MIN_OI_PCT = 0.3
 
 
 def _number(value, *, allow_negative=False):
@@ -120,16 +132,34 @@ def _history_scores(chain, previous_rows, elapsed_seconds):
             continue
         oi_matched += 1
         item = metrics.setdefault(strike, {"window": 5, "strike": strike,
-            "ceNow": 0.0, "ceDOI": 0.0, "peNow": 0.0, "peDOI": 0.0})
+            "ceNow": 0.0, "ceDOI": 0.0, "ceLTPChangePct": None,
+            "peNow": 0.0, "peDOI": 0.0, "peLTPChangePct": None})
         prefix = "ce" if side == "CE" else "pe"
         doi = oi - old_oi
+        old_ltp = _number(old.get("ltp"))
+        ltp_chg_pct = (
+            round((ltp - old_ltp) / old_ltp * 100.0, 3)
+            if ltp is not None and ltp > 0 and old_ltp is not None and old_ltp > 0
+            else None
+        )
         item[prefix+"Now"], item[prefix+"DOI"] = oi, doi
+        item[prefix+"LTPChangePct"] = ltp_chg_pct
         # OI velocity needs only current and prior OI. Keep its availability
         # independent from option LTP, which can be absent for illiquid legs.
-        if ltp is not None:
+        if ltp is not None and doi != 0:
             flow_matched += 1
             locked += oi * ltp
-            flow += doi * ltp if side == "PE" else -doi * ltp
+            oi_chg_pct = (abs(doi) / old_oi * 100.0) if old_oi > 0 else 0.0
+            if (
+                ltp_chg_pct is not None
+                and abs(ltp_chg_pct) >= _FIVE_MIN_MIN_PRICE_PCT
+                and oi_chg_pct >= _FIVE_MIN_MIN_OI_PCT
+            ):
+                _, dir_mul, _, _ = classify_oi_flow_direction(side, doi, ltp_chg_pct)
+                flow += dir_mul * abs(doi) * ltp
+        elif ltp is not None:
+            flow_matched += 1
+            locked += oi * ltp
     # Commodity feeds often omit OI for some visible strikes. Requiring half
     # of every current row to have a matched baseline can hide valid 5-minute
     # velocity even when multiple CE/PE contracts have comparable snapshots.
@@ -151,7 +181,7 @@ def _history_scores(chain, previous_rows, elapsed_seconds):
         mild_threshold=0.003, active_strikes_only=True)
     return (velocity, True,
             score_capital_flow(
-                flow, locked, noise_ratio=0.0005, full_score_ratio=0.005
+                flow, locked, noise_ratio=0.002, full_score_ratio=0.02
             ) if flow_available and locked > 0 else 0.0,
             flow_available and locked > 0)
 
@@ -203,7 +233,7 @@ def _short_horizon_oi_score(chain, snapshots, now_monotonic):
 
 
 def _atm_engine_bias_score(chain, previous_rows, spot):
-    """Compute unified ATM CE/PE combined_view score when prior OI+LTP exist."""
+    """Compute proximity-weighted ATM +/- 2 combined_view score when prior OI+LTP exist."""
     if not previous_rows:
         return 0.0, False
     rows = chain.get("rows") or []
@@ -223,18 +253,19 @@ def _atm_engine_bias_score(chain, previous_rows, spot):
         by_strike.setdefault(strike, {})[side] = row
     if not by_strike:
         return 0.0, False
+    ordered = sorted(by_strike)
     ref_spot = spot if (spot is not None and spot > 0) else _number(chain.get("atm_strike"))
     if ref_spot is None or ref_spot <= 0:
-        ordered = sorted(by_strike)
         ref_spot = ordered[len(ordered) // 2]
-    atm_strike = min(by_strike, key=lambda s: abs(s - ref_spot))
-    pair = by_strike.get(atm_strike, {})
-    ce_row, pe_row = pair.get("CE"), pair.get("PE")
-    if not ce_row or not pe_row:
-        return 0.0, False
+    step = min((b - a for a, b in zip(ordered, ordered[1:]) if b > a), default=0.0)
+    band = step * 2 if step > 0 else 0.0
+    candidate_strikes = (
+        [s for s in ordered if abs(s - ref_spot) <= band]
+        if band > 0 else [min(ordered, key=lambda s: abs(s - ref_spot))]
+    )
 
-    def _side_signal(row, side):
-        prev = prev_map.get((side, atm_strike))
+    def _side_signal(row, side, strike):
+        prev = prev_map.get((side, strike))
         oi = _number(row.get("oi"))
         ltp = _number(row.get("ltp"))
         old_oi = _number(prev.get("oi")) if prev else None
@@ -244,22 +275,38 @@ def _atm_engine_bias_score(chain, previous_rows, spot):
         oi_chg = oi - old_oi
         price_chg = ltp - old_ltp
         oi_pct = (oi_chg / old_oi * 100.0) if old_oi > 0 else 0.0
+        price_pct = (abs(price_chg) / old_ltp * 100.0) if old_ltp > 0 else 0.0
+        if price_pct < _FIVE_MIN_MIN_PRICE_PCT or abs(oi_pct) < _FIVE_MIN_MIN_OI_PCT:
+            return "Neutral", 0
         vol = _number(row.get("volume")) or 0.0
         sig = classify_buildup(price_chg, oi_chg)
         strength = signal_strength(price_chg, oi_pct, vol, True)
         return sig, strength
 
-    ce_res = _side_signal(ce_row, "CE")
-    pe_res = _side_signal(pe_row, "PE")
-    if ce_res is None or pe_res is None:
+    weighted_sum = 0.0
+    weight_total = 0.0
+    for strike in candidate_strikes:
+        pair = by_strike.get(strike, {})
+        ce_row, pe_row = pair.get("CE"), pair.get("PE")
+        if not ce_row or not pe_row:
+            continue
+        ce_res = _side_signal(ce_row, "CE", strike)
+        pe_res = _side_signal(pe_row, "PE", strike)
+        if ce_res is None or pe_res is None:
+            continue
+        bias_label = combined_view(ce_res[0], pe_res[0], ce_res[1], pe_res[1])
+        weight = atm_proximity_weight(strike, ref_spot, step)
+        weighted_sum += weight * score_engine_bias(bias_label)
+        weight_total += weight
+    if weight_total <= 0:
         return 0.0, False
-    bias_label = combined_view(ce_res[0], pe_res[0], ce_res[1], pe_res[1])
-    return score_engine_bias(bias_label), True
+    return round(max(-1.0, min(1.0, weighted_sum / weight_total)), 4), True
 
 
 def analyze_option_chain(chain: dict, *, previous_rows=None, elapsed_seconds=None,
                          price_closes=None, required_evidence=None, evidence_labels=None,
-                         short_horizon_snapshots=None, short_horizon_now=None):
+                         short_horizon_snapshots=None, short_horizon_now=None,
+                         fut_oi_chg_pct=None, has_fut_oi=False):
     """Analyze normalized CE/PE rows plus any available tick or polling context."""
     rows = normalize_option_chain_rows(chain.get("rows") or [])
     normalized_chain = chain if rows is chain.get("rows") else {**chain, "rows": rows}
@@ -281,10 +328,67 @@ def analyze_option_chain(chain: dict, *, previous_rows=None, elapsed_seconds=Non
     call_vol, put_vol = total(calls, "volume"), total(puts, "volume")
     raw_pcr = put_oi / call_oi if call_oi and put_oi is not None else None
     pcr = round(raw_pcr, 2) if raw_pcr is not None else None
+    eff_pcr = raw_pcr
+    if raw_pcr is not None and call_oi and put_oi is not None:
+        prev_lookup = {
+            (str(r.get("type") or "").upper(), _number(r.get("strike"))): r
+            for r in (prev_norm or [])
+            if _number(r.get("strike")) is not None
+        }
+        ce_buy = pe_buy = ce_write = pe_write = 0.0
+        for row in rows:
+            side = str(row.get("type") or "").upper()
+            oi = _number(row.get("oi"))
+            if side not in {"CE", "PE"} or oi is None or oi <= 0:
+                continue
+            oi_chg = _number(row.get("oi_change"), allow_negative=True)
+            px_chg = _number(row.get("net_change"), allow_negative=True)
+            if (oi_chg is None or px_chg is None) and prev_lookup:
+                prev_row = prev_lookup.get((side, _number(row.get("strike"))))
+                if prev_row is not None:
+                    old_oi = _number(prev_row.get("oi"))
+                    ltp_now = _number(row.get("ltp"))
+                    old_ltp = _number(prev_row.get("ltp"))
+                    if old_oi is not None:
+                        oi_chg = oi - old_oi
+                    if ltp_now is not None and old_ltp is not None:
+                        px_chg = ltp_now - old_ltp
+            if oi_chg is None or px_chg is None or oi_chg <= 0:
+                continue
+            sig = classify_buildup(px_chg, oi_chg)
+            leg_buy = min(oi, oi_chg)
+            if "Buying" in sig:
+                if side == "CE":
+                    ce_buy += leg_buy
+                else:
+                    pe_buy += leg_buy
+            elif "Writing" in sig:
+                if side == "CE":
+                    ce_write += leg_buy
+                else:
+                    pe_write += leg_buy
+        eff_pcr, _ = effective_pcr_from_legs(
+            raw_pcr, call_oi, put_oi, ce_buy, pe_buy, ce_write=ce_write, pe_write=pe_write,
+        )
     fut_change = _number(chain.get("future_change_pct"), allow_negative=True)
-    pcr_score = score_pcr(raw_pcr) if raw_pcr is not None else 0.0
-    fut_score = score_engine_bias("Bullish" if fut_change is not None and fut_change > 0
-        else "Bearish" if fut_change is not None and fut_change < 0 else "Neutral")
+    pcr_score = score_pcr(eff_pcr) if eff_pcr is not None else 0.0
+    if fut_change is None:
+        fut_score = 0.0
+    else:
+        regime_name = "Indeterminate"
+        if has_fut_oi and fut_oi_chg_pct is not None:
+            regime_info = classify_market_regime(
+                price_chg_pct=fut_change,
+                fut_oi_chg_pct=float(fut_oi_chg_pct),
+                has_oi_data=True,
+            )
+            regime_name = regime_info.get("regime", "Indeterminate")
+        if regime_name != "Indeterminate":
+            fut_score = score_futures(regime_name, _number(chain.get("spot_basis"), allow_negative=True) or 0.0)
+        else:
+            abs_chg = abs(fut_change)
+            mag = 0.80 if abs_chg >= 0.75 else 0.60 if abs_chg >= 0.15 else 0.40 if abs_chg > 0 else 0.0
+            fut_score = mag if fut_change > 0 else (-mag if fut_change < 0 else 0.0)
     pain_details = _max_pain_details(rows)
     pain = pain_details["strike"] if pain_details else None
     spot, dte = _number(chain.get("spot")), _expiry_dte(chain.get("expiry"))
@@ -372,16 +476,29 @@ def analyze_option_chain(chain: dict, *, previous_rows=None, elapsed_seconds=Non
     )
     if momentum_conflict:
         conflict = True
+        strength = "WEAK"
         confidence = min(confidence, 40)
-    verdict = "WAIT" if required_missing else "NEUTRAL" if conflict else bias
+    neutral_conflict = bool(
+        conflict and (momentum_conflict or abs(evidence["composite"]) < 0.25)
+    )
+    verdict = "WAIT" if required_missing else "NEUTRAL" if neutral_conflict else bias
     if required_missing:
         reason = "Insufficient option OI or futures-change data to form a directional view."
     elif momentum_conflict:
         direction = "up" if price_move_5m > 0 else "down"
         reason = (f"Option positioning leans {bias.lower()}, but price moved {direction} "
                   f"{abs(price_move_5m):.2f}% over roughly five minutes; wait for alignment.")
-    elif conflict:
+    elif neutral_conflict:
         reason = "Available evidence points in different directions; wait for confirmation."
+    elif conflict and verdict in {"BULLISH", "BEARISH"}:
+        opposing_dir = -1 if verdict == "BULLISH" else 1
+        opposing = [
+            c["label"]
+            for c in evidence["contributors"]
+            if c["available"] and c["score"] is not None and c["score"] * opposing_dir > 0.15
+        ]
+        opposing_note = f" ({', '.join(opposing)} conflicts)" if opposing else " despite mixed evidence"
+        reason = f"Shared evidence leans {verdict.lower()}{opposing_note}; conviction is weak."
     elif verdict in {"BULLISH", "BEARISH"}:
         direction = 1 if verdict == "BULLISH" else -1
         sources = [c["label"] for c in evidence["contributors"] if c["available"] and

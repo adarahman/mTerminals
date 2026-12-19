@@ -15,9 +15,12 @@ from aiohttp import web
 
 RANGES = {
     "1m": {"interval": "ONE_MINUTE", "days": 5, "bucket_ms": 60 * 1000},
+    "3m": {"interval": "THREE_MINUTE", "days": 5, "bucket_ms": 3 * 60 * 1000},
     "5m": {"interval": "FIVE_MINUTE", "days": 7, "bucket_ms": 5 * 60 * 1000},
     "15m": {"interval": "FIFTEEN_MINUTE", "days": 30, "bucket_ms": 15 * 60 * 1000},
+    "30m": {"interval": "THIRTY_MINUTE", "days": 30, "bucket_ms": 30 * 60 * 1000, "offset_ms": 15 * 60 * 1000},
     "1h": {"interval": "ONE_HOUR", "days": 90, "bucket_ms": 3600 * 1000, "offset_ms": 45 * 60 * 1000},
+    "2h": {"interval": "ONE_HOUR", "days": 90, "bucket_ms": 2 * 3600 * 1000, "offset_ms": 105 * 60 * 1000},
     "4h": {"interval": "ONE_HOUR", "days": 120, "bucket_ms": 4 * 3600 * 1000},
     "1d": {"interval": "ONE_DAY", "days": 730},
     "all": {"interval": "ONE_DAY", "days": 2000},
@@ -96,6 +99,7 @@ class MarketHistoryApi:
         self._cache: dict[tuple[str, str, str, str], tuple[float, list[dict]]] = {}
         self._inflight: dict[tuple[str, str, str, str], asyncio.Future] = {}
         self._failures: dict[tuple[str, str, str, str], float] = {}
+        self._futures_quote_cache = {}
 
     @staticmethod
     def _get_smartapi_commodity_candles(
@@ -182,7 +186,13 @@ class MarketHistoryApi:
             now_dt = datetime.now()
             fromdate = (now_dt - timedelta(days=config["days"])).strftime("%Y-%m-%d %H:%M")
             todate = now_dt.strftime("%Y-%m-%d %H:%M")
-            if instrument == "MCX_FUT":
+            if instrument == "FUT":
+                from brokers.smartapi.history import get_future_slot_candles
+
+                candles = await asyncio.to_thread(
+                    get_future_slot_candles, symbol, expiry, config["interval"], fromdate, todate
+                )
+            elif instrument == "MCX_FUT":
                 candles = await asyncio.to_thread(
                     self._get_commodity_candles, symbol, expiry, config["interval"],
                     fromdate, todate,
@@ -231,7 +241,8 @@ class MarketHistoryApi:
                     rows,
                     int(config["bucket_ms"]),
                     int(config.get("offset_ms") or 0)
-                    if (instrument in {"EQ", "INDEX", "OPT"} and not is_mcx_opt)
+                    if (instrument in {"EQ", "INDEX", "OPT", "FUT"} and not is_mcx_opt
+                        and not (instrument == "FUT" and expiry.startswith("MCX:")))
                     else 0,
                 )
             self._cache[key] = (now, rows)
@@ -246,6 +257,12 @@ class MarketHistoryApi:
             self._inflight.pop(key, None)
 
     async def history(self, request):
+        if request.query.get("futuresQuotes") == "1":
+            return await self.futures_quotes(request)
+        if request.query.get("spotQuote") == "1":
+            return await self.spot_quote(request)
+        if request.query.get("analysis") == "multi":
+            return await self.multi_timeframe(request)
         state = self._state()
         range_key = request.query.get("range", "1d")
         config = RANGES.get(range_key, RANGES["1d"])
@@ -296,6 +313,23 @@ class MarketHistoryApi:
             response.headers["X-MTerminals-History-Source"] = "smartapi"
             response.headers["X-MTerminals-Instrument"] = "OPT"
             return response
+        if instrument == "FUT":
+            if not state["broker_services_enabled"]:
+                return web.json_response([])
+            slot = (request.query.get("slot") or "NEAR").upper()
+            if slot not in {"NEAR", "NEXT", "FAR"}:
+                return web.json_response({"error": "Invalid futures slot"}, status=400)
+            if request.query.get("commodity") == "1":
+                slot = "MCX:" + slot
+            try:
+                rows = await self._cached(symbol, range_key, config, instrument="FUT", expiry=slot)
+            except Exception:
+                logger.exception("Futures history unavailable for %s %s", symbol, slot)
+                return web.json_response([])
+            response = web.json_response(rows)
+            response.headers["X-MTerminals-History-Source"] = "smartapi"
+            response.headers["X-MTerminals-Instrument"] = "FUT"
+            return response
         if instrument == "MCX_FUT":
             if not state["broker_services_enabled"]:
                 return web.json_response([])
@@ -319,8 +353,9 @@ class MarketHistoryApi:
             else:
                 fetch_public_history = self._public_history
             interval = {
-                "ONE_MINUTE": "1m", "FIVE_MINUTE": "5m",
-                "FIFTEEN_MINUTE": "15m", "ONE_HOUR": "60m", "ONE_DAY": "1d",
+                "ONE_MINUTE": "1m", "THREE_MINUTE": "1m", "FIVE_MINUTE": "5m",
+                "FIFTEEN_MINUTE": "15m", "THIRTY_MINUTE": "30m",
+                "ONE_HOUR": "60m", "ONE_DAY": "1d",
             }[config["interval"]]
             rows = await asyncio.to_thread(
                 fetch_public_history, symbol, interval, config["days"],
@@ -345,6 +380,163 @@ class MarketHistoryApi:
         except Exception as exc:
             logger.error(f"/api/history failed for {symbol} range={range_key}: {exc}")
             return web.json_response([])
+
+    async def futures_quotes(self, request):
+        """Return distinct near/next/far contracts from the active provider."""
+        import math
+        import re
+        from market.depth import extract_quote_depth
+        from brokers.market_data_registry import get_active_provider, market_data
+
+        symbol = str(request.query.get("symbol") or "").strip().upper()
+        if not re.fullmatch(r"[A-Z0-9&._-]{1,40}", symbol):
+            return web.json_response({"error": "Invalid symbol"}, status=400)
+        commodity = request.query.get("commodity") == "1"
+        provider = get_active_provider()
+        key = (provider, symbol, commodity)
+        cached = self._futures_quote_cache.get(key)
+        if cached and time.monotonic() - cached[0] < 15:
+            return web.json_response(cached[1])
+        if not self._state()["broker_services_enabled"]:
+            return web.json_response({"symbol": symbol, "contracts": {}})
+
+        def fetch():
+            contracts, seen = {}, set()
+            for slot in ("NEAR", "NEXT", "FAR"):
+                try:
+                    quote = (market_data.get_commodity_futures_quote(symbol, which=slot)
+                             if commodity else market_data.get_futures_quote(symbol, which=slot))
+                    if not quote:
+                        continue
+                    identity = str(quote.get("Expiry") or quote.get("Contract") or "").strip()
+                    # Some providers return the last available contract for missing slots.
+                    if not identity or identity in seen:
+                        continue
+                    seen.add(identity)
+                    def number(value):
+                        try:
+                            value = float(value)
+                            return value if math.isfinite(value) else None
+                        except (TypeError, ValueError):
+                            return None
+                    contracts[slot] = {
+                        "contract": str(quote.get("Contract") or identity),
+                        "expiry": str(quote.get("Expiry") or ""),
+                        "ltp": number(quote.get("LTP")),
+                        "change": number(quote.get("Change")),
+                        "pctChange": number(quote.get("PctChange")),
+                        "open": number(quote.get("Open")),
+                        "high": number(quote.get("High")),
+                        "low": number(quote.get("Low")),
+                        "prevClose": number(quote.get("PrevClose")),
+                        "lotSize": number(quote.get("LotSize")),
+                        "spot": number(quote.get("Spot")),
+                        "basis": number(quote.get("Basis")),
+                        "oi": number(quote.get("OI")),
+                        "volume": number(quote.get("Volume")),
+                        "source": str(quote.get("FutSource") or provider),
+                        "depth": extract_quote_depth({"depth": quote.get("Depth")})
+                            if quote.get("Depth") else None,
+                    }
+                except Exception:
+                    logger.exception("Futures quote unavailable for %s %s", symbol, slot)
+            return {"symbol": symbol, "contracts": contracts}
+
+        result = await asyncio.to_thread(fetch)
+        self._futures_quote_cache[key] = (time.monotonic(), result)
+        return web.json_response(result)
+
+    async def spot_quote(self, request):
+        """Return cash-market depth for the selected equity when supplied by its broker."""
+        import re
+        from market.depth import extract_quote_depth
+
+        symbol = str(request.query.get("symbol") or "").strip().upper()
+        if not re.fullmatch(r"[A-Z0-9&._-]{1,40}", symbol):
+            return web.json_response({"error": "Invalid symbol"}, status=400)
+        if not self._state()["broker_services_enabled"]:
+            return web.json_response({"symbol": symbol, "depth": None})
+        try:
+            from brokers.market_data_registry import get_active_provider, market_data
+
+            provider = get_active_provider()
+            if provider == "SMARTAPI":
+                from brokers.smartapi.client import get_equity_depth
+
+                quote = await asyncio.to_thread(get_equity_depth, symbol)
+            else:
+                quote = await asyncio.to_thread(market_data.get_spot_quote, symbol)
+            depth = extract_quote_depth(quote) if quote else None
+            return web.json_response({
+                "symbol": symbol, "source": provider,
+                "ltp": (quote or {}).get("ltp"), "depth": depth,
+            })
+        except Exception:
+            logger.exception("Spot depth unavailable for %s", symbol)
+            return web.json_response({"symbol": symbol, "depth": None})
+
+    async def multi_timeframe(self, request):
+        """Analyze the selected chart instrument using the existing history routes."""
+        from types import SimpleNamespace
+        from analytics.multi_timeframe import analyze, calendar_bars
+
+        query = dict(request.query)
+        query.pop("analysis", None)
+
+        async def load(period):
+            try:
+                response = await self.history(SimpleNamespace(query={**query, "range": period}))
+                import json
+                rows = json.loads(response.text)
+                return rows if isinstance(rows, list) else [], response.headers.get(
+                    "X-MTerminals-History-Source", "unavailable"
+                )
+            except Exception:
+                logger.exception("Multi-timeframe history failed for %s", period)
+                return [], "unavailable"
+
+        (m15, s15), (m30, s30), (hour, sh), (daily, sd) = await asyncio.gather(
+            load("15m"), load("30m"), load("1h"), load("1d")
+        )
+        instrument = str(query.get("instrument", "EQ")).upper()
+        # Cash and index sessions start at 09:15 IST. MCX sessions start at 09:00.
+        offset = (210 if instrument == "MCX_FUT" or query.get("commodity") == "1"
+                  else 225) * 60 * 1000
+        four_hour = resample_ohlcv_bars(hour, 4 * 3600 * 1000, offset)
+        if instrument in {"EQ", "INDEX"}:
+            try:
+                if self._public_history is None:
+                    from brokers.public_history import fetch_public_history
+                else:
+                    fetch_public_history = self._public_history
+                long_daily = await asyncio.to_thread(
+                    fetch_public_history, str(query.get("symbol") or self._state()["symbol"]),
+                    "1d", 9000, instrument=instrument, expiry=""
+                )
+                if long_daily:
+                    daily = long_daily
+            except Exception:
+                logger.exception("Long-term history unavailable")
+        series = [
+            ("15m", m15, s15), ("30m", m30, s30), ("1h", hour, sh),
+            ("4h", four_hour, sh), ("1d", daily, sd),
+        ]
+        for period in ("1w", "1mo", "1y"):
+            series.append((period, calendar_bars(daily, period), sd))
+        return web.json_response({
+            "symbol": query.get("symbol") or self._state()["symbol"],
+            "instrument": instrument,
+            "timeframes": [
+                {"timeframe": period, "source": source, **analyze(rows)}
+                for period, rows, source in series
+            ],
+            "views": {
+                "Intraday": ["15m", "30m", "1h"],
+                "Swing": ["1h", "4h", "1d"],
+                "Positional": ["1d", "1w", "1mo"],
+            },
+            "note": "Latest candles may still be forming. Yearly signals require sufficient years of data.",
+        })
 
     async def lot_sizes(self, _request):
         try:

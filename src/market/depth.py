@@ -45,7 +45,11 @@ def normalize_depth_levels(levels: Any, *, limit: int = 5) -> list[dict[str, Any
         orders = _pos_int(
             entry.get("orders")
             if entry.get("orders") is not None
-            else entry.get("no_of_orders")
+            else (
+                entry.get("no_of_orders")
+                if entry.get("no_of_orders") is not None
+                else entry.get("no of orders")
+            )
         )
         if (price is None or price <= 0) and (qty is None or qty <= 0):
             continue
@@ -121,8 +125,12 @@ def extract_quote_depth(quote: dict[str, Any] | None, *, limit: int = 5) -> dict
         buy = normalize_depth_levels(nested.get("buy"), limit=limit)
         sell = normalize_depth_levels(nested.get("sell"), limit=limit)
     else:
-        buy = normalize_depth_levels(quote.get("depth_buy"), limit=limit)
-        sell = normalize_depth_levels(quote.get("depth_sell"), limit=limit)
+        buy = normalize_depth_levels(
+            quote.get("depth_buy") or quote.get("best_5_buy_data"), limit=limit
+        )
+        sell = normalize_depth_levels(
+            quote.get("depth_sell") or quote.get("best_5_sell_data"), limit=limit
+        )
 
     if not buy and any(quote.get(f"bp{i}") is not None or quote.get(f"bq{i}") is not None for i in range(1, limit + 1)):
         buy = _shoonya_side_levels(quote, "b", limit=limit)
@@ -145,12 +153,28 @@ def extract_quote_depth(quote: dict[str, Any] | None, *, limit: int = 5) -> dict
     ask_qty = sell[0]["qty"] if sell else flat_ask_qty
 
     tot_bid = None
-    for key in ("totBuyQuan", "total_buy_quantity", "buy_quantity", "total_buy_qty", "totalBuyQuantity", "tbq"):
+    for key in (
+        "totBuyQuan",
+        "total_buy_quantity",
+        "total_buy",
+        "buy_quantity",
+        "total_buy_qty",
+        "totalBuyQuantity",
+        "tbq",
+    ):
         if quote.get(key) is not None:
             tot_bid = _pos_int(quote.get(key))
             break
     tot_ask = None
-    for key in ("totSellQuan", "total_sell_quantity", "sell_quantity", "total_sell_qty", "totalSellQuantity", "tsq"):
+    for key in (
+        "totSellQuan",
+        "total_sell_quantity",
+        "total_sell",
+        "sell_quantity",
+        "total_sell_qty",
+        "totalSellQuantity",
+        "tsq",
+    ):
         if quote.get(key) is not None:
             tot_ask = _pos_int(quote.get(key))
             break

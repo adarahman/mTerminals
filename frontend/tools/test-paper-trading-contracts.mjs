@@ -213,4 +213,72 @@ assert.match(orderEntry, /_ptMcxLoadSeq/,
 assert.match(orderEntry, /!Number\.isFinite\(limit_price\)\s*\|\|\s*limit_price\s*<=\s*0/,
   'LIMIT orders must reject non-positive limit prices client-side');
 
+// Trade tab top-grid visibility: --trade-workspace-top must clear the full visible header grid,
+// scroll to top when entering Trade, and fall back to flow scroll on short/stacked viewports.
+{
+  const uiControlsSrc = fs.readFileSync(new URL('../Dashboard/ui-controls.js', import.meta.url), 'utf8');
+  const cssProps = {};
+  const bodyClasses = new Set();
+  const scrollCalls = [];
+  const viewportHeight = 900;
+  const secDecisionRect = { height: 0, bottom: 0 };
+  const engineRect = { height: 210, bottom: 280 };
+  const headerGridRect = { height: 278, bottom: 286 };
+  const body = {
+    dataset: { dashboardDestination: 'home' },
+    classList: {
+      toggle(cls, force) {
+        if (force) bodyClasses.add(cls);
+        else bodyClasses.delete(cls);
+      },
+      contains: (cls) => bodyClasses.has(cls),
+    },
+  };
+  let ui = null;
+  const uiCtx = vm.createContext({
+    URLSearchParams,
+    $i: (id) => (id === 'sec-topbar' ? { getBoundingClientRect: () => ({ height: 112, bottom: 174 }) } : null),
+    requestAnimationFrame: (fn) => fn(),
+    updateStickyOffsets: () => ui && ui.updateStickyOffsets(),
+    window: {
+      innerHeight: viewportHeight,
+      location: { search: '' },
+      scrollTo(opts) { scrollCalls.push(opts); },
+    },
+    document: {
+      documentElement: { style: { setProperty: (k, v) => { cssProps[k] = v; } } },
+      body,
+      getElementById: (id) => {
+        if (id === 'sec-topbar') return { getBoundingClientRect: () => ({ height: 112, bottom: 174 }) };
+        if (id === 'decision-engine-card') return { getBoundingClientRect: () => engineRect };
+        if (id === 'decision-detail-dock') return { getBoundingClientRect: () => ({ height: 210, bottom: 280 }) };
+        if (id === 'sec-decision') return { getBoundingClientRect: () => secDecisionRect };
+        return null;
+      },
+      querySelector: (sel) => (sel === '.market-header-grid' ? { getBoundingClientRect: () => headerGridRect } : null),
+      querySelectorAll: () => [],
+    },
+  });
+  vm.runInContext(`${uiControlsSrc}\nthis.UiControls = UiControls;`, uiCtx);
+  uiCtx.window.innerHeight = 900;
+  ui = new uiCtx.UiControls();
+  ui.switchDashboardDestination('trade');
+  assert.equal(scrollCalls[0]?.top, 0, 'opening Trade tab must scroll to top so top grid is never clipped');
+  assert.equal(cssProps['--trade-workspace-top'], '292px',
+    '--trade-workspace-top must clear the full visible top grid rather than only #sec-topbar');
+  assert.equal(bodyClasses.has('trade-flow-scroll'), false);
+
+  // Short viewport where stacked top grid exceeds 58% of viewport height -> unlocks flow scroll
+  uiCtx.window.innerHeight = 450;
+  ui.updateStickyOffsets();
+  assert.equal(bodyClasses.has('trade-flow-scroll'), true,
+    'short/stacked viewports must enable trade-flow-scroll so neither top grid nor Trade panel is truncated');
+
+  ui.switchDashboardDestination('home');
+  assert.equal(bodyClasses.has('trade-flow-scroll'), false,
+    'leaving Trade must clear trade-flow-scroll');
+}
+assert.match(paperTradingCss, /body\.trade-flow-scroll\[data-dashboard-destination="trade"\] #pt-portfolio-panel\.oc-modal\.open\{[\s\S]*position:static;/,
+  'trade-flow-scroll CSS fallback must flow #pt-portfolio-panel cleanly below the top grid');
+
 console.log('Paper trading contracts passed');

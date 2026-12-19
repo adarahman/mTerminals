@@ -68,9 +68,12 @@ const PRICE_CHART_DEFAULT_SYMBOL = 'NIFTY';
 // real data exists inside that window, same as before.
 const PRICE_CHART_RANGES = {
   '1m':  { bucketMs: 60 * 1000,             candles: 60 },       // 1-minute candles,  last 1hr
+  '3m':  { bucketMs: 3 * 60 * 1000,         candles: 80 },       // 3-minute candles,  last ~4hr
   '5m':  { bucketMs: 5 * 60 * 1000,         candles: 75 },       // 5-minute candles,  last ~6.25hr (one NSE session)
   '15m': { bucketMs: 15 * 60 * 1000,        candles: 25 },       // 15-minute candles, last ~6.25hr (one NSE session)
+  '30m': { bucketMs: 30 * 60 * 1000,        candles: 26 },       // 30-minute candles, last ~2 sessions
   '1h':  { bucketMs: 60 * 60 * 1000,        candles: 32 },       // 1-hour candles,    last ~5 sessions
+  '2h':  { bucketMs: 2 * 60 * 60 * 1000,    candles: 48 },       // 2-hour candles,    last ~8 sessions
   '4h':  { bucketMs: 4 * 60 * 60 * 1000,    candles: 90 },       // 4-hour candles,    last ~15 sessions
   '1d':  { bucketMs: 24 * 60 * 60 * 1000,   candles: 90 },       // daily candles,     last ~90 days
   'all': { bucketMs: 15 * 60 * 1000,        candles: Infinity }, // 15m candles, everything the buffer has
@@ -133,6 +136,8 @@ class PriceChartEngine {
     this._lastRenderedXScale = null;
     this._oiLevels = null;
     this._marketMeta = null;
+    this._lastMetaSeries = null;
+    this._marketMetaCache = { key: '', volOiHtml: '', dayRange: null, indications: [] };
     
     // Render cache to avoid recalculating expensive operations
     this._renderCache = {
@@ -312,6 +317,8 @@ class PriceChartEngine {
       this.chartData.clear();
       this._lastRenderedSeries = null;
       this._lastRenderedXScale = null;
+      this._lastMetaSeries = null;
+      this._marketMetaCache = { key: '', volOiHtml: '', dayRange: null, indications: [] };
       this._renderCache = {
         tmap: null, seriesHash: null, windowStart: null, windowEnd: null, range: null,
       };
@@ -325,8 +332,11 @@ class PriceChartEngine {
     if(!['EQ', 'MCX_FUT'].includes(instrument)){
       this._oiLevels = null;
     this._marketMeta = null;
+    this._lastMetaSeries = null;
+    this._marketMetaCache = { key: '', volOiHtml: '', dayRange: null, indications: [] };
     }
     this._lastHydratedContext = this._contextKey(this._getContext());
+    this._refreshToolbarState();
   }
 
   setOiLevels(levels){
@@ -350,7 +360,7 @@ class PriceChartEngine {
 
   setMarketMeta(data){
     this._marketMeta = data && typeof data === 'object' ? data : null;
-    if(this.mounted) this._renderMarketMeta(null, null);
+    if(this.mounted) this._renderMarketMeta(this._lastMetaSeries, null);
   }
 
   _renderMarketMeta(historyPts, liveSpot){
@@ -358,8 +368,10 @@ class PriceChartEngine {
     if(!metaEl) return;
     const d = this._marketMeta;
     const activeCtx = this._getContext();
+    const contextKey = this._contextKey(activeCtx);
     if(!d || activeCtx.instrument === 'OPT' || activeCtx.instrument === 'BENCHMARK'){
-      metaEl.innerHTML = '';
+      this._marketMetaCache = { key: '', volOiHtml: '', dayRange: null, indications: [] };
+      if(metaEl.innerHTML !== '') metaEl.innerHTML = '';
       metaEl.hidden = true;
       return;
     }
@@ -373,8 +385,12 @@ class PriceChartEngine {
     const dedupedMeta = meta && activeCtx.instrument === 'EQ' && Array.isArray(meta.indications)
       ? { ...meta, indications: meta.indications.filter(item => !/^Syn\b/i.test(String(item && item.text || ''))) }
       : meta;
-    const html = window.renderChartMetaHtml(dedupedMeta, { rangePrefix: 'Day' });
-    metaEl.innerHTML = html;
+    if(!this._marketMetaCache) this._marketMetaCache = { key: '', volOiHtml: '', dayRange: null, indications: [] };
+    const stableMeta = typeof window.mergeChartMarketMeta === 'function'
+      ? window.mergeChartMarketMeta(this._marketMetaCache, contextKey, dedupedMeta, d)
+      : dedupedMeta;
+    const html = window.renderChartMetaHtml(stableMeta, { rangePrefix: 'Day' });
+    if(metaEl.innerHTML !== html) metaEl.innerHTML = html;
     metaEl.hidden = !html;
   }
 
@@ -618,7 +634,7 @@ class PriceChartEngine {
         <div class="pc-toolbar" id="pc-toolbar-main">
           <span class="pc-title">Live Price</span>
           <label class="pc-field pc-interval-field">
-            <select id="pc-range-select">${['1m','5m','15m','1h','4h','1d','all'].map(rangeOpt).join('')}</select>
+            <select id="pc-range-select">${['1m','3m','5m','15m','30m','1h','2h','4h','1d','all'].map(rangeOpt).join('')}</select>
           </label>
           ${typeBtn('line','Line')}
           ${typeBtn('candle','Candles')}
@@ -626,6 +642,14 @@ class PriceChartEngine {
           <button type="button" class="pc-btn pc-oi-quick${s.showOiLevels!==false?' pc-active':''}" id="pc-oi-quick" title="Toggle OI Walls, Max Pain &amp; Gamma Flip overlays">OI Levels</button>
           <span class="pc-spacer"></span>
           <button class="pc-btn pc-settings-btn" id="pc-settings-toggle" title="Chart settings">⚙</button>
+          <div class="pc-depth-control" aria-label="Market depth">
+            <select id="pc-depth-context" aria-label="Bid and ask instrument">
+              <option value="spot">Spot</option>
+              <option value="futures">Futures</option>
+              <option value="options">Options</option>
+            </select>
+            <button type="button" class="pc-btn" id="pc-depth-open" title="Open market investigation">Bid / Ask</button>
+          </div>
         </div>
         <div hidden>${this._orderPanelHtml()}</div>
         <div class="pc-toolbar pc-toolbar-sub" id="pc-settings-row" style="display:none;">
@@ -723,9 +747,252 @@ class PriceChartEngine {
       </div>`;
   }
 
+  async _showTimeframeAnalysis(context = null, mount = null){
+    const ctx = context || this._getContext();
+    if(!mount){
+      const existing = document.getElementById('pc-timeframe-dialog');
+      if(existing) existing.remove();
+    }
+    const dialog = document.createElement(mount ? 'div' : 'dialog');
+    if(mount) dialog.className = 'pc-inline-analysis';
+    else{
+      dialog.id = 'pc-timeframe-dialog';
+      dialog.style.cssText = 'width:min(1040px,95vw);max-height:85vh;overflow:auto;background:var(--panel-bg,#17202c);color:var(--text-primary,#e5e7eb);border:1px solid #64748b;border-radius:12px;padding:20px;';
+    }
+    const heading = document.createElement('h3');
+    heading.textContent = 'Timeframe analysis · ' + ctx.symbol;
+    const close = document.createElement('button');
+    close.className = 'pc-btn';
+    close.textContent = 'Close';
+    close.onclick = () => dialog.close();
+    const analysisBar = document.createElement('div');
+    analysisBar.className = 'pc-analysis-bar';
+    const controls = document.createElement('div');
+    controls.className = 'pc-analysis-params';
+    const viewBar = document.createElement('div');
+    viewBar.className = 'pc-analysis-views';
+    viewBar.setAttribute('role', 'group');
+    viewBar.setAttribute('aria-label', 'Analysis view');
+    const periodBar = document.createElement('div');
+    periodBar.className = 'pc-analysis-periods';
+    periodBar.setAttribute('role', 'group');
+    periodBar.setAttribute('aria-label', 'Analysis period');
+    const content = document.createElement('div');
+    const snap = typeof _data !== 'undefined' && _data ? _data : (AppState.wsState || {});
+    const commodity = ctx.instrument === 'MCX_FUT' || window.dashboardInstrumentMode === 'commodity';
+    const unsupported = ['BENCHMARK','CDS_FUT'].includes(ctx.instrument);
+    const makeSelect = (label, choices) => {
+      const wrap = document.createElement('label');
+      wrap.textContent = label + ' ';
+      const select = document.createElement('select');
+      for(const [value, text] of choices){
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = text;
+        select.append(option);
+      }
+      wrap.append(select);
+      controls.append(wrap);
+      return {wrap, select};
+    };
+    const instrumentGroup = document.createElement('div');
+    instrumentGroup.className = 'pc-analysis-instruments';
+    instrumentGroup.setAttribute('role', 'group');
+    instrumentGroup.setAttribute('aria-label', 'Analysis instrument');
+    let selectedKind = ctx.instrument === 'OPT' ? 'OPT' : commodity ? 'FUT' : 'EQ';
+    const instrumentButtons = [];
+    for(const [kind, label] of [['EQ','Spot'], ['FUT','Futures'], ['OPT','Options']]){
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'pc-btn';
+      button.textContent = label;
+      button.disabled = unsupported || (commodity && kind === 'EQ');
+      button.setAttribute('aria-pressed', String(kind === selectedKind));
+      button.onclick = () => {
+        selectedKind = kind;
+        for(const item of instrumentButtons) item.button.setAttribute('aria-pressed', String(item.kind === kind));
+        load();
+      };
+      instrumentButtons.push({kind, button});
+      instrumentGroup.append(button);
+    }
+    analysisBar.append(viewBar, periodBar);
+    const slot = makeSelect('Contract', [['NEAR','Near'],['NEXT','Next'],['FAR','Far']]);
+    const side = makeSelect('Side', [['CE','Call (CE)'],['PE','Put (PE)']]);
+    side.select.value = ctx.optType || 'CE';
+    const expiryWrap = document.createElement('label');
+    expiryWrap.textContent = 'Expiry ';
+    const expiry = document.createElement('input');
+    expiry.type = 'date';
+    const toIso = value => {
+      if(!value) return '';
+      if(/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+      const match = String(value).match(/^(\d{1,2})-([a-z]{3})-(\d{4})$/i);
+      if(match){
+        const month = ['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec']
+          .indexOf(match[2].toLowerCase()) + 1;
+        return month ? match[3] + '-' + String(month).padStart(2,'0') + '-' + match[1].padStart(2,'0') : '';
+      }
+      const parsed = new Date(value);
+      return Number.isNaN(parsed.getTime()) ? '' : parsed.getFullYear() + '-'
+        + String(parsed.getMonth()+1).padStart(2,'0') + '-' + String(parsed.getDate()).padStart(2,'0');
+    };
+    expiry.value = toIso(ctx.expiry || snap.expiry);
+    expiryWrap.append(expiry);
+    controls.append(expiryWrap);
+    const strikeWrap = document.createElement('label');
+    strikeWrap.textContent = 'Strike ';
+    const strike = document.createElement('input');
+    strike.type = 'number';
+    strike.min = '0.01';
+    strike.step = 'any';
+    strike.value = ctx.strike || snap.atm || '';
+    strike.style.width = '72px';
+    strikeWrap.append(strike);
+    controls.append(strikeWrap);
+    const headerRow = document.createElement('div');
+    headerRow.className = 'ta-header-row';
+    const headerLeft = document.createElement('div');
+    headerLeft.className = 'ta-header-left';
+    headerLeft.append(heading, controls);
+    const headerRight = document.createElement('div');
+    headerRight.className = 'ta-header-right';
+    headerRight.append(instrumentGroup);
+    headerRow.append(headerLeft, headerRight);
+    if(mount){
+      dialog.append(headerRow, content);
+      mount.replaceChildren(dialog);
+    }else{
+      headerRight.append(close);
+      dialog.append(headerRow, analysisBar, content);
+      dialog.addEventListener('close', () => dialog.remove(), {once:true});
+      document.body.append(dialog);
+      dialog.showModal();
+    }
+    let requestVersion = 0;
+    const load = async () => {
+      const version = ++requestVersion;
+      const kind = selectedKind;
+      heading.textContent = 'Timeframe analysis · ' + ctx.symbol + ' · '
+        + (kind === 'EQ' ? 'Spot' : kind === 'FUT' ? 'Futures' : 'Options');
+      controls.hidden = kind === 'EQ';
+      slot.wrap.hidden = kind !== 'FUT';
+      side.wrap.hidden = expiryWrap.hidden = strikeWrap.hidden = kind !== 'OPT';
+      content.textContent = 'Loading candle history…';
+      if(unsupported){
+        viewBar.replaceChildren();
+        periodBar.replaceChildren();
+        content.textContent = 'Technical history is unavailable for this instrument.';
+        return;
+      }
+      if(kind === 'OPT' && (!expiry.value || !(Number(strike.value) > 0))){
+        viewBar.replaceChildren();
+        periodBar.replaceChildren();
+        content.textContent = 'Select an expiry and strike to load option history.';
+        return;
+      }
+      const params = new URLSearchParams({analysis:'multi', symbol:ctx.symbol, instrument:kind});
+      if(kind === 'FUT'){
+        params.set('slot', slot.select.value);
+        if(commodity) params.set('commodity','1');
+      }
+      if(kind === 'OPT'){
+        const [year, month, day] = expiry.value.split('-');
+        const monthName = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][Number(month)-1];
+        params.set('expiry', day + '-' + monthName + '-' + year);
+        params.set('strike', strike.value);
+        params.set('optType', side.select.value);
+      }
+      try{
+        const response = await fetch('/api/history?' + params);
+      if(!response.ok) throw new Error('History request failed');
+      const data = await response.json();
+      if(!dialog.isConnected || version !== requestVersion) return;
+      content.replaceChildren();
+      viewBar.replaceChildren();
+      periodBar.replaceChildren();
+      if(typeof window.renderFullTechnicalAnalysis === 'function'){
+        analysisBar.hidden = true;
+        window.renderFullTechnicalAnalysis(content, data);
+        return;
+      }
+      analysisBar.hidden = false;
+      const views = {...data.views, 'Long Term':['1w','1mo','1y'], 'All':['15m','30m','1h','4h','1d','1w','1mo','1y']};
+      const table = document.createElement('table');
+      table.style.cssText = 'width:100%;border-collapse:collapse;text-align:left;font-size:13px;';
+      const header = table.insertRow();
+      for(const label of ['Period','Trend','Close','EMA 20 / 50','RSI 14','ATR 14','20-bar range','Source']){
+        const cell = document.createElement('th');
+        cell.textContent = label;
+        header.append(cell);
+      }
+      const fmt = n => typeof n === 'number' ? n.toFixed(2) : '—';
+      for(const row of data.timeframes){
+        const tr = table.insertRow();
+        tr.dataset.period = row.timeframe;
+        for(const value of [row.timeframe,row.trend,fmt(row.close),fmt(row.ema20) + ' / ' + fmt(row.ema50),fmt(row.rsi14),fmt(row.atr14),
+          row.support20 == null ? '—' : fmt(row.support20) + ' – ' + fmt(row.resistance20),row.source]){
+          const cell = tr.insertCell();
+          cell.style.cssText = 'padding:7px 4px;border-bottom:1px solid #475569;';
+          cell.textContent = value;
+        }
+      }
+      let saved = {};
+      try{ saved = JSON.parse(localStorage.getItem('technicalAnalysisView.v1') || '{}') || {}; }catch(error){}
+      const selectView = (name, preferredPeriod = null) => {
+        const period = preferredPeriod && views[name].includes(preferredPeriod) ? preferredPeriod
+          : views[name].includes(saved.periods?.[name]) ? saved.periods[name] : views[name][0];
+        for(const button of viewBar.children) button.setAttribute('aria-pressed', String(button.textContent === name));
+        const applyPeriod = chosen => {
+          for(const button of periodBar.children) button.setAttribute('aria-pressed', String(button.dataset.period === chosen));
+          for(const row of table.rows) if(row.dataset.period) row.hidden = chosen !== 'all' && row.dataset.period !== chosen;
+          saved = {...saved, view:name, periods:{...(saved.periods || {}), [name]:chosen}};
+          try{ localStorage.setItem('technicalAnalysisView.v1', JSON.stringify(saved)); }catch(error){}
+        };
+        periodBar.replaceChildren();
+        for(const value of [...views[name], 'all']){
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'pc-btn';
+          button.dataset.period = value;
+          button.textContent = value === 'all' ? 'All periods' : value;
+          button.onclick = () => applyPeriod(value);
+          periodBar.append(button);
+        }
+        applyPeriod(saved.periods?.[name] === 'all' && !preferredPeriod ? 'all' : period);
+      };
+      for(const name of Object.keys(views)){
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'pc-btn';
+        button.textContent = name;
+        button.onclick = () => selectView(name);
+        viewBar.append(button);
+      }
+      selectView(Object.hasOwn(views, saved.view) ? saved.view : 'Intraday');
+      content.append(table);
+      const note = document.createElement('p');
+      note.textContent = data.note + ' Trend uses close and EMA 20/50. Missing values require more history.';
+      content.append(note);
+      }catch(error){
+        if(version === requestVersion) content.textContent = 'Could not load timeframe analysis. Please try again.';
+      }
+    };
+    for(const control of [slot.select, side.select, expiry, strike]){
+      control.addEventListener('change', load);
+    }
+    load();
+  }
+
   _attachHandlers(){
     const panel = document.getElementById('price-chart-section');
     if(!panel) return;
+    const depthButton = $i('pc-depth-open');
+    if(depthButton) depthButton.onclick = () => {
+      const ctx = this._getContext();
+      const tab = $i('pc-depth-context')?.value || 'spot';
+      window.openMarketInvestigation?.(tab, tab === 'options' && Number(ctx.strike) > 0 ? ctx.strike : undefined);
+    };
     const rangeSelect = $i('pc-range-select');
     if(rangeSelect){
       rangeSelect.onchange = () => {
@@ -1227,6 +1494,15 @@ class PriceChartEngine {
   _refreshToolbarState(){
     const panel = document.getElementById('price-chart-section');
     if(!panel) return;
+    const depthContext = $i('pc-depth-context');
+    const chartContext = this._getContext();
+    const depthKey = this._contextKey(chartContext);
+    if(depthContext && this._depthContextKey !== depthKey){
+      this._depthContextKey = depthKey;
+      depthContext.options[0].disabled = chartContext.instrument === 'MCX_FUT';
+      depthContext.value = chartContext.instrument === 'OPT' ? 'options'
+        : ['MCX_FUT','CDS_FUT'].includes(chartContext.instrument) ? 'futures' : 'spot';
+    }
     const controlScope = document.getElementById('price-chart-modal') || panel;
     controlScope.querySelectorAll('.pc-type-btn').forEach(b=>b.classList.toggle('pc-active', b.dataset.type===this.settings.type));
     panel.querySelectorAll('.pc-win-btn').forEach(b=>b.classList.toggle('pc-active', b.dataset.win===this.settings.windowKey));
@@ -1426,6 +1702,7 @@ class PriceChartEngine {
       emptyCtx.clearRect(0,0,canvas.width,canvas.height);
       this._lastRenderedSeries = null;
       this._lastRenderedXScale = null;
+      this._renderMarketMeta([], livePriceReference);
       return;
     }
 
@@ -1802,3 +2079,38 @@ class PriceChartEngine {
 
 const priceChart = new PriceChartEngine();
 window.priceChart = priceChart;
+let homeTechnicalContext = null;
+window.syncHomeTechnicalAnalysis = (snapshot = null) => {
+  const mode = window.dashboardInstrumentMode || 'equity';
+  if(mode !== 'stock') return;
+  if(snapshot){
+    const symbol = window.stockActiveSymbol || snapshot.symbol;
+    if(symbol) homeTechnicalContext = {
+      symbol: String(symbol).toUpperCase(),
+      instrument: 'EQ'
+    };
+  }
+  const host = document.getElementById('home-technical-analysis');
+  const destination = document.body.dataset.dashboardDestination || 'home';
+  if(!host || !homeTechnicalContext || destination !== 'home') return;
+  const key = homeTechnicalContext.instrument + ':' + homeTechnicalContext.symbol;
+  if(host.dataset.analysisKey === key) return;
+  host.dataset.analysisKey = key;
+  priceChart._showTimeframeAnalysis(homeTechnicalContext, host);
+};
+window.openTechnicalAnalysisForSymbol = (symbol, mode = 'equity') => {
+  const name = String(symbol || '').trim().toUpperCase();
+  if(!/^[A-Z0-9&._-]{1,40}$/.test(name)) return;
+  const instrument = mode === 'commodity' ? 'MCX_FUT' : mode === 'currency' ? 'CDS_FUT' : 'EQ';
+  const host = document.getElementById('home-technical-analysis');
+  if(
+    host
+    && (window.dashboardInstrumentMode || 'equity') === 'stock'
+    && (document.body.dataset.dashboardDestination || 'home') === 'home'
+  ){
+    window.syncHomeTechnicalAnalysis({symbol:name});
+    host.scrollIntoView({behavior:'smooth', block:'start'});
+    return;
+  }
+  return priceChart._showTimeframeAnalysis({symbol:name, instrument});
+};

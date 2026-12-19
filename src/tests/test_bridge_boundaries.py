@@ -195,6 +195,53 @@ def test_bridge_sectors_aggregate_constituent_change():
     assert sectors["AUTO"]["cls"] == "tag-neutral"
 
 
+def test_bridge_sectors_use_dynamic_market_breadth_when_configured():
+    bridge = _bridge(Mock())
+    breadth = Mock()
+    breadth.get_snapshot.return_value = {
+        "topRising": [
+            {
+                "index": "NIFTY PSU BANK",
+                "label": "PSU Bank",
+                "percentChange": 3.13,
+                "drivers": [
+                    {"symbol": "BANKINDIA", "pctChange": 4.35},
+                    {"symbol": "BANKBARODA", "pctChange": 4.07},
+                ],
+            },
+        ],
+        "topDeclining": [
+            {
+                "index": "NIFTY REALTY",
+                "label": "Realty",
+                "percentChange": -1.83,
+                "drivers": [
+                    {"symbol": "PHOENIXLTD", "pctChange": -4.54},
+                    {"symbol": "BRIGADE", "pctChange": -3.89},
+                ],
+            },
+        ],
+    }
+    bridge.set_market_breadth(breadth)
+
+    sectors = bridge._fetch_sectors()
+
+    assert [s["name"] for s in sectors] == ["PSU BANK", "REALTY"]
+    assert sectors[0]["tag"] == "+3.1%"
+    assert sectors[0]["cls"] == "tag-long"
+    assert sectors[0]["stocks"] == [
+        {"n": "BANKINDIA", "v": "+4.3%", "dir": "up"},
+        {"n": "BANKBARODA", "v": "+4.1%", "dir": "up"},
+    ]
+    assert sectors[1]["tag"] == "-1.8%"
+    assert sectors[1]["cls"] == "tag-short"
+    assert sectors[1]["stocks"] == [
+        {"n": "PHOENIXLTD", "v": "-4.5%", "dir": "down"},
+        {"n": "BRIGADE", "v": "-3.9%", "dir": "down"},
+    ]
+    bridge._market_api.fetch_all_indices.assert_not_called()
+
+
 def test_institutional_analytics_cache_expires_and_invalidates(monkeypatch):
     from application import institutional_analytics_cache as cache
 

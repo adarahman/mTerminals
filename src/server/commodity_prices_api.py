@@ -60,6 +60,45 @@ COMMODITY_NEWS_TERMS = {
     "SILVERM": '(silver prices OR silver market OR bullion)',
     "ZINC": '(zinc prices OR zinc market OR zinc supply)',
 }
+CURRENCY_NEWS_TERMS = {
+    "USDINR": '("USD/INR" OR "USD INR" OR "dollar rupee" OR "rupee dollar")',
+    "EURINR": '("EUR/INR" OR "EUR INR" OR "euro rupee")',
+    "GBPINR": '("GBP/INR" OR "GBP INR" OR "pound rupee")',
+    "JPYINR": '("JPY/INR" OR "JPY INR" OR "yen rupee")',
+}
+INDEX_NEWS_TERMS = {
+    "NIFTY": '("Nifty 50" OR "NIFTY" OR "NSE Nifty")',
+    "NIFTY 50": '("Nifty 50" OR "NIFTY" OR "NSE Nifty")',
+    "NIFTY50": '("Nifty 50" OR "NIFTY" OR "NSE Nifty")',
+    "BANKNIFTY": '("Bank Nifty" OR "BANKNIFTY" OR "Nifty Bank")',
+    "NIFTY BANK": '("Bank Nifty" OR "BANKNIFTY" OR "Nifty Bank")',
+    "FINNIFTY": '("FINNIFTY" OR "Nifty Financial Services")',
+    "NIFTY FIN SERVICE": '("FINNIFTY" OR "Nifty Financial Services")',
+    "MIDCPNIFTY": '("MIDCPNIFTY" OR "Nifty Midcap Select")',
+    "NIFTYNXT50": '("Nifty Next 50" OR "NIFTYNXT50")',
+    "SENSEX": '("Sensex" OR "BSE Sensex")',
+    "BANKEX": '("BANKEX" OR "BSE Bankex")',
+    "INDIAVIX": '("India VIX" OR "VIX India")',
+}
+_NEWS_SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9 &._'-]{0,63}$")
+_FX_INR_SYMBOL_RE = re.compile(r"^([A-Z]{3})INR$")
+
+
+def build_news_query(symbol: str) -> str | None:
+    normalized = re.sub(r"\s+", " ", str(symbol or "")).strip().upper()
+    if not normalized or not _NEWS_SYMBOL_RE.match(normalized):
+        return None
+    if normalized in COMMODITY_NEWS_TERMS:
+        return COMMODITY_NEWS_TERMS[normalized]
+    if normalized in INDEX_NEWS_TERMS:
+        return INDEX_NEWS_TERMS[normalized]
+    if normalized in CURRENCY_NEWS_TERMS:
+        return CURRENCY_NEWS_TERMS[normalized]
+    fx_match = _FX_INR_SYMBOL_RE.match(normalized)
+    if fx_match:
+        base = fx_match.group(1)
+        return f'("{base}/INR" OR "{base} INR" OR "{base} rupee")'
+    return f'("{normalized} stock" OR "{normalized} share" OR "{normalized} NSE")'
 GDELT_DOC_API = "https://api.gdeltproject.org/api/v2/doc/doc"
 YAHOO_CHART_API = "https://query1.finance.yahoo.com/v8/finance/chart"
 TRADINGVIEW_CHART_WS_URL = "wss://data.tradingview.com/socket.io/websocket"
@@ -147,9 +186,12 @@ BENCHMARK_OILPRICEAPI_CODES = {
 }
 BENCHMARK_HISTORY_RANGES = {
     "1m": ("1", 240, "1m", "1d"),
+    "3m": ("3", 200, "1m", "2d"),
     "5m": ("5", 200, "5m", "5d"),
     "15m": ("15", 160, "15m", "1mo"),
+    "30m": ("30", 160, "30m", "1mo"),
     "1h": ("60", 160, "60m", "3mo"),
+    "2h": ("120", 160, "60m", "3mo"),
     "4h": ("240", 180, "60m", "6mo"),
     "1d": ("1D", 180, "1d", "1y"),
     "all": ("1D", 365, "1d", "5y"),
@@ -581,6 +623,8 @@ class CommodityPricesApi:
         self._commodity_expiry_cache = {}
         self._latest_commodity_quotes = {}
         self._quote_inflight = {}
+        self._alt_quote_metrics_history = {}
+        self._decision_stability = {}
         self._benchmark_cache = None
         self._benchmark_history_cache = {}
 
@@ -658,7 +702,7 @@ class CommodityPricesApi:
         finally:
             self._quote_warmup_tasks.discard(key)
 
-    def _observe_quote_metrics(self, symbol, quote):
+    def _observe_quote_metrics(self, symbol, quote, *, history_key=None, store=None):
         """Return measured five-minute price, OI, and cumulative-volume changes."""
         try:
             price = float(quote.get("LTP"))
@@ -670,7 +714,9 @@ class CommodityPricesApi:
         # Wall-clock minute keys are persisted to Parquet and converted back
         # to recent history after a process restart.
         minute = int(time.time() // 60)
-        history = self._quote_metrics_history.setdefault(symbol, deque(maxlen=480))
+        storage_key = history_key or symbol
+        target_store = store if store is not None else self._quote_metrics_history
+        history = target_store.setdefault(storage_key, deque(maxlen=480))
         try:
             oi = float(quote.get("OI"))
             if not math.isfinite(oi) or oi < 0:
@@ -690,7 +736,7 @@ class CommodityPricesApi:
         else:
             history.append((minute, sample))
         now_mono = time.monotonic()
-        if now_mono - self._last_quote_metrics_flush >= _COMMODITY_OI_HISTORY_FLUSH_SECONDS:
+        if target_store is self._quote_metrics_history and now_mono - self._last_quote_metrics_flush >= _COMMODITY_OI_HISTORY_FLUSH_SECONDS:
             self._last_quote_metrics_flush = now_mono
             schedule_commodity_quote_metrics_flush()
         baseline = next(
@@ -728,6 +774,78 @@ class CommodityPricesApi:
             ),
         }
         return result
+
+    _DECISION_STABILITY_POLLS = 3
+    _DECISION_STABILITY_SECONDS = 25.0
+
+    def _stabilize_commodity_analysis(self, symbol, expiry, analysis):
+        """Require sustained confirmation before flipping verdict/strength across polls."""
+        if not isinstance(analysis, dict):
+            return analysis
+        verdict = str(analysis.get("verdict") or "WAIT").upper()
+        strength = str(analysis.get("bias_strength") or "WEAK").upper()
+        confidence = int(analysis.get("confidence") or 0)
+        key = (str(symbol or "").upper(), str(expiry or ""))
+        now = time.monotonic()
+
+        reason = analysis.get("reason")
+        momentum_conflict = bool(analysis.get("momentum_conflict"))
+
+        state = self._decision_stability.get(key)
+        if state is None or verdict == "WAIT" or state["verdict"] == "WAIT":
+            self._decision_stability[key] = {
+                "verdict": verdict,
+                "strength": strength,
+                "confidence": confidence,
+                "reason": reason,
+                "momentum_conflict": momentum_conflict,
+                "pending_pair": None,
+                "pending_count": 0,
+                "pending_since": now,
+            }
+            return analysis
+
+        current_pair = (verdict, strength)
+        committed_pair = (state["verdict"], state["strength"])
+        if current_pair == committed_pair:
+            state["confidence"] = confidence
+            state["reason"] = reason
+            state["momentum_conflict"] = momentum_conflict
+            state["pending_pair"] = None
+            state["pending_count"] = 0
+            return analysis
+
+        if state["pending_pair"] == current_pair:
+            state["pending_count"] += 1
+        else:
+            state["pending_pair"] = current_pair
+            state["pending_count"] = 1
+            state["pending_since"] = now
+
+        if (
+            state["pending_count"] >= self._DECISION_STABILITY_POLLS
+            and (now - state["pending_since"]) >= self._DECISION_STABILITY_SECONDS
+        ):
+            state["verdict"] = verdict
+            state["strength"] = strength
+            state["confidence"] = confidence
+            state["reason"] = reason
+            state["momentum_conflict"] = momentum_conflict
+            state["pending_pair"] = None
+            state["pending_count"] = 0
+            return analysis
+
+        held = dict(analysis)
+        held["verdict"] = state["verdict"]
+        held["bias_strength"] = state["strength"]
+        if state.get("reason"):
+            held["reason"] = state["reason"]
+        held["momentum_conflict"] = bool(state.get("momentum_conflict"))
+        if state["verdict"] == "NEUTRAL":
+            held["confidence"] = min(confidence, 40)
+        elif verdict == "NEUTRAL":
+            held["confidence"] = state["confidence"]
+        return held
 
     def _futures_oi_summary(self, symbol, recent_quote=None):
         """Derive session futures OI and % change from quote-metrics history."""
@@ -1191,20 +1309,33 @@ class CommodityPricesApi:
                     raw_quote = await asyncio.to_thread(get_quote, symbol, which=which)
                 guarded = self._guard_against_bad_tick(symbol, which, raw_quote)
                 if guarded:
-                    self._observe_quote(symbol, guarded)
+                    if which == "NEAR":
+                        self._observe_quote(symbol, guarded)
                     self._latest_commodity_quotes[(symbol, which)] = (
                         time.monotonic(),
                         dict(guarded),
                     )
+                    metrics_key = symbol if which == "NEAR" else f"{symbol}:{which}"
+                    metrics_store = (
+                        self._quote_metrics_history
+                        if which == "NEAR"
+                        else self._alt_quote_metrics_history
+                    )
                     quote = {
                         **guarded,
-                        "FiveMinute": self._observe_quote_metrics(symbol, guarded),
+                        "FiveMinute": self._observe_quote_metrics(
+                            symbol,
+                            guarded,
+                            history_key=metrics_key,
+                            store=metrics_store,
+                        ),
                     }
-                    try:
-                        from server.paper_portfolio import publish_commodity_prices
-                        await publish_commodity_prices(symbol, future_quote=guarded)
-                    except Exception:
-                        pass
+                    if which == "NEAR":
+                        try:
+                            from server.paper_portfolio import publish_commodity_prices
+                            await publish_commodity_prices(symbol, future_quote=guarded)
+                        except Exception:
+                            pass
                 else:
                     quote = None
                 if not future.done():
@@ -1472,7 +1603,10 @@ class CommodityPricesApi:
             price_closes=price_closes,
             short_horizon_snapshots=list(self._chain_history.get((symbol, expiry), ())),
             short_horizon_now=time.monotonic(),
+            fut_oi_chg_pct=fut_oi_chg_pct,
+            has_fut_oi=has_fut_oi,
         )
+        analysis = self._stabilize_commodity_analysis(symbol, expiry, analysis)
         iv_term_meta = {
             exp_key: {
                 "dte": _expiry_dte(exp_key),
@@ -1515,10 +1649,11 @@ class CommodityPricesApi:
         )
 
     async def news(self, request):
-        symbol = request.query.get("symbol", "CRUDEOIL").strip().upper()
-        if symbol not in self.supported_symbols():
+        symbol = re.sub(r"\s+", " ", request.query.get("symbol", "CRUDEOIL")).strip().upper()
+        query = build_news_query(symbol)
+        if not query:
             return web.json_response(
-                {"error": "Unsupported commodity symbol."}, status=400
+                {"error": "Unsupported symbol."}, status=400
             )
 
         now = time.monotonic()
@@ -1527,7 +1662,7 @@ class CommodityPricesApi:
             return web.json_response(cached[1])
 
         params = {
-            "query": COMMODITY_NEWS_TERMS[symbol],
+            "query": query,
             "mode": "artlist",
             "format": "json",
             "timespan": "1d",
@@ -1557,9 +1692,7 @@ class CommodityPricesApi:
             # past the timeout) — fall back to Google News RSS so the
             # panel still fills instead of sitting empty.
             try:
-                items, source_name = await self._fetch_google_news(
-                    symbol, COMMODITY_NEWS_TERMS[symbol]
-                )
+                items, source_name = await self._fetch_google_news(symbol, query)
             except Exception as fallback_error:
                 if cached:
                     stale = {**cached[1], "stale": True}
@@ -1570,7 +1703,7 @@ class CommodityPricesApi:
                         "source": "GDELT",
                         "items": [],
                         "error": (
-                            "Commodity news is temporarily unavailable: "
+                            "Market news is temporarily unavailable: "
                             f"{gdelt_error!r} / {fallback_error!r}"
                         ),
                     },
@@ -1883,10 +2016,11 @@ class CommodityPricesApi:
                 bars = await self._fetch_yahoo_benchmark_history(
                     session, BENCHMARK_TICKERS[sym], yahoo_interval, yahoo_range,
                 )
-                if bars and range_key == "4h":
+                resample_ms = {"3m": 3 * 60 * 1000, "2h": 2 * 3600 * 1000, "4h": 4 * 3600 * 1000}.get(range_key)
+                if bars and resample_ms:
                     from server.market_history_api import resample_ohlcv_bars
 
-                    bars = resample_ohlcv_bars(bars, 4 * 3600 * 1000)
+                    bars = resample_ohlcv_bars(bars, resample_ms)
         if bars:
             self._benchmark_history_cache[key] = (now, bars)
         return bars

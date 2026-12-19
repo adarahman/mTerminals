@@ -341,6 +341,8 @@ window.openVolOiVelocityModal = (...args) => app.modal.openVolOiVelocityModal(..
 window.closeVolOiVelocityModal = (...args) => app.modal.closeVolOiVelocityModal(...args);
 window._volOiVelocityEscHandler = (...args) => app.modal._volOiVelocityEscHandler(...args);
 window.openStrikeDetailReportModal = (...args) => app.modal.openStrikeDetailReportModal(...args);
+window.openFuturesDetailReportModal = (...args) => app.modal.openFuturesDetailReportModal(...args);
+window.openMarketInvestigation = (...args) => app.modal.openMarketInvestigation(...args);
 window.closeStrikeDetailReportModal = (...args) => app.modal.closeStrikeDetailReportModal(...args);
 window._strikeDetailReportEscHandler = (...args) => app.modal._strikeDetailReportEscHandler(...args);
 window.openInstitutionalStrikeReportModal = (...args) => app.modal.openInstitutionalStrikeReportModal(...args);

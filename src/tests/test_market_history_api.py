@@ -35,8 +35,12 @@ def test_cash_history_uses_public_cache_when_broker_services_are_enabled():
     assert response.headers["X-MTerminals-History-Source"] == "public-cache"
 
 
-def test_contract_history_keeps_authorized_broker_path():
+def test_contract_history_keeps_authorized_broker_path(monkeypatch):
+    from brokers.smartapi import history
+
     broker_calls = []
+    monkeypatch.setattr(history, "get_future_slot_candles",
+                        lambda *args: broker_calls.append("history") or [])
     api = MarketHistoryApi(
         state=lambda: {
             "symbol": "NIFTY",
@@ -237,4 +241,63 @@ def test_option_contract_history_resolves_exchange_and_isolates_ce_pe_cache():
         ("NIFTY", "10DEC2026", 25800, "PE", "FIVE_MINUTE", "NFO"),
         ("SENSEX", "11DEC2026", 84000, "CE", "FIVE_MINUTE", "BFO"),
         ("CRUDEOIL", "20JUL2026", 6000, "CE", "FIVE_MINUTE", "MCX"),
+    ]
+
+
+def test_3m_30m_2h_ranges_support_public_and_broker_paths():
+    from datetime import datetime, timezone, timedelta
+
+    ist = timezone(timedelta(hours=5, minutes=30))
+    t_0915 = int(datetime(2026, 12, 4, 9, 15, tzinfo=ist).timestamp() * 1000)
+    t_0916 = t_0915 + 60 * 1000
+    t_1015 = t_0915 + 3600 * 1000
+    t_1115 = t_0915 + 2 * 3600 * 1000
+    public_calls = []
+
+    def fake_public(symbol, interval, days, **_kwargs):
+        public_calls.append((symbol, interval, days))
+        if interval == "1m":
+            return [
+                {"t": t_0915, "o": 100.0, "h": 102.0, "l": 99.0, "c": 101.0, "v": 10.0},
+                {"t": t_0916, "o": 101.0, "h": 104.0, "l": 100.0, "c": 103.0, "v": 15.0},
+            ]
+        return [
+            {"t": t_0915, "o": 100.0, "h": 105.0, "l": 99.0, "c": 104.0, "v": 20.0},
+            {"t": t_1015, "o": 104.0, "h": 108.0, "l": 103.0, "c": 107.0, "v": 30.0},
+            {"t": t_1115, "o": 107.0, "h": 109.0, "l": 106.0, "c": 108.0, "v": 25.0},
+        ]
+
+    mcx_calls = []
+
+    def fake_mcx(symbol, expiry, interval, fromdate, todate):
+        mcx_calls.append((symbol, expiry, interval))
+        return [{
+            "timestamp": "2026-12-04T09:15:00+05:30",
+            "open": 5000.0, "high": 5020.0, "low": 4990.0, "close": 5010.0, "volume": 100.0,
+        }]
+
+    api = MarketHistoryApi(
+        state=lambda: {"symbol": "NIFTY", "broker_services_enabled": True, "index_tokens": {}},
+        get_candle_data=lambda *_args: [],
+        get_index_candles=lambda *_args: [],
+        get_commodity_candles=fake_mcx,
+        public_history=fake_public,
+    )
+    resp_3m = asyncio.run(api.history(SimpleNamespace(query={"symbol": "NIFTY", "range": "3m", "instrument": "EQ"})))
+    resp_30m = asyncio.run(api.history(SimpleNamespace(query={"symbol": "NIFTY", "range": "30m", "instrument": "EQ"})))
+    resp_2h = asyncio.run(api.history(SimpleNamespace(query={"symbol": "NIFTY", "range": "2h", "instrument": "EQ"})))
+    asyncio.run(api.history(SimpleNamespace(query={"symbol": "CRUDEOIL", "range": "3m", "instrument": "MCX_FUT", "expiry": "18-DEC-2026"})))
+    asyncio.run(api.history(SimpleNamespace(query={"symbol": "CRUDEOIL", "range": "30m", "instrument": "MCX_FUT", "expiry": "18-DEC-2026"})))
+
+    assert public_calls == [("NIFTY", "1m", 5), ("NIFTY", "30m", 30), ("NIFTY", "60m", 90)]
+    rows_3m = _response_json(resp_3m)
+    assert len(rows_3m) == 1
+    assert rows_3m[0] == {"t": t_0915, "o": 100.0, "h": 104.0, "l": 99.0, "c": 103.0, "v": 25.0}
+    assert len(_response_json(resp_30m)) == 3
+    rows_2h = _response_json(resp_2h)
+    assert [r["t"] for r in rows_2h] == [t_0915, t_1115]
+    assert rows_2h[0]["c"] == 107.0
+    assert mcx_calls == [
+        ("CRUDEOIL", "18-DEC-2026", "THREE_MINUTE"),
+        ("CRUDEOIL", "18-DEC-2026", "THIRTY_MINUTE"),
     ]

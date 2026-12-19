@@ -65,12 +65,18 @@ assert.match(chart, /this\.chartRenderer\.drawAnnotations\(/,
   'price chart engine must pass annotations and hover state to chartRenderer.drawAnnotations');
 assert.match(rendererSrc, /drawAnnotations\(/,
   'chart renderer must implement drawAnnotations overlay rendering');
+assert.match(chart, /'3m':\s*\{\s*bucketMs:\s*3 \* 60 \* 1000/,
+  'PRICE_CHART_RANGES must define 3m candle interval');
+assert.match(chart, /'30m':\s*\{\s*bucketMs:\s*30 \* 60 \* 1000/,
+  'PRICE_CHART_RANGES must define 30m candle interval');
+assert.match(chart, /'2h':\s*\{\s*bucketMs:\s*2 \* 60 \* 60 \* 1000/,
+  'PRICE_CHART_RANGES must define 2h candle interval');
 assert.match(chart, /'4h':\s*\{\s*bucketMs:\s*4 \* 60 \* 60 \* 1000/,
   'PRICE_CHART_RANGES must define 4h candle interval');
-assert.match(chart, /\['1m','5m','15m','1h','4h','1d','all'\]/,
-  'pc-range-select must expose 4h timeframe option');
-assert.match(rendererSrc, /'4h':\s*24 \* 60 \* 60 \* 1000/,
-  'chart renderer axis label steps must support 4h interval');
+assert.match(chart, /\['1m','3m','5m','15m','30m','1h','2h','4h','1d','all'\]/,
+  'pc-range-select must expose 3m, 30m, 2h, and 4h timeframe options');
+assert.match(rendererSrc, /'3m':\s*30 \* 60 \* 1000[\s\S]*'30m':\s*2 \* 60 \* 60 \* 1000[\s\S]*'2h':\s*12 \* 60 \* 60 \* 1000[\s\S]*'4h':\s*24 \* 60 \* 60 \* 1000/,
+  'chart renderer axis label steps must support 3m, 30m, 2h, and 4h intervals');
 assert.match(rendererSrc, /return\s*\{[\s\S]*vWindowStart[\s\S]*vSpan/,
   'chart renderer render() must return vWindowStart and vSpan so hover time labels never format NaN');
 assert.match(rendererSrc, /vRightPad[\s\S]*ctx\.clip\(\)/,

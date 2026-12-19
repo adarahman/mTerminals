@@ -231,6 +231,30 @@ def get_commodity_futures_candles(underlying, expiry, interval, fromdate, todate
     return candles
 
 
+def get_future_slot_candles(underlying, slot, interval, fromdate, todate):
+    """Fetch an exact live futures slot, rejecting repeated/clamped slots."""
+    from brokers.smartapi.instruments import get_futures_contract, get_commodity_futures_contract
+
+    commodity = slot.startswith("MCX:")
+    slot = slot.removeprefix("MCX:")
+    if slot not in {"NEAR", "NEXT", "FAR"}:
+        return []
+    exchange = "MCX" if commodity else (
+        "BFO" if underlying in {"SENSEX", "BANKEX", "SENSEX50"} else "NFO"
+    )
+    def resolve(which):
+        return (get_commodity_futures_contract(underlying, which=which) if commodity
+                else get_futures_contract(underlying, exchange=exchange, which=which))
+    contract = resolve(slot)
+    if not contract or not contract.get("token"):
+        return []
+    preceding = {"NEAR": (), "NEXT": ("NEAR",), "FAR": ("NEAR", "NEXT")}[slot]
+    if any(str((resolve(prior) or {}).get("token")) == str(contract["token"])
+           for prior in preceding):
+        return []
+    return fetch_candles_chunked(exchange, str(contract["token"]), interval, fromdate, todate)
+
+
 def get_option_candles(underlying, expiry_ddmmmyyyy, strike, opt_type, interval,
                         fromdate, todate, exchange="NFO"):
     """e.g. get_option_candles('NIFTY', '31JUL2026', 24200, 'CE', 'FIVE_MINUTE', ...)"""

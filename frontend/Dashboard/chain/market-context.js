@@ -18,6 +18,9 @@ try {
   const storedMode = localStorage.getItem(DASHBOARD_MODE_STORAGE_KEY);
   if (storedMode === 'commodity') savedInstrumentMode = 'commodity';
   if (storedMode === 'currency') savedInstrumentMode = 'currency';
+  if (storedMode === 'stock') savedInstrumentMode = 'stock';
+  const storedStock = String(localStorage.getItem('dashboard.cashEquitySymbol') || '').trim().toUpperCase();
+  window.stockActiveSymbol = storedStock || 'RELIANCE';
   const storedCurrency = String(localStorage.getItem('dashboard.currencySymbol') || '').toUpperCase();
   if (CURRENCY_SYMBOLS.includes(storedCurrency)) window.currencyActiveSymbol = storedCurrency;
   const savedSymbol = String(localStorage.getItem(COMMODITY_SYMBOL_STORAGE_KEY) || '').toUpperCase();
@@ -718,6 +721,12 @@ async function fetchSymbolList(){
     if(Array.isArray(list) && list.length){
       COMMON_SYMBOLS.length = 0;
       COMMON_SYMBOLS.push(...list);
+      try {
+        const savedEq = String(localStorage.getItem('dashboard.equitySymbol') || '').trim().toUpperCase();
+        if (savedEq && !list.some((item) => String(item || '').trim().toUpperCase() === savedEq)) {
+          localStorage.removeItem('dashboard.equitySymbol');
+        }
+      } catch (_) {}
     }
   }catch(e){
     Logger.warn('symbols', '/api/symbols fetch failed, keeping seed list', e);
@@ -761,25 +770,39 @@ function onSymbolPicked(val){
 window.onSymbolPicked = onSymbolPicked;
 
 function setDashboardInstrumentMode(mode){
-  const nextMode = ['commodity', 'currency'].includes(mode) ? mode : 'equity';
+  const nextMode = ['commodity', 'currency', 'stock'].includes(mode) ? mode : 'equity';
   const topBar = document.getElementById('sec-topbar');
   const topBarMatchesMode = nextMode === 'commodity'
     ? !!topBar?.classList.contains('commodity-topbar')
-    : !!topBar && (nextMode === 'currency'
-        ? topBar.classList.contains('currency-topbar')
-        : topBar.classList.contains('equity-topbar'))
-      && window.dashboardInstrumentMode === nextMode;
+    : nextMode === 'stock'
+      ? !!document.getElementById('equity-stock-view') && window.dashboardInstrumentMode === 'stock'
+      : !!topBar && (nextMode === 'currency'
+          ? topBar.classList.contains('currency-topbar')
+          : topBar.classList.contains('equity-topbar'))
+        && window.dashboardInstrumentMode === nextMode;
   if(window.dashboardInstrumentMode === nextMode && topBarMatchesMode) return;
   window.dashboardInstrumentMode = nextMode;
   try { localStorage.setItem(DASHBOARD_MODE_STORAGE_KEY, nextMode); } catch (_) {}
   document.body.classList.toggle('commodity-mode', nextMode === 'commodity');
+  document.body.classList.toggle('currency-mode', nextMode === 'currency');
+  document.body.classList.toggle('stock-mode', nextMode === 'stock');
   const dashboard = document.getElementById('dashboard');
   const loader = document.getElementById('loader');
-  if (loader && (nextMode === 'commodity'
+  if (loader && (nextMode === 'commodity' || nextMode === 'stock'
       || (window.AppState?.wsState && dashboard?.style.display === 'block'))) {
     loader.style.display = 'none';
   }
   const slot = document.getElementById('commodity-dashboard-slot');
+  if (nextMode === 'stock') {
+    if (window.commodityPrices) window.commodityPrices.close();
+    if (window.currencyRates) window.currencyRates.close();
+    if (slot) { slot.hidden = true; document.body.append(slot); }
+    if (window.commodityPrices) window.commodityPrices.stopBenchmarkPolling();
+    if (window.equityStockView) window.equityStockView.open(window.stockActiveSymbol || 'RELIANCE');
+    window.marketBreadth?.syncVisibility?.();
+    return;
+  }
+  if (window.equityStockView) window.equityStockView.close();
   if(nextMode === 'commodity'){
     if (window.AppState?.feedState) {
       AppState.feedState = {
@@ -791,6 +814,7 @@ function setDashboardInstrumentMode(mode){
       }
     }
     if(window.commodityPrices) window.commodityPrices.open(window.commodityActiveSymbol);
+    window.marketBreadth?.syncVisibility?.();
   } else {
     if(window.commodityPrices) window.commodityPrices.close();
     if (window.AppState?.feedState) {
@@ -814,6 +838,21 @@ function setDashboardInstrumentMode(mode){
       app.chain._lastTopBarSymbol = null;
       app.chain.renderDashboard(current);
     }
+    if (window.commodityPrices) {
+      window.commodityPrices.placeNewsCard?.();
+      let targetNewsSymbol = '';
+      if (nextMode === 'currency') {
+        targetNewsSymbol = window.currencyActiveSymbol || 'USDINR';
+      } else {
+        targetNewsSymbol = current?.symbol || '';
+        if (!targetNewsSymbol) {
+          try { targetNewsSymbol = localStorage.getItem('dashboard.equitySymbol') || ''; } catch (_) {}
+        }
+        targetNewsSymbol = targetNewsSymbol || 'NIFTY';
+      }
+      window.commodityPrices.refreshNews?.(targetNewsSymbol);
+    }
+    window.marketBreadth?.syncVisibility?.();
   }
 }
 window.setDashboardInstrumentMode = setDashboardInstrumentMode;
@@ -823,13 +862,52 @@ window.addEventListener('DOMContentLoaded', () => {
     setDashboardInstrumentMode('commodity');
   } else if (window.dashboardInstrumentMode === 'currency') {
     setDashboardInstrumentMode('currency');
+  } else if (window.dashboardInstrumentMode === 'stock') {
+    setDashboardInstrumentMode('stock');
   }
 });
 
 // Inside dashboard.js, within the DataService or global scope:
+window.fnoSubFilter = (() => {
+  try {
+    const saved = String(localStorage.getItem('dashboard.fnoSubFilter') || '').trim().toLowerCase();
+    return ['indices', 'stocks'].includes(saved) ? saved : 'all';
+  } catch (_) {
+    return 'all';
+  }
+})();
+
+function setFnoSubFilter(nextFilter) {
+  const normalized = String(nextFilter || '').trim().toLowerCase();
+  const next = ['indices', 'stocks'].includes(normalized)
+    ? (window.fnoSubFilter === normalized ? 'all' : normalized)
+    : 'all';
+  window.fnoSubFilter = next;
+  try {
+    if (next === 'all') localStorage.removeItem('dashboard.fnoSubFilter');
+    else localStorage.setItem('dashboard.fnoSubFilter', next);
+  } catch (_) {}
+  document.querySelectorAll('.topbar-marketline .instrument-subfilter button[data-subfilter]').forEach((btn) => {
+    const active = btn.dataset.subfilter === next;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+  const sel = document.getElementById('symbolSelect');
+  if (sel && typeof app !== 'undefined' && app.chain && typeof app.chain.renderSymbolOptions === 'function') {
+    const activeSym = window.AppState?.wsState?.symbol || sel.value || 'NIFTY';
+    sel.innerHTML = app.chain.renderSymbolOptions(activeSym, window.AppState?.wsState?.fnoSymbols, 'equity');
+  }
+}
+window.setFnoSubFilter = setFnoSubFilter;
+
 function switchActiveIndex(sym) {
-  if (!sym || String(sym).toUpperCase() === String(window.AppState?.wsState?.symbol || '').toUpperCase()) return;
+  if (!sym) return;
   const requestedSymbol = String(sym).toUpperCase();
+  if (window.dashboardInstrumentMode === 'stock') {
+    if (window.equityStockView) window.equityStockView.select(requestedSymbol);
+    return;
+  }
+  if (requestedSymbol === String(window.AppState?.wsState?.symbol || '').toUpperCase()) return;
   if (window.dashboardInstrumentMode === 'currency') return;
   try {
     localStorage.setItem('dashboard.equitySymbol', requestedSymbol);
@@ -861,6 +939,7 @@ function switchActiveIndex(sym) {
   // Announce the switch on the shared bus so other panels can react without
   // coupling them directly to the feed transport.
   if (window.eventBus) window.eventBus.emit('symbol:change', { symbol: requestedSymbol });
+  window.commodityPrices?.refreshNews?.(requestedSymbol);
 }
 window.switchActiveIndex = switchActiveIndex;
 

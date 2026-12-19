@@ -82,6 +82,10 @@ class MarketTickPacer:
         self._tick_activity_event = tick_activity_event
 
     async def wait(self, tick_started_at: float, pipeline_elapsed: float) -> None:
+        if self._symbol_switch_event.is_set():
+            self._symbol_switch_event.clear()
+            logger.debug("symbol switch already pending — skipping pace wait")
+            return
         remaining = self._poll_seconds - (time.monotonic() - tick_started_at)
         if remaining <= 0:
             if pipeline_elapsed > self._poll_seconds:
@@ -94,7 +98,20 @@ class MarketTickPacer:
             time.monotonic() - tick_started_at
         )
         if floor_remaining > 0:
-            await asyncio.sleep(min(floor_remaining, remaining))
+            switch_waiter = asyncio.create_task(self._symbol_switch_event.wait())
+            try:
+                done, _pending = await asyncio.wait(
+                    {switch_waiter},
+                    timeout=min(floor_remaining, remaining),
+                )
+                if switch_waiter in done:
+                    self._symbol_switch_event.clear()
+                    logger.debug("symbol switch during floor — ticking early")
+                    return
+            finally:
+                if not switch_waiter.done():
+                    switch_waiter.cancel()
+                    await asyncio.gather(switch_waiter, return_exceptions=True)
             remaining = self._poll_seconds - (time.monotonic() - tick_started_at)
         if remaining <= 0:
             return

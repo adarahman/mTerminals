@@ -356,3 +356,36 @@ def test_get_spot_quote_coalesces_concurrent_cold_cache_requests(
     assert len(results) == 2
     assert results[0] == results[1]
     assert results[0]["ltp"] == 25000
+
+
+def test_get_index_quotes_batch_matches_by_token_not_display_name(
+    smartapi_modules, monkeypatch
+):
+    smartapi_client, _ = smartapi_modules
+    monkeypatch.setattr(smartapi_client, "_quote_cache_get", lambda _s: None)
+    monkeypatch.setattr(smartapi_client, "_quote_cache_set", lambda _s, _q: None)
+    monkeypatch.setattr(
+        smartapi_client,
+        "get_index_tokens",
+        lambda: {
+            "NIFTY": {"exchange": "NSE", "token": "99926000"},
+            "INDIA VIX": {"exchange": "NSE", "token": "99926017"},
+        },
+    )
+    monkeypatch.setattr(
+        smartapi_client,
+        "get_batch_quotes",
+        lambda *_args, **_kwargs: pytest.fail("must match index quotes by token"),
+    )
+    monkeypatch.setattr(
+        smartapi_client,
+        "get_batch_quotes_by_token",
+        lambda exchange, pairs, mode="FULL": {
+            "99926000": {"tradingSymbol": "Nifty 50", "ltp": 25728.55, "open": 25600, "high": 25800, "low": 25550, "close": 25650},
+            "99926017": {"tradingSymbol": "India VIX", "ltp": 13.39, "open": 14.0, "high": 14.2, "low": 13.1, "close": 14.16},
+        },
+    )
+
+    result = smartapi_client.get_index_quotes_batch(["NIFTY", "INDIA VIX"])
+    assert result["NIFTY"]["ltp"] == 25728.55
+    assert result["INDIA VIX"]["ltp"] == 13.39

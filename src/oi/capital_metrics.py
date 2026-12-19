@@ -30,6 +30,8 @@ from __future__ import annotations
 
 import pandas as pd
 
+from decision.basic_scores import classify_oi_flow_direction
+
 __all__ = ["compute_capital_metrics", "compute_chain_metrics", "capital_percentages"]
 
 _REQUIRED_COLS = {
@@ -196,6 +198,23 @@ def compute_chain_metrics(capital_df: pd.DataFrame, spot: float | None = None) -
     total_pe_locked = float(capital_df["pe_premium_locked"].sum(skipna=True))
     total_ce_flow = float(capital_df["ce_capital_flow"].sum(skipna=True))
     total_pe_flow = float(capital_df["pe_capital_flow"].sum(skipna=True))
+    raw_net_flow = total_pe_flow - total_ce_flow
+    has_buildup_signals = {"ce_signal", "pe_signal"}.issubset(capital_df.columns)
+    if has_buildup_signals:
+        directional_capital_flow = 0.0
+        for row in capital_df.to_dict("records"):
+            for side, flow_key, sig_key in (
+                ("CE", "ce_capital_flow", "ce_signal"),
+                ("PE", "pe_capital_flow", "pe_signal"),
+            ):
+                flow_val = row.get(flow_key)
+                if flow_val is None or pd.isna(flow_val) or flow_val == 0:
+                    continue
+                sig_label = str(row.get(sig_key) or "")
+                _, dir_mul, _, _ = classify_oi_flow_direction(side, float(flow_val), signal_label=sig_label)
+                directional_capital_flow += dir_mul * abs(float(flow_val))
+    else:
+        directional_capital_flow = raw_net_flow
     def complete_stage2_sum(column):
         series = capital_df[column]
         if series.empty or series.isna().any():
@@ -236,7 +255,8 @@ def compute_chain_metrics(capital_df: pd.DataFrame, spot: float | None = None) -
         "net_premium_locked": total_pe_locked - total_ce_locked,
         "total_ce_capital_flow": total_ce_flow,
         "total_pe_capital_flow": total_pe_flow,
-        "net_capital_flow": total_pe_flow - total_ce_flow,
+        "net_capital_flow": raw_net_flow,
+        "directional_capital_flow": directional_capital_flow,
         "total_ce_notional_exposure": float(capital_df["ce_notional_exposure"].sum(skipna=True)),
         "total_pe_notional_exposure": float(capital_df["pe_notional_exposure"].sum(skipna=True)),
         "total_ce_notional_exposure_spot": float(capital_df["ce_notional_exposure_spot"].sum(skipna=True)),

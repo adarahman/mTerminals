@@ -7,7 +7,7 @@ const template = fs.readFileSync(
   path.join(root, 'Dashboard/chain/chain-template.js'), 'utf8');
 
 const checks = [
-  ['mini chart maps the selected 5m interval to five minutes', template.includes("'5m': 5 * 60 * 1000")],
+  ['mini chart maps 3m, 5m, 30m, and 2h intervals accurately', template.includes("'3m': 3 * 60 * 1000") && template.includes("'5m': 5 * 60 * 1000") && template.includes("'30m': 30 * 60 * 1000") && template.includes("'2h': 2 * 60 * 60 * 1000")],
   ['live ticks use a fixed interval bucket timestamp', template.includes('bucketStart = Math.floor(Date.now() / intervalMs) * intervalMs')],
   ['ticks inside the active bucket update the candle in place', template.includes('last.t === bucketStart') && template.includes('last.c = spotNum')],
   ['a new candle is appended only after the bucket advances', template.includes('last.t < bucketStart')],

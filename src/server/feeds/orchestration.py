@@ -89,15 +89,7 @@ def _subscribe_commodity_futures(state, loop):
     if getattr(state, "commodity_tokens", None) and getattr(state, "commodity_stream", state.stream) is state.stream:
         return
     try:
-        from brokers.smartapi.instruments import get_commodity_futures_contract
-
-        contracts = {}
-        for symbol in commodity_feeds.COMMODITY_SYMBOLS:
-            contract = get_commodity_futures_contract(symbol, which="NEAR")
-            if not contract or not contract.get("token"):
-                continue
-            token = str(contract["token"])
-            contracts[token] = {"symbol": symbol, "contract": contract}
+        contracts, _subscribe = commodity_feeds._resolve_smartapi_contracts()
         if not contracts:
             return
 

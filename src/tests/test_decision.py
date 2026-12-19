@@ -123,7 +123,7 @@ def _pe_wall_writing_vel_df(pe_wall):
     # the real column-mismatch bug fixed in signal_builder.py.
     return pd.DataFrame([
         {"window": 5, "strike": pe_wall, "ceDOI": 0, "peDOI": 1_000_000,
-         "ceNow": 1, "peNow": 1_000_000},
+         "ceNow": 1, "peNow": 1_000_000, "peLTPChangePct": -2.0},
     ])
 
 
@@ -183,13 +183,35 @@ def test_trade_grade_penalized_further_above_24_vix():
 # the sub-score again.
 
 def _vel_df(window=5, rows=None):
-    return pd.DataFrame(rows or [])
+    # These fixtures model writing on additions and covering on reductions.
+    rows = [dict(row) for row in (rows or [])]
+    for row in rows:
+        for side in ("ce", "pe"):
+            doi = row.get(f"{side}DOI", 0)
+            row.setdefault(f"{side}LTPChangePct", -2.0 if doi > 0 else 2.0)
+    return pd.DataFrame(rows)
 
 
 def test_oi_velocity_zero_on_empty_or_none():
     out = DecisionResult()
     assert score_oi_velocity(None, spot=24100, step=50, out=out) == 0.0
     assert score_oi_velocity(_vel_df(), spot=24100, step=50, out=out) == 0.0
+
+
+def test_missing_or_flat_option_price_does_not_imply_writing():
+    from decision.basic_scores import classify_oi_flow_direction
+    from decision.signal_builder import has_oi_price_evidence
+
+    for price_change in (None, float("nan"), 0.0, 0.1):
+        assert classify_oi_flow_direction("CE", 200_000, price_change)[:2] == ("Unknown", 0.0)
+        assert classify_oi_flow_direction("PE", -200_000, price_change)[:2] == ("Unknown", 0.0)
+    rows = pd.DataFrame([{"window": 5, "strike": 24100, "ceNow": 1_000_000,
+                          "ceDOI": 200_000, "peNow": 1_000_000, "peDOI": 0}])
+    out = DecisionResult()
+    assert not has_oi_price_evidence(rows)
+    assert score_oi_velocity(rows, 24100, 50, out) == 0
+    assert not out.active_signals
+    assert "Unknown" in out.oi_annotations["24100"]["ce"]
 
 
 def test_ce_writing_is_bearish():
@@ -251,6 +273,36 @@ def test_unknown_window_returns_zero_not_all_rows():
     ])
     out = DecisionResult()
     assert score_oi_velocity(vel_df, spot=24100, step=50, out=out, window=30) == 0.0
+
+
+def test_oi_velocity_distinguishes_buying_from_writing():
+    buying_calls = _vel_df(rows=[
+        {"window": 5, "strike": 24150, "ceNow": 1_000_000, "ceDOI": 200_000,
+         "ceLTPChangePct": 8.5, "peNow": 500_000, "peDOI": 0},
+    ])
+    writing_calls = _vel_df(rows=[
+        {"window": 5, "strike": 24150, "ceNow": 1_000_000, "ceDOI": 200_000,
+         "ceLTPChangePct": -6.5, "peNow": 500_000, "peDOI": 0},
+    ])
+    buying_puts = _vel_df(rows=[
+        {"window": 5, "strike": 24050, "ceNow": 500_000, "ceDOI": 0,
+         "peNow": 1_000_000, "peDOI": 200_000, "peLTPChangePct": 9.0},
+    ])
+    out_buy_ce = DecisionResult()
+    out_write_ce = DecisionResult()
+    out_buy_pe = DecisionResult()
+    assert score_oi_velocity(buying_calls, spot=24100, step=50, out=out_buy_ce) > 0
+    assert score_oi_velocity(writing_calls, spot=24100, step=50, out=out_write_ce) < 0
+    assert score_oi_velocity(buying_puts, spot=24100, step=50, out=out_buy_pe) < 0
+    assert any("CE Buying" in sig.text for sig in out_buy_ce.active_signals)
+
+    # Call buying at CE wall must not fire a false BULL_TRAP as if calls were written.
+    trap = detect_traps(
+        spot=24120, atm=24100, ce_wall=24150, pe_wall=23900,
+        strike_step=50, total_pcr=1.1, base_iv=DEFAULT_BASE_IV + 0.05,
+        india_vix=15.0, vel_df=buying_calls,
+    )
+    assert trap["trap_str"] != "BULL_TRAP"
 
 
 def test_falling_price_with_rising_futures_oi_is_short_buildup():
@@ -367,7 +419,7 @@ def test_decision_engine_does_not_dilute_active_oi_velocity_with_flat_strikes():
     from decision.decision_engine import DecisionEngine
 
     rows = [{"window": 5, "strike": 24050, "ceNow": 1_000_000, "ceDOI": 0,
-             "peNow": 1_000_000, "peDOI": 200_000}]
+             "peNow": 1_000_000, "peDOI": 200_000, "peLTPChangePct": -2.0}]
     for offset in range(1, 20):
         rows.append({"window": 5, "strike": 24050 + offset * 50,
                      "ceNow": 1_000_000, "ceDOI": 0, "peNow": 1_000_000, "peDOI": 0})

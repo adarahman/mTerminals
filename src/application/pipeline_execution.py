@@ -55,11 +55,15 @@ class MarketPipelineService:
             pass
 
     async def collect(self, tick_started_at: float):
+        current_source = self._source_key()
+        if self._task is not None and self._task_source != current_source and self._task.done():
+            self._task = None
+            self._task_source = None
         if self._task is None:
             self._pipeline_status["startedAt"] = (
                 datetime.now().astimezone().isoformat()
             )
-            self._task_source = self._source_key()
+            self._task_source = current_source
             self._task = asyncio.create_task(self._run_pipeline())
         try:
             payload = await asyncio.wait_for(
@@ -73,6 +77,11 @@ class MarketPipelineService:
                 logger.debug(
                     f"discarding stale {task_source} result; "
                     f"active provider is {current_source}"
+                )
+                return None
+            if payload is None:
+                await self._publish_status(
+                    "DELAYED", "Analytics pipeline returned no snapshot"
                 )
                 return None
             timings = payload.get("pipelineTimings") if isinstance(payload, dict) else None

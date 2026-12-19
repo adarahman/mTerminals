@@ -157,9 +157,23 @@ function loadDataService() {
   service.wsManager.emit('message', bankSnapshot);
   assert.equal(service.store.lastIngested, bankSnapshot, 'the requested symbol full snapshot must establish the new baseline');
   assert.equal(service.pendingSymbol, null);
+
+  // A same-symbol no-op ack (result: null) must release pendingSymbol so the spot price does not stay stuck at "—".
+  service.beginSymbolSwitch('BANKNIFTY');
+  service.wsManager.emit('message', { type: 'control_ack', action: 'switch_symbol', symbol: 'BANKNIFTY', result: null });
+  assert.equal(service.pendingSymbol, null, 'no-op switch_symbol ack must clear pendingSymbol');
+  assert.equal(service.awaitingMarketSnapshot, false);
+
+  // A control_error for switch_symbol must release pendingSymbol instead of hanging indefinitely.
+  service.beginSymbolSwitch('FOOBAR');
+  service.wsManager.emit('message', { type: 'control_error', action: 'switch_symbol', symbol: 'FOOBAR', error: 'symbol_switch_failed' });
+  assert.equal(service.pendingSymbol, null, 'switch_symbol control_error must clear pendingSymbol');
+  assert.equal(service.awaitingMarketSnapshot, false);
+
   assert.deepEqual(statuses, [
     'CONNECTING', 'RECOVERING', 'DISCONNECTED', 'RECOVERING',
     'LIVE', 'STALE', 'RECOVERING', 'LIVE', 'SWITCHING', 'LIVE',
+    'SWITCHING', 'LIVE', 'SWITCHING', 'RECOVERING',
   ], 'shared consumers must receive the symbol-switching status transition');
 }
 

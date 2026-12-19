@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 
 from brokers.kotak.client import _session
+from market.depth import extract_quote_depth
 from .constants import _INDEX_NAMES, _BSE_INDEX_NAMES, _INDEX_EXCHANGE
 from .contracts import _contracts_for, _parse_expiry_date
 from .scrip_master import _fo_segment
@@ -219,4 +220,5 @@ def get_futures_quote(underlying: str, which: str = "NEAR") -> dict | None:
         "OI": quote.get("open_int", quote.get("open_interest")),
         "Spot": spot,
         "Basis": round(ltp - spot, 2) if spot else None,
+        "Depth": extract_quote_depth(quote),
     }

@@ -116,6 +116,22 @@ def build_dashboard_transport(
         switch_symbol=switch_symbol,
         place_basket=place_basket,
     )
+    def _symbol_allowed(raw_symbol: str) -> bool:
+        candidate = str(raw_symbol or "").strip().upper()
+        if not candidate:
+            return False
+        from application.dashboard_market_metadata import get_fno_symbols
+
+        universe = get_fno_symbols()
+        stocks = universe.get("stocks") or []
+        if not stocks:
+            return True
+        allowed = {
+            str(item).strip().upper()
+            for item in (*(universe.get("indices") or ()), *stocks)
+        }
+        return candidate in allowed
+
     query_controller = WebSocketQueryController(
         current_symbol=lambda: runtime_state.MARKET_SELECTION.symbol,
         switch_symbol=switch_symbol,
@@ -125,6 +141,7 @@ def build_dashboard_transport(
         current_futures_expiry=lambda: runtime_state.MARKET_SELECTION.futures_expiry,
         set_futures_expiry=runtime_state.MARKET_SELECTION.select_futures_expiry,
         invalidate_market_baseline=runtime_state.invalidate_market_baseline,
+        symbol_allowed=_symbol_allowed,
     )
     handler = DashboardWebSocketHandler(
         origin_allowed=origin_allowed,

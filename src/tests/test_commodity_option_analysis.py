@@ -23,11 +23,11 @@ def test_commodity_analysis_is_bullish_when_positioning_and_futures_agree():
     assert "engine_bias" in result["missing_inputs"]
     assert "oi_velocity" in result["missing_inputs"]
     contributors = {item["key"]: item for item in result["evidence_weights"]}
-    assert contributors["pcr"]["baseWeight"] == 28.0
-    assert contributors["pcr"]["weight"] == 51.9
+    assert contributors["pcr"]["baseWeight"] == 24.0
+    assert contributors["pcr"]["weight"] == 44.4
     assert contributors["pcr"]["direction"] == "BULLISH"
-    assert contributors["futures"]["baseWeight"] == 26.0
-    assert contributors["futures"]["weight"] == 48.1
+    assert contributors["futures"]["baseWeight"] == 30.0
+    assert contributors["futures"]["weight"] == 55.6
     assert contributors["futures"]["direction"] == "BULLISH"
     assert round(sum(item["weight"] for item in result["evidence_weights"]), 1) == 100.0
     assert contributors["engine_bias"]["available"] is False
@@ -166,4 +166,103 @@ def test_commodity_chain_analytics_reuses_shared_advanced_option_chain_helpers()
         and s["portfolioGreeks"].get("netDelta") is not None
         for s in res["strategies"]
     )
+
+
+def test_commodity_analysis_distinguishes_long_buildup_from_short_covering():
+    buildup = analyze_commodity_option_chain(
+        _chain(100, 150, 0.5),
+        fut_oi_chg_pct=1.2,
+        has_fut_oi=True,
+    )
+    covering = analyze_commodity_option_chain(
+        _chain(100, 150, 0.5),
+        fut_oi_chg_pct=-1.2,
+        has_fut_oi=True,
+    )
+    fut_buildup = next(c for c in buildup["evidence_weights"] if c["key"] == "futures")
+    fut_covering = next(c for c in covering["evidence_weights"] if c["key"] == "futures")
+    assert fut_buildup["score"] == 0.8
+    assert fut_covering["score"] == 0.6
+
+
+def test_commodity_analysis_reclassifies_ce_buying_in_effective_pcr_and_flow():
+    prev_rows = [
+        {"type": "CE", "strike": 6000, "oi": 100, "ltp": 50.0, "volume": 10},
+        {"type": "PE", "strike": 6000, "oi": 90, "ltp": 55.0, "volume": 10},
+    ]
+    curr_chain = {
+        "spot": 6010,
+        "future_change_pct": 0.4,
+        "rows": [
+            {"type": "CE", "strike": 6000, "oi": 140, "ltp": 62.0, "volume": 40},
+            {"type": "PE", "strike": 6000, "oi": 95, "ltp": 48.0, "volume": 15},
+        ],
+    }
+    res = analyze_commodity_option_chain(curr_chain, previous_rows=prev_rows, elapsed_seconds=300)
+    by_key = {item["key"]: item for item in res["evidence_weights"]}
+    # CE OI rose +40 while CE LTP rose (+24%) -> CE Buying shifts bull vs raw PCR (< 1)
+    assert by_key["pcr"]["score"] > 0
+    assert by_key["oi_velocity"]["score"] > 0
+    assert by_key["capital_flow"]["score"] > 0
+
+
+def test_commodity_analysis_ignores_sub_noise_five_minute_jitter():
+    # Bearish PCR + Bearish futures should remain stable BEARISH STRONG despite
+    # tiny <0.5% price / <0.3% OI bid-ask jitter over the 5-minute window.
+    prev_rows = [
+        {"type": "CE", "strike": 7400, "oi": 500000, "ltp": 340.0, "volume": 100},
+        {"type": "PE", "strike": 7400, "oi": 250000, "ltp": 320.0, "volume": 100},
+    ]
+    curr_chain = {
+        "spot": 7405.0,
+        "future_change_pct": -0.8,
+        "rows": [
+            {"type": "CE", "strike": 7400, "oi": 500500, "ltp": 340.8, "volume": 105},  # +0.24% ltp, +0.1% oi
+            {"type": "PE", "strike": 7400, "oi": 249800, "ltp": 319.4, "volume": 102},  # -0.19% ltp, -0.08% oi
+        ],
+    }
+    res = analyze_commodity_option_chain(
+        curr_chain, previous_rows=prev_rows, elapsed_seconds=300,
+    )
+    assert res["verdict"] == "BEARISH"
+    assert res["bias_strength"] == "STRONG"
+    by_key = {item["key"]: item for item in res["evidence_weights"]}
+    assert by_key["engine_bias"]["score"] == 0.0
+    assert by_key["capital_flow"]["score"] == 0.0
+
+
+def test_momentum_conflict_sets_strength_weak_when_forcing_neutral():
+    # Strongly bearish positioning but sharp 5m upward move (>= +0.15%)
+    res = analyze_commodity_option_chain(
+        _chain(200, 100, -0.9),
+        price_closes=[(100, 7400.0), (105, 7420.0)],
+    )
+    assert res["momentum_conflict"] is True
+    assert res["verdict"] == "NEUTRAL"
+    assert res["bias_strength"] == "WEAK"
+    assert res["confidence"] <= 40
+
+
+def test_minor_engine_bias_conflict_downgrades_to_bearish_weak_instead_of_neutral():
+    # Strongly bearish futures (-0.8) + bearish PCR (CE OI >> PE OI) + mild bullish
+    # engine_bias bounce over 5m: composite stays <= -0.25 so it must downgrade
+    # conviction to BEARISH WEAK rather than jumping straight to NEUTRAL WEAK.
+    prev_rows = [
+        {"type": "CE", "strike": 7400, "oi": 2000, "ltp": 300.0, "volume": 100},
+        {"type": "PE", "strike": 7400, "oi": 1000, "ltp": 300.0, "volume": 100},
+    ]
+    curr_chain = {
+        "spot": 7400.0,
+        "future_change_pct": -0.8,
+        "rows": [
+            {"type": "CE", "strike": 7400, "oi": 2020, "ltp": 306.0, "volume": 110},
+            {"type": "PE", "strike": 7400, "oi": 980, "ltp": 294.0, "volume": 105},
+        ],
+    }
+    res = analyze_commodity_option_chain(
+        curr_chain, previous_rows=prev_rows, elapsed_seconds=300,
+    )
+    assert res["verdict"] == "BEARISH"
+    assert res["bias_strength"] == "WEAK"
+    assert "conflicts" in res["reason"].lower()
 

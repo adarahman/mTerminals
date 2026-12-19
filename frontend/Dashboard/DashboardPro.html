@@ -24,6 +24,10 @@
 <link rel="stylesheet" href="../PriceChart/pc-order-panel.css">
 <link rel="stylesheet" href="../styles/fiidii-report.css">
 <link rel="stylesheet" href="../styles/commodity-prices.css">
+<link rel="stylesheet" href="../styles/market-breadth.css">
+<link rel="stylesheet" href="../styles/equity-stock.css">
+<link rel="stylesheet" href="../styles/technical-analysis.css">
+<link rel="stylesheet" href="../styles/equity-financials.css">
 <style>
   /* Greeks/GEX modal body — the OI Flow modal's panel wraps a full
      iframe (.oc-modal-iframe fills the panel edge-to-edge by design), but
@@ -124,14 +128,14 @@
       <section id="commodity-option-chain" class="commodity-option-chain dashboard-workspace" data-dashboard-workspace="positioning" data-market-segment="snapshot" aria-label="Commodity option snapshot" title="Option chain refreshes every 10 seconds while this screen is open." tabindex="-1">
         <div id="commodity-option-snapshot-content"><div id="commodity-chain-shared"></div></div>
       </section>
-      <details class="commodity-news" data-dashboard-workspace="positioning" open>
+      <details class="commodity-news" open>
         <summary>
-          <span>Latest commodity news</span>
-          <small id="commodity-news-status" role="status">Recent headlines for the selected contract</small>
+          <span>Latest news</span>
+          <small id="commodity-news-status" role="status">Recent headlines for the selected scrip</small>
           <span class="commodity-inventory-slot"></span>
           <button id="commodity-news-toggle" class="commodity-news-toggle" type="button" hidden>Show all</button>
         </summary>
-        <ul id="commodity-news-list" class="commodity-news-list" aria-label="Latest commodity news"></ul>
+        <ul id="commodity-news-list" class="commodity-news-list" aria-label="Latest news"></ul>
       </details>
     </div>
   </div>
@@ -358,8 +362,8 @@
 
           <div class="fd-panel fd-heat-panel">
             <div class="fd-panel-head">
-              <span class="fd-panel-title">F&amp;O SECTOR BUILDUP HEATMAP</span>
-              <span class="fd-panel-meta">SESSION Δ%</span>
+              <span class="fd-panel-title">SECTORAL HEATMAP (TOP 3 RISE / DECLINE)</span>
+              <span class="fd-panel-meta">TOP 2 DRIVERS · SESSION Δ%</span>
             </div>
             <div class="fd-heat-grid" id="fdHeatGrid"><!-- filled by fiidii-report.js --></div>
           </div>
@@ -603,6 +607,18 @@
         <button class="oc-modal-back" onclick="closeStrikeDetailReportModal()" title="Back to dashboard">←</button>
         <span class="oc-modal-title">🏛️ Single Strike Investigation</span>
       </div>
+    </div>
+    <div id="market-investigation-tabs" class="market-investigation-tabs" role="tablist" aria-label="Market investigation">
+      <button type="button" role="tab" data-market-tab="spot">Spot</button>
+      <button type="button" role="tab" data-market-tab="futures">Futures</button>
+      <button type="button" role="tab" data-market-tab="options">Options</button>
+      <select id="market-investigation-future" aria-label="Futures contract" hidden>
+        <option value="NEAR">Near</option>
+        <option value="NEXT">Next</option>
+        <option value="FAR">Far</option>
+      </select>
+      <span id="market-investigation-contract-summary" class="market-investigation-summary" hidden></span>
+      <select id="market-investigation-strike" aria-label="Option strike" hidden></select>
     </div>
     <div id="strike-detail-report-content" class="chart-modal-body sdr-report" style="padding:14px;overflow-y:auto;">
       <div class="sdr-empty">Select a strike from the option chain to open its report.</div>
@@ -883,4 +899,8 @@
 <script src="algo-status.js"></script>
 <script src="backtest-view.js"></script>
 <script src="commodity-prices.js"></script>
+<script src="market-breadth-view.js"></script>
+<script src="equity-stock-view.js"></script>
+<script src="technical-analysis-view.js"></script>
+<script src="equity-financials-view.js"></script>
 </body></html>

@@ -965,13 +965,13 @@ def get_index_quotes_batch(symbols):
         out[s] = None
 
     for exchange, pairs in by_exchange.items():
-        quotes_by_token = get_batch_quotes(
+        quotes_by_token = get_batch_quotes_by_token(
             exchange, [(sym, token) for sym, token in pairs], mode="OHLC"
         )
-        # get_batch_quotes keys by tradingSymbol as Angel returns it, which
-        # for indices is the plain symbol name we already passed in.
+        # Angel returns human-readable display names (e.g. "Nifty 50", "India VIX"),
+        # not our short codes, so match by symbolToken instead of tradingSymbol.
         for sym, token in pairs:
-            d = quotes_by_token.get(sym)
+            d = quotes_by_token.get(str(token))
             if not d:
                 logger.warning(
                     f"[smartapi_client] get_index_quotes_batch: no row returned for {sym}"
@@ -1031,6 +1031,23 @@ def get_equity_quote(symbol):
         return _spot_quote(symbol, result["data"])
 
     return _quote_singleflight(symbol, fetch)
+
+
+def get_equity_depth(symbol):
+    """Fetch the cash equity order book for the resolved NSE instrument."""
+    from market.depth import extract_quote_depth
+
+    info = _find_equity_token(symbol)
+    if not info:
+        return None
+    token = str(info["token"])
+    rows = get_batch_quotes_by_token(
+        "NSE", [(info["tradingsymbol"], token)], mode="FULL"
+    )
+    row = rows.get(token)
+    if not row:
+        return None
+    return {"ltp": safe_float(row.get("ltp")), "depth": extract_quote_depth(row)}
 
 
 def get_spot_quote(underlying):

@@ -28,8 +28,9 @@ _INDEX_TICKERS = {
     "FINNIFTY": "NIFTY_FIN_SERVICE.NS",
     "MIDCPNIFTY": "NIFTY_MID_SELECT.NS",
 }
-_INTERVAL_SECONDS = {"1m": 60, "5m": 300, "15m": 900, "60m": 3600, "1d": 86400}
+_INTERVAL_SECONDS = {"1m": 60, "5m": 300, "15m": 900, "30m": 1800, "60m": 3600, "1d": 86400}
 _IST_OFFSET_SECONDS = 5 * 3600 + 30 * 60
+_NSE_HALF_HOUR_OFFSET_SECONDS = 15 * 60
 _NSE_HOURLY_OFFSET_SECONDS = 45 * 60
 
 
@@ -47,8 +48,8 @@ def _normalize_cash_rows(rows: list, interval: str) -> list:
         if interval == "1d":
             key = (ts_s + _IST_OFFSET_SECONDS) // step
             bucket_ms = int(raw_t)
-        elif interval == "60m":
-            offset = _NSE_HOURLY_OFFSET_SECONDS
+        elif interval in {"30m", "60m"}:
+            offset = _NSE_HALF_HOUR_OFFSET_SECONDS if interval == "30m" else _NSE_HOURLY_OFFSET_SECONDS
             bucket_s = ((ts_s - offset) // step) * step + offset
             key = bucket_s
             bucket_ms = bucket_s * 1000

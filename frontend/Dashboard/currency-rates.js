@@ -74,6 +74,7 @@ class CurrencyRatesView {
     this.refresh();
     this.refreshChain();
     this.refreshDashboard();
+    window.commodityPrices?.refreshNews?.(this.symbol);
   }
 
   selectExpiry(expiry) {

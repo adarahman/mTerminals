@@ -126,10 +126,20 @@ def create_app(routes: ServerRoutes, config: ServerConfig) -> web.Application:
         app.router.add_get("/api/currency/quote", routes.currency_quote)
     if routes.currency_option_chain is not None:
         app.router.add_get("/api/currency/option-chain", routes.currency_option_chain)
+    if routes.market_breadth is not None:
+        app.router.add_get("/api/market/breadth", routes.market_breadth)
+    if routes.equity_quote is not None:
+        app.router.add_get("/api/equity/quote", routes.equity_quote)
+    if routes.equity_financials is not None:
+        app.router.add_get("/api/equity/financials", routes.equity_financials)
     app.router.add_get("/api/broker-health", routes.broker_health)
     if routes.short_horizon_calibration is not None:
         app.router.add_get(
             "/api/short-horizon/calibration", routes.short_horizon_calibration
+        )
+    if routes.historical_experience is not None:
+        app.router.add_get(
+            "/api/decision/historical-experience", routes.historical_experience
         )
     if routes.chain_replay is not None:
         app.router.add_get("/api/chain-replay", routes.chain_replay)

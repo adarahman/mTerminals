@@ -238,6 +238,13 @@ def _stop_active_broker_feed(provider: str) -> bool:
 
 
 def _commit_symbol_selection(new_symbol, new_expiry):
+    provider = runtime_state.MARKET_SELECTION.data_source or runtime_state.LIVE_FEED_PROVIDER
+    try:
+        from server.feeds import live_updates
+
+        live_updates.clear_pending(provider)
+    except Exception:
+        pass
     runtime_state.MARKET_SELECTION.select_symbol(new_symbol, new_expiry)
     runtime_state.LAST_PAYLOAD = None
     runtime_state.LAST_SENT = None
