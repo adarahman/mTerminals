@@ -518,8 +518,8 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
     spot: 24815,
     chain: [],
   });
-  assert.match(partialMetaHtml, /24,840[\s\S]*Syn \+12\.5/,
-    'partial tick for same contract preserves top mini-chart metadata without blinking out');
+  assert.match(partialMetaHtml, /verdict-mini-chart-meta-left[\s\S]*Syn \+12\.5[\s\S]*verdict-mini-chart-ranges[\s\S]*mc-range-52w[\s\S]*mc-range-day[\s\S]*24,840/,
+    'partial tick for same contract keeps Vol/OI + indications in left column beside top-right 52W then Day Range lines');
 
   // Key Levels Max Pain tile exposes above/below worth-zero premium summary tooltip
   const mpHtml = cv.renderDecisionBoxHtml({

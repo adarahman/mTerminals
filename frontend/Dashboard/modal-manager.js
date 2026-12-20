@@ -467,7 +467,7 @@ class ModalManager {
       <div class="focus-context-row"><span>IV Rank</span><b>${num(d.ivRank,0)}</b></div>
       <div class="focus-context-row"><span>India VIX</span><b>${num(d.indiaVix,2)}</b></div>
     </section>
-    ${(isCommodity || isCurrency || d.futureDepth || (Number(d.future) > 0)) ? `<section class="focus-context-card" data-fc="future-depth">
+    ${(window.dashboardInstrumentMode !== 'stock' && (isCommodity || isCurrency || d.futureDepth || (Number(d.future) > 0))) ? `<section class="focus-context-card" data-fc="future-depth">
       <div class="focus-context-futures-head"><span class="focus-context-label">Futures Bid / Ask</span><button type="button" class="focus-context-depth-btn" onclick="openFuturesDetailReportModal()" title="Open Top-5 Bid/Ask depth &amp; Futures Investigation">5-Level →</button></div>
       <div class="focus-context-depth-body">${this._futureDepthCardBodyHtml(d, esc, num)}</div>
     </section>` : ''}`;
@@ -524,9 +524,15 @@ class ModalManager {
   if(!modal)return;
   const isCommodity=window.dashboardInstrumentMode==='commodity';
   const isCurrency=window.dashboardInstrumentMode==='currency';
+  const isStock=window.dashboardInstrumentMode==='stock';
   const commodityView=window.commodityPrices;
   const currentData=typeof _data!=='undefined'?_data:null;
   const commodityData=isCommodity&&commodityView?commodityView._toSharedDashboardData():currentData;
+  const stockSymbol=isStock&&window.equityStockView
+    ? (typeof window.equityStockView._getChartSymbol==='function'
+      ? window.equityStockView._getChartSymbol(window.equityStockView.symbol)
+      : window.equityStockView.symbol)
+    : '';
   const context=isCommodity
     ? {
       symbol:commodityView?.symbol||currentData?.symbol,
@@ -539,6 +545,12 @@ class ModalManager {
       instrument:'CDS_FUT',
       expiry:window.currencyRates?.futuresExpiry||'NEAR',
     }
+    : isStock && stockSymbol
+    ? {
+      symbol:stockSymbol,
+      instrument:'EQ',
+      expiry:'',
+    }
     : {
       symbol:(AppState.wsState&&AppState.wsState.symbol)||currentData?.symbol,
       instrument:'EQ',
@@ -546,16 +558,16 @@ class ModalManager {
     };
   priceChart.setContext(context);
   if(typeof priceChart.setOiLevels==='function'){
-    priceChart.setOiLevels(!isCurrency?this._extractPriceChartOiLevels(commodityData):null);
+    priceChart.setOiLevels(!isCurrency&&!isStock?this._extractPriceChartOiLevels(commodityData):null);
   }
   this._openModal(modal,()=>this.closePriceChartModal(),{
     persistDescriptor:{id:'price-chart-modal',kind:'spot'},
   });
   priceChart.ensureMounted();
   const orderPanel=document.getElementById('pc-order-panel');
-  if(orderPanel) orderPanel.hidden=isCurrency;
+  if(orderPanel) orderPanel.hidden=isCurrency||isStock;
   const title=modal.querySelector('.oc-modal-title');
-  if(title) title.textContent=isCommodity?'📈 Commodity Price Chart':isCurrency?'📈 Currency Price Chart':'📈 Price Chart';
+  if(title) title.textContent=isCommodity?'📈 Commodity Price Chart':isCurrency?'📈 Currency Price Chart':isStock?`📈 ${stockSymbol} Price Chart`:'📈 Price Chart';
   const commodityPrice=Number(commodityData?.spot);
   if(isCommodity&&Number.isFinite(commodityPrice)&&commodityPrice>0){
     priceChart.addTick(commodityPrice,Date.now(),null,context);
@@ -563,11 +575,24 @@ class ModalManager {
   if(isCurrency&&window.currencyRates?.latestQuote?.LTP!=null){
     priceChart.addTick(window.currencyRates.latestQuote.LTP,Date.now(),null,context);
   }
+  if(isStock && stockSymbol){
+    const eqv=window.equityStockView;
+    const isIdx=Boolean(eqv&&typeof eqv._isIndexSymbol==='function'&&eqv._isIndexSymbol(eqv.symbol));
+    const idxSnap=isIdx&&typeof eqv._getIndexSnapshot==='function'?eqv._getIndexSnapshot(eqv.symbol):null;
+    const eqQuote=!isIdx&&eqv&&eqv.latestQuote&&eqv.latestQuote.symbol===eqv.symbol?eqv.latestQuote:null;
+    const livePrice=isIdx?Number(idxSnap?.last):Number(eqQuote?.ltp);
+    const livePct=isIdx?Number(idxSnap?.percentChange):Number(eqQuote?.pctChange);
+    if(Number.isFinite(livePrice)&&livePrice>0){
+      priceChart.addTick(livePrice,Date.now(),null,context);
+    }
+    this.updateEquityTickerChartContext(stockSymbol,livePrice,livePct,{isCashEquity:true});
+  } else {
+    this.renderPriceChartContext(commodityData);
+  }
   priceChart.hydrateRange(priceChart.settings.range);
   if(priceChart._windowHistoryRange&&priceChart._windowHistoryRange!==priceChart.settings.range){
     priceChart.hydrateRange(priceChart._windowHistoryRange);
   }
-  this.renderPriceChartContext(commodityData);
   requestAnimationFrame(()=>priceChart.render(true));
 }
 
@@ -702,7 +727,8 @@ class ModalManager {
     </section>`;
 }
 
-  updateEquityTickerChartContext(symbol,price,changePct){
+  updateEquityTickerChartContext(symbol,price,changePct,options={}){
+  const isCashEquity=Boolean(options&&options.isCashEquity)||window.dashboardInstrumentMode==='stock';
   const host=document.getElementById('price-chart-context-grid');
   if(!host)return;
   if(!host.dataset) host.dataset={};
@@ -722,7 +748,7 @@ class ModalManager {
   });
   const currentSnapshot = typeof _data !== 'undefined' && _data ? _data : (window.AppState?.wsState || null);
   const matchingSym = currentSnapshot && String(currentSnapshot.symbol || '').toUpperCase() === String(symbol || '').toUpperCase();
-  const hasFut = Boolean(matchingSym && (currentSnapshot.futureDepth || Number(currentSnapshot.future) > 0));
+  const hasFut = !isCashEquity && Boolean(matchingSym && (currentSnapshot.futureDepth || Number(currentSnapshot.future) > 0));
   const num=(v,digits=2)=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))
     ? Number(v).toLocaleString('en-IN',{maximumFractionDigits:digits}) : '—';
   const signed=(v,digits=2)=>v!==null&&v!==undefined&&v!==''&&Number.isFinite(Number(v))
@@ -1313,7 +1339,9 @@ class ModalManager {
         };
       }
     }
+    const isStock = window.dashboardInstrumentMode === 'stock';
     for(const button of nav.querySelectorAll('[data-market-tab]')){
+      button.hidden = isStock && button.dataset.marketTab !== 'spot';
       button.setAttribute('aria-selected', String(button.dataset.marketTab === tab));
       button.onclick = () => this._renderMarketInvestigation(button.dataset.marketTab);
     }
@@ -1322,10 +1350,12 @@ class ModalManager {
   _renderMarketInvestigation(tab){
     const root = document.getElementById('strike-detail-report-content');
     if(!root) return false;
-    this._selectMarketInvestigationTab(tab);
+    const isStock = window.dashboardInstrumentMode === 'stock';
+    const activeTab = isStock ? 'spot' : tab;
+    this._selectMarketInvestigationTab(activeTab);
     const d = typeof _data !== 'undefined' && _data ? _data : {};
-    if(tab === 'futures') return this._renderFutureContractInvestigation(root, d);
-    if(tab === 'options'){
+    if(activeTab === 'futures') return this._renderFutureContractInvestigation(root, d);
+    if(activeTab === 'options'){
       const rows = d.chain || [];
       const selected = this._marketInvestigationStrike ?? Number(d.atm);
       const row = rows.find(r => Number(r.strike) === selected)
@@ -1340,20 +1370,23 @@ class ModalManager {
       if(picker) picker.value = String(row.strike);
       return app.strikeDetail.render(Number(row.strike));
     }
+    const spotSymbol = isStock
+      ? String(window.equityStockView?.symbol || window.stockActiveSymbol || d.symbol || '').trim().toUpperCase()
+      : String(d.symbol || '').trim().toUpperCase();
     app.strikeDetail.viewMode = 'spot';
     app.strikeDetail.selectedStrike = null;
     const title = document.querySelector('#single-strike-detail-modal .oc-modal-title');
-    if(title) title.textContent = 'Market Investigation';
+    if(title) title.textContent = isStock ? 'Spot Market Depth' : 'Market Investigation';
     root.replaceChildren();
     const heading = document.createElement('h3');
-    heading.textContent = (d.symbol || 'Selected symbol') + ' · Spot market depth';
+    heading.textContent = (spotSymbol || 'Selected symbol') + ' · Spot market depth';
     const body = document.createElement('div');
     body.textContent = 'Loading spot depth…';
     root.append(heading, body);
     const refresh = async () => {
       if(this._marketInvestigationTab !== 'spot' || !body.isConnected) return;
       try{
-        const response = await fetch('/api/history?' + new URLSearchParams({spotQuote:'1', symbol:d.symbol || ''}));
+        const response = await fetch('/api/history?' + new URLSearchParams({spotQuote:'1', symbol:spotSymbol}));
         if(!response.ok) throw new Error('Quote unavailable');
         const quote = await response.json();
         if(!body.isConnected || this._marketInvestigationTab !== 'spot') return;

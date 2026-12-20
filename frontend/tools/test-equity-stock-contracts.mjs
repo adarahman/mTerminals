@@ -84,19 +84,42 @@ assert.ok(viewEl.innerHTML.includes('Reliance Industries Limited'));
 assert.ok(viewEl.innerHTML.includes('₹1,246.00'));
 assert.ok(viewEl.innerHTML.includes('59.18%'));
 assert.ok(viewEl.innerHTML.includes('17.60'));
-assert.ok(viewEl.innerHTML.includes('Day Range'));
-assert.ok(viewEl.innerHTML.includes('52-Week Range'));
+assert.ok(viewEl.innerHTML.includes('eqs-bidask-btn'), 'Equity stock view must expose Bid / Ask spot depth button');
+assert.ok(viewEl.innerHTML.includes('id="eqs-chart-card"'), 'Equity Overview must include Price Chart card');
+assert.ok(viewEl.innerHTML.includes('id="eqs-price-chart-canvas"'), 'Equity Overview must include price chart canvas');
+assert.ok(viewEl.innerHTML.includes('mc-range-52w') && viewEl.innerHTML.includes('mc-range-day'), 'Equity chart must show 52W and Day Range in top-right corner');
+assert.ok(
+  viewEl.innerHTML.indexOf('mc-range-52w') < viewEl.innerHTML.indexOf('mc-range-day'),
+  'Equity chart Line 1 must be 52W H/L before Line 2 Open/Low/High',
+);
+assert.ok(
+  viewEl.innerHTML.indexOf('class="eqs-tabs-row"') < viewEl.innerHTML.indexOf('id="eqs-overview-hero-slot"'),
+  'Equity Overview/Financials/Technical tabs must sit above chart',
+);
+assert.ok(
+  viewEl.innerHTML.indexOf('id="eqs-overview-hero-slot"') < viewEl.innerHTML.indexOf('id="eqs-news-slot"'),
+  'Equity chart and metrics must sit above Overview news/breadth content',
+);
 assert.ok(viewEl.innerHTML.includes('eqs-news-slot'));
 assert.ok(viewEl.innerHTML.includes('eqs-tech-slot'));
 assert.ok(viewEl.innerHTML.includes('eqs-breadth-slot'));
 assert.ok(viewEl.innerHTML.includes('id="eqs-tab-subcontext"'));
+assert.ok(viewEl.innerHTML.includes('Chart'));
 assert.ok(viewEl.innerHTML.includes('Latest News'));
 assert.ok(viewEl.innerHTML.includes('Market Breadth'));
 assert.ok(viewEl.innerHTML.includes('Sectoral Heatmap'));
 assert.ok(ctx.eqs._renderSubContextHtml('financials').includes('Key Ratios'));
 assert.ok(ctx.eqs._renderSubContextHtml('technical').includes('Pivot Points'));
 viewEl.dataset = {};
+assert.ok(viewEl.innerHTML.includes('id="eqs-chart-card-secondary"'), 'Equity Chart must include secondary compare card for 2-Col Grid');
 ctx.eqs.activeTab = 'overview';
+ctx.eqs.toggleSubContext('chart');
+assert.ok(ctx.eqs._renderSubContextHtml('overview').includes('2-Col Grid'), 'Equity Chart sub-context must expose 2-Col Grid toggle');
+ctx.eqs.toggleChartTwoCol();
+assert.equal(viewEl.dataset.eqsChartLayout, '2col');
+ctx.eqs.toggleChartTwoCol();
+assert.equal(viewEl.dataset.eqsChartLayout, '1col');
+ctx.eqs.toggleSubContext('chart');
 ctx.eqs.toggleSubContext('news');
 assert.equal(viewEl.dataset.eqsSubctx, 'news');
 ctx.eqs.toggleSubContext('news');
@@ -133,8 +156,8 @@ assert.ok(viewEl.innerHTML.includes('value="" placeholder="Search stock…"'));
 // derivativeIndices (e.g. NIFTY MIDCAP SELECT with indexSymbol NIFTY MID SELECT) appears in Indices dropdown & resolves snapshot
 ctx.window.marketBreadth = {
   latestPayload: {
-    benchmarks: [{ index: 'NIFTY 50', indexSymbol: 'NIFTY 50', last: 25000, percentChange: 0.2 }],
-    derivativeIndices: [{ index: 'NIFTY MIDCAP SELECT', indexSymbol: 'NIFTY MID SELECT', last: 12450.25, percentChange: 0.41 }],
+    benchmarks: [{ index: 'NIFTY 50', indexSymbol: 'NIFTY 50', last: 25000, percentChange: 0.2, open: 24950, high: 25100, low: 24880, yearHigh: 26277.35, yearLow: 21743.65 }],
+    derivativeIndices: [{ index: 'NIFTY MIDCAP SELECT', indexSymbol: 'NIFTY MID SELECT', last: 12450.25, percentChange: 0.41, open: 12400, high: 12500, low: 12350, yearHigh: 13200, yearLow: 10900 }],
     sectors: [],
   },
 };
@@ -142,6 +165,26 @@ ctx.eqs.setSubFilter('indices');
 assert.ok(viewEl.innerHTML.includes('<option value="NIFTY MIDCAP SELECT">NIFTY MIDCAP SELECT</option>'));
 assert.equal(ctx.eqs._getIndexSnapshot('NIFTY MIDCAP SELECT')?.last, 12450.25);
 assert.equal(ctx.eqs._getIndexSnapshot('NIFTY MID SELECT')?.index, 'NIFTY MIDCAP SELECT');
+ctx.eqs.symbol = 'NIFTY 50';
+ctx.eqs.render(null);
+assert.ok(!viewEl.innerHTML.includes('eqs-bidask-btn'), 'Equity index view must omit Bid / Ask button');
+assert.ok(viewEl.innerHTML.includes('id="eqs-chart-card"'), 'Equity index view must include Price Chart card');
+assert.ok(viewEl.innerHTML.includes('mc-range-52w') && viewEl.innerHTML.includes('mc-range-day'), 'Equity index chart must show 52W and Day Range when breadth includes OHLC');
+assert.ok(viewEl.innerHTML.includes('26,277.35'));
+assert.ok(!viewEl.innerHTML.includes('₹26,277.35'), 'Equity index chart must not show rupee prefix');
+assert.equal(ctx.eqs._getChartSymbol('NIFTY 50'), 'NIFTY');
+ctx.eqs.symbol = 'RELIANCE';
+
+// Verify modal-manager routes stock-mode chart modal to EquityStockView symbol and omits Futures Bid/Ask
+const modalSrc = fs.readFileSync(
+  new URL('../Dashboard/modal-manager.js', import.meta.url),
+  'utf8',
+);
+assert.ok(modalSrc.includes("const isStock=window.dashboardInstrumentMode==='stock';"), 'openPriceChartModal must handle stock mode');
+assert.ok(modalSrc.includes('window.equityStockView._getChartSymbol'), 'openPriceChartModal must resolve Equity chart symbol');
+assert.ok(modalSrc.includes('isCashEquity:true'), 'Equity chart modal must render cash equity context without Futures Bid/Ask');
+assert.ok(modalSrc.includes('const hasFut = !isCashEquity'), 'updateEquityTickerChartContext must suppress Futures Bid/Ask in cash equity mode');
+assert.ok(modalSrc.includes('const spotSymbol = isStock'), 'Spot market depth modal must resolve Equity stock symbol in stock mode');
 
 // Sub-filter sync: market-context.js <-> EquityStockView & mode switching
 const marketContext = fs.readFileSync(
@@ -275,5 +318,297 @@ tmplCtx.window.fnoSubFilter = 'stocks';
 const stkOpts = chainView.renderSymbolOptions('NIFTY', universe, 'equity');
 assert.ok(stkOpts.includes('<optgroup label="Stocks">'));
 assert.ok(!stkOpts.includes('<optgroup label="Indices">'));
+
+// Verify F&O Technical Analysis renders sub-context pills under timeframe selector and Equity hides them
+const taSource = fs.readFileSync(
+  new URL('../Dashboard/technical-analysis-view.js', import.meta.url),
+  'utf8',
+);
+const taStorage = new Map();
+const taCtx = {
+  escapeHtml: ctx.escapeHtml,
+  window: {},
+  localStorage: {
+    getItem: (k) => (taStorage.has(k) ? taStorage.get(k) : null),
+    setItem: (k, v) => { taStorage.set(k, String(v)); },
+  },
+};
+vm.runInNewContext(taSource, taCtx);
+const makeTaContainer = (insideEquity) => {
+  const listeners = new Map();
+  const shellEl = { dataset: {} };
+  const detailsEl = { tagName: 'DETAILS', open: false };
+  const pillEls = ['summary', 'indicators', 'ma', 'pivots', 'matrix'].map((key) => ({
+    dataset: { taSubctxKey: key },
+    classes: new Set(),
+    attrs: {},
+    classList: {
+      toggle(cls, on) { if (on) this._set.add(cls); else this._set.delete(cls); },
+    },
+    setAttribute(k, v) { this.attrs[k] = v; },
+    addEventListener(evt, fn) { listeners.set(`${key}:${evt}`, fn); },
+  }));
+  pillEls.forEach((p) => { p.classList._set = p.classes; });
+  return {
+    innerHTML: '',
+    listeners,
+    shellEl,
+    detailsEl,
+    pillEls,
+    closest(sel) { return insideEquity && sel.includes('#equity-stock-view') ? {} : null; },
+    querySelector(sel) {
+      if (sel === '.ta-shell') return shellEl;
+      if (sel === '.ta-matrix-details') return detailsEl;
+      return null;
+    },
+    querySelectorAll(sel) {
+      if (sel === '.ta-subctx-pill[data-ta-subctx-key]' || sel === '[data-ta-subctx-key]') return pillEls;
+      return [];
+    },
+  };
+};
+const sampleTaData = {
+  timeframes: [{ timeframe: '1d', close: 24500, trend: 'Bullish', summary: { overall: { label: 'Buy', score: 0.5, buy: 1, neutral: 0, sell: 0 }, indicators: { label: 'Buy', score: 0.5, buy: 1, neutral: 0, sell: 0 }, movingAverages: { label: 'Buy', score: 0.5, buy: 1, neutral: 0, sell: 0 } } }],
+};
+const fnoTaHost = makeTaContainer(false);
+taCtx.window.renderFullTechnicalAnalysis(fnoTaHost, sampleTaData);
+assert.ok(fnoTaHost.innerHTML.includes('class="ta-subctx-strip"'), 'F&O TA must show sub-context pills');
+assert.ok(fnoTaHost.innerHTML.indexOf('class="ta-tf-strip"') < fnoTaHost.innerHTML.indexOf('class="ta-subctx-strip"'), 'sub-context strip must appear under timeframe selector');
+assert.ok(fnoTaHost.innerHTML.includes('Pivot Points'));
+assert.ok(fnoTaHost.innerHTML.includes('All Timeframes'));
+fnoTaHost.listeners.get('pivots:click')();
+assert.equal(fnoTaHost.shellEl.dataset.taSubctx, 'pivots');
+assert.equal(JSON.parse(taStorage.get('technicalAnalysisView.v2')).subContext, 'pivots');
+fnoTaHost.listeners.get('pivots:click')();
+assert.equal(fnoTaHost.shellEl.dataset.taSubctx, '');
+fnoTaHost.listeners.get('matrix:click')();
+assert.equal(fnoTaHost.shellEl.dataset.taSubctx, 'matrix');
+assert.equal(fnoTaHost.detailsEl.open, true);
+
+const eqTaHost = makeTaContainer(true);
+taCtx.window.renderFullTechnicalAnalysis(eqTaHost, sampleTaData);
+assert.ok(!eqTaHost.innerHTML.includes('class="ta-subctx-strip"'), 'Equity TA must not duplicate sub-context strip');
+assert.equal(eqTaHost.shellEl.dataset.taSubctx, undefined);
+
+const fnoHomeTaHost = makeTaContainer(false);
+fnoHomeTaHost.closest = (sel) => (sel.includes('data-fno-home-tabs="true"') ? {} : null);
+taCtx.window.renderFullTechnicalAnalysis(fnoHomeTaHost, sampleTaData);
+assert.ok(!fnoHomeTaHost.innerHTML.includes('class="ta-subctx-strip"'), 'F&O Home TA must not duplicate sub-context strip when tab row owns it');
+assert.equal(fnoHomeTaHost.shellEl.dataset.taSubctx, undefined);
+
+// Verify F&O Home tab bar (Overview / Financials / Technical) & per-tab sub-context in chain-dashboard-renderer.js
+const rendererSource = fs.readFileSync(
+  new URL('../Dashboard/chain/chain-dashboard-renderer.js', import.meta.url),
+  'utf8',
+);
+const fnoStorage = new Map();
+const fnoSubctxEl = { innerHTML: '' };
+const fnoFinSlot = { hidden: true, innerHTML: '' };
+const fnoChartRangesEl = { innerHTML: '', attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } };
+const fnoGrid = {
+  dataset: {},
+  querySelector(sel) {
+    if (sel === '#fno-tab-subcontext') return fnoSubctxEl;
+    if (sel === '#fno-financials-slot') return fnoFinSlot;
+    return null;
+  },
+  querySelectorAll() { return []; },
+};
+let loadedFinArgs = null;
+let syncedTaArgs = null;
+const fnoCtx = {
+  ChainView: function ChainView() {},
+  escapeHtml: ctx.escapeHtml,
+  localStorage: {
+    getItem: (k) => (fnoStorage.has(k) ? fnoStorage.get(k) : null),
+    setItem: (k, v) => { fnoStorage.set(k, String(v)); },
+  },
+  window: {
+    dashboardInstrumentMode: 'equity',
+    AppState: { wsState: { symbol: 'NIFTY' } },
+    marketBreadth: ctx.window.marketBreadth,
+    equityFinancialsView: {
+      cache: new Map(),
+      lastSymbol: null,
+      load(sym, force, slot) { loadedFinArgs = { sym, force, slot }; },
+      render() {},
+    },
+    syncHomeTechnicalAnalysis(arg) { syncedTaArgs = arg; },
+  },
+  document: {
+    getElementById(id) {
+      if (id === 'fno-financials-slot') return fnoFinSlot;
+      return null;
+    },
+    querySelector(sel) {
+      if (sel === '#dashboard > .market-header-grid') return fnoGrid;
+      if (sel === '#verdict-mini-chart .verdict-mini-chart-ranges') return fnoChartRangesEl;
+      return null;
+    },
+  },
+  isBearBias: () => false,
+};
+vm.runInNewContext(rendererSource.slice(0, rendererSource.indexOf('ChainView.prototype.patchDecisionSupplementalDocks')), fnoCtx);
+const fnoHome = fnoCtx.window.fnoHomeView;
+assert.equal(fnoHome.activeTab, 'overview', 'F&O Home must default to Overview tab');
+const overviewTabsHtml = fnoHome.renderTabsRowHtml('NIFTY');
+assert.ok(overviewTabsHtml.includes('Overview'));
+assert.ok(overviewTabsHtml.includes('Financials'));
+assert.ok(overviewTabsHtml.includes('Technical'));
+assert.ok(overviewTabsHtml.includes('Chart &amp; Horizon'));
+assert.ok(overviewTabsHtml.includes('Levels'));
+assert.ok(overviewTabsHtml.includes('Confirmation'));
+assert.ok(!overviewTabsHtml.includes('data-fno-subctx-key="horizon"'), 'Redundant Short Horizon pill must be removed');
+assert.ok(overviewTabsHtml.includes('Latest News'));
+
+fnoHome.toggleSubContext('levels');
+assert.equal(fnoGrid.dataset.fnoTab, 'overview');
+assert.equal(fnoGrid.dataset.fnoSubctx, 'levels');
+fnoHome.toggleSubContext('levels');
+assert.equal(fnoGrid.dataset.fnoSubctx, '');
+
+fnoHome.setTab('financials');
+assert.equal(fnoGrid.dataset.fnoTab, 'financials');
+assert.equal(fnoFinSlot.hidden, false);
+assert.ok(fnoSubctxEl.innerHTML.includes('Individual stocks only'));
+assert.ok(fnoFinSlot.innerHTML.includes('individual stocks'));
+
+fnoHome.sync({ symbol: 'RELIANCE' });
+assert.ok(fnoSubctxEl.innerHTML.includes('Key Ratios'));
+assert.ok(fnoSubctxEl.innerHTML.includes('Statements'));
+assert.equal(loadedFinArgs?.sym, 'RELIANCE');
+assert.equal(loadedFinArgs?.slot, fnoFinSlot);
+
+fnoHome.toggleSubContext('dividends');
+assert.equal(fnoGrid.dataset.fnoSubctx, 'dividends');
+
+fnoHome.setTab('technical');
+assert.equal(fnoGrid.dataset.fnoTab, 'technical');
+assert.equal(fnoFinSlot.hidden, true);
+assert.ok(fnoSubctxEl.innerHTML.includes('Summary'));
+assert.ok(fnoSubctxEl.innerHTML.includes('Pivot Points'));
+assert.ok(fnoSubctxEl.innerHTML.includes('All Timeframes'));
+assert.equal(syncedTaArgs?.symbol, 'RELIANCE');
+assert.equal(fnoHome._getActiveSubContext('financials', 'RELIANCE'), 'dividends');
+
+fnoHome.setTab('overview');
+fnoHome.toggleSubContext('chart');
+assert.equal(fnoGrid.dataset.fnoSubctx, 'chart');
+assert.ok(!fnoSubctxEl.innerHTML.includes('2-Col Grid'), 'F&O Chart & Horizon must not render extra 2-Col Grid pill');
+fnoHome.toggleSubContext('chart');
+assert.ok(!rendererSource.includes('id="fno-ranges-slot"'), 'F&O must integrate ranges inside chart instead of a separate #fno-ranges-slot bar');
+fnoHome.patchRanges({ symbol: 'NIFTY', spot: 25000, dayOpen: 24960, dayHigh: 25120, dayLow: 24890 });
+assert.ok(fnoChartRangesEl.innerHTML.includes('52W'), 'Line 1 must show 52W High/Low');
+assert.ok(fnoChartRangesEl.innerHTML.includes('26,277.35'), 'Chart 52W Range must resolve NIFTY -> NIFTY 50 yearHigh');
+assert.ok(fnoChartRangesEl.innerHTML.includes('25,120.00'), 'Chart Day Range must use live WS dayHigh');
+assert.ok(fnoChartRangesEl.innerHTML.indexOf('mc-range-52w') < fnoChartRangesEl.innerHTML.indexOf('mc-range-day'), '52W High/Low line must come before Open/Low/High line');
+assert.ok(fnoChartRangesEl.innerHTML.indexOf('24,960.00') < fnoChartRangesEl.innerHTML.indexOf('24,890.00') && fnoChartRangesEl.innerHTML.indexOf('24,890.00') < fnoChartRangesEl.innerHTML.indexOf('25,120.00'), 'Line 2 must be ordered Open · Low · High');
+assert.ok(!fnoChartRangesEl.innerHTML.includes('₹25,120.00'), 'Index ranges must not show rupee prefix');
+const fallbackDayHtml = fnoHome.renderChartRangesHtml({ symbol: 'RELIANCE', spot: 1250 }, { open: 1245, high: 1260, low: 1240 });
+assert.ok(fallbackDayHtml.includes('₹1,260.00'), 'Chart Day Range must fall back to chartMeta.dayRange with rupee prefix for stocks');
+fnoHome._rangeCache.set('RELIANCE', {
+  macro: 'Energy',
+  sector: 'Oil Gas & Consumable Fuels',
+  basicIndustry: 'Refineries & Marketing',
+  index: 'NIFTY 50',
+  isin: 'INE002A01018',
+});
+const stockTagsHtml = fnoHome.renderSymbolTagsHtml('RELIANCE');
+assert.ok(stockTagsHtml.includes('Energy') && stockTagsHtml.includes('Oil Gas &amp; Consumable Fuels') && stockTagsHtml.includes('INE002A01018'), 'F&O stock must render Equity-style sector/ISIN tags');
+fnoHome._rangeCache.set('TCS', {
+  macro: 'Information Technology',
+  sector: 'Information Technology',
+  basicIndustry: 'Computers - Software & Consulting',
+  index: 'NIFTY 50',
+  isin: 'INE467B01029',
+});
+const tcsTagsHtml = fnoHome.renderSymbolTagsHtml('TCS');
+assert.equal((tcsTagsHtml.match(/Information Technology/g) || []).length, 1, 'Duplicate macro/sector tags must be deduplicated');
+assert.ok(fnoHome.renderSymbolTagsHtml('NIFTY').includes('NSE Index'), 'F&O index must render NSE Index tag');
+
+// Verify cold-boot Equity render preserves .commodity-news when .market-header-grid does not exist yet
+{
+  const newsNode = {
+    parentNode: null,
+    hidden: false,
+    removed: false,
+    remove() {
+      this.removed = true;
+      this.parentNode = null;
+    },
+  };
+  let newsInDom = true;
+  const newsSlotEl = {
+    hidden: false,
+    appendChild(node) {
+      node.parentNode = this;
+      node.removed = false;
+      newsInDom = true;
+    },
+  };
+  const coldViewEl = {
+    id: 'equity-stock-view',
+    className: 'equity-stock-view',
+    hidden: false,
+    innerHTML: '',
+    dataset: {},
+    setAttribute() {},
+    querySelector(sel) {
+      if (sel === '#eqs-news-slot') return newsSlotEl;
+      return null;
+    },
+  };
+  const fallbackSlotEl = {
+    children: [],
+    contains(n) { return this.children.includes(n); },
+    appendChild(node) {
+      this.children.push(node);
+      node.parentNode = this;
+      node.removed = false;
+      newsInDom = true;
+    },
+  };
+  const coldCtx = {
+    escapeHtml: ctx.escapeHtml,
+    window: { dashboardInstrumentMode: 'stock' },
+    document: {
+      hidden: false,
+      getElementById(id) {
+        if (id === 'dashboard') return dashboardEl;
+        if (id === 'equity-stock-view') return coldViewEl;
+        if (id === 'commodity-dashboard-slot') return fallbackSlotEl;
+        return null;
+      },
+      querySelector(sel) {
+        if (sel === '.commodity-news') return newsInDom ? newsNode : null;
+        return null;
+      },
+      createElement() { return coldViewEl; },
+    },
+  };
+  vm.runInNewContext(`${source}\nglobalThis.eqs = window.equityStockView;`, coldCtx);
+  coldCtx.eqs.render({ symbol: 'RELIANCE', ltp: 1246 });
+  assert.equal(newsNode.parentNode, newsSlotEl, 'First cold-boot Equity render must dock news card into #eqs-news-slot');
+  // Simulate container.innerHTML wipe during second render when headerGrid is absent
+  const origReturn = coldCtx.eqs._returnSharedPanels.bind(coldCtx.eqs);
+  coldCtx.eqs._returnSharedPanels = (clearKey = true) => {
+    origReturn(clearKey);
+    if (newsNode.parentNode === newsSlotEl) newsInDom = false;
+  };
+  coldCtx.eqs.render({ symbol: 'RELIANCE', ltp: 1248 });
+  assert.equal(newsInDom, true, 'News card must survive repeated cold-boot Equity renders without .market-header-grid');
+  assert.equal(newsNode.parentNode, newsSlotEl, 'News card must re-dock into #eqs-news-slot after re-render');
+  coldCtx.eqs.close();
+  assert.equal(newsNode.parentNode, fallbackSlotEl, 'Closing Equity without .market-header-grid must restore news card to #commodity-dashboard-slot');
+}
+
+// CSS cascade contract: base .eqs-chart-card must precede .eqs-chart-card--secondary so the Compare chart stays hidden unless 2-Col Grid is active.
+const equityFinCss = fs.readFileSync(
+  new URL('../styles/equity-financials.css', import.meta.url),
+  'utf8',
+);
+const baseCardIdx = equityFinCss.indexOf('.eqs-chart-card {');
+const secCardIdx = equityFinCss.indexOf('.eqs-chart-card--secondary {');
+assert.ok(baseCardIdx >= 0 && secCardIdx > baseCardIdx, '.eqs-chart-card must be declared before .eqs-chart-card--secondary');
 
 console.log('Equity stock view contracts: passed');

@@ -31,6 +31,35 @@
     { key: 'demark', label: "DeMark's" },
   ];
 
+  const TA_SUBCONTEXT_ITEMS = [
+    { key: 'summary', label: 'Summary' },
+    { key: 'indicators', label: 'Indicators' },
+    { key: 'ma', label: 'Moving Averages' },
+    { key: 'pivots', label: 'Pivot Points' },
+    { key: 'matrix', label: 'All Timeframes' },
+  ];
+
+  function _taReadPrefs() {
+    try {
+      const saved = JSON.parse(localStorage.getItem('technicalAnalysisView.v2') || '{}') || {};
+      return saved && typeof saved === 'object' ? saved : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function _taWritePrefs(patch) {
+    try {
+      const next = { ..._taReadPrefs(), ...patch };
+      localStorage.setItem('technicalAnalysisView.v2', JSON.stringify(next));
+    } catch (_) {}
+  }
+
+  function _taNormalizeSubContext(key) {
+    const normalized = String(key || '').trim().toLowerCase();
+    return TA_SUBCONTEXT_ITEMS.some((item) => item.key === normalized) ? normalized : '';
+  }
+
   function _taEsc(value) {
     return typeof escapeHtml === 'function'
       ? escapeHtml(String(value ?? ''))
@@ -368,16 +397,37 @@
       return;
     }
 
-    let savedTf = '1d';
-    try {
-      const saved = JSON.parse(localStorage.getItem('technicalAnalysisView.v2') || '{}') || {};
-      if (saved.timeframe) savedTf = saved.timeframe;
-    } catch (_) {}
+    const saved = _taReadPrefs();
+    const savedTf = saved.timeframe || '1d';
+    const showSubContext = options.showSubContext !== undefined
+      ? Boolean(options.showSubContext)
+      : !Boolean(container.closest?.('#equity-stock-view, .market-header-grid[data-fno-home-tabs="true"]'));
+    let selectedSubCtx = showSubContext
+      ? _taNormalizeSubContext(options.subContext !== undefined ? options.subContext : saved.subContext)
+      : '';
 
     let selectedTf = options.timeframe || savedTf;
     if (!timeframes.some((row) => row.timeframe === selectedTf)) {
       selectedTf = timeframes.some((row) => row.timeframe === '1d') ? '1d' : timeframes[0].timeframe;
     }
+
+    const applySubContextToDom = (subCtx) => {
+      const shell = container.querySelector?.('.ta-shell');
+      if (shell && shell.dataset) {
+        if (showSubContext) shell.dataset.taSubctx = subCtx;
+        else delete shell.dataset.taSubctx;
+      }
+      if (!showSubContext) return;
+      container.querySelectorAll?.('.ta-subctx-pill[data-ta-subctx-key]').forEach((btn) => {
+        const active = btn.dataset.taSubctxKey === subCtx;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+      if (subCtx === 'matrix') {
+        const details = container.querySelector?.('.ta-matrix-details');
+        if (details && details.tagName === 'DETAILS') details.open = true;
+      }
+    };
 
     const paint = (tf) => {
       const row = timeframes.find((item) => item.timeframe === tf) || timeframes[0];
@@ -396,9 +446,16 @@
           <span class="ta-tf-signal ta-text-${tone}">${_taEsc(label)}</span>
         </button>`;
       }).join('');
+      const subContextStripHtml = showSubContext
+        ? `<div class="ta-subctx-strip" role="group" aria-label="Technical analysis section">${TA_SUBCONTEXT_ITEMS.map((item) => {
+            const active = item.key === selectedSubCtx;
+            return `<button type="button" class="ta-subctx-pill${active ? ' active' : ''}" data-ta-subctx-key="${_taEsc(item.key)}" aria-pressed="${active}">${_taEsc(item.label)}</button>`;
+          }).join('')}</div>`
+        : '';
 
-      container.innerHTML = `<div class="ta-shell">
+      container.innerHTML = `<div class="ta-shell"${showSubContext ? ` data-ta-subctx="${_taEsc(selectedSubCtx)}"` : ''}>
         <div class="ta-tf-strip" role="group" aria-label="Technical analysis timeframe">${tfButtonsHtml}</div>
+        ${subContextStripHtml}
         <div class="ta-meta-strip">
           <span>Period: <b>${_taEsc(TA_TIMEFRAME_LABELS[row.timeframe] || row.timeframe)}</b></span>
           ${row.close != null ? `<span>Close: <b>${_taEsc(_taFmt(row.close, 2))}</b></span>` : ''}
@@ -437,18 +494,29 @@
         ${data.note ? `<p class="ta-footnote">${_taEsc(data.note)}</p>` : ''}
       </div>`;
 
+      if (showSubContext) applySubContextToDom(selectedSubCtx);
+
       container.querySelectorAll('[data-ta-select-tf]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const nextTf = btn.dataset.taSelectTf;
-          try { localStorage.setItem('technicalAnalysisView.v2', JSON.stringify({ timeframe: nextTf })); } catch (_) {}
+          _taWritePrefs({ timeframe: nextTf });
           paint(nextTf);
         });
       });
       container.querySelectorAll('[data-ta-tf]').forEach((tr) => {
         tr.addEventListener('click', () => {
           const nextTf = tr.dataset.taTf;
-          try { localStorage.setItem('technicalAnalysisView.v2', JSON.stringify({ timeframe: nextTf })); } catch (_) {}
+          _taWritePrefs({ timeframe: nextTf });
           paint(nextTf);
+        });
+      });
+      container.querySelectorAll('[data-ta-subctx-key]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const key = _taNormalizeSubContext(btn.dataset.taSubctxKey);
+          if (!key) return;
+          selectedSubCtx = selectedSubCtx === key ? '' : key;
+          _taWritePrefs({ subContext: selectedSubCtx });
+          applySubContextToDom(selectedSubCtx);
         });
       });
     };

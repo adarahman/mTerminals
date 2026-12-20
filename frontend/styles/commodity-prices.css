@@ -272,7 +272,7 @@ body[data-dashboard-destination="home"] #dashboard > .commodity-news{
   align-items:center;
   justify-content:space-between;
   gap:12px;
-  padding:10px 14px;
+  padding:12px 14px;
   color:var(--text-primary);
   cursor:pointer;
   font-size:var(--fs-sm);

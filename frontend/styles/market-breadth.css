@@ -1,6 +1,6 @@
 .market-breadth-panel{
   display:none;
-  gap:8px;
+  gap:10px;
   grid-template-columns:1fr;
   align-items:stretch;
   width:100%;

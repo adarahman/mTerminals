@@ -5,7 +5,7 @@ class MarketBreadthView {
     this.latestPayload = null;
     this.lastError = '';
     this.pollIntervalMs = 60000;
-    this._heatmapOpen = false;
+    this._heatmapOpen = true;
     this._selectedSector = '';
     this._sectorDriversCache = new Map();
     this._sectorDetailLoading = false;

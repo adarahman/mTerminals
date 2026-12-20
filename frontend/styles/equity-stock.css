@@ -155,12 +155,13 @@ body.stock-mode #dashboard > .market-header-grid{
 .eqs-card{
   display:flex;
   flex-direction:column;
-  gap:8px;
-  padding:12px 14px;
+  gap:6px;
+  padding:10px 14px;
   background:var(--bg-1);
   border:1px solid var(--border);
   border-radius:var(--radius);
   min-width:0;
+  box-sizing:border-box;
 }
 .eqs-card-title{
   color:var(--text-primary);
@@ -172,7 +173,8 @@ body.stock-mode #dashboard > .market-header-grid{
 .eqs-range-labels{
   display:flex;
   justify-content:space-between;
-  gap:10px;
+  flex-wrap:wrap;
+  gap:4px 10px;
   font-family:var(--font-mono);
   font-size:var(--fs-xs);
   color:var(--text-secondary);
@@ -193,6 +195,7 @@ body.stock-mode #dashboard > .market-header-grid{
   border-radius:50%;
   background:var(--info);
   border:2px solid var(--bg-1);
+  box-shadow:0 0 0 2px color-mix(in srgb,var(--info) 22%,transparent);
   transform:translate(-50%,-50%);
 }
 .eqs-metrics-grid{
@@ -237,26 +240,6 @@ body.stock-mode #dashboard > .market-header-grid{
   color:var(--text-primary);
   font-size:var(--fs-xs);
 }
-.eqs-quick-picks{
-  display:flex;
-  align-items:center;
-  gap:5px;
-  flex-wrap:wrap;
-}
-.eqs-quick-pick{
-  padding:2px 8px;
-  border:1px solid var(--border);
-  border-radius:var(--radius-pill);
-  background:var(--bg-0);
-  color:var(--text-secondary);
-  font-family:var(--font-mono);
-  font-size:var(--fs-2xs);
-  cursor:pointer;
-}
-.eqs-quick-pick:hover,.eqs-quick-pick.active{
-  color:var(--text-primary);
-  border-color:var(--info);
-}
 .equity-stock-view .home-technical-analysis:not(:empty){
   display:block;
 }
@@ -267,4 +250,5 @@ body.stock-mode #dashboard > .market-header-grid{
 @media (max-width:768px){
   .eqs-ranges-grid{grid-template-columns:1fr;}
   .eqs-hero-right{align-items:flex-start;}
+  .eqs-tab-subcontext{margin-left:0;}
 }

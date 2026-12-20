@@ -94,6 +94,57 @@
   font-weight: 600;
 }
 
+/* Sub-context section filter strip (used in F&O / non-Equity hosts) */
+.ta-subctx-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.ta-subctx-pill {
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-1);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--fs-2xs, 11px);
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color .15s, border-color .15s, background .15s;
+}
+.ta-subctx-pill:hover {
+  color: var(--text-primary);
+  border-color: var(--info, #38bdf8);
+  background: var(--bg-2);
+}
+.ta-subctx-pill.active {
+  color: var(--info, #38bdf8);
+  border-color: var(--info, #38bdf8);
+  background: var(--bg-2);
+}
+.ta-shell[data-ta-subctx="summary"] .ta-detail-grid,
+.ta-shell[data-ta-subctx="summary"] .ta-card--full { display: none !important; }
+.ta-shell[data-ta-subctx="indicators"] .ta-gauges-grid,
+.ta-shell[data-ta-subctx="indicators"] .ta-summary-strip,
+.ta-shell[data-ta-subctx="indicators"] .ta-detail-grid > :last-child,
+.ta-shell[data-ta-subctx="indicators"] .ta-card--full { display: none !important; }
+.ta-shell[data-ta-subctx="ma"] .ta-gauges-grid,
+.ta-shell[data-ta-subctx="ma"] .ta-summary-strip,
+.ta-shell[data-ta-subctx="ma"] .ta-detail-grid > :first-child,
+.ta-shell[data-ta-subctx="ma"] .ta-card--full { display: none !important; }
+.ta-shell[data-ta-subctx="indicators"] .ta-detail-grid,
+.ta-shell[data-ta-subctx="ma"] .ta-detail-grid { grid-template-columns: 1fr; }
+.ta-shell[data-ta-subctx="pivots"] .ta-gauges-grid,
+.ta-shell[data-ta-subctx="pivots"] .ta-summary-strip,
+.ta-shell[data-ta-subctx="pivots"] .ta-detail-grid,
+.ta-shell[data-ta-subctx="pivots"] .ta-matrix-details { display: none !important; }
+.ta-shell[data-ta-subctx="matrix"] .ta-gauges-grid,
+.ta-shell[data-ta-subctx="matrix"] .ta-summary-strip,
+.ta-shell[data-ta-subctx="matrix"] .ta-detail-grid,
+.ta-shell[data-ta-subctx="matrix"] .ta-card--full:not(.ta-matrix-details) { display: none !important; }
+
 /* 3-Gauge Summary Row */
 .ta-gauges-grid {
   display: grid;

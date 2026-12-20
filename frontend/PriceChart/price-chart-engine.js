@@ -642,14 +642,6 @@ class PriceChartEngine {
           <button type="button" class="pc-btn pc-oi-quick${s.showOiLevels!==false?' pc-active':''}" id="pc-oi-quick" title="Toggle OI Walls, Max Pain &amp; Gamma Flip overlays">OI Levels</button>
           <span class="pc-spacer"></span>
           <button class="pc-btn pc-settings-btn" id="pc-settings-toggle" title="Chart settings">⚙</button>
-          <div class="pc-depth-control" aria-label="Market depth">
-            <select id="pc-depth-context" aria-label="Bid and ask instrument">
-              <option value="spot">Spot</option>
-              <option value="futures">Futures</option>
-              <option value="options">Options</option>
-            </select>
-            <button type="button" class="pc-btn" id="pc-depth-open" title="Open market investigation">Bid / Ask</button>
-          </div>
         </div>
         <div hidden>${this._orderPanelHtml()}</div>
         <div class="pc-toolbar pc-toolbar-sub" id="pc-settings-row" style="display:none;">
@@ -1178,12 +1170,6 @@ class PriceChartEngine {
   _attachHandlers(){
     const panel = document.getElementById('price-chart-section');
     if(!panel) return;
-    const depthButton = $i('pc-depth-open');
-    if(depthButton) depthButton.onclick = () => {
-      const ctx = this._getContext();
-      const tab = $i('pc-depth-context')?.value || 'spot';
-      window.openMarketInvestigation?.(tab, tab === 'options' && Number(ctx.strike) > 0 ? ctx.strike : undefined);
-    };
     const rangeSelect = $i('pc-range-select');
     if(rangeSelect){
       rangeSelect.onchange = () => {
@@ -1685,15 +1671,6 @@ class PriceChartEngine {
   _refreshToolbarState(){
     const panel = document.getElementById('price-chart-section');
     if(!panel) return;
-    const depthContext = $i('pc-depth-context');
-    const chartContext = this._getContext();
-    const depthKey = this._contextKey(chartContext);
-    if(depthContext && this._depthContextKey !== depthKey){
-      this._depthContextKey = depthKey;
-      depthContext.options[0].disabled = chartContext.instrument === 'MCX_FUT';
-      depthContext.value = chartContext.instrument === 'OPT' ? 'options'
-        : ['MCX_FUT','CDS_FUT'].includes(chartContext.instrument) ? 'futures' : 'spot';
-    }
     const controlScope = document.getElementById('price-chart-modal') || panel;
     controlScope.querySelectorAll('.pc-type-btn').forEach(b=>b.classList.toggle('pc-active', b.dataset.type===this.settings.type));
     panel.querySelectorAll('.pc-win-btn').forEach(b=>b.classList.toggle('pc-active', b.dataset.win===this.settings.windowKey));
@@ -2307,6 +2284,9 @@ window.openTechnicalAnalysisForSymbol = (symbol, mode = 'equity') => {
     host
     && ((window.dashboardInstrumentMode || 'equity') === 'stock' || destination === 'home')
   ){
+    if((window.dashboardInstrumentMode || 'equity') === 'equity' && window.fnoHomeView?.setTab){
+      window.fnoHomeView.setTab('technical');
+    }
     window.syncHomeTechnicalAnalysis({symbol:name});
     host.scrollIntoView({behavior:'smooth', block:'start'});
     return;

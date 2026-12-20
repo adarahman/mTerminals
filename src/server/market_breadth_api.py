@@ -96,6 +96,17 @@ def _format_index_row(row: dict[str, Any], *, include_label: bool = False) -> di
         "unchanged": unchanged,
         "total": advances + declines + unchanged,
     }
+    for src_key, out_key in (
+        ("open", "open"),
+        ("high", "high"),
+        ("low", "low"),
+        ("previousClose", "prevClose"),
+        ("yearHigh", "yearHigh"),
+        ("yearLow", "yearLow"),
+    ):
+        val = _safe_float(row.get(src_key))
+        if val > 0:
+            item[out_key] = round(val, 2)
     if include_label:
         item["label"] = short_sector_label(name)
     return item

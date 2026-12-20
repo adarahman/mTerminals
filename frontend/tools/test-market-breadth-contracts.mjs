@@ -100,9 +100,8 @@ assert.ok(panel.innerHTML.includes('1,811'));
 assert.ok(panel.innerHTML.includes('1,830'));
 assert.ok(panel.innerHTML.includes('108'));
 assert.ok(panel.innerHTML.includes('3,749 traded'));
-// Collapsed by default and no expanded Top 3 Rise / Decline blocks.
-assert.ok(panel.innerHTML.includes('<details class="mb-card mb-heatmap-details"'));
-assert.ok(!panel.innerHTML.includes('mb-heatmap-details" open'));
+// Expanded by default and no expanded Top 3 Rise / Decline blocks.
+assert.ok(panel.innerHTML.includes('<details class="mb-card mb-heatmap-details" open'));
 assert.ok(!panel.innerHTML.includes('Top 3 Rising Sectors'));
 assert.ok(!panel.innerHTML.includes('Top 3 Declining Sectors'));
 

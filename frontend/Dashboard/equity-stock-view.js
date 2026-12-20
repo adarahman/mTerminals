@@ -47,6 +47,27 @@ class EquityStockView {
     this.pollIntervalMs = 15000;
     this._symbolsLoaded = false;
     this._symbols = [...EQUITY_QUICK_PICKS];
+    this.chartRange = '5m';
+    this.chartTwoCol = false;
+    this.chartSecondaryRange = '1d';
+    try {
+      const cr = String(localStorage.getItem('dashboard.equityChartRange') || '').trim().toLowerCase();
+      if (['5m', '15m', '1h', '1d'].includes(cr)) this.chartRange = cr;
+      this.chartTwoCol = localStorage.getItem('dashboard.equityChartGrid') === '2col';
+      const sr = String(localStorage.getItem('dashboard.equityChartSecondaryRange') || '').trim().toLowerCase();
+      if (['5m', '15m', '1h', '1d'].includes(sr)) this.chartSecondaryRange = sr;
+    } catch (_) {}
+    this._chartCache = new Map();
+    this._chartLoadingKey = '';
+    this._chartSecondaryLoadingKey = '';
+    this._chartRenderer = null;
+    this._chartSecondaryRenderer = null;
+    this._chartObservedStage = null;
+    this._chartResizeObserver = null;
+    this._chartObservedSecondaryStage = null;
+    this._chartSecondaryResizeObserver = null;
+    this._chartLastRenderArgs = null;
+    this._chartSecondaryLastRenderArgs = null;
   }
 
   _getIndexEntries() {
@@ -134,11 +155,6 @@ class EquityStockView {
       + `<optgroup label="Stocks">${stocks.map(opt).join('')}</optgroup>`;
   }
 
-  _getQuickPicks() {
-    if (this.subFilter === 'indices') return this._getIndexNames().slice(0, 10);
-    return EQUITY_QUICK_PICKS;
-  }
-
   setSubFilter(nextFilter) {
     const normalized = String(nextFilter || '').trim().toLowerCase();
     const next = ['indices', 'stocks'].includes(normalized)
@@ -187,6 +203,7 @@ class EquityStockView {
       ];
     }
     return [
+      { key: 'chart', label: 'Chart' },
       { key: 'news', label: 'Latest News' },
       { key: 'breadth', label: 'Market Breadth' },
       { key: 'heatmap', label: 'Sectoral Heatmap', openSelector: '#eqs-breadth-slot .mb-heatmap-details' },
@@ -204,7 +221,10 @@ class EquityStockView {
   _applySubContext(container = document.getElementById('equity-stock-view'), tab = this.activeTab) {
     if (!container) return;
     const active = this._getActiveSubContext(tab);
-    if (container.dataset) container.dataset.eqsSubctx = active;
+    if (container.dataset) {
+      container.dataset.eqsSubctx = active;
+      container.dataset.eqsChartLayout = this.chartTwoCol ? '2col' : '1col';
+    }
     if (active === 'heatmap') {
       const el = container.querySelector?.('#eqs-breadth-slot .mb-heatmap-details');
       if (el && el.tagName === 'DETAILS') el.open = true;
@@ -212,18 +232,58 @@ class EquityStockView {
       const el = container.querySelector?.('#eqs-tech-slot .ta-matrix-details');
       if (el && el.tagName === 'DETAILS') el.open = true;
     }
+    if (tab === 'overview' && active !== 'news' && active !== 'breadth' && active !== 'heatmap') {
+      const redraw = () => {
+        this._renderEquityChartCanvas();
+        if (active === 'chart' && this.chartTwoCol) this._loadEquitySecondaryChart(this.symbol);
+      };
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(redraw);
+      else redraw();
+    }
   }
 
   _renderSubContextHtml(tab = this.activeTab) {
     const items = this._getSubContextItems(tab);
     const active = this._getActiveSubContext(tab);
-    return items.map((item) => {
+    const pills = items.map((item) => {
       if (item.disabled) {
         return `<span class="eqs-subctx-note">${this._escape(item.label)}</span>`;
       }
       const isActive = item.key === active;
       return `<button type="button" class="eqs-subctx-pill${isActive ? ' active' : ''}" data-eqs-subctx-key="${this._escape(item.key)}" aria-pressed="${isActive}" onclick="window.equityStockView?.toggleSubContext(this.dataset.eqsSubctxKey)">${this._escape(item.label)}</button>`;
     }).join('');
+    if (tab === 'overview' && active === 'chart') {
+      const twoColActive = Boolean(this.chartTwoCol);
+      return `${pills}<span class="eqs-subctx-sep" aria-hidden="true"></span><button type="button" class="eqs-subctx-pill eqs-subctx-pill--nested${twoColActive ? ' active' : ''}" data-eqs-chart-layout-btn="2col" aria-pressed="${twoColActive}" onclick="window.equityStockView?.toggleChartTwoCol()" title="Toggle 2-column Chart grid">2-Col Grid</button>`;
+    }
+    return pills;
+  }
+
+  toggleChartTwoCol() {
+    this.chartTwoCol = !this.chartTwoCol;
+    try { localStorage.setItem('dashboard.equityChartGrid', this.chartTwoCol ? '2col' : '1col'); } catch (_) {}
+    const container = document.getElementById('equity-stock-view');
+    if (container) {
+      const subctx = container.querySelector('#eqs-tab-subcontext');
+      if (subctx) subctx.innerHTML = this._renderSubContextHtml(this.activeTab);
+      this._applySubContext(container, this.activeTab);
+    }
+  }
+
+  setSecondaryChartRange(range) {
+    const next = ['5m', '15m', '1h', '1d'].includes(range) ? range : '1d';
+    if (this.chartSecondaryRange === next) return;
+    this.chartSecondaryRange = next;
+    try { localStorage.setItem('dashboard.equityChartSecondaryRange', next); } catch (_) {}
+    const container = document.getElementById('equity-stock-view');
+    if (container) {
+      container.querySelectorAll?.('.eqs-chart-tf-btn[data-eqs-sec-range]').forEach((btn) => {
+        const active = btn.dataset.eqsSecRange === next;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+    }
+    this._loadEquitySecondaryChart(this.symbol, true);
   }
 
   toggleSubContext(key) {
@@ -254,10 +314,12 @@ class EquityStockView {
       const subctx = container.querySelector('#eqs-tab-subcontext');
       if (subctx) subctx.innerHTML = this._renderSubContextHtml(next);
       this._applySubContext(container, next);
+      const overviewHeroSlot = container.querySelector('#eqs-overview-hero-slot');
       const newsSlot = container.querySelector('#eqs-news-slot');
       const finSlot = container.querySelector('#eqs-financials-slot');
       const techSlot = container.querySelector('#eqs-tech-slot');
       const breadthSlot = container.querySelector('#eqs-breadth-slot');
+      if (overviewHeroSlot) overviewHeroSlot.hidden = next !== 'overview';
       if (newsSlot) newsSlot.hidden = next !== 'overview';
       if (breadthSlot) breadthSlot.hidden = next !== 'overview';
       if (finSlot) finSlot.hidden = next !== 'financials';
@@ -273,6 +335,356 @@ class EquityStockView {
     } else if (next === 'technical' && window.syncHomeTechnicalAnalysis) {
       const analysisSym = EQUITY_INDEX_ANALYSIS_ALIAS[this.symbol] || this.symbol;
       window.syncHomeTechnicalAnalysis({ symbol: analysisSym });
+    } else if (next === 'overview') {
+      this._loadEquityChart(this.symbol);
+    }
+  }
+
+  _getChartSymbol(symbol = this.symbol) {
+    const sym = String(symbol || '').trim().toUpperCase();
+    return EQUITY_INDEX_ANALYSIS_ALIAS[sym] || sym;
+  }
+
+  setChartRange(range) {
+    const next = ['5m', '15m', '1h', '1d'].includes(range) ? range : '5m';
+    if (this.chartRange === next) return;
+    this.chartRange = next;
+    try { localStorage.setItem('dashboard.equityChartRange', next); } catch (_) {}
+    const container = document.getElementById('equity-stock-view');
+    if (container) {
+      container.querySelectorAll?.('.eqs-chart-tf-btn[data-eqs-range]').forEach((btn) => {
+        const active = btn.dataset.eqsRange === next;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+    }
+    this._loadEquityChart(this.symbol, true);
+  }
+
+  openChartModal() {
+    if (typeof window.openPriceChartModal === 'function') {
+      window.openPriceChartModal();
+    }
+  }
+
+  _renderChartRangesHtml(isIndex, open, low, high, yearHigh, yearLow) {
+    const hasAny = [open, low, high, yearHigh, yearLow].some((v) => v != null && Number.isFinite(Number(v)) && Number(v) > 0);
+    if (!hasAny) return '';
+    const prefix = isIndex ? '' : '₹';
+    const fmt = (v) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? `${prefix}${this._fmtNum(n)}` : '—';
+    };
+    return `<div class="mc-range-line mc-range-52w"><span class="mc-range-tag">52W</span> H <span class="ohlc-h">${this._escape(fmt(yearHigh))}</span> · L <span class="ohlc-l">${this._escape(fmt(yearLow))}</span></div>
+      <div class="mc-range-line mc-range-day">O <span class="ohlc-o">${this._escape(fmt(open))}</span> · L <span class="ohlc-l">${this._escape(fmt(low))}</span> · H <span class="ohlc-h">${this._escape(fmt(high))}</span></div>`;
+  }
+
+  _renderChartCardHtml(sym, isIndex, rangeData) {
+    const rangesHtml = this._renderChartRangesHtml(
+      isIndex,
+      rangeData.open,
+      rangeData.low,
+      rangeData.high,
+      rangeData.yearHigh,
+      rangeData.yearLow,
+    );
+    const tfButtons = ['5m', '15m', '1h', '1d'].map((tf) => {
+      const label = tf === '1d' ? '1D' : tf.toUpperCase();
+      const active = this.chartRange === tf;
+      return `<button type="button" class="eqs-chart-tf-btn${active ? ' active' : ''}" data-eqs-range="${tf}" aria-pressed="${active}" onclick="event.stopPropagation();window.equityStockView?.setChartRange('${tf}')">${label}</button>`;
+    }).join('');
+    const secTfButtons = ['5m', '15m', '1h', '1d'].map((tf) => {
+      const label = tf === '1d' ? '1D' : tf.toUpperCase();
+      const active = this.chartSecondaryRange === tf;
+      return `<button type="button" class="eqs-chart-tf-btn${active ? ' active' : ''}" data-eqs-sec-range="${tf}" aria-pressed="${active}" onclick="event.stopPropagation();window.equityStockView?.setSecondaryChartRange('${tf}')">${label}</button>`;
+    }).join('');
+    return `<div class="eqs-chart-grid">
+      <div id="eqs-chart-card" class="eqs-chart-card verdict-mini-chart" role="button" tabindex="0" aria-label="Open Price Chart for ${this._escape(sym)}" title="Click to open full Price Chart" onclick="if(event.target.closest('.eqs-chart-tf-group'))return;window.equityStockView?.openChartModal()" onkeydown="if(event.target.closest('.eqs-chart-tf-group'))return;if(event.key==='Enter'||event.key===' '){event.preventDefault();window.equityStockView?.openChartModal();}">
+        <div class="verdict-mini-chart-meta eqs-chart-meta">
+          <div class="verdict-mini-chart-meta-left eqs-chart-meta-left">
+            <span class="eqs-card-title">Price Chart</span>
+            <div class="eqs-chart-tf-group" role="group" aria-label="Chart interval">${tfButtons}</div>
+          </div>
+          <div class="verdict-mini-chart-ranges"${rangesHtml ? '' : ' data-empty="true"'}>${rangesHtml}</div>
+        </div>
+        <div class="eqs-chart-stage" data-eqs-chart-stage>
+          <canvas id="eqs-price-chart-canvas" class="verdict-mini-chart-canvas" aria-label="${this._escape(sym)} price chart"></canvas>
+          <span id="eqs-chart-status" class="eqs-chart-status" hidden></span>
+        </div>
+      </div>
+      <div id="eqs-chart-card-secondary" class="eqs-chart-card eqs-chart-card--secondary verdict-mini-chart" role="button" tabindex="0" aria-label="Open Price Chart for ${this._escape(sym)} (${this._escape(this.chartSecondaryRange.toUpperCase())})" title="Click to open full Price Chart" onclick="if(event.target.closest('.eqs-chart-tf-group'))return;window.equityStockView?.openChartModal()" onkeydown="if(event.target.closest('.eqs-chart-tf-group'))return;if(event.key==='Enter'||event.key===' '){event.preventDefault();window.equityStockView?.openChartModal();}">
+        <div class="verdict-mini-chart-meta eqs-chart-meta">
+          <div class="verdict-mini-chart-meta-left eqs-chart-meta-left">
+            <span class="eqs-card-title">Compare</span>
+            <div class="eqs-chart-tf-group" role="group" aria-label="Secondary chart interval">${secTfButtons}</div>
+          </div>
+        </div>
+        <div class="eqs-chart-stage" data-eqs-chart-secondary-stage>
+          <canvas id="eqs-price-chart-secondary-canvas" class="verdict-mini-chart-canvas" aria-label="${this._escape(sym)} comparison price chart"></canvas>
+          <span id="eqs-chart-secondary-status" class="eqs-chart-status" hidden></span>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  _renderEquityChartCanvas(seriesOverride = null, livePriceOverride = null) {
+    if (typeof document === 'undefined') return;
+    const canvas = document.getElementById('eqs-price-chart-canvas');
+    if (!canvas) return;
+    const stage = canvas.parentElement;
+    if (stage && typeof ResizeObserver === 'function' && this._chartObservedStage !== stage) {
+      if (this._chartResizeObserver) this._chartResizeObserver.disconnect();
+      this._chartObservedStage = stage;
+      let rafId = 0;
+      this._chartResizeObserver = new ResizeObserver(() => {
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => this._renderEquityChartCanvas());
+      });
+      this._chartResizeObserver.observe(stage);
+    }
+    const statusEl = document.getElementById('eqs-chart-status');
+    const chartSym = this._getChartSymbol(this.symbol);
+    const cacheKey = `${chartSym}|${this.chartRange}`;
+    const series = Array.isArray(seriesOverride)
+      ? seriesOverride
+      : (this._chartCache.get(cacheKey) || this._chartLastRenderArgs?.series || []);
+    const livePrice = livePriceOverride != null
+      ? Number(livePriceOverride)
+      : Number(this._chartLastRenderArgs?.livePrice);
+    this._chartLastRenderArgs = { series, livePrice };
+    if (!series.length) {
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.textContent = this._chartLoadingKey === cacheKey
+          ? `Loading ${chartSym} ${this.chartRange.toUpperCase()} chart…`
+          : `Chart history unavailable for ${chartSym}.`;
+      }
+      return;
+    }
+    if (statusEl) statusEl.hidden = true;
+    if (typeof ChartRenderer !== 'function') return;
+    if (!this._chartRenderer) this._chartRenderer = new ChartRenderer();
+    const container = document.getElementById('equity-stock-view');
+    const isExpanded = container?.dataset?.eqsSubctx === 'chart';
+    const bucketMap = { '5m': 300000, '15m': 900000, '1h': 3600000, '1d': 86400000 };
+    const bucketMs = bucketMap[this.chartRange] || 300000;
+    const windowStart = series[0].t;
+    const windowEnd = Math.max(windowStart + bucketMs, series[series.length - 1].t);
+    const values = series.map((p) => p.p);
+    const renderResult = this._chartRenderer.render(
+      canvas,
+      series,
+      values,
+      { type: 'area' },
+      { bucketMs, candles: series.length },
+      { windowStart, windowEnd, yZoomFactor: 1 },
+      {
+        minT: windowStart,
+        maxT: windowEnd,
+        livePrice: Number.isFinite(livePrice) && livePrice > 0 ? livePrice : values[values.length - 1],
+      },
+      {
+        compact: true,
+        horizontalPadding: 0,
+        minHeight: isExpanded ? 240 : 180,
+        maxHeight: isExpanded ? 360 : 180,
+        fallbackWidth: isExpanded ? 720 : 600,
+        fallbackHeight: isExpanded ? 280 : 180,
+        pad: { l: 8, r: 54, t: 8, b: 20 },
+        showTimeLabels: true,
+        gridCount: isExpanded ? 4 : 3,
+      },
+    );
+    if (renderResult && typeof this._chartRenderer.drawLastPriceMarker === 'function') {
+      const markerPrice = Number.isFinite(livePrice) && livePrice > 0 ? livePrice : values[values.length - 1];
+      const up = series[series.length - 1].c >= series[0].o;
+      this._chartRenderer.drawLastPriceMarker(renderResult, markerPrice, '', up ? '#26A69A' : '#EF5350');
+    }
+  }
+
+  async _loadEquityChart(symbol = this.symbol, force = false) {
+    if (this.activeTab !== 'overview') return;
+    if (typeof fetch !== 'function' && typeof window.fetchMarketHistory !== 'function') return;
+    const chartSym = this._getChartSymbol(symbol);
+    if (!chartSym) return;
+    const range = this.chartRange;
+    const cacheKey = `${chartSym}|${range}`;
+    const isIndex = this._isIndexSymbol(symbol);
+    const idxSnap = isIndex ? this._getIndexSnapshot(symbol) : null;
+    const livePrice = isIndex
+      ? Number(idxSnap?.last)
+      : Number(this.latestQuote && this.latestQuote.symbol === symbol ? this.latestQuote.ltp : NaN);
+    if (!force && this._chartCache.has(cacheKey)) {
+      this._renderEquityChartCanvas(this._chartCache.get(cacheKey), livePrice);
+      return;
+    }
+    this._chartLoadingKey = cacheKey;
+    const statusEl = typeof document !== 'undefined' ? document.getElementById('eqs-chart-status') : null;
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = `Loading ${chartSym} ${range.toUpperCase()} chart…`;
+    }
+    try {
+      const rows = typeof window.fetchMarketHistory === 'function'
+        ? await window.fetchMarketHistory(chartSym, range, force, 'EQ')
+        : await fetch(`/api/history?${new URLSearchParams({ symbol: chartSym, range, instrument: 'EQ' })}`)
+            .then((r) => (r.ok ? r.json() : []))
+            .catch(() => []);
+      if (this._chartLoadingKey !== cacheKey || this._getChartSymbol(this.symbol) !== chartSym || this.chartRange !== range) {
+        return;
+      }
+      const bars = (Array.isArray(rows) ? rows : [])
+        .map((r) => {
+          const t = Number(r.t);
+          const o = Number(r.o);
+          const h = Number(r.h);
+          const l = Number(r.l);
+          const c = Number(r.c);
+          return {
+            t, o, h, l, c, p: c,
+            v: r.v != null && Number.isFinite(Number(r.v)) ? Number(r.v) : null,
+          };
+        })
+        .filter((b) => Number.isFinite(b.t) && Number.isFinite(b.o) && Number.isFinite(b.h) && Number.isFinite(b.l) && Number.isFinite(b.c))
+        .sort((a, b) => a.t - b.t);
+      const maxPts = range === '1d' ? 120 : 90;
+      const trimmed = bars.slice(-maxPts);
+      this._chartCache.set(cacheKey, trimmed);
+      this._chartLoadingKey = '';
+      this._renderEquityChartCanvas(trimmed, livePrice);
+    } catch (_) {
+      if (this._chartLoadingKey === cacheKey) this._chartLoadingKey = '';
+      this._renderEquityChartCanvas([], livePrice);
+    }
+  }
+
+  _renderEquitySecondaryChartCanvas(seriesOverride = null, livePriceOverride = null) {
+    if (typeof document === 'undefined') return;
+    const canvas = document.getElementById('eqs-price-chart-secondary-canvas');
+    if (!canvas) return;
+    const stage = canvas.parentElement;
+    if (stage && typeof ResizeObserver === 'function' && this._chartObservedSecondaryStage !== stage) {
+      if (this._chartSecondaryResizeObserver) this._chartSecondaryResizeObserver.disconnect();
+      this._chartObservedSecondaryStage = stage;
+      let rafId = 0;
+      this._chartSecondaryResizeObserver = new ResizeObserver(() => {
+        if (rafId) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => this._renderEquitySecondaryChartCanvas());
+      });
+      this._chartSecondaryResizeObserver.observe(stage);
+    }
+    const statusEl = document.getElementById('eqs-chart-secondary-status');
+    const chartSym = this._getChartSymbol(this.symbol);
+    const range = this.chartSecondaryRange;
+    const cacheKey = `${chartSym}|${range}`;
+    const series = Array.isArray(seriesOverride)
+      ? seriesOverride
+      : (this._chartCache.get(cacheKey) || this._chartSecondaryLastRenderArgs?.series || []);
+    const livePrice = livePriceOverride != null
+      ? Number(livePriceOverride)
+      : Number(this._chartSecondaryLastRenderArgs?.livePrice);
+    this._chartSecondaryLastRenderArgs = { series, livePrice };
+    if (!series.length) {
+      if (statusEl) {
+        statusEl.hidden = false;
+        statusEl.textContent = this._chartSecondaryLoadingKey === cacheKey
+          ? `Loading ${chartSym} ${range.toUpperCase()} chart…`
+          : `Chart history unavailable for ${chartSym}.`;
+      }
+      return;
+    }
+    if (statusEl) statusEl.hidden = true;
+    if (typeof ChartRenderer !== 'function') return;
+    if (!this._chartSecondaryRenderer) this._chartSecondaryRenderer = new ChartRenderer();
+    const bucketMap = { '5m': 300000, '15m': 900000, '1h': 3600000, '1d': 86400000 };
+    const bucketMs = bucketMap[range] || 86400000;
+    const windowStart = series[0].t;
+    const windowEnd = Math.max(windowStart + bucketMs, series[series.length - 1].t);
+    const values = series.map((p) => p.p);
+    const renderResult = this._chartSecondaryRenderer.render(
+      canvas,
+      series,
+      values,
+      { type: 'area' },
+      { bucketMs, candles: series.length },
+      { windowStart, windowEnd, yZoomFactor: 1 },
+      {
+        minT: windowStart,
+        maxT: windowEnd,
+        livePrice: Number.isFinite(livePrice) && livePrice > 0 ? livePrice : values[values.length - 1],
+      },
+      {
+        compact: true,
+        horizontalPadding: 0,
+        minHeight: 240,
+        maxHeight: 360,
+        fallbackWidth: 520,
+        fallbackHeight: 280,
+        pad: { l: 8, r: 54, t: 8, b: 20 },
+        showTimeLabels: true,
+        gridCount: 4,
+      },
+    );
+    if (renderResult && typeof this._chartSecondaryRenderer.drawLastPriceMarker === 'function') {
+      const markerPrice = Number.isFinite(livePrice) && livePrice > 0 ? livePrice : values[values.length - 1];
+      const up = series[series.length - 1].c >= series[0].o;
+      this._chartSecondaryRenderer.drawLastPriceMarker(renderResult, markerPrice, '', up ? '#26A69A' : '#EF5350');
+    }
+  }
+
+  async _loadEquitySecondaryChart(symbol = this.symbol, force = false) {
+    if (this.activeTab !== 'overview' || !this.chartTwoCol) return;
+    if (typeof fetch !== 'function' && typeof window.fetchMarketHistory !== 'function') return;
+    const chartSym = this._getChartSymbol(symbol);
+    if (!chartSym) return;
+    const range = this.chartSecondaryRange;
+    const cacheKey = `${chartSym}|${range}`;
+    const isIndex = this._isIndexSymbol(symbol);
+    const idxSnap = isIndex ? this._getIndexSnapshot(symbol) : null;
+    const livePrice = isIndex
+      ? Number(idxSnap?.last)
+      : Number(this.latestQuote && this.latestQuote.symbol === symbol ? this.latestQuote.ltp : NaN);
+    if (!force && this._chartCache.has(cacheKey)) {
+      this._renderEquitySecondaryChartCanvas(this._chartCache.get(cacheKey), livePrice);
+      return;
+    }
+    this._chartSecondaryLoadingKey = cacheKey;
+    const statusEl = typeof document !== 'undefined' ? document.getElementById('eqs-chart-secondary-status') : null;
+    if (statusEl) {
+      statusEl.hidden = false;
+      statusEl.textContent = `Loading ${chartSym} ${range.toUpperCase()} chart…`;
+    }
+    try {
+      const rows = typeof window.fetchMarketHistory === 'function'
+        ? await window.fetchMarketHistory(chartSym, range, force, 'EQ')
+        : await fetch(`/api/history?${new URLSearchParams({ symbol: chartSym, range, instrument: 'EQ' })}`)
+            .then((r) => (r.ok ? r.json() : []))
+            .catch(() => []);
+      if (this._chartSecondaryLoadingKey !== cacheKey || this._getChartSymbol(this.symbol) !== chartSym || this.chartSecondaryRange !== range) {
+        return;
+      }
+      const bars = (Array.isArray(rows) ? rows : [])
+        .map((r) => {
+          const t = Number(r.t);
+          const o = Number(r.o);
+          const h = Number(r.h);
+          const l = Number(r.l);
+          const c = Number(r.c);
+          return {
+            t, o, h, l, c, p: c,
+            v: r.v != null && Number.isFinite(Number(r.v)) ? Number(r.v) : null,
+          };
+        })
+        .filter((b) => Number.isFinite(b.t) && Number.isFinite(b.o) && Number.isFinite(b.h) && Number.isFinite(b.l) && Number.isFinite(b.c))
+        .sort((a, b) => a.t - b.t);
+      const maxPts = range === '1d' ? 120 : 90;
+      const trimmed = bars.slice(-maxPts);
+      this._chartCache.set(cacheKey, trimmed);
+      this._chartSecondaryLoadingKey = '';
+      this._renderEquitySecondaryChartCanvas(trimmed, livePrice);
+    } catch (_) {
+      if (this._chartSecondaryLoadingKey === cacheKey) this._chartSecondaryLoadingKey = '';
+      this._renderEquitySecondaryChartCanvas([], livePrice);
     }
   }
 
@@ -346,9 +758,12 @@ class EquityStockView {
 
   _dockSharedPanels(container) {
     if (!container) return;
-    const newsCard = document.querySelector('.commodity-news');
-    if (newsCard && container.querySelector('#eqs-news-slot')) {
-      container.querySelector('#eqs-news-slot').appendChild(newsCard);
+    const newsCard = document.querySelector('.commodity-news') || this._parkedNewsCard || null;
+    const newsSlot = container.querySelector('#eqs-news-slot');
+    if (newsCard && newsSlot) {
+      newsCard.hidden = false;
+      if (newsCard.parentNode !== newsSlot) newsSlot.appendChild(newsCard);
+      this._parkedNewsCard = null;
     }
     let techHost = document.getElementById('home-technical-analysis') || this._parkedTechHost || null;
     const techSlot = container.querySelector('#eqs-tech-slot');
@@ -359,8 +774,12 @@ class EquityStockView {
         techHost.className = 'home-technical-analysis';
         techHost.setAttribute('aria-label', 'Technical Analysis');
       }
-      if (techHost && techHost.parentNode !== techSlot) {
-        techSlot.appendChild(techHost);
+      if (techHost) {
+        const taShell = techHost.querySelector?.('.ta-shell');
+        if (taShell?.dataset) delete taShell.dataset.taSubctx;
+        if (techHost.parentNode !== techSlot) {
+          techSlot.appendChild(techHost);
+        }
       }
       this._parkedTechHost = null;
     }
@@ -389,10 +808,22 @@ class EquityStockView {
         techHost.remove();
       }
     }
-    const newsCard = document.querySelector('.commodity-news');
-    if (newsCard && headerGrid && !headerGrid.contains(newsCard)) {
-      if (techHost && headerGrid.contains(techHost)) techHost.before(newsCard);
-      else headerGrid.appendChild(newsCard);
+    const newsCard = document.querySelector('.commodity-news') || this._parkedNewsCard || null;
+    if (newsCard) {
+      if (headerGrid && !headerGrid.contains(newsCard)) {
+        if (techHost && headerGrid.contains(techHost)) techHost.before(newsCard);
+        else headerGrid.appendChild(newsCard);
+        this._parkedNewsCard = null;
+      } else if (!headerGrid) {
+        const fallbackSlot = clearAnalysisKey ? document.getElementById('commodity-dashboard-slot') : null;
+        if (fallbackSlot && !fallbackSlot.contains(newsCard)) {
+          fallbackSlot.appendChild(newsCard);
+          this._parkedNewsCard = null;
+        } else {
+          this._parkedNewsCard = newsCard;
+          newsCard.remove();
+        }
+      }
     }
     const breadthPanel = document.getElementById('market-breadth-panel');
     if (breadthPanel) {
@@ -542,50 +973,43 @@ class EquityStockView {
     const chg = Number(q.change);
     const pct = Number(q.pctChange);
     const chgCls = Number.isFinite(pct) ? (pct > 0 ? 'eqs-pos' : pct < 0 ? 'eqs-neg' : 'eqs-neu') : 'eqs-neu';
-    const dayPos = this._rangePct(q.low, q.high, q.ltp);
-    const yearPos = this._rangePct(q.yearLow, q.yearHigh, q.ltp);
-    const distFrom52High = (hasLtp && Number(q.yearHigh) > 0)
-      ? (((ltp - Number(q.yearHigh)) / Number(q.yearHigh)) * 100).toFixed(1) + '%'
-      : '';
-    const distFrom52Low = (hasLtp && Number(q.yearLow) > 0)
-      ? (((ltp - Number(q.yearLow)) / Number(q.yearLow)) * 100).toFixed(1) + '%'
-      : '';
-
     const isIndex = this._isIndexSymbol(sym);
     const idxSnap = isIndex ? this._getIndexSnapshot(sym) : null;
-    const tags = isIndex
-      ? ['NSE Index', idxSnap?.label].filter(Boolean)
-      : [q.macro, q.sector, q.basicIndustry || q.industry, q.index, q.isin].filter(Boolean);
-    const quickPicksHtml = this._getQuickPicks().map((item) => (
-      `<button type="button" class="eqs-quick-pick${item === sym ? ' active' : ''}" onclick="window.equityStockView?.select('${this._escape(item)}')">${this._escape(item)}</button>`
-    )).join('');
+    const rawTags = isIndex
+      ? ['NSE Index', idxSnap?.label]
+      : [q.macro, q.sector, q.basicIndustry || q.industry, q.index, q.isin];
+    const seenTags = new Set();
+    const tags = rawTags.filter((t) => {
+      const clean = String(t || '').trim();
+      const key = clean.toLowerCase();
+      if (!clean || seenTags.has(key)) return false;
+      seenTags.add(key);
+      return true;
+    });
     const datalistOptions = this._getDatalistSymbols().map((s) => `<option value="${this._escape(s)}"></option>`).join('');
     const symbolSelectOptions = this._renderSymbolSelectOptions(sym);
     const heroLtp = isIndex ? Number(idxSnap?.last) : ltp;
     const hasHeroLtp = Number.isFinite(heroLtp) && heroLtp > 0;
     const heroPct = isIndex ? Number(idxSnap?.percentChange) : pct;
     const heroChgCls = Number.isFinite(heroPct) ? (heroPct > 0 ? 'eqs-pos' : heroPct < 0 ? 'eqs-neg' : 'eqs-neu') : 'eqs-neu';
+    const chartCardHtml = this._renderChartCardHtml(sym, isIndex, isIndex
+      ? {
+          open: idxSnap?.open,
+          low: idxSnap?.low,
+          high: idxSnap?.high,
+          yearHigh: idxSnap?.yearHigh,
+          yearLow: idxSnap?.yearLow,
+        }
+      : {
+          open: q.open,
+          low: q.low,
+          high: q.high,
+          yearHigh: q.yearHigh,
+          yearLow: q.yearLow,
+        });
     const heroBodyHtml = isIndex
-      ? ''
-      : `<div class="eqs-ranges-grid">
-        <div class="eqs-card">
-          <span class="eqs-card-title">Day Range</span>
-          <div class="eqs-range-labels">
-            <span>Low: ₹${this._escape(this._fmtNum(q.low))}</span>
-            <span>Open: ₹${this._escape(this._fmtNum(q.open))}</span>
-            <span>High: ₹${this._escape(this._fmtNum(q.high))}</span>
-          </div>
-          <div class="eqs-range-track"><span class="eqs-range-dot" style="left:${dayPos.toFixed(1)}%"></span></div>
-        </div>
-        <div class="eqs-card">
-          <span class="eqs-card-title">52-Week Range</span>
-          <div class="eqs-range-labels">
-            <span>Low: ₹${this._escape(this._fmtNum(q.yearLow))}${distFrom52Low ? ` (${distFrom52Low})` : ''}</span>
-            <span>High: ₹${this._escape(this._fmtNum(q.yearHigh))}${distFrom52High ? ` (${distFrom52High})` : ''}</span>
-          </div>
-          <div class="eqs-range-track"><span class="eqs-range-dot" style="left:${yearPos.toFixed(1)}%"></span></div>
-        </div>
-      </div>
+      ? chartCardHtml
+      : `${chartCardHtml}
       <div class="eqs-metrics-grid">
         <div class="eqs-metric"><span>Prev Close</span><strong>₹${this._escape(this._fmtNum(q.prevClose))}</strong></div>
         <div class="eqs-metric"><span>VWAP</span><strong>₹${this._escape(this._fmtNum(q.vwap))}</strong></div>
@@ -610,7 +1034,6 @@ class EquityStockView {
             <button type="submit" class="eqs-btn">Load</button>
           </form>
         </div>
-        <div class="eqs-quick-picks">${quickPicksHtml}</div>
       </div>
       ${this.lastError ? `<div class="eqs-error">${this._escape(this.lastError)}</div>` : ''}
       <div class="eqs-hero">
@@ -624,10 +1047,9 @@ class EquityStockView {
         <div class="eqs-hero-right">
           <span class="eqs-ltp">${hasHeroLtp ? `${isIndex ? '' : '₹'}${this._escape(this._fmtNum(heroLtp))}` : '—'}</span>
           <span class="eqs-chg ${heroChgCls}">${isIndex ? (Number.isFinite(heroPct) ? `${heroPct >= 0 ? '+' : ''}${heroPct.toFixed(2)}%` : '—') : (Number.isFinite(chg) && Number.isFinite(pct) ? `${chg >= 0 ? '+' : ''}${this._fmtNum(chg)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)` : '—')}</span>
-          <span class="eqs-updated">${isIndex ? 'NSE Index Snapshot' : (q.lastUpdated ? `As of ${this._escape(q.lastUpdated)}${q.stale ? ' · cached' : ''}` : 'NSE Cash Equity')} <button type="button" class="eqs-btn" onclick="window.equityStockView?.refresh(true)">Refresh</button></span>
+          <span class="eqs-updated">${isIndex ? 'NSE Index Snapshot' : (q.lastUpdated ? `As of ${this._escape(q.lastUpdated)}${q.stale ? ' · cached' : ''}` : 'NSE Cash Equity')} ${!isIndex ? '<button type="button" class="eqs-btn eqs-bidask-btn" onclick="window.openMarketInvestigation?.(\'spot\')" title="Open Top-5 Spot Bid / Ask depth">Bid / Ask</button> ' : ''}<button type="button" class="eqs-btn" onclick="window.equityStockView?.refresh(true)">Refresh</button></span>
         </div>
       </div>
-      ${heroBodyHtml}
       <div class="eqs-tabs-row">
         <div class="eqs-tabs" role="tablist" aria-label="Equity analysis section">
           <button type="button" role="tab" data-eqs-tab="overview" class="${this.activeTab === 'overview' ? 'active' : ''}" aria-selected="${this.activeTab === 'overview'}" onclick="window.equityStockView?.setTab('overview')">Overview</button>
@@ -636,6 +1058,7 @@ class EquityStockView {
         </div>
         <div id="eqs-tab-subcontext" class="eqs-tab-subcontext" role="navigation" aria-label="Section sub-context">${this._renderSubContextHtml(this.activeTab)}</div>
       </div>
+      <div id="eqs-overview-hero-slot" class="eqs-overview-hero-slot"${this.activeTab !== 'overview' ? ' hidden' : ''}>${heroBodyHtml}</div>
       <div id="eqs-news-slot"${this.activeTab !== 'overview' ? ' hidden' : ''}></div>
       <div id="eqs-financials-slot"${this.activeTab !== 'financials' ? ' hidden' : ''}></div>
       <div id="eqs-tech-slot"${this.activeTab !== 'technical' ? ' hidden' : ''}></div>
@@ -656,6 +1079,11 @@ class EquityStockView {
     } else if (this.activeTab === 'technical' && window.syncHomeTechnicalAnalysis) {
       const analysisSym = EQUITY_INDEX_ANALYSIS_ALIAS[sym] || sym;
       window.syncHomeTechnicalAnalysis({ symbol: analysisSym });
+    } else if (this.activeTab === 'overview') {
+      this._loadEquityChart(sym);
+      if (this._getActiveSubContext('overview') === 'chart' && this.chartTwoCol) {
+        this._loadEquitySecondaryChart(sym);
+      }
     }
   }
 }

@@ -14,6 +14,7 @@ class EquityFinancialsView {
     this.loadingSymbol = null;
     this.lastSymbol = null;
     this.lastError = '';
+    this.lastContainerId = 'eqs-financials-slot';
   }
 
   _esc(v) {
@@ -47,9 +48,10 @@ class EquityFinancialsView {
     return `${n.toFixed(2)}%`;
   }
 
-  async load(symbol, force = false) {
-    const slot = document.getElementById('eqs-financials-slot');
+  async load(symbol, force = false, targetEl = null) {
+    const slot = targetEl || document.getElementById(this.lastContainerId || 'eqs-financials-slot') || document.getElementById('eqs-financials-slot');
     if (!slot) return;
+    if (slot.id) this.lastContainerId = slot.id;
     const sym = String(symbol || '').trim().toUpperCase();
     if (!sym) return;
     if (!force && this.cache.has(sym)) {
@@ -70,11 +72,13 @@ class EquityFinancialsView {
         throw new Error(data?.error || `Financials unavailable for ${sym}.`);
       }
       this.cache.set(sym, data);
-      this.render(slot, data);
+      const activeSlot = document.getElementById(this.lastContainerId || 'eqs-financials-slot') || slot;
+      this.render(activeSlot, data);
     } catch (err) {
       if (this.loadingSymbol !== sym) return;
       this.lastError = err?.message || `Unable to load financials for ${sym}.`;
-      slot.innerHTML = `<div class="eqf-error">${this._esc(this.lastError)} <button type="button" class="eqs-btn" onclick="window.equityFinancialsView?.load('${this._esc(sym)}', true)">Retry</button></div>`;
+      const activeSlot = document.getElementById(this.lastContainerId || 'eqs-financials-slot') || slot;
+      activeSlot.innerHTML = `<div class="eqf-error">${this._esc(this.lastError)} <button type="button" class="eqs-btn" onclick="window.equityFinancialsView?.load('${this._esc(sym)}', true)">Retry</button></div>`;
     } finally {
       if (this.loadingSymbol === sym) this.loadingSymbol = null;
     }
@@ -84,7 +88,7 @@ class EquityFinancialsView {
     const next = period === 'quarterly' ? 'quarterly' : 'annual';
     if (this.period === next) return;
     this.period = next;
-    const slot = document.getElementById('eqs-financials-slot');
+    const slot = document.getElementById(this.lastContainerId || 'eqs-financials-slot') || document.getElementById('eqs-financials-slot');
     if (slot && this.lastSymbol && this.cache.has(this.lastSymbol)) {
       this.render(slot, this.cache.get(this.lastSymbol));
     }

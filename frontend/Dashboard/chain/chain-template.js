@@ -405,10 +405,16 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
       <div class="instrument-picker-stack">
         <div class="active-symbol-pill" title="${escapeHtml(symbolName)}">
           <select id="symbolSelect" class="symbol symbol-select" title="Switch ${mode === 'currency' ? 'currency pair' : 'equity or index'}" onchange="onSymbolPicked(this.value)">${this.renderSymbolOptions(activeSymbol, d.fnoSymbols, mode)}</select>
-        <span class="symbol-name">${escapeHtml(symbolName)}</span>
-
+          <span class="symbol-name">${escapeHtml(symbolName)}</span>
         </div>
-        <button type="button" class="home-technical-link" data-symbol="${escapeHtml(activeSymbol)}" data-mode="${escapeHtml(mode)}" onclick="openTechnicalAnalysisForSymbol(this.dataset.symbol,this.dataset.mode)">Technical Analysis ↗</button>
+        ${mode === 'equity'
+          ? (() => {
+              const tagsHtml = window.fnoHomeView?.renderSymbolTagsHtml
+                ? window.fnoHomeView.renderSymbolTagsHtml(activeSymbol)
+                : '';
+              return `<div id="fno-symbol-tags" class="eqs-tags fno-symbol-tags"${tagsHtml ? '' : ' hidden'}>${tagsHtml}</div>`;
+            })()
+          : ''}
       </div>
       <span class="spot-block">
         <span class="spot-row" ${spotChartTrigger}>
@@ -626,7 +632,7 @@ function buildChartMarketMeta(d, historyPts, spotNum) {
   return { volOiHtml, dayRange, indications };
 }
 
-function renderChartMetaHtml(meta, { rangePrefix = '' } = {}) {
+function renderChartMetaHtml(meta, { rangePrefix = '', showDayRange = true } = {}) {
   if (!meta) return '';
   const rangeFmt = v => Number.isFinite(v)
     ? Number(v).toLocaleString('en-IN', { maximumFractionDigits: 2 }) : '—';
@@ -634,7 +640,7 @@ function renderChartMetaHtml(meta, { rangePrefix = '' } = {}) {
   const indicationsHtml = meta.indications && meta.indications.length
     ? `<div class="verdict-mini-chart-indications">${meta.indications.map(c => `<span class="mc-ind ${c.cls}" title="${esc(c.title)}">${esc(c.text)}</span>`).join('')}</div>`
     : '';
-  const rangeHtml = meta.dayRange
+  const rangeHtml = showDayRange && meta.dayRange
     ? `<div class="verdict-mini-chart-range">${rangePrefix ? `${esc(rangePrefix)} ` : ''}O <span class="ohlc-o">${rangeFmt(meta.dayRange.open)}</span> · H <span class="ohlc-h">${rangeFmt(meta.dayRange.high)}</span> · L <span class="ohlc-l">${rangeFmt(meta.dayRange.low)}</span></div>`
     : '';
   if (!meta.volOiHtml && !rangeHtml && !indicationsHtml) return '';
@@ -990,8 +996,18 @@ ChainView.prototype._buildMiniChartHtml = function(d, options = {}) {
     const chartTrigger = isCommodity
       ? 'role="button" tabindex="0" aria-label="Open Commodity Price Chart" title="Open Commodity Price Chart" onclick="if(event.target.closest(\'.verdict-mini-chart-popovers,.max-pain-popover\'))return;openPriceChartModal()" onkeydown="if(event.target.closest(\'.verdict-mini-chart-popovers,.max-pain-popover\'))return;if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();openPriceChartModal();}"'
       : 'role="button" tabindex="0" aria-label="Open Price Chart" title="Open Price Chart" onclick="if(event.target.closest(\'.verdict-mini-chart-popovers,.max-pain-popover\'))return;openPriceChartModal()" onkeydown="if(event.target.closest(\'.verdict-mini-chart-popovers,.max-pain-popover\'))return;if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();openPriceChartModal();}"';
-    const metaInner = renderChartMetaHtml(chartMeta);
-    const chartMetaHtml = `<div class="verdict-mini-chart-meta"${metaInner ? '' : ' data-empty="true"'}>${metaInner}</div>`;
+    const chartRangesInner = (!isCommodity && !isCurrency && window.fnoHomeView?.renderChartRangesHtml)
+      ? window.fnoHomeView.renderChartRangesHtml(d, chartMeta.dayRange)
+      : '';
+    const hasEmbeddedRanges = !isCommodity && !isCurrency && Boolean(chartRangesInner);
+    const metaCore = renderChartMetaHtml(chartMeta, { showDayRange: !hasEmbeddedRanges });
+    const chartRangesHtml = (!isCommodity && !isCurrency && window.fnoHomeView?.renderChartRangesHtml)
+      ? `<div class="verdict-mini-chart-ranges"${chartRangesInner ? '' : ' data-empty="true"'}>${chartRangesInner}</div>`
+      : '';
+    const metaInner = hasEmbeddedRanges
+      ? `${metaCore ? `<div class="verdict-mini-chart-meta-left">${metaCore}</div>` : ''}${chartRangesHtml}`
+      : `${metaCore}${chartRangesHtml}`;
+    const chartMetaHtml = `<div class="verdict-mini-chart-meta"${metaCore || chartRangesInner ? '' : ' data-empty="true"'}>${metaInner}</div>`;
     return `
       <div id="verdict-mini-chart" class="verdict-mini-chart" data-has-series="${series.length >= 2 ? 'true' : 'false'}" ${chartTrigger}>
         ${chartMetaHtml}
@@ -1047,18 +1063,38 @@ ChainView.prototype.renderMiniChartCanvas = function() {
     const renderBounds = renderSeries.length >= 2 && baseSeries.length < 2
       ? { minT: renderSeries[0].t, maxT: renderSeries[renderSeries.length - 1].t, livePrice: liveFallback }
       : (state.dataBounds || { minT: 0, maxT: 60000, livePrice: null });
-    const renderOpts = {
-      compact: true,
-      horizontalPadding: 0,
-      minHeight: 148,
-      maxHeight: 178,
-      fallbackWidth: 300,
-      fallbackHeight: 152,
-      pad: { l: 6, r: 46, t: 8, b: 8 },
-      showTimeLabels: false,
-      gridCount: 3,
-      includeLevels: explicitLevels,
-    };
+    const gridEl = canvas.closest?.('.market-header-grid');
+    const isExpandedChart = Boolean(
+      gridEl
+      && gridEl.dataset?.fnoHomeTabs === 'true'
+      && gridEl.dataset?.fnoTab === 'overview'
+      && gridEl.dataset?.fnoSubctx === 'chart',
+    );
+    const renderOpts = isExpandedChart
+      ? {
+          compact: true,
+          horizontalPadding: 0,
+          minHeight: 220,
+          maxHeight: 340,
+          fallbackWidth: 640,
+          fallbackHeight: 280,
+          pad: { l: 8, r: 54, t: 10, b: 22 },
+          showTimeLabels: true,
+          gridCount: 4,
+          includeLevels: explicitLevels,
+        }
+      : {
+          compact: true,
+          horizontalPadding: 0,
+          minHeight: 148,
+          maxHeight: 156,
+          fallbackWidth: 300,
+          fallbackHeight: 156,
+          pad: { l: 6, r: 46, t: 8, b: 8 },
+          showTimeLabels: false,
+          gridCount: 3,
+          includeLevels: explicitLevels,
+        };
     const renderResult = renderer.render(
       canvas,
       renderSeries,
@@ -2185,8 +2221,8 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
     </div>
     ${shHasData ? `
     <section class="short-horizon" aria-label="Short horizon move observation">
-      <details class="short-horizon-details" data-short-horizon-details ${shortHorizonOpen ? 'open' : ''} ontoggle="window._marketDisclosureState=window._marketDisclosureState||{};window._marketDisclosureState.shortHorizon=this.open;">
-        <summary class="short-horizon-summary-bar" aria-label="Short Horizon summary and details toggle">
+      <details class="short-horizon-details" data-short-horizon-details open ontoggle="if(!this.open)this.open=true;">
+        <summary class="short-horizon-summary-bar" aria-label="Short Horizon summary" onclick="event.preventDefault();">
           <div class="short-horizon-summary-primary">
             <span class="short-horizon-label">Short Horizon</span>
             <div class="short-horizon-primary-row">
@@ -2218,17 +2254,10 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
             </div>
             <div class="short-horizon-summary-item">
               <span>Confirm</span>
-              <strong>${escapeHtml(shSummaryConfirm)}${shCompression.active || shCompression.expanding ? ` · Comp ${escapeHtml(shCompressionText)}` : ''}</strong>
+              <strong>${escapeHtml(shSummaryConfirm)}</strong>
             </div>` : `<div class="short-horizon-summary-item"><span>Momentum</span><strong>Waiting for closes</strong></div>`}
           </div>
-          <div class="short-horizon-summary-end">
-            <div class="short-horizon-summary-item short-horizon-summary-item--range">
-              <span>Range</span>
-              <strong style="color:${shOscColor};">${escapeHtml(shOscStatus)}${shSummaryOscBand ? ` · ${escapeHtml(shSummaryOscBand)}` : ''}</strong>
-            </div>
-            ${shRepeatedShort ? `<span class="short-horizon-summary-alert">⚠ ${escapeHtml(shRepeatedShort)}</span>` : ''}
-            <span class="short-horizon-summary-toggle" aria-hidden="true"><span>Details</span><svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M2.5 4.5L6 8L9.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
-          </div>
+          ${shRepeatedShort ? `<div class="short-horizon-summary-end"><span class="short-horizon-summary-alert">⚠ ${escapeHtml(shRepeatedShort)}</span></div>` : ''}
         </summary>
       <div class="short-horizon-layout">
       <div class="short-horizon-column short-horizon-primary-column">

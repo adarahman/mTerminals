@@ -134,26 +134,6 @@
 .pc-win-bar .pc-reset-btn{ margin-left: 0; }
 .pc-win-bar .pc-footnote{ margin-top:0; }
 
-.pc-depth-control {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  background: var(--bg-0);
-  flex: 0 0 auto;
-}
-.pc-depth-control select {
-  color: var(--text-primary);
-  background: var(--bg-1);
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  padding: 4px 6px;
-  font: inherit;
-  font-size: 12px;
-  cursor: pointer;
-}
 #pc-timeframe-dialog .pc-btn[aria-pressed="true"] {
   border-color: var(--info, #38bdf8);
   color: var(--info, #38bdf8);
