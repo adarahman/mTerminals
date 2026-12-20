@@ -29,6 +29,20 @@ body.stock-mode #dashboard > .market-header-grid{
   flex-wrap:wrap;
   min-width:0;
 }
+.eqs-symbol-select{
+  max-width:210px;
+  min-width:140px;
+  padding:5px 26px 5px 10px;
+  border:1px solid var(--border);
+  border-radius:var(--radius-sm);
+  background:var(--bg-0);
+  color:var(--text-primary);
+  font-family:var(--font-mono);
+  font-size:var(--fs-xs);
+  font-weight:700;
+  cursor:pointer;
+}
+.eqs-symbol-select:focus{outline:1px solid var(--info);border-color:var(--info);}
 .eqs-search-form{
   display:flex;
   align-items:center;

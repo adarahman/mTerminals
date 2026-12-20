@@ -257,6 +257,8 @@ class MarketHistoryApi:
             self._inflight.pop(key, None)
 
     async def history(self, request):
+        if request.query.get("optionContracts") == "1":
+            return await self.option_contracts(request)
         if request.query.get("futuresQuotes") == "1":
             return await self.futures_quotes(request)
         if request.query.get("spotQuote") == "1":
@@ -380,6 +382,109 @@ class MarketHistoryApi:
         except Exception as exc:
             logger.error(f"/api/history failed for {symbol} range={range_key}: {exc}")
             return web.json_response([])
+
+    async def option_contracts(self, request):
+        """Return available unexpired option expiries and ATM-centered strikes for a symbol."""
+        import re
+        from datetime import date, datetime
+        from brokers.market_data_registry import market_data
+
+        symbol = str(request.query.get("symbol") or self._state()["symbol"] or "").strip().upper()
+        if not re.fullmatch(r"[A-Z0-9&._-]{1,40}", symbol):
+            return web.json_response({"error": "Invalid symbol"}, status=400)
+        requested_expiry = str(request.query.get("expiry") or "").strip().upper()
+        if not self._state()["broker_services_enabled"]:
+            return web.json_response({
+                "symbol": symbol,
+                "expiry": "",
+                "expiries": [],
+                "atm": None,
+                "strikes": [],
+            })
+
+        def _parse_exp(raw: str):
+            norm = str(raw or "").strip().upper()
+            for fmt in ("%d%b%Y", "%d-%b-%Y", "%Y-%m-%d"):
+                try:
+                    return datetime.strptime(norm, fmt).date()
+                except ValueError:
+                    continue
+            return None
+
+        def _fetch():
+            exchange = "BFO" if symbol in {"SENSEX", "BANKEX", "SENSEX50"} else "NFO"
+            raw_expiries = list(market_data.list_expiries(symbol, exchange=exchange) or [])
+            today = date.today()
+            parsed_pairs = []
+            seen_dates = set()
+            for item in raw_expiries:
+                d = _parse_exp(item)
+                if d is None or d < today or d in seen_dates:
+                    continue
+                seen_dates.add(d)
+                parsed_pairs.append((d, item))
+            parsed_pairs.sort(key=lambda pair: pair[0])
+            expiries = [d.strftime("%d-%b-%Y") for d, _ in parsed_pairs]
+            if not parsed_pairs:
+                return {"symbol": symbol, "expiry": "", "expiries": [], "atm": None, "strikes": []}
+
+            req_date = _parse_exp(requested_expiry) if requested_expiry else None
+            chosen_date, chosen_raw = next(
+                ((d, raw) for d, raw in parsed_pairs if req_date is not None and d == req_date),
+                parsed_pairs[0],
+            )
+            chosen_display = chosen_date.strftime("%d-%b-%Y")
+            atm = None
+            strikes: list[float | int] = []
+            get_tokens = getattr(market_data, "get_atm_chain_tokens", None)
+            if callable(get_tokens):
+                try:
+                    chain = get_tokens(symbol, chosen_raw, strikes_around_atm=15, exchange=exchange)
+                    if isinstance(chain, dict):
+                        raw_atm = chain.get("atm_strike")
+                        if raw_atm is not None:
+                            atm = int(raw_atm) if float(raw_atm).is_integer() else float(raw_atm)
+                        strike_vals = set()
+                        for row in chain.get("rows") or []:
+                            val = row.get("strike")
+                            if val is None:
+                                continue
+                            fval = float(val)
+                            if fval > 0:
+                                strike_vals.add(int(fval) if fval.is_integer() else round(fval, 2))
+                        strikes = sorted(strike_vals)
+                except Exception as exc:
+                    logger.warning("option_contracts token lookup failed for %s %s: %s", symbol, chosen_display, exc)
+
+            if not strikes:
+                try:
+                    from brokers.smartapi.client import _load_scrip_master, _scrip_indexes, _canonical_underlying
+
+                    _load_scrip_master()
+                    canon = _canonical_underlying(symbol) or symbol
+                    raw_strikes = _scrip_indexes.get("strikes", {}).get((exchange, canon, chosen_raw), [])
+                    strikes = sorted({
+                        int(float(v)) if float(v).is_integer() else round(float(v), 2)
+                        for v in raw_strikes
+                        if float(v) > 0
+                    })
+                except Exception:
+                    pass
+
+            return {
+                "symbol": symbol,
+                "expiry": chosen_display,
+                "expiries": expiries,
+                "atm": atm,
+                "strikes": strikes,
+            }
+
+        try:
+            payload = await asyncio.to_thread(_fetch)
+            return web.json_response(payload)
+        except Exception as exc:
+            logger.exception("option_contracts failed for %s", symbol)
+            return web.json_response({"error": str(exc)}, status=500)
 
     async def futures_quotes(self, request):
         """Return distinct near/next/far contracts from the active provider."""

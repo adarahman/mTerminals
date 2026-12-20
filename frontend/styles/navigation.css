@@ -1321,7 +1321,7 @@ body[data-dashboard-destination="market"] .zone-divider-subtitle{color:var(--tex
 }
 
 .home-technical-link {
-  display: none;
+  display: inline-flex;
   padding: 2px 3px;
   border: 0;
   background: transparent;
@@ -1331,14 +1331,12 @@ body[data-dashboard-destination="market"] .zone-divider-subtitle{color:var(--tex
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-body.stock-mode[data-dashboard-destination="home"] .home-technical-link,
-body.stock-mode:not([data-dashboard-destination]) .home-technical-link {
-  display: inline-flex;
-}
 .home-technical-analysis { display: none; }
-body.stock-mode[data-dashboard-destination="home"] #eqs-tech-slot > .home-technical-analysis:not(:empty),
-body.stock-mode:not([data-dashboard-destination]) #eqs-tech-slot > .home-technical-analysis:not(:empty) {
+body.stock-mode #eqs-tech-slot > .home-technical-analysis:not(:empty),
+body[data-dashboard-destination="home"] .market-header-grid > .home-technical-analysis:not(:empty),
+body:not([data-dashboard-destination]) .market-header-grid > .home-technical-analysis:not(:empty) {
   display: block;
+  grid-column: 1 / -1;
   margin-top: 10px;
   padding: 14px;
   border: 1px solid var(--border);

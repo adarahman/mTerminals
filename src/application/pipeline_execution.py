@@ -55,66 +55,84 @@ class MarketPipelineService:
             pass
 
     async def collect(self, tick_started_at: float):
-        current_source = self._source_key()
-        if self._task is not None and self._task_source != current_source and self._task.done():
-            self._task = None
-            self._task_source = None
-        if self._task is None:
-            self._pipeline_status["startedAt"] = (
-                datetime.now().astimezone().isoformat()
-            )
-            self._task_source = current_source
-            self._task = asyncio.create_task(self._run_pipeline())
-        try:
-            payload = await asyncio.wait_for(
-                asyncio.shield(self._task), timeout=self._timeout_seconds
-            )
-            task_source = self._task_source
+        stale_restarts = 0
+        while True:
             current_source = self._source_key()
-            self._task = None
-            self._task_source = None
-            if task_source != current_source:
-                logger.debug(
-                    f"discarding stale {task_source} result; "
-                    f"active provider is {current_source}"
+            if self._task is not None and self._task_source != current_source and self._task.done():
+                self._task = None
+                self._task_source = None
+            if self._task is None:
+                self._pipeline_status["startedAt"] = (
+                    datetime.now().astimezone().isoformat()
                 )
-                return None
-            if payload is None:
+                self._task_source = current_source
+                self._task = asyncio.create_task(self._run_pipeline())
+            try:
+                payload = await asyncio.wait_for(
+                    asyncio.shield(self._task), timeout=self._timeout_seconds
+                )
+                task_source = self._task_source
+                current_source = self._source_key()
+                self._task = None
+                self._task_source = None
+                if task_source != current_source:
+                    if stale_restarts < 2:
+                        stale_restarts += 1
+                        logger.debug(
+                            f"discarding stale {task_source} result; "
+                            f"restarting immediately for {current_source}"
+                        )
+                        continue
+                    logger.debug(
+                        f"discarding stale {task_source} result; "
+                        f"active provider is {current_source}"
+                    )
+                    return None
+                if payload is None:
+                    await self._publish_status(
+                        "DELAYED", "Analytics pipeline returned no snapshot"
+                    )
+                    return None
+                timings = payload.get("pipelineTimings") if isinstance(payload, dict) else None
+                stale_reason = (
+                    timings.get("chainStaleReason")
+                    if isinstance(timings, dict)
+                    else None
+                )
+                if stale_reason:
+                    await self._publish_status("DELAYED", stale_reason)
+                else:
+                    await self._publish_status("LIVE")
+                return payload
+            except asyncio.TimeoutError:
+                elapsed = time.monotonic() - tick_started_at
                 await self._publish_status(
-                    "DELAYED", "Analytics pipeline returned no snapshot"
+                    "DELAYED",
+                    self._delayed_reason(self._timeout_seconds),
+                    elapsed,
+                )
+                logger.warning(
+                    f"DELAYED after {elapsed:.2f}s — "
+                    f"{self._delayed_overlay()}"
                 )
                 return None
-            timings = payload.get("pipelineTimings") if isinstance(payload, dict) else None
-            stale_reason = (
-                timings.get("chainStaleReason")
-                if isinstance(timings, dict)
-                else None
-            )
-            if stale_reason:
-                await self._publish_status("DELAYED", stale_reason)
-            else:
-                await self._publish_status("LIVE")
-            return payload
-        except asyncio.TimeoutError:
-            elapsed = time.monotonic() - tick_started_at
-            await self._publish_status(
-                "DELAYED",
-                self._delayed_reason(self._timeout_seconds),
-                elapsed,
-            )
-            logger.warning(
-                f"DELAYED after {elapsed:.2f}s — "
-                f"{self._delayed_overlay()}"
-            )
-            return None
-        except Exception as exc:
-            self._task = None
-            self._task_source = None
-            await self._publish_status(
-                "DELAYED", f"Analytics pipeline failed: {exc}"
-            )
-            logger.error(f"FAILED: {exc}")
-            return None
+            except Exception as exc:
+                task_source = self._task_source
+                current_source = self._source_key()
+                self._task = None
+                self._task_source = None
+                if task_source != current_source and stale_restarts < 2:
+                    stale_restarts += 1
+                    logger.debug(
+                        f"discarding failed stale {task_source} pass ({exc}); "
+                        f"restarting immediately for {current_source}"
+                    )
+                    continue
+                await self._publish_status(
+                    "DELAYED", f"Analytics pipeline failed: {exc}"
+                )
+                logger.error(f"FAILED: {exc}")
+                return None
 
 
 class SerializedPipelineExecutor:

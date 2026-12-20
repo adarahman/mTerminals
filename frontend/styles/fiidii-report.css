@@ -126,10 +126,10 @@
 .fd-tag-cover{background:var(--warn-dim); color:var(--amber);}
 .fd-tag-liq{background:var(--bg-2); color:var(--text-tertiary);}
 .fd-tag-neutral{background:var(--bg-2); color:var(--text-tertiary);}
-.fd-sector-body{display:grid; grid-template-columns:1fr 1fr;}
-.fd-stock{padding:9px 10px; display:flex; flex-direction:column; gap:3px; border-right:1px solid var(--border-2);}
+.fd-sector-body{display:grid; grid-template-columns:repeat(3, minmax(0, 1fr));}
+.fd-stock{min-width:0; padding:9px 8px; display:flex; flex-direction:column; gap:3px; border-right:1px solid var(--border-2);}
 .fd-stock:last-child{border-right:none;}
-.fd-stock-name{font-size:var(--fs-2xs); color:var(--text-tertiary); letter-spacing:.04em;}
+.fd-stock-name{font-size:var(--fs-2xs); color:var(--text-tertiary); letter-spacing:.04em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
 .fd-stock-chg{font-size:var(--fs-sm); font-weight:700; font-variant-numeric:tabular-nums;}
 
 @media (max-width:880px){
@@ -139,7 +139,7 @@
 }
 @media (max-width:520px){
   .fd-heat-grid{grid-template-columns:1fr;}
-  .fd-sector-body{grid-template-columns:1fr 1fr;}
+  .fd-sector-body{grid-template-columns:repeat(3, minmax(0, 1fr));}
 }
 
 /* --- unified market bias card (analytics/fii_dii_market_bias.py) --- */

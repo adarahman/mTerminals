@@ -187,6 +187,7 @@ class EquityFinancialsView {
       { label: 'Current Ratio', value: r.currentRatio != null ? this._fmtNum(r.currentRatio, 2) : '—' },
     ];
 
+    const hasBidAsk = Number(r.bid) > 0 && Number(r.ask) > 0;
     const marginsHtml = [
       r.grossMargin != null ? `<span>Gross Margin <b>${this._fmtPct(r.grossMargin)}</b></span>` : '',
       r.operatingMargin != null ? `<span>Op Margin <b>${this._fmtPct(r.operatingMargin)}</b></span>` : '',
@@ -194,6 +195,11 @@ class EquityFinancialsView {
       r.roa != null ? `<span>ROA <b>${this._fmtPct(r.roa)}</b></span>` : '',
       r.evToEbitda != null ? `<span>EV/EBITDA <b>${this._fmtNum(r.evToEbitda, 1)}</b></span>` : '',
       r.beta != null ? `<span>Beta <b>${this._fmtNum(r.beta, 2)}</b></span>` : '',
+      r.bookValue != null ? `<span>Book Value/Sh <b>₹${this._fmtNum(r.bookValue, 2)}</b></span>` : '',
+      r.sharesOutstanding != null ? `<span>Shares Out <b>${this._fmtCr(r.sharesOutstanding, 1)} Cr</b></span>` : '',
+      r.avgVolume != null ? `<span>Avg Vol (3m) <b>${Number(r.avgVolume) >= 1e7 ? `${this._fmtNum(Number(r.avgVolume) / 1e7, 2)} Cr` : Number(r.avgVolume) >= 1e5 ? `${this._fmtNum(Number(r.avgVolume) / 1e5, 2)} L` : Math.round(Number(r.avgVolume)).toLocaleString('en-IN')}</b></span>` : '',
+      r.oneYearChange != null ? `<span>1Y Change <b class="${r.oneYearChange >= 0 ? 'eqf-pos' : 'eqf-neg'}">${r.oneYearChange >= 0 ? '+' : ''}${this._fmtPct(r.oneYearChange)}</b></span>` : '',
+      hasBidAsk ? `<span>Bid/Ask <b>₹${this._fmtNum(r.bid, 2)} / ₹${this._fmtNum(r.ask, 2)}</b></span>` : '',
       r.targetPrice != null ? `<span>Analyst Target <b>₹${this._fmtNum(r.targetPrice, 2)}</b></span>` : '',
     ].filter(Boolean).join('');
 
@@ -281,6 +287,7 @@ class EquityFinancialsView {
           <div class="eqf-card-head">
             <span class="eqf-card-title">Earnings &amp; Revenue</span>
             <div class="eqf-legend">
+              ${r.nextEarningsDate ? `<span class="eqf-meta">Next: <b>${this._esc(r.nextEarningsDate)}</b></span>` : ''}
               <span><i class="eqf-dot-rev"></i>Revenue</span>
               <span><i class="eqf-dot-ni"></i>Net Income</span>
             </div>

@@ -7,6 +7,8 @@ from brokers.smartapi.client import (
 )
 import logging
 import math
+import threading
+import time
 from datetime import datetime, date
 import pandas as pd
 from application.market_pipeline.utils import (
@@ -95,20 +97,46 @@ _day_open_oi = _OI_CHANGE_TRACKER.anchors
 _seed_state = _OI_CHANGE_TRACKER.seed_state
 
 
+_SEED_LOCK = threading.Lock()
+_SEED_IN_FLIGHT: set[tuple] = set()
+_SEED_NEXT_ALLOWED: dict[tuple, float] = {}
+
+
 def _seed_day_anchor_from_nse(underlying: str, expiry_dash: str) -> None:
-    """Best-effort: pulls NSE's real changeinOpenInterest and backs out each
-    strike/side's true previous-day-close OI to seed _day_open_oi. Retries
-    on a cooldown (rather than once per day) until every strike/side NSE
-    reports has been seeded, since a partial NSE response (missing CE or PE
-    data for some strikes) would otherwise leave those specific strike/sides
-    permanently anchored on "first SmartAPI tick" instead of previous close
-    — the source of the CE/PE ChgOI ratio inconsistency. If NSE stays
-    unreachable (rate-limited/blocked — the whole reason this pipeline runs
-    on SmartAPI in the first place) this silently no-ops each attempt and
-    callers fall back to the old "anchor on first tick" behavior for any
-    key that never got seeded, rather than raising and breaking the live
-    feed."""
-    _OI_CHANGE_TRACKER.seed(underlying, expiry_dash)
+    """Kick off a non-blocking background fetch of NSE's previous-close OI
+    anchors so switching to a new F&O symbol never stalls the broker option
+    chain behind a slow or rate-limited public NSE request (timeout=20s plus
+    retries and session warm-up).
+
+    Deduplicates concurrent attempts per (underlying, expiry, day) and honors
+    _SEED_RETRY_COOLDOWN_SEC. Until the background fetch finishes, _chg_oi()
+    uses first-tick fallback anchors and automatically upgrades to the true
+    exchange anchors on the next tick."""
+    key = (underlying, expiry_dash, date.today())
+    state = _OI_CHANGE_TRACKER.seed_state.get(key)
+    if state and state.get("complete"):
+        return
+    now = time.monotonic()
+    with _SEED_LOCK:
+        if key in _SEED_IN_FLIGHT:
+            return
+        if now < _SEED_NEXT_ALLOWED.get(key, 0.0):
+            return
+        _SEED_IN_FLIGHT.add(key)
+        _SEED_NEXT_ALLOWED[key] = now + _SEED_RETRY_COOLDOWN_SEC
+
+    def _run() -> None:
+        try:
+            _OI_CHANGE_TRACKER.seed(underlying, expiry_dash)
+        finally:
+            with _SEED_LOCK:
+                _SEED_IN_FLIGHT.discard(key)
+
+    threading.Thread(
+        target=_run,
+        daemon=True,
+        name=f"oi-seed-{underlying}",
+    ).start()
 
 
 def _chg_oi(

@@ -3,9 +3,9 @@ const EQUITY_QUICK_PICKS = [
   'SBIN', 'ITC', 'LT', 'BHARTIARTL', 'SUNPHARMA',
 ];
 const EQUITY_INDEX_FALLBACK = [
-  'NIFTY 50', 'NIFTY BANK', 'NIFTY 500', 'NIFTY MIDCAP 100',
-  'NIFTY SMALLCAP 100', 'NIFTY IT', 'NIFTY PHARMA', 'NIFTY AUTO',
-  'NIFTY FMCG', 'NIFTY METAL',
+  'NIFTY 50', 'NIFTY BANK', 'NIFTY FINANCIAL SERVICES', 'NIFTY MIDCAP SELECT',
+  'NIFTY NEXT 50', 'NIFTY 500', 'NIFTY MIDCAP 100', 'NIFTY SMALLCAP 100',
+  'NIFTY IT', 'NIFTY PHARMA', 'NIFTY AUTO', 'NIFTY FMCG', 'NIFTY METAL',
 ];
 const EQUITY_FNO_INDEX_NAMES = new Set([
   'NIFTY', 'BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'NIFTYNXT50', 'SENSEX', 'BANKEX', 'SENSEX50',
@@ -13,8 +13,10 @@ const EQUITY_FNO_INDEX_NAMES = new Set([
 const EQUITY_INDEX_ANALYSIS_ALIAS = {
   'NIFTY 50': 'NIFTY',
   'NIFTY BANK': 'BANKNIFTY',
+  'NIFTY FINANCIAL SERVICES': 'FINNIFTY',
   'NIFTY FIN SERVICE': 'FINNIFTY',
   'NIFTY MIDCAP SELECT': 'MIDCPNIFTY',
+  'NIFTY MID SELECT': 'MIDCPNIFTY',
   'NIFTY NEXT 50': 'NIFTYNXT50',
 };
 
@@ -28,12 +30,16 @@ class EquityStockView {
       if (stored) saved = stored;
       const sf = String(localStorage.getItem('dashboard.equitySubFilter') || '').trim().toLowerCase();
       if (['indices', 'stocks'].includes(sf)) savedSubFilter = sf;
+      else if (typeof window !== 'undefined' && ['indices', 'stocks'].includes(String(window.fnoSubFilter || '').toLowerCase())) {
+        savedSubFilter = String(window.fnoSubFilter).toLowerCase();
+      }
       const tb = String(localStorage.getItem('dashboard.equityTab') || '').trim().toLowerCase();
       if (['overview', 'financials', 'technical'].includes(tb)) savedTab = tb;
     } catch (_) {}
     this.symbol = saved;
     this.subFilter = savedSubFilter;
     this.activeTab = savedTab;
+    this.subContextByTab = { overview: '', financials: '', technical: '' };
     this.timer = null;
     this.loading = false;
     this.latestQuote = null;
@@ -47,12 +53,13 @@ class EquityStockView {
     const payload = window.marketBreadth?.latestPayload;
     const rows = [
       ...(Array.isArray(payload?.benchmarks) ? payload.benchmarks : []),
+      ...(Array.isArray(payload?.derivativeIndices) ? payload.derivativeIndices : []),
       ...(Array.isArray(payload?.sectors) ? payload.sectors : []),
     ];
     const seen = new Set();
     const out = [];
     for (const row of rows) {
-      const name = String(row?.indexSymbol || row?.index || '').trim().toUpperCase();
+      const name = String(row?.index || row?.indexSymbol || '').trim().toUpperCase();
       if (!name || seen.has(name)) continue;
       seen.add(name);
       out.push({ ...row, name });
@@ -77,15 +84,54 @@ class EquityStockView {
 
   _getIndexSnapshot(symbol) {
     const sym = String(symbol || '').trim().toUpperCase();
-    return this._getIndexEntries().find((e) => e.name === sym || String(e.index || '').trim().toUpperCase() === sym) || null;
+    return this._getIndexEntries().find((e) => (
+      e.name === sym
+      || String(e.index || '').trim().toUpperCase() === sym
+      || String(e.indexSymbol || '').trim().toUpperCase() === sym
+    )) || null;
+  }
+
+  _getSymbolGroups() {
+    const indices = this._getIndexNames();
+    const indexSet = new Set(indices);
+    const fnoStocks = Array.isArray(window.AppState?.wsState?.fnoSymbols?.stocks)
+      ? window.AppState.wsState.fnoSymbols.stocks
+      : [];
+    const stocks = Array.from(new Set([
+      ...EQUITY_QUICK_PICKS,
+      ...this._symbols,
+      ...fnoStocks.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean),
+    ]))
+      .filter((s) => !EQUITY_FNO_INDEX_NAMES.has(s) && !String(s).startsWith('NIFTY ') && !String(s).startsWith('INDIA ') && !indexSet.has(s))
+      .sort();
+    return { indices, stocks };
   }
 
   _getDatalistSymbols() {
-    const indices = this._getIndexNames();
-    const stocks = this._symbols.filter((s) => !EQUITY_FNO_INDEX_NAMES.has(s) && !String(s).startsWith('NIFTY '));
+    const { indices, stocks } = this._getSymbolGroups();
     if (this.subFilter === 'indices') return indices;
     if (this.subFilter === 'stocks') return stocks;
     return Array.from(new Set([...indices, ...stocks]));
+  }
+
+  _renderSymbolSelectOptions(active) {
+    const sym = String(active || '').trim().toUpperCase();
+    const { indices, stocks } = this._getSymbolGroups();
+    const opt = (s) => `<option value="${this._escape(s)}"${s === sym ? ' selected' : ''}>${this._escape(s)}</option>`;
+    if (this.subFilter === 'indices') {
+      const inList = indices.includes(sym);
+      return `${!inList && sym ? `<option value="${this._escape(sym)}" selected hidden>${this._escape(sym)}</option>` : ''}`
+        + `<optgroup label="Indices">${indices.map(opt).join('')}</optgroup>`;
+    }
+    if (this.subFilter === 'stocks') {
+      const inList = stocks.includes(sym);
+      return `${!inList && sym ? `<option value="${this._escape(sym)}" selected hidden>${this._escape(sym)}</option>` : ''}`
+        + `<optgroup label="Stocks">${stocks.map(opt).join('')}</optgroup>`;
+    }
+    const inAny = indices.includes(sym) || stocks.includes(sym);
+    return `${!inAny && sym ? `<option value="${this._escape(sym)}" selected hidden>${this._escape(sym)}</option>` : ''}`
+      + `<optgroup label="Indices">${indices.map(opt).join('')}</optgroup>`
+      + `<optgroup label="Stocks">${stocks.map(opt).join('')}</optgroup>`;
   }
 
   _getQuickPicks() {
@@ -98,15 +144,100 @@ class EquityStockView {
     const next = ['indices', 'stocks'].includes(normalized)
       ? (this.subFilter === normalized ? 'all' : normalized)
       : 'all';
-    this.subFilter = next;
-    try {
-      if (next === 'all') localStorage.removeItem('dashboard.equitySubFilter');
-      else localStorage.setItem('dashboard.equitySubFilter', next);
-    } catch (_) {}
+    if (typeof window.syncInstrumentSubFilter === 'function') {
+      window.syncInstrumentSubFilter(next);
+    } else {
+      this.subFilter = next;
+      window.fnoSubFilter = next;
+      try {
+        if (next === 'all') {
+          localStorage.removeItem('dashboard.equitySubFilter');
+          localStorage.removeItem('dashboard.fnoSubFilter');
+        } else {
+          localStorage.setItem('dashboard.equitySubFilter', next);
+          localStorage.setItem('dashboard.fnoSubFilter', next);
+        }
+      } catch (_) {}
+    }
     if (next === 'indices' && window.marketBreadth && !window.marketBreadth.latestPayload) {
       window.marketBreadth.refresh();
     }
     this.render(this.latestQuote && this.latestQuote.symbol === this.symbol ? this.latestQuote : null);
+  }
+
+  _getSubContextItems(tab = this.activeTab) {
+    if (tab === 'financials') {
+      if (this._isIndexSymbol(this.symbol)) {
+        return [{ key: '', label: 'Individual stocks only', disabled: true }];
+      }
+      return [
+        { key: 'ratios', label: 'Key Ratios' },
+        { key: 'statements', label: 'Statements' },
+        { key: 'dividends', label: 'Dividends' },
+        { key: 'earnings', label: 'Earnings' },
+      ];
+    }
+    if (tab === 'technical') {
+      return [
+        { key: 'summary', label: 'Summary' },
+        { key: 'indicators', label: 'Indicators' },
+        { key: 'ma', label: 'Moving Averages' },
+        { key: 'pivots', label: 'Pivot Points' },
+        { key: 'matrix', label: 'All Timeframes', openSelector: '#eqs-tech-slot .ta-matrix-details' },
+      ];
+    }
+    return [
+      { key: 'news', label: 'Latest News' },
+      { key: 'breadth', label: 'Market Breadth' },
+      { key: 'heatmap', label: 'Sectoral Heatmap', openSelector: '#eqs-breadth-slot .mb-heatmap-details' },
+    ];
+  }
+
+  _getActiveSubContext(tab = this.activeTab) {
+    const current = this.subContextByTab?.[tab] || '';
+    if (!current) return '';
+    return this._getSubContextItems(tab).some((item) => !item.disabled && item.key === current)
+      ? current
+      : '';
+  }
+
+  _applySubContext(container = document.getElementById('equity-stock-view'), tab = this.activeTab) {
+    if (!container) return;
+    const active = this._getActiveSubContext(tab);
+    if (container.dataset) container.dataset.eqsSubctx = active;
+    if (active === 'heatmap') {
+      const el = container.querySelector?.('#eqs-breadth-slot .mb-heatmap-details');
+      if (el && el.tagName === 'DETAILS') el.open = true;
+    } else if (active === 'matrix') {
+      const el = container.querySelector?.('#eqs-tech-slot .ta-matrix-details');
+      if (el && el.tagName === 'DETAILS') el.open = true;
+    }
+  }
+
+  _renderSubContextHtml(tab = this.activeTab) {
+    const items = this._getSubContextItems(tab);
+    const active = this._getActiveSubContext(tab);
+    return items.map((item) => {
+      if (item.disabled) {
+        return `<span class="eqs-subctx-note">${this._escape(item.label)}</span>`;
+      }
+      const isActive = item.key === active;
+      return `<button type="button" class="eqs-subctx-pill${isActive ? ' active' : ''}" data-eqs-subctx-key="${this._escape(item.key)}" aria-pressed="${isActive}" onclick="window.equityStockView?.toggleSubContext(this.dataset.eqsSubctxKey)">${this._escape(item.label)}</button>`;
+    }).join('');
+  }
+
+  toggleSubContext(key) {
+    const normalized = String(key || '').trim().toLowerCase();
+    const valid = this._getSubContextItems(this.activeTab).some((item) => !item.disabled && item.key === normalized);
+    if (!valid) return;
+    const current = this._getActiveSubContext(this.activeTab);
+    this.subContextByTab[this.activeTab] = current === normalized ? '' : normalized;
+    const container = document.getElementById('equity-stock-view');
+    if (container) {
+      const subctx = container.querySelector('#eqs-tab-subcontext');
+      if (subctx) subctx.innerHTML = this._renderSubContextHtml(this.activeTab);
+      this._applySubContext(container, this.activeTab);
+    }
   }
 
   setTab(tab) {
@@ -120,6 +251,9 @@ class EquityStockView {
         btn.classList.toggle('active', active);
         btn.setAttribute('aria-selected', String(active));
       });
+      const subctx = container.querySelector('#eqs-tab-subcontext');
+      if (subctx) subctx.innerHTML = this._renderSubContextHtml(next);
+      this._applySubContext(container, next);
       const newsSlot = container.querySelector('#eqs-news-slot');
       const finSlot = container.querySelector('#eqs-financials-slot');
       const techSlot = container.querySelector('#eqs-tech-slot');
@@ -282,6 +416,10 @@ class EquityStockView {
         if (datalist) {
           datalist.innerHTML = this._getDatalistSymbols().map((s) => `<option value="${this._escape(s)}"></option>`).join('');
         }
+        const select = document.getElementById('eqs-symbol-select');
+        if (select) {
+          select.innerHTML = this._renderSymbolSelectOptions(this.symbol);
+        }
       }
     } catch (_) {}
   }
@@ -422,19 +560,13 @@ class EquityStockView {
       `<button type="button" class="eqs-quick-pick${item === sym ? ' active' : ''}" onclick="window.equityStockView?.select('${this._escape(item)}')">${this._escape(item)}</button>`
     )).join('');
     const datalistOptions = this._getDatalistSymbols().map((s) => `<option value="${this._escape(s)}"></option>`).join('');
+    const symbolSelectOptions = this._renderSymbolSelectOptions(sym);
     const heroLtp = isIndex ? Number(idxSnap?.last) : ltp;
     const hasHeroLtp = Number.isFinite(heroLtp) && heroLtp > 0;
     const heroPct = isIndex ? Number(idxSnap?.percentChange) : pct;
     const heroChgCls = Number.isFinite(heroPct) ? (heroPct > 0 ? 'eqs-pos' : heroPct < 0 ? 'eqs-neg' : 'eqs-neu') : 'eqs-neu';
     const heroBodyHtml = isIndex
-      ? `<div class="eqs-metrics-grid">
-          <div class="eqs-metric"><span>Last</span><strong>${hasHeroLtp ? this._escape(this._fmtNum(heroLtp)) : '—'}</strong></div>
-          <div class="eqs-metric"><span>Change %</span><strong class="${heroChgCls}">${Number.isFinite(heroPct) ? `${heroPct >= 0 ? '+' : ''}${heroPct.toFixed(2)}%` : '—'}</strong></div>
-          <div class="eqs-metric"><span>Advances</span><strong class="eqs-pos">${idxSnap?.advances != null ? Number(idxSnap.advances).toLocaleString('en-IN') : '—'}</strong></div>
-          <div class="eqs-metric"><span>Declines</span><strong class="eqs-neg">${idxSnap?.declines != null ? Number(idxSnap.declines).toLocaleString('en-IN') : '—'}</strong></div>
-          <div class="eqs-metric"><span>Unchanged</span><strong>${idxSnap?.unchanged != null ? Number(idxSnap.unchanged).toLocaleString('en-IN') : '—'}</strong></div>
-          <div class="eqs-metric"><span>Constituents</span><strong>${idxSnap?.total != null ? Number(idxSnap.total).toLocaleString('en-IN') : '—'}</strong></div>
-        </div>`
+      ? ''
       : `<div class="eqs-ranges-grid">
         <div class="eqs-card">
           <span class="eqs-card-title">Day Range</span>
@@ -471,8 +603,9 @@ class EquityStockView {
     container.innerHTML = `<div class="equity-stock-topbar">
         <div class="eqs-topbar-left">
           ${this._modeSwitchHtml()}
+          <select id="eqs-symbol-select" class="eqs-symbol-select" aria-label="Select NSE ${this.subFilter === 'indices' ? 'index' : this.subFilter === 'stocks' ? 'equity stock' : 'index or stock'}" onchange="window.equityStockView?.select(this.value)">${symbolSelectOptions}</select>
           <form class="eqs-search-form" onsubmit="return window.equityStockView?.submitSearch(event)">
-            <input id="eqs-symbol-input" class="eqs-symbol-input" list="eqs-symbol-options" value="${this._escape(sym)}" placeholder="${this.subFilter === 'indices' ? 'Index symbol' : 'Stock symbol'}" aria-label="Search NSE ${this.subFilter === 'indices' ? 'index' : 'equity stock'}">
+            <input id="eqs-symbol-input" class="eqs-symbol-input" list="eqs-symbol-options" value="" placeholder="${this.subFilter === 'indices' ? 'Search index…' : 'Search stock…'}" aria-label="Search NSE ${this.subFilter === 'indices' ? 'index' : 'equity stock'}">
             <datalist id="eqs-symbol-options">${datalistOptions}</datalist>
             <button type="submit" class="eqs-btn">Load</button>
           </form>
@@ -495,10 +628,13 @@ class EquityStockView {
         </div>
       </div>
       ${heroBodyHtml}
-      <div class="eqs-tabs" role="tablist" aria-label="Equity analysis section">
-        <button type="button" role="tab" data-eqs-tab="overview" class="${this.activeTab === 'overview' ? 'active' : ''}" aria-selected="${this.activeTab === 'overview'}" onclick="window.equityStockView?.setTab('overview')">Overview</button>
-        <button type="button" role="tab" data-eqs-tab="financials" class="${this.activeTab === 'financials' ? 'active' : ''}" aria-selected="${this.activeTab === 'financials'}" onclick="window.equityStockView?.setTab('financials')">Financials</button>
-        <button type="button" role="tab" data-eqs-tab="technical" class="${this.activeTab === 'technical' ? 'active' : ''}" aria-selected="${this.activeTab === 'technical'}" onclick="window.equityStockView?.setTab('technical')">Technical</button>
+      <div class="eqs-tabs-row">
+        <div class="eqs-tabs" role="tablist" aria-label="Equity analysis section">
+          <button type="button" role="tab" data-eqs-tab="overview" class="${this.activeTab === 'overview' ? 'active' : ''}" aria-selected="${this.activeTab === 'overview'}" onclick="window.equityStockView?.setTab('overview')">Overview</button>
+          <button type="button" role="tab" data-eqs-tab="financials" class="${this.activeTab === 'financials' ? 'active' : ''}" aria-selected="${this.activeTab === 'financials'}" onclick="window.equityStockView?.setTab('financials')">Financials</button>
+          <button type="button" role="tab" data-eqs-tab="technical" class="${this.activeTab === 'technical' ? 'active' : ''}" aria-selected="${this.activeTab === 'technical'}" onclick="window.equityStockView?.setTab('technical')">Technical</button>
+        </div>
+        <div id="eqs-tab-subcontext" class="eqs-tab-subcontext" role="navigation" aria-label="Section sub-context">${this._renderSubContextHtml(this.activeTab)}</div>
       </div>
       <div id="eqs-news-slot"${this.activeTab !== 'overview' ? ' hidden' : ''}></div>
       <div id="eqs-financials-slot"${this.activeTab !== 'financials' ? ' hidden' : ''}></div>
@@ -506,6 +642,7 @@ class EquityStockView {
       <div id="eqs-breadth-slot"${this.activeTab !== 'overview' ? ' hidden' : ''}></div>`;
 
     this._dockSharedPanels(container);
+    this._applySubContext(container, this.activeTab);
     if (this.activeTab === 'financials') {
       if (isIndex) {
         const finSlot = container.querySelector('#eqs-financials-slot');
@@ -516,6 +653,9 @@ class EquityStockView {
       } else {
         window.equityFinancialsView?.load(sym);
       }
+    } else if (this.activeTab === 'technical' && window.syncHomeTechnicalAnalysis) {
+      const analysisSym = EQUITY_INDEX_ANALYSIS_ALIAS[sym] || sym;
+      window.syncHomeTechnicalAnalysis({ symbol: analysisSym });
     }
   }
 }

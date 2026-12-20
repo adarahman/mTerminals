@@ -799,7 +799,12 @@ class PriceChartEngine {
     instrumentGroup.className = 'pc-analysis-instruments';
     instrumentGroup.setAttribute('role', 'group');
     instrumentGroup.setAttribute('aria-label', 'Analysis instrument');
-    let selectedKind = ctx.instrument === 'OPT' ? 'OPT' : commodity ? 'FUT' : 'EQ';
+    const isFnoMode = (window.dashboardInstrumentMode || 'equity') === 'equity';
+    let selectedKind = ctx.instrument === 'OPT'
+      ? 'OPT'
+      : (commodity || ctx.instrument === 'FUT' || (isFnoMode && ctx.instrument !== 'EQ'))
+        ? 'FUT'
+        : 'EQ';
     const instrumentButtons = [];
     for(const [kind, label] of [['EQ','Spot'], ['FUT','Futures'], ['OPT','Options']]){
       const button = document.createElement('button');
@@ -818,12 +823,11 @@ class PriceChartEngine {
     }
     analysisBar.append(viewBar, periodBar);
     const slot = makeSelect('Contract', [['NEAR','Near'],['NEXT','Next'],['FAR','Far']]);
+    if(isFnoMode && snap.futuresExpiry && ['NEAR','NEXT','FAR'].includes(String(snap.futuresExpiry).toUpperCase())){
+      slot.select.value = String(snap.futuresExpiry).toUpperCase();
+    }
     const side = makeSelect('Side', [['CE','Call (CE)'],['PE','Put (PE)']]);
     side.select.value = ctx.optType || 'CE';
-    const expiryWrap = document.createElement('label');
-    expiryWrap.textContent = 'Expiry ';
-    const expiry = document.createElement('input');
-    expiry.type = 'date';
     const toIso = value => {
       if(!value) return '';
       if(/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
@@ -837,17 +841,184 @@ class PriceChartEngine {
       return Number.isNaN(parsed.getTime()) ? '' : parsed.getFullYear() + '-'
         + String(parsed.getMonth()+1).padStart(2,'0') + '-' + String(parsed.getDate()).padStart(2,'0');
     };
-    expiry.value = toIso(ctx.expiry || snap.expiry);
+    const toDisplayExpiry = iso => {
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(iso || '')) return iso || '';
+      const [year, month, day] = iso.split('-');
+      const monthName = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][Number(month)-1];
+      return monthName ? `${day}-${monthName}-${year}` : iso;
+    };
+    const sameSymbol = String(snap.symbol || '').trim().toUpperCase() === String(ctx.symbol || '').trim().toUpperCase();
+    const expiryWrap = document.createElement('label');
+    expiryWrap.textContent = 'Expiry ';
+    const expiry = document.createElement('select');
+    expiry.setAttribute('aria-label', 'Option expiry');
+    const expiryMap = new Map();
+    const addExpiry = raw => {
+      const iso = toIso(raw);
+      if(iso && !expiryMap.has(iso)) expiryMap.set(iso, toDisplayExpiry(iso));
+    };
+    if(ctx.expiry) addExpiry(ctx.expiry);
+    if(sameSymbol){
+      if(snap.expiry) addExpiry(snap.expiry);
+      const rawExpiries = Array.isArray(snap.expiryDates) ? snap.expiryDates : [];
+      const sortedExpiries = typeof sortExpiryDates === 'function' ? sortExpiryDates(rawExpiries) : rawExpiries;
+      for(const item of sortedExpiries) addExpiry(item);
+      if(snap.chains && typeof snap.chains === 'object'){
+        for(const item of Object.keys(snap.chains)) addExpiry(item);
+      }
+    }
+    const sortedIsoExpiries = Array.from(expiryMap.keys()).sort();
+    if(!sortedIsoExpiries.length){
+      const emptyOpt = document.createElement('option');
+      emptyOpt.value = '';
+      emptyOpt.textContent = 'Expiry…';
+      expiry.append(emptyOpt);
+    } else {
+      for(const iso of sortedIsoExpiries){
+        const opt = document.createElement('option');
+        opt.value = iso;
+        opt.textContent = expiryMap.get(iso);
+        expiry.append(opt);
+      }
+    }
+    let contractFetchSeq = 0;
+    const applyExpiryChoices = (items, preferredIso = '') => {
+      for(const item of items || []) addExpiry(item);
+      const sorted = Array.from(expiryMap.keys()).sort();
+      expiry.replaceChildren();
+      if(!sorted.length){
+        const emptyOpt = document.createElement('option');
+        emptyOpt.value = '';
+        emptyOpt.textContent = 'Expiry…';
+        expiry.append(emptyOpt);
+        return;
+      }
+      for(const iso of sorted){
+        const opt = document.createElement('option');
+        opt.value = iso;
+        opt.textContent = expiryMap.get(iso);
+        expiry.append(opt);
+      }
+      if(preferredIso && expiryMap.has(preferredIso)) expiry.value = preferredIso;
+      else if(!expiryMap.has(expiry.value)) expiry.value = sorted[0];
+    };
+    const applyStrikeList = (rawStrikes, atmVal = null, preferredStrike = null) => {
+      const prevVal = preferredStrike != null ? String(preferredStrike) : strike.value;
+      const strikeSet = new Set();
+      for(const raw of rawStrikes || []){
+        const val = Number(raw);
+        if(Number.isFinite(val) && val > 0) strikeSet.add(val);
+      }
+      const parsedAtm = Number(atmVal);
+      const atm = Number.isFinite(parsedAtm) && parsedAtm > 0 ? parsedAtm : null;
+      if(atm !== null) strikeSet.add(atm);
+      const strikes = Array.from(strikeSet).sort((a, b) => a - b);
+      strike.replaceChildren();
+      if(!strikes.length){
+        const emptyOpt = document.createElement('option');
+        emptyOpt.value = '';
+        emptyOpt.textContent = 'Strike…';
+        strike.append(emptyOpt);
+        return;
+      }
+      for(const val of strikes){
+        const opt = document.createElement('option');
+        opt.value = String(val);
+        const label = Number.isInteger(val) ? String(val) : val.toFixed(2);
+        opt.textContent = atm !== null && val === atm ? `${label} (ATM)` : label;
+        strike.append(opt);
+      }
+      const match = strikes.find(val => String(val) === prevVal || Number(prevVal) === val);
+      if(match != null) strike.value = String(match);
+      else if(atm !== null) strike.value = String(atm);
+      else strike.value = String(strikes[Math.floor(strikes.length / 2)]);
+    };
+    const fetchOptionContracts = async (requestedExpiryIso = '') => {
+      const seq = ++contractFetchSeq;
+      const requestedDisplay = requestedExpiryIso ? toDisplayExpiry(requestedExpiryIso) : '';
+      try{
+        const qs = new URLSearchParams({ optionContracts: '1', symbol: ctx.symbol });
+        if(requestedDisplay) qs.set('expiry', requestedDisplay);
+        const url = commodity
+          ? '/api/commodities/option-chain?' + new URLSearchParams({ symbol: ctx.symbol, ...(requestedDisplay ? { expiry: requestedDisplay } : {}) })
+          : '/api/history?' + qs;
+        const resp = await fetch(url, { cache: 'no-store' });
+        if(!resp.ok || seq !== contractFetchSeq || !dialog.isConnected) return false;
+        const payload = await resp.json();
+        if(seq !== contractFetchSeq || !dialog.isConnected) return false;
+        const expiries = Array.isArray(payload?.expiries) ? payload.expiries : [];
+        const preferredIso = toIso(requestedExpiryIso || payload?.expiry || '');
+        if(expiries.length || payload?.expiry){
+          applyExpiryChoices([...(payload?.expiry ? [payload.expiry] : []), ...expiries], preferredIso);
+        }
+        const rows = Array.isArray(payload?.strikes)
+          ? payload.strikes
+          : (Array.isArray(payload?.chain?.rows) ? payload.chain.rows.map(r => r?.strike) : []);
+        const atm = payload?.atm ?? payload?.chain?.atm_strike ?? null;
+        if(rows.length || atm != null){
+          applyStrikeList(rows, atm, ctx.strike || null);
+        }
+        return Boolean(expiry.value && Number(strike.value) > 0);
+      } catch(_){
+        return false;
+      }
+    };
+    const preferredExpiry = toIso(ctx.expiry || (sameSymbol ? snap.expiry : ''));
+    if(preferredExpiry && expiryMap.has(preferredExpiry)) expiry.value = preferredExpiry;
     expiryWrap.append(expiry);
     controls.append(expiryWrap);
+
     const strikeWrap = document.createElement('label');
     strikeWrap.textContent = 'Strike ';
-    const strike = document.createElement('input');
-    strike.type = 'number';
-    strike.min = '0.01';
-    strike.step = 'any';
-    strike.value = ctx.strike || snap.atm || '';
-    strike.style.width = '72px';
+    const strike = document.createElement('select');
+    strike.setAttribute('aria-label', 'Option strike');
+    const populateStrikes = (preferredStrike = null) => {
+      const prevVal = preferredStrike != null ? String(preferredStrike) : strike.value;
+      strike.replaceChildren();
+      const strikeSet = new Set();
+      let atmStrike = null;
+      if(sameSymbol){
+        const selectedDisplay = expiryMap.get(expiry.value) || '';
+        const chainsObj = snap.chains && typeof snap.chains === 'object' ? snap.chains : null;
+        const matchedChainKey = chainsObj
+          ? Object.keys(chainsObj).find(k => toIso(k) === expiry.value || k === selectedDisplay)
+          : null;
+        const chainRows = (matchedChainKey && Array.isArray(chainsObj[matchedChainKey]?.chain))
+          ? chainsObj[matchedChainKey].chain
+          : (Array.isArray(snap.chain) ? snap.chain : []);
+        for(const row of chainRows){
+          const val = Number(row?.strike);
+          if(Number.isFinite(val) && val > 0) strikeSet.add(val);
+        }
+        const atmVal = Number(snap.atm);
+        if(Number.isFinite(atmVal) && atmVal > 0){
+          atmStrike = atmVal;
+          strikeSet.add(atmVal);
+        }
+      }
+      const ctxStrikeVal = Number(ctx.strike);
+      if(Number.isFinite(ctxStrikeVal) && ctxStrikeVal > 0) strikeSet.add(ctxStrikeVal);
+      const strikes = Array.from(strikeSet).sort((a, b) => a - b);
+      if(!strikes.length){
+        const emptyOpt = document.createElement('option');
+        emptyOpt.value = '';
+        emptyOpt.textContent = 'Strike…';
+        strike.append(emptyOpt);
+        return;
+      }
+      for(const val of strikes){
+        const opt = document.createElement('option');
+        opt.value = String(val);
+        const label = Number.isInteger(val) ? String(val) : val.toFixed(2);
+        opt.textContent = atmStrike !== null && val === atmStrike ? `${label} (ATM)` : label;
+        strike.append(opt);
+      }
+      const match = strikes.find(val => String(val) === prevVal || Number(prevVal) === val);
+      if(match != null) strike.value = String(match);
+      else if(atmStrike !== null) strike.value = String(atmStrike);
+      else strike.value = String(strikes[Math.floor(strikes.length / 2)]);
+    };
+    populateStrikes(ctx.strike || (sameSymbol ? snap.atm : ''));
     strikeWrap.append(strike);
     controls.append(strikeWrap);
     const headerRow = document.createElement('div');
@@ -888,8 +1059,13 @@ class PriceChartEngine {
       if(kind === 'OPT' && (!expiry.value || !(Number(strike.value) > 0))){
         viewBar.replaceChildren();
         periodBar.replaceChildren();
-        content.textContent = 'Select an expiry and strike to load option history.';
-        return;
+        content.textContent = 'Loading option expiries and strikes…';
+        const ready = await fetchOptionContracts(expiry.value || '');
+        if(version !== requestVersion || !dialog.isConnected) return;
+        if(!ready){
+          content.textContent = 'No option contracts available for ' + ctx.symbol + '.';
+          return;
+        }
       }
       const params = new URLSearchParams({analysis:'multi', symbol:ctx.symbol, instrument:kind});
       if(kind === 'FUT'){
@@ -904,10 +1080,14 @@ class PriceChartEngine {
         params.set('optType', side.select.value);
       }
       try{
-        const response = await fetch('/api/history?' + params);
+      const response = await fetch('/api/history?' + params);
       if(!response.ok) throw new Error('History request failed');
       const data = await response.json();
-      if(!dialog.isConnected || version !== requestVersion) return;
+      if(version !== requestVersion) return;
+      if(!dialog.isConnected){
+        if(mount) delete mount.dataset.analysisKey;
+        return;
+      }
       content.replaceChildren();
       viewBar.replaceChildren();
       periodBar.replaceChildren();
@@ -975,10 +1155,21 @@ class PriceChartEngine {
       note.textContent = data.note + ' Trend uses close and EMA 20/50. Missing values require more history.';
       content.append(note);
       }catch(error){
-        if(version === requestVersion) content.textContent = 'Could not load timeframe analysis. Please try again.';
+        if(version === requestVersion){
+          if(mount) delete mount.dataset.analysisKey;
+          content.textContent = 'Could not load timeframe analysis. Please try again.';
+        }
       }
     };
-    for(const control of [slot.select, side.select, expiry, strike]){
+    expiry.addEventListener('change', async () => {
+      if(sameSymbol){
+        populateStrikes();
+      } else {
+        await fetchOptionContracts(expiry.value);
+      }
+      load();
+    });
+    for(const control of [slot.select, side.select, strike]){
       control.addEventListener('change', load);
     }
     load();
@@ -2082,31 +2273,39 @@ window.priceChart = priceChart;
 let homeTechnicalContext = null;
 window.syncHomeTechnicalAnalysis = (snapshot = null) => {
   const mode = window.dashboardInstrumentMode || 'equity';
-  if(mode !== 'stock') return;
+  const instrument = mode === 'commodity' ? 'MCX_FUT' : mode === 'currency' ? 'CDS_FUT' : mode === 'equity' ? 'FUT' : 'EQ';
   if(snapshot){
-    const symbol = window.stockActiveSymbol || snapshot.symbol;
+    const fallbackSym = mode === 'stock'
+      ? window.stockActiveSymbol
+      : mode === 'commodity'
+        ? window.commodityActiveSymbol
+        : mode === 'currency'
+          ? window.currencyActiveSymbol
+          : window.AppState?.wsState?.symbol;
+    const symbol = snapshot.symbol || fallbackSym;
     if(symbol) homeTechnicalContext = {
       symbol: String(symbol).toUpperCase(),
-      instrument: 'EQ'
+      instrument,
     };
   }
   const host = document.getElementById('home-technical-analysis');
-  const destination = document.body.dataset.dashboardDestination || 'home';
-  if(!host || !homeTechnicalContext || destination !== 'home') return;
+  const destination = document.body?.dataset?.dashboardDestination || 'home';
+  if(!host || !homeTechnicalContext) return;
+  if(mode !== 'stock' && destination !== 'home') return;
   const key = homeTechnicalContext.instrument + ':' + homeTechnicalContext.symbol;
-  if(host.dataset.analysisKey === key) return;
+  if(host.dataset.analysisKey === key && host.childElementCount > 0) return;
   host.dataset.analysisKey = key;
   priceChart._showTimeframeAnalysis(homeTechnicalContext, host);
 };
 window.openTechnicalAnalysisForSymbol = (symbol, mode = 'equity') => {
   const name = String(symbol || '').trim().toUpperCase();
   if(!/^[A-Z0-9&._-]{1,40}$/.test(name)) return;
-  const instrument = mode === 'commodity' ? 'MCX_FUT' : mode === 'currency' ? 'CDS_FUT' : 'EQ';
+  const instrument = mode === 'commodity' ? 'MCX_FUT' : mode === 'currency' ? 'CDS_FUT' : mode === 'equity' ? 'FUT' : 'EQ';
   const host = document.getElementById('home-technical-analysis');
+  const destination = document.body?.dataset?.dashboardDestination || 'home';
   if(
     host
-    && (window.dashboardInstrumentMode || 'equity') === 'stock'
-    && (document.body.dataset.dashboardDestination || 'home') === 'home'
+    && ((window.dashboardInstrumentMode || 'equity') === 'stock' || destination === 'home')
   ){
     window.syncHomeTechnicalAnalysis({symbol:name});
     host.scrollIntoView({behavior:'smooth', block:'start'});

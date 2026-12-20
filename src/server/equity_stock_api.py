@@ -266,7 +266,7 @@ def fetch_equity_financials(symbol: str) -> dict[str, Any] | None:
     ticker = symbol if symbol.endswith((".NS", ".BO")) else f"{symbol}.NS"
     session, crumb = _get_yahoo_session_and_crumb()
     modules = (
-        "summaryDetail,defaultKeyStatistics,financialData,"
+        "summaryDetail,defaultKeyStatistics,financialData,calendarEvents,"
         "incomeStatementHistory,incomeStatementHistoryQuarterly,"
         "balanceSheetHistory,balanceSheetHistoryQuarterly,"
         "cashflowStatementHistory,cashflowStatementHistoryQuarterly"
@@ -293,6 +293,9 @@ def fetch_equity_financials(symbol: str) -> dict[str, Any] | None:
     sd = r.get("summaryDetail") or {}
     fd = r.get("financialData") or {}
     ks = r.get("defaultKeyStatistics") or {}
+    ce = (r.get("calendarEvents") or {}).get("earnings") or {}
+    earn_dates = ce.get("earningsDate") or []
+    next_earnings = _clean_text(earn_dates[0].get("fmt")) if earn_dates and isinstance(earn_dates[0], dict) else ""
 
     annual = _fetch_yahoo_timeseries_fallback(session, ticker, is_quarterly=False)
     quarterly = _fetch_yahoo_timeseries_fallback(session, ticker, is_quarterly=True)
@@ -359,6 +362,12 @@ def fetch_equity_financials(symbol: str) -> dict[str, Any] | None:
             "revenueGrowth": _pct(_raw(fd, "revenueGrowth")),
             "earningsGrowth": _pct(_raw(fd, "earningsGrowth")),
             "exDividendDate": _fmt_date(sd, "exDividendDate"),
+            "avgVolume": _raw(sd, "averageVolume"),
+            "oneYearChange": _pct(_raw(ks, "52WeekChange")),
+            "sharesOutstanding": _to_cr(_raw(ks, "sharesOutstanding")),
+            "nextEarningsDate": next_earnings,
+            "bid": _raw(sd, "bid"),
+            "ask": _raw(sd, "ask"),
         },
         "annual": annual,
         "quarterly": quarterly,

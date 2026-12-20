@@ -155,10 +155,32 @@
     </div>`;
   }
 
+  const TA_INDICATOR_PRIORITY = [
+    'RSI(14)',
+    'MACD(12,26)',
+    'ADX(14)',
+    'STOCH(9,6)',
+    'ATR(14)',
+    'CCI(14)',
+  ];
+
+  function _taSortIndicators(items) {
+    if (!Array.isArray(items) || items.length <= 1) return items || [];
+    const rank = (name) => {
+      const idx = TA_INDICATOR_PRIORITY.indexOf(name);
+      return idx === -1 ? TA_INDICATOR_PRIORITY.length : idx;
+    };
+    return items
+      .map((item, index) => ({ item, index, r: rank(item?.name) }))
+      .sort((a, b) => (a.r - b.r) || (a.index - b.index))
+      .map((entry) => entry.item);
+  }
+
   function _taRenderIndicatorsTable(row, summary) {
-    const items = Array.isArray(row?.indicators) ? row.indicators : [];
+    const items = _taSortIndicators(Array.isArray(row?.indicators) ? row.indicators : []);
     const indSum = summary?.indicators || {};
     const tone = _taTone(indSum.label);
+    const hasScroll = items.length > 6;
     const bodyHtml = items.length
       ? items.map((item) => {
           const itemTone = item.tone || _taTone(item.action);
@@ -173,7 +195,7 @@
 
     return `<section class="ta-card">
       <div class="ta-card-head">
-        <div class="ta-card-title">Technical Indicators</div>
+        <div class="ta-card-title">Technical Indicators${hasScroll ? ` <span class="ta-card-hint">(${items.length} · scroll for more)</span>` : ''}</div>
         <div class="ta-card-meta">
           <span class="ta-text-${tone}"><b>${_taEsc(indSum.label || 'Unavailable')}</b></span>
           <span>Buy: <b>${indSum.buy ?? 0}</b></span>
@@ -181,7 +203,7 @@
           <span>Sell: <b>${indSum.sell ?? 0}</b></span>
         </div>
       </div>
-      <div class="ta-table-wrap">
+      <div class="ta-table-wrap${hasScroll ? ' ta-table-wrap--scroll-6' : ''}">
         <table class="ta-table">
           <thead>
             <tr>

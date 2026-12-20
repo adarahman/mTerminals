@@ -769,7 +769,52 @@ function onSymbolPicked(val){
 }
 window.onSymbolPicked = onSymbolPicked;
 
+const FNO_TO_EQUITY_INDEX_ALIAS = {
+  NIFTY: 'NIFTY 50',
+  BANKNIFTY: 'NIFTY BANK',
+  FINNIFTY: 'NIFTY FINANCIAL SERVICES',
+  MIDCPNIFTY: 'NIFTY MIDCAP SELECT',
+  NIFTYNXT50: 'NIFTY NEXT 50',
+};
+const EQUITY_TO_FNO_INDEX_ALIAS = {
+  'NIFTY 50': 'NIFTY',
+  'NIFTY BANK': 'BANKNIFTY',
+  'NIFTY FINANCIAL SERVICES': 'FINNIFTY',
+  'NIFTY FIN SERVICE': 'FINNIFTY',
+  'NIFTY MIDCAP SELECT': 'MIDCPNIFTY',
+  'NIFTY MID SELECT': 'MIDCPNIFTY',
+  'NIFTY NEXT 50': 'NIFTYNXT50',
+};
+
+function _resolveEquitySymbolFromFno() {
+  const activeFno = String(
+    window.AppState?.wsState?.symbol
+    || document.getElementById('symbolSelect')?.value
+    || (() => { try { return localStorage.getItem('dashboard.equitySymbol') || ''; } catch (_) { return ''; } })()
+  ).trim().toUpperCase();
+  if (!activeFno) return window.stockActiveSymbol || 'RELIANCE';
+  return FNO_TO_EQUITY_INDEX_ALIAS[activeFno] || activeFno;
+}
+
+function _resolveFnoSymbolFromEquity() {
+  const activeEquity = String(window.equityStockView?.symbol || window.stockActiveSymbol || '').trim().toUpperCase();
+  if (!activeEquity) return '';
+  const candidate = EQUITY_TO_FNO_INDEX_ALIAS[activeEquity] || activeEquity;
+  const universe = window.AppState?.wsState?.fnoSymbols
+    || (typeof app !== 'undefined' && app.chain?._fnoSymbolsCache)
+    || null;
+  if (universe && (Array.isArray(universe.indices) || Array.isArray(universe.stocks))) {
+    const indices = (universe.indices || []).map((s) => String(s || '').trim().toUpperCase());
+    const stocks = (universe.stocks || []).map((s) => String(s || '').trim().toUpperCase());
+    if (indices.includes(candidate) || stocks.includes(candidate)) return candidate;
+    return '';
+  }
+  if (candidate.startsWith('NIFTY ') || candidate.startsWith('INDIA ')) return '';
+  return candidate;
+}
+
 function setDashboardInstrumentMode(mode){
+  const prevMode = window.dashboardInstrumentMode;
   const nextMode = ['commodity', 'currency', 'stock'].includes(mode) ? mode : 'equity';
   const topBar = document.getElementById('sec-topbar');
   const topBarMatchesMode = nextMode === 'commodity'
@@ -781,6 +826,17 @@ function setDashboardInstrumentMode(mode){
           : topBar.classList.contains('equity-topbar'))
         && window.dashboardInstrumentMode === nextMode;
   if(window.dashboardInstrumentMode === nextMode && topBarMatchesMode) return;
+  const handoffEquitySymbol = (prevMode === 'equity' && nextMode === 'stock')
+    ? _resolveEquitySymbolFromFno()
+    : '';
+  const handoffFnoSymbol = (prevMode === 'stock' && nextMode === 'equity')
+    ? _resolveFnoSymbolFromEquity()
+    : '';
+  if (prevMode === 'equity' && nextMode === 'stock') {
+    syncInstrumentSubFilter(window.fnoSubFilter);
+  } else if (prevMode === 'stock' && nextMode === 'equity' && window.equityStockView) {
+    syncInstrumentSubFilter(window.equityStockView.subFilter);
+  }
   window.dashboardInstrumentMode = nextMode;
   try { localStorage.setItem(DASHBOARD_MODE_STORAGE_KEY, nextMode); } catch (_) {}
   document.body.classList.toggle('commodity-mode', nextMode === 'commodity');
@@ -798,7 +854,7 @@ function setDashboardInstrumentMode(mode){
     if (window.currencyRates) window.currencyRates.close();
     if (slot) { slot.hidden = true; document.body.append(slot); }
     if (window.commodityPrices) window.commodityPrices.stopBenchmarkPolling();
-    if (window.equityStockView) window.equityStockView.open(window.stockActiveSymbol || 'RELIANCE');
+    if (window.equityStockView) window.equityStockView.open(handoffEquitySymbol || window.stockActiveSymbol || 'RELIANCE');
     window.marketBreadth?.syncVisibility?.();
     return;
   }
@@ -838,7 +894,13 @@ function setDashboardInstrumentMode(mode){
       app.chain._lastTopBarSymbol = null;
       app.chain.renderDashboard(current);
     }
-    if (window.commodityPrices) {
+    const willSwitchFnoSymbol = nextMode === 'equity'
+      && handoffFnoSymbol
+      && handoffFnoSymbol !== String(current?.symbol || '').toUpperCase();
+    if (willSwitchFnoSymbol) {
+      switchActiveIndex(handoffFnoSymbol);
+    }
+    if (window.commodityPrices && !willSwitchFnoSymbol) {
       window.commodityPrices.placeNewsCard?.();
       let targetNewsSymbol = '';
       if (nextMode === 'currency') {
@@ -851,6 +913,8 @@ function setDashboardInstrumentMode(mode){
         targetNewsSymbol = targetNewsSymbol || 'NIFTY';
       }
       window.commodityPrices.refreshNews?.(targetNewsSymbol);
+    } else if (willSwitchFnoSymbol && window.commodityPrices) {
+      window.commodityPrices.placeNewsCard?.();
     }
     window.marketBreadth?.syncVisibility?.();
   }
@@ -877,16 +941,32 @@ window.fnoSubFilter = (() => {
   }
 })();
 
+function syncInstrumentSubFilter(nextFilter) {
+  const normalized = String(nextFilter || '').trim().toLowerCase();
+  const next = ['indices', 'stocks'].includes(normalized) ? normalized : 'all';
+  window.fnoSubFilter = next;
+  if (window.equityStockView) {
+    window.equityStockView.subFilter = next;
+  }
+  try {
+    if (next === 'all') {
+      localStorage.removeItem('dashboard.fnoSubFilter');
+      localStorage.removeItem('dashboard.equitySubFilter');
+    } else {
+      localStorage.setItem('dashboard.fnoSubFilter', next);
+      localStorage.setItem('dashboard.equitySubFilter', next);
+    }
+  } catch (_) {}
+  return next;
+}
+window.syncInstrumentSubFilter = syncInstrumentSubFilter;
+
 function setFnoSubFilter(nextFilter) {
   const normalized = String(nextFilter || '').trim().toLowerCase();
   const next = ['indices', 'stocks'].includes(normalized)
     ? (window.fnoSubFilter === normalized ? 'all' : normalized)
     : 'all';
-  window.fnoSubFilter = next;
-  try {
-    if (next === 'all') localStorage.removeItem('dashboard.fnoSubFilter');
-    else localStorage.setItem('dashboard.fnoSubFilter', next);
-  } catch (_) {}
+  syncInstrumentSubFilter(next);
   document.querySelectorAll('.topbar-marketline .instrument-subfilter button[data-subfilter]').forEach((btn) => {
     const active = btn.dataset.subfilter === next;
     btn.classList.toggle('active', active);

@@ -220,6 +220,16 @@ class MarketBreadthApi:
             for name in BROAD_BENCHMARK_INDICES
             if name in by_name
         ]
+        seen_derivatives: set[str] = set()
+        derivative_indices: list[dict[str, Any]] = []
+        for row in records:
+            if str(row.get("key") or "").strip().upper() != "INDICES ELIGIBLE IN DERIVATIVES":
+                continue
+            key = str(row.get("index") or "").strip().upper()
+            if not key or key in seen_derivatives:
+                continue
+            seen_derivatives.add(key)
+            derivative_indices.append(_format_index_row(row))
 
         seen_sectors: set[str] = set()
         sectors: list[dict[str, Any]] = []
@@ -273,6 +283,7 @@ class MarketBreadthApi:
             "stale": False,
             "broad": broad,
             "benchmarks": benchmarks,
+            "derivativeIndices": derivative_indices,
             "sectors": sectors,
             "topRising": top_rising,
             "topDeclining": top_declining,

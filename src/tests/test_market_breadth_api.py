@@ -15,6 +15,7 @@ def _sample_snapshot():
     return pd.DataFrame([
         {"key": "BROAD MARKET INDICES", "index": "NIFTY 500", "last": 24122.05, "percentChange": 0.38, "advances": 280, "declines": 218, "unchanged": 2},
         {"key": "INDICES ELIGIBLE IN DERIVATIVES", "index": "NIFTY 50", "last": 25728.55, "percentChange": 0.27, "advances": 32, "declines": 18, "unchanged": 0},
+        {"key": "INDICES ELIGIBLE IN DERIVATIVES", "index": "NIFTY MIDCAP SELECT", "indexSymbol": "NIFTY MID SELECT", "last": 12450.25, "percentChange": 0.41, "advances": 16, "declines": 9, "unchanged": 0},
         {"key": "BROAD MARKET INDICES", "index": "NIFTY 100", "last": 26591.15, "percentChange": 0.28, "advances": 59, "declines": 41, "unchanged": 0},
         {"key": "BROAD MARKET INDICES", "index": "NIFTY MIDCAP 100", "last": 62459.70, "percentChange": 0.57, "advances": 55, "declines": 44, "unchanged": 1},
         {"key": "BROAD MARKET INDICES", "index": "NIFTY SMALLCAP 100", "last": 20004.20, "percentChange": 0.83, "advances": 61, "declines": 39, "unchanged": 0},
@@ -105,6 +106,7 @@ def test_market_breadth_api_returns_broad_and_top_three_sectors_with_two_drivers
     assert [b["index"] for b in body["benchmarks"]] == [
         "NIFTY 50", "NIFTY 500", "NIFTY MIDCAP 100", "NIFTY SMALLCAP 100"
     ]
+    assert "NIFTY MIDCAP SELECT" in [d["index"] for d in body["derivativeIndices"]]
 
     sector_names = [s["index"] for s in body["sectors"]]
     assert "NIFTY BANK" in sector_names

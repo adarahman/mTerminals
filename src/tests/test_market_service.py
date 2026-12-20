@@ -854,3 +854,67 @@ def test_symbol_switcher_expiry_change_commits_without_disabled_feed_restart():
     assert switcher.switch("NIFTY", "new") is True
     assert committed == [("NIFTY", "new")]
     assert restarted == []
+
+
+def test_pipeline_service_immediately_reruns_after_stale_symbol_switch():
+    state = {"symbol": "NIFTY"}
+    calls = []
+    statuses = []
+
+    async def run_pipeline():
+        sym = state["symbol"]
+        calls.append(sym)
+        if sym == "NIFTY":
+            # Simulate a symbol switch landing while the previous pass runs.
+            state["symbol"] = "BANKNIFTY"
+            return {"symbol": "NIFTY"}
+        return {"symbol": sym}
+
+    async def publish(*args):
+        statuses.append(args)
+
+    service = MarketPipelineService(
+        run_pipeline=run_pipeline,
+        publish_status=publish,
+        pipeline_status={},
+        timeout_seconds=1,
+        delayed_reason=lambda timeout: f"delayed {timeout}",
+        delayed_overlay=lambda: "polling",
+        source_key=lambda: state["symbol"],
+    )
+
+    result = asyncio.run(service.collect(time.monotonic()))
+
+    assert result == {"symbol": "BANKNIFTY"}
+    assert calls == ["NIFTY", "BANKNIFTY"]
+    assert statuses == [("LIVE",)]
+    assert service.in_flight is False
+
+
+def test_oi_anchor_seed_is_non_blocking_and_deduplicated(monkeypatch):
+    from application.market_pipeline import option_chain as oc
+
+    gate = threading.Event()
+    started = threading.Event()
+    calls = []
+
+    def slow_seed(underlying, expiry):
+        calls.append((underlying, expiry))
+        started.set()
+        gate.wait(timeout=2.0)
+
+    monkeypatch.setattr(oc._OI_CHANGE_TRACKER, "seed", slow_seed)
+    monkeypatch.setattr(oc._OI_CHANGE_TRACKER, "seed_state", {})
+    monkeypatch.setattr(oc, "_SEED_IN_FLIGHT", set())
+    monkeypatch.setattr(oc, "_SEED_NEXT_ALLOWED", {})
+
+    t0 = time.monotonic()
+    oc._seed_day_anchor_from_nse("TESTSYM", "24-Dec-2026")
+    oc._seed_day_anchor_from_nse("TESTSYM", "24-Dec-2026")
+    elapsed = time.monotonic() - t0
+
+    assert elapsed < 0.2
+    assert started.wait(timeout=1.0)
+    gate.set()
+    time.sleep(0.05)
+    assert calls == [("TESTSYM", "24-Dec-2026")]

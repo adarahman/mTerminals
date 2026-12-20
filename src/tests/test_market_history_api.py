@@ -301,3 +301,49 @@ def test_3m_30m_2h_ranges_support_public_and_broker_paths():
         ("CRUDEOIL", "18-DEC-2026", "THREE_MINUTE"),
         ("CRUDEOIL", "18-DEC-2026", "THIRTY_MINUTE"),
     ]
+
+
+def test_option_contracts_returns_sorted_expiries_and_atm_strikes(monkeypatch):
+    import brokers.market_data_registry as registry
+    from datetime import date, timedelta
+
+    near = date.today() + timedelta(days=7)
+    far = date.today() + timedelta(days=35)
+    near_raw = near.strftime("%d%b%Y").upper()
+    far_raw = far.strftime("%d%b%Y").upper()
+
+    class FakeMarketData:
+        def list_expiries(self, symbol, exchange="NFO"):
+            assert (symbol, exchange) == ("RELIANCE", "NFO")
+            return [far_raw, near_raw]
+
+        def get_atm_chain_tokens(self, symbol, expiry, strikes_around_atm=15, exchange="NFO"):
+            assert (symbol, expiry, exchange) == ("RELIANCE", far_raw, "NFO")
+            return {
+                "atm_strike": 1250,
+                "rows": [
+                    {"strike": 1260, "type": "CE"},
+                    {"strike": 1240, "type": "PE"},
+                    {"strike": 1250, "type": "CE"},
+                    {"strike": 1250, "type": "PE"},
+                ],
+            }
+
+    monkeypatch.setattr(registry, "market_data", FakeMarketData())
+    api = MarketHistoryApi(
+        state=lambda: {"symbol": "NIFTY", "broker_services_enabled": True, "index_tokens": {}},
+        get_candle_data=lambda *_args: [],
+        get_index_candles=lambda *_args: [],
+    )
+    resp = asyncio.run(api.history(SimpleNamespace(query={
+        "optionContracts": "1",
+        "symbol": "RELIANCE",
+        "expiry": far.strftime("%d-%b-%Y"),
+    })))
+    body = _response_json(resp)
+    assert resp.status == 200
+    assert body["symbol"] == "RELIANCE"
+    assert body["expiry"] == far.strftime("%d-%b-%Y")
+    assert body["expiries"] == [near.strftime("%d-%b-%Y"), far.strftime("%d-%b-%Y")]
+    assert body["atm"] == 1250
+    assert body["strikes"] == [1240, 1250, 1260]
