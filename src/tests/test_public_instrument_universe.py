@@ -6,6 +6,8 @@ def test_public_master_splits_full_fno_universe_by_future_type(tmp_path):
     resolver._instruments = [
         {"instrumenttype": "FUTIDX", "exch_seg": "NFO", "name": "NIFTY", "lotsize": "65"},
         {"instrumenttype": "FUTIDX", "exch_seg": "BFO", "name": "SENSEX", "lotsize": "20"},
+        {"instrumenttype": "FUTIDX", "exch_seg": "NFO", "name": "NIFTYFPI", "lotsize": "1100"},
+        {"instrumenttype": "FUTIDX", "exch_seg": "BFO", "name": "FOCIT", "lotsize": "45"},
         {"instrumenttype": "FUTSTK", "exch_seg": "NFO", "name": "RELIANCE", "lotsize": "500"},
         {"instrumenttype": "FUTSTK", "exch_seg": "NFO", "name": "SBIN", "lotsize": "750"},
         {"instrumenttype": "FUTIDX", "exch_seg": "NFO", "name": "011NSETEST", "lotsize": "1"},

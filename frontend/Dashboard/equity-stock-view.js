@@ -300,6 +300,18 @@ class EquityStockView {
     }
   }
 
+  openDestination(dest) {
+    const target = dest === 'market' ? 'market' : 'analytics';
+    if (typeof window.setDashboardInstrumentMode === 'function') {
+      window.setDashboardInstrumentMode('equity');
+    }
+    if (typeof window.desktopPrimaryNav === 'function') {
+      window.desktopPrimaryNav(target);
+    } else if (typeof window.switchDashboardDestination === 'function') {
+      window.switchDashboardDestination(target);
+    }
+  }
+
   setTab(tab) {
     const next = ['overview', 'financials', 'technical'].includes(tab) ? tab : 'overview';
     this.activeTab = next;
@@ -1041,8 +1053,8 @@ class EquityStockView {
           <div class="eqs-symbol-row">
             <span class="eqs-symbol">${this._escape(sym)}</span>
             <span class="eqs-company">${this._escape(isIndex ? (idxSnap?.index || sym) : (q.companyName || (hasLtp ? sym : 'Loading stock details…')))}</span>
+            ${tags.length ? `<span class="eqs-tags-hover" tabindex="0" aria-label="Sector and industry details"><span class="eqs-tags-trigger" aria-hidden="true">i</span><span class="eqs-tags eqs-tags-popover" role="tooltip">${tags.map((t) => `<span class="eqs-tag">${this._escape(t)}</span>`).join('')}</span></span>` : ''}
           </div>
-          ${tags.length ? `<div class="eqs-tags">${tags.map((t) => `<span class="eqs-tag">${this._escape(t)}</span>`).join('')}</div>` : ''}
         </div>
         <div class="eqs-hero-right">
           <span class="eqs-ltp">${hasHeroLtp ? `${isIndex ? '' : '₹'}${this._escape(this._fmtNum(heroLtp))}` : '—'}</span>
@@ -1053,8 +1065,10 @@ class EquityStockView {
       <div class="eqs-tabs-row">
         <div class="eqs-tabs" role="tablist" aria-label="Equity analysis section">
           <button type="button" role="tab" data-eqs-tab="overview" class="${this.activeTab === 'overview' ? 'active' : ''}" aria-selected="${this.activeTab === 'overview'}" onclick="window.equityStockView?.setTab('overview')">Overview</button>
-          <button type="button" role="tab" data-eqs-tab="financials" class="${this.activeTab === 'financials' ? 'active' : ''}" aria-selected="${this.activeTab === 'financials'}" onclick="window.equityStockView?.setTab('financials')">Financials</button>
+          <button type="button" role="tab" data-eqs-tab="market" class="" aria-selected="false" onclick="window.equityStockView?.openDestination('market')">Market</button>
           <button type="button" role="tab" data-eqs-tab="technical" class="${this.activeTab === 'technical' ? 'active' : ''}" aria-selected="${this.activeTab === 'technical'}" onclick="window.equityStockView?.setTab('technical')">Technical</button>
+          <button type="button" role="tab" data-eqs-tab="analytics" class="" aria-selected="false" onclick="window.equityStockView?.openDestination('analytics')">Analytics</button>
+          <button type="button" role="tab" data-eqs-tab="financials" class="${this.activeTab === 'financials' ? 'active' : ''}" aria-selected="${this.activeTab === 'financials'}" onclick="window.equityStockView?.setTab('financials')">Financials</button>
         </div>
         <div id="eqs-tab-subcontext" class="eqs-tab-subcontext" role="navigation" aria-label="Section sub-context">${this._renderSubContextHtml(this.activeTab)}</div>
       </div>

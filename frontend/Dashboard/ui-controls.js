@@ -396,11 +396,13 @@ class UiControls {
   });
 
   document.querySelectorAll('[data-primary-nav]').forEach(button=>{
-    const active = button.dataset.primaryNav === next;
+    const active = button.dataset.primaryNav === next
+      || (button.dataset.primaryNav === 'home' && (next === 'market' || next === 'analytics'));
     button.classList.toggle('primary-active', active);
     if(active) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   });
+  window.fnoHomeView?._applyState?.(document.querySelector('#dashboard > .market-header-grid'));
   document.querySelectorAll('.analytics-research-nav [data-segment-key]').forEach(button=>{
     const active = button.dataset.segmentKey === this.analyticsSegment;
     button.classList.toggle('active', active);

@@ -505,11 +505,41 @@
   overflow: hidden;
 }
 .fno-symbol-tags {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  z-index: 30;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
-  max-width: 100%;
+  width: max-content;
+  max-width: min(460px, calc(100vw - 32px));
+  padding: 6px 8px;
+  background: var(--bg-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm, 6px);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, .38);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-4px);
+  transition: opacity .12s ease, transform .12s ease, visibility .12s ease;
+}
+.fno-symbol-tags::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -6px;
+  height: 6px;
+}
+.equity-topbar .instrument-picker-stack:hover .fno-symbol-tags:not([hidden]),
+.equity-topbar .instrument-picker-stack:focus-within .fno-symbol-tags:not([hidden]) {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0);
 }
 .fno-symbol-tags[hidden] {
   display: none !important;
@@ -519,9 +549,22 @@
   padding: 1px 6px;
 }
 
-/* F&O Home Overview / Financials / Technical tab bar & sub-context filtering */
-body[data-dashboard-destination]:not([data-dashboard-destination="home"]) .fno-home-tabs-row,
+/* F&O Home Overview / Market / Technical / Analytics / Financials context bar & sub-context filtering */
+body[data-dashboard-destination="trade"] .fno-home-tabs-row,
+body[data-dashboard-destination="chain"] .fno-home-tabs-row,
 body[data-dashboard-destination]:not([data-dashboard-destination="home"]) #fno-financials-slot,
+body[data-dashboard-destination="market"] .market-header-grid[data-fno-home-tabs="true"] #decision-overview-dock,
+body[data-dashboard-destination="market"] .market-header-grid[data-fno-home-tabs="true"] #decision-strategy-dock,
+body[data-dashboard-destination="market"] .market-header-grid[data-fno-home-tabs="true"] #decision-confirmation-dock,
+body[data-dashboard-destination="market"] .market-header-grid[data-fno-home-tabs="true"] #decision-short-horizon-dock,
+body[data-dashboard-destination="market"] .market-header-grid[data-fno-home-tabs="true"] > .commodity-news,
+body[data-dashboard-destination="market"] .market-header-grid[data-fno-home-tabs="true"] > #home-technical-analysis,
+body[data-dashboard-destination="analytics"] .market-header-grid[data-fno-home-tabs="true"] #decision-overview-dock,
+body[data-dashboard-destination="analytics"] .market-header-grid[data-fno-home-tabs="true"] #decision-strategy-dock,
+body[data-dashboard-destination="analytics"] .market-header-grid[data-fno-home-tabs="true"] #decision-confirmation-dock,
+body[data-dashboard-destination="analytics"] .market-header-grid[data-fno-home-tabs="true"] #decision-short-horizon-dock,
+body[data-dashboard-destination="analytics"] .market-header-grid[data-fno-home-tabs="true"] > .commodity-news,
+body[data-dashboard-destination="analytics"] .market-header-grid[data-fno-home-tabs="true"] > #home-technical-analysis,
 body.stock-mode .fno-home-tabs-row,
 body.stock-mode #fno-financials-slot,
 body.commodity-mode .fno-home-tabs-row,

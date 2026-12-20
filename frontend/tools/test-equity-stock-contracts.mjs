@@ -611,4 +611,14 @@ const baseCardIdx = equityFinCss.indexOf('.eqs-chart-card {');
 const secCardIdx = equityFinCss.indexOf('.eqs-chart-card--secondary {');
 assert.ok(baseCardIdx >= 0 && secCardIdx > baseCardIdx, '.eqs-chart-card must be declared before .eqs-chart-card--secondary');
 
+// Context tab order contract: Overview | Market | Technical | Analytics | Financials in both Equity and F&O.
+const eqTabOrder = ['overview', 'market', 'technical', 'analytics', 'financials'].map((t) => viewEl.innerHTML.indexOf(`data-eqs-tab="${t}"`));
+assert.ok(eqTabOrder.every((idx, i) => idx >= 0 && (i === 0 || idx > eqTabOrder[i - 1])), 'Equity tabs must follow Overview | Market | Technical | Analytics | Financials');
+const fnoRendererSrc = fs.readFileSync(
+  new URL('../Dashboard/chain/chain-dashboard-renderer.js', import.meta.url),
+  'utf8',
+);
+const fnoTabOrder = ['overview', 'market', 'technical', 'analytics', 'financials'].map((t) => fnoRendererSrc.indexOf(`data-fno-tab="${t}"`));
+assert.ok(fnoTabOrder.every((idx, i) => idx >= 0 && (i === 0 || idx > fnoTabOrder[i - 1])), 'F&O tabs must follow Overview | Market | Technical | Analytics | Financials');
+
 console.log('Equity stock view contracts: passed');

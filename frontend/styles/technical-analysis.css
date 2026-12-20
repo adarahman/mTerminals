@@ -145,10 +145,10 @@
 .ta-shell[data-ta-subctx="matrix"] .ta-detail-grid,
 .ta-shell[data-ta-subctx="matrix"] .ta-card--full:not(.ta-matrix-details) { display: none !important; }
 
-/* 3-Gauge Summary Row */
+/* 4-Column Summary Row (3 gauges + summary breakdown) */
 .ta-gauges-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.25fr);
   gap: 10px;
   align-items: stretch;
 }
@@ -176,11 +176,13 @@
 }
 .ta-gauge-svg {
   width: 170px;
+  max-width: 100%;
   height: auto;
   overflow: visible;
 }
 .ta-gauge-svg--main {
-  width: 235px;
+  width: 225px;
+  max-width: 100%;
 }
 .ta-arc {
   fill: none;
@@ -264,15 +266,18 @@
 .ta-text-strong-sell { color: #ef4444; }
 .ta-text-unavailable { color: var(--text-tertiary); }
 
-/* Summary breakdown strip */
+/* Summary breakdown card (4th column of .ta-gauges-grid) */
 .ta-summary-strip {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 14px;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: var(--radius, 8px);
   background: var(--bg-0);
+  box-sizing: border-box;
 }
 .ta-summary-overall {
   font-size: var(--fs-sm, 13px);
@@ -280,17 +285,27 @@
   color: var(--text-primary);
 }
 .ta-summary-row {
-  display: grid;
-  grid-template-columns: minmax(150px, 1.4fr) minmax(110px, 1fr) repeat(3, minmax(80px, 0.7fr));
-  gap: 8px;
-  align-items: center;
-  padding-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 7px;
   border-top: 1px solid rgba(148, 163, 184, 0.14);
   font-size: var(--fs-xs, 12px);
   font-variant-numeric: tabular-nums;
 }
+.ta-summary-row-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ta-summary-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
 .ta-summary-label { color: var(--text-secondary); font-weight: 600; }
-.ta-summary-stat { color: var(--text-tertiary); text-align: right; }
+.ta-summary-stat { color: var(--text-tertiary); white-space: nowrap; }
 .ta-summary-stat b { color: var(--text-primary); }
 
 /* 2-Column Detail Grid */
@@ -433,11 +448,20 @@
 .ta-footnote {
   margin: 0;
   font-size: 11px;
+  line-height: 1.35;
   color: var(--text-tertiary);
 }
+.ta-summary-strip .ta-footnote {
+  margin-top: auto;
+  padding-top: 7px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  font-size: 10.5px;
+}
 
+@media (max-width: 1280px) {
+  .ta-gauges-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 @media (max-width: 1060px) {
   .ta-detail-grid { grid-template-columns: 1fr; }
   .ta-gauges-grid { grid-template-columns: 1fr; }
-  .ta-summary-row { grid-template-columns: 1fr 1fr repeat(3, auto); }
 }

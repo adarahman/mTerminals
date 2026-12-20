@@ -467,22 +467,31 @@
           ${_taGaugeCard('Technical Indicators', summary.indicators, false)}
           ${_taGaugeCard('Summary', summary.overall, true)}
           ${_taGaugeCard('Moving Averages', summary.movingAverages, false)}
-        </div>
-        <div class="ta-summary-strip">
-          <div class="ta-summary-overall">Summary: <span class="ta-text-${overallTone}"><b>${_taEsc(summary.overall?.label || 'Unavailable')}</b></span></div>
-          <div class="ta-summary-row">
-            <span class="ta-summary-label">Moving Averages:</span>
-            <span class="ta-text-${maTone}"><b>${_taEsc(summary.movingAverages?.label || 'Unavailable')}</b></span>
-            <span class="ta-summary-stat">Buy: <b>(${summary.movingAverages?.buy ?? 0})</b></span>
-            <span class="ta-summary-stat">Neutral: <b>(${summary.movingAverages?.neutral ?? 0})</b></span>
-            <span class="ta-summary-stat">Sell: <b>(${summary.movingAverages?.sell ?? 0})</b></span>
-          </div>
-          <div class="ta-summary-row">
-            <span class="ta-summary-label">Technical Indicators:</span>
-            <span class="ta-text-${indTone}"><b>${_taEsc(summary.indicators?.label || 'Unavailable')}</b></span>
-            <span class="ta-summary-stat">Buy: <b>(${summary.indicators?.buy ?? 0})</b></span>
-            <span class="ta-summary-stat">Neutral: <b>(${summary.indicators?.neutral ?? 0})</b></span>
-            <span class="ta-summary-stat">Sell: <b>(${summary.indicators?.sell ?? 0})</b></span>
+          <div class="ta-summary-strip">
+            <div class="ta-summary-overall">Summary: <span class="ta-text-${overallTone}"><b>${_taEsc(summary.overall?.label || 'Unavailable')}</b></span></div>
+            <div class="ta-summary-row">
+              <div class="ta-summary-row-head">
+                <span class="ta-summary-label">Moving Averages:</span>
+                <span class="ta-text-${maTone}"><b>${_taEsc(summary.movingAverages?.label || 'Unavailable')}</b></span>
+              </div>
+              <div class="ta-summary-stats">
+                <span class="ta-summary-stat">Buy: <b>(${summary.movingAverages?.buy ?? 0})</b></span>
+                <span class="ta-summary-stat">Neutral: <b>(${summary.movingAverages?.neutral ?? 0})</b></span>
+                <span class="ta-summary-stat">Sell: <b>(${summary.movingAverages?.sell ?? 0})</b></span>
+              </div>
+            </div>
+            <div class="ta-summary-row">
+              <div class="ta-summary-row-head">
+                <span class="ta-summary-label">Technical Indicators:</span>
+                <span class="ta-text-${indTone}"><b>${_taEsc(summary.indicators?.label || 'Unavailable')}</b></span>
+              </div>
+              <div class="ta-summary-stats">
+                <span class="ta-summary-stat">Buy: <b>(${summary.indicators?.buy ?? 0})</b></span>
+                <span class="ta-summary-stat">Neutral: <b>(${summary.indicators?.neutral ?? 0})</b></span>
+                <span class="ta-summary-stat">Sell: <b>(${summary.indicators?.sell ?? 0})</b></span>
+              </div>
+            </div>
+            ${data.note ? `<p class="ta-footnote">${_taEsc(data.note)}</p>` : ''}
           </div>
         </div>
         <div class="ta-detail-grid">
@@ -491,7 +500,6 @@
         </div>
         ${_taRenderPivotsTable(row)}
         ${_taRenderAllTimeframesMatrix(timeframes, row.timeframe)}
-        ${data.note ? `<p class="ta-footnote">${_taEsc(data.note)}</p>` : ''}
       </div>`;
 
       if (showSubContext) applySubContextToDom(selectedSubCtx);

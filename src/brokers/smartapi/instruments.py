@@ -91,6 +91,13 @@ INDEX_SPOT_TOKENS = {
 # option contracts in a given NSE lot-size revision.
 _FNO_FUT_TYPES = frozenset({"FUTSTK", "FUTIDX"})
 _FNO_EXCHANGES = frozenset({"NFO", "BFO"})
+# Known index underlyings supported for spot quotes and F&O option chains.
+# Keeps niche/unquotable FUTIDX entries (e.g. NIFTYFPI, FOCIT) out of the
+# symbol picker and WebSocket ?symbol= allowlist.
+_FNO_INDEX_NAMES = frozenset({
+    "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50",
+    "SENSEX", "BANKEX", "SENSEX50",
+})
 _COMMODITY_UNDERLYINGS = frozenset(
     {
         "ALUMINIUM",
@@ -229,7 +236,8 @@ class InstrumentResolver:
                 and not _TEST_SYMBOL_RE.search(name)
             ):
                 if itype == "FUTIDX":
-                    self._fno_indices.add(name)
+                    if name in _FNO_INDEX_NAMES:
+                        self._fno_indices.add(name)
                 else:
                     self._fno_stocks.add(name)
 

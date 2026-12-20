@@ -81,7 +81,10 @@ try {
     _initParams.set('dataSource', _savedDs);
   }
   const _savedSym = String(localStorage.getItem('dashboard.equitySymbol') || '').trim().toUpperCase();
-  if (_savedSym) {
+  const _unsupportedFnoSymbols = new Set(['NIFTYFPI', 'FOCIT']);
+  if (_savedSym && _unsupportedFnoSymbols.has(_savedSym)) {
+    localStorage.removeItem('dashboard.equitySymbol');
+  } else if (_savedSym) {
     _initParams.set('symbol', _savedSym);
     const _savedExp = readPersistedMapEntry('dashboard.equityExpiries', _savedSym, '');
     if (_savedExp) _initParams.set('expiry', _savedExp);

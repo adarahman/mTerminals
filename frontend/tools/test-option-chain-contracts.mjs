@@ -23,6 +23,7 @@ const chainDepth = read('Dashboard/chain/chain-depth.js');
 const denseRenderer = read('Dashboard/chain/chain-dense-renderer.js');
 const dataService = read('shared/services/data-service.js');
 const analyticsRenderer = read('Dashboard/chain/chain-analytics-renderer.js');
+const dashboardRenderer = read('Dashboard/chain/chain-dashboard-renderer.js');
 const server = read('../src/server/cli_args.py');
 
 const checks = [
@@ -40,7 +41,7 @@ const checks = [
     template.indexOf('class="oi-snap-center-actions"') <
       template.indexOf('class="oi-snap-header-actions"', template.indexOf('class="oi-snap-center-actions"')) &&
     sync.includes('openOptionChainModal')],
-  ['Market subtabs do not duplicate Option Chain or OI Flow', !dashboardHtml.includes('id="oi-flow-open-btn"') && dashboardHtml.includes('data-primary-nav="market"') && !template.includes('oi-snap-flow-link')],
+  ['Market subtabs do not duplicate Option Chain or OI Flow', !dashboardHtml.includes('id="oi-flow-open-btn"') && dashboardRenderer.includes('data-fno-tab="market"') && !template.includes('oi-snap-flow-link')],
   ['live ticks preserve an open range dropdown', analyticsRenderer.includes("document.activeElement.matches('[data-summary-range-select]')") && analyticsRenderer.includes("document.activeElement.matches('[data-option-chain-range-select]')") && analyticsRenderer.includes('return rangeSelectOpen ||')],
   ['metric views use a Price Chart-style context rail while All columns stays dense', dashboardHtml.includes('id="option-chain-focus-grid"') && dashboardHtml.includes('id="option-chain-context"') && modalManager.includes("chainLedgerView==='all'") && modalManager.includes("layout.classList.toggle('dense-all',allColumns)") && sync.includes('renderOptionChainContext(_data)') && styles.includes('.option-chain-focus-grid.dense-all .option-chain-context{display:none;}')],
   ['range selection releases the live-tick guard before recalculation', chainView.includes("el.matches('[data-option-chain-range-select]')") && chainView.includes('el.blur();') && chainView.indexOf('el.blur();') < chainView.indexOf('if(_data) _rerenderChainPanels();')],

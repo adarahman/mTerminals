@@ -301,17 +301,28 @@ class FnoHomeView {
     }).join('');
   }
 
+  _getActiveContextTab(tab = this.activeTab) {
+    const dest = typeof document !== 'undefined' ? (document.body?.dataset?.dashboardDestination || 'home') : 'home';
+    if (dest === 'market') return 'market';
+    if (dest === 'analytics') return 'analytics';
+    return tab;
+  }
+
   renderTabsRowHtml(symbol = this.symbol) {
     const sym = String(symbol || this.symbol || window.AppState?.wsState?.symbol || '').trim().toUpperCase();
     if (sym) this.symbol = sym;
     const tab = this.activeTab;
+    const activeCtx = this._getActiveContextTab(tab);
+    const hideSubctx = activeCtx === 'market' || activeCtx === 'analytics';
     return `<div id="fno-home-tabs-row" class="eqs-tabs-row fno-home-tabs-row">
       <div class="eqs-tabs" role="tablist" aria-label="F&amp;O analysis section">
-        <button type="button" role="tab" data-fno-tab="overview" class="${tab === 'overview' ? 'active' : ''}" aria-selected="${tab === 'overview'}" onclick="window.fnoHomeView?.setTab('overview')">Overview</button>
-        <button type="button" role="tab" data-fno-tab="financials" class="${tab === 'financials' ? 'active' : ''}" aria-selected="${tab === 'financials'}" onclick="window.fnoHomeView?.setTab('financials')">Financials</button>
-        <button type="button" role="tab" data-fno-tab="technical" class="${tab === 'technical' ? 'active' : ''}" aria-selected="${tab === 'technical'}" onclick="window.fnoHomeView?.setTab('technical')">Technical</button>
+        <button type="button" role="tab" data-fno-tab="overview" class="${activeCtx === 'overview' ? 'active' : ''}" aria-selected="${activeCtx === 'overview'}" onclick="window.fnoHomeView?.setTab('overview')">Overview</button>
+        <button type="button" role="tab" data-fno-tab="market" class="${activeCtx === 'market' ? 'active' : ''}" aria-selected="${activeCtx === 'market'}" onclick="window.fnoHomeView?.openDestination('market')">Market</button>
+        <button type="button" role="tab" data-fno-tab="technical" class="${activeCtx === 'technical' ? 'active' : ''}" aria-selected="${activeCtx === 'technical'}" onclick="window.fnoHomeView?.setTab('technical')">Technical</button>
+        <button type="button" role="tab" data-fno-tab="analytics" class="${activeCtx === 'analytics' ? 'active' : ''}" aria-selected="${activeCtx === 'analytics'}" onclick="window.fnoHomeView?.openDestination('analytics')">Analytics</button>
+        <button type="button" role="tab" data-fno-tab="financials" class="${activeCtx === 'financials' ? 'active' : ''}" aria-selected="${activeCtx === 'financials'}" onclick="window.fnoHomeView?.setTab('financials')">Financials</button>
       </div>
-      <div id="fno-tab-subcontext" class="eqs-tab-subcontext" role="navigation" aria-label="F&amp;O section sub-context">${this._renderSubContextHtml(tab, sym)}</div>
+      <div id="fno-tab-subcontext" class="eqs-tab-subcontext" role="navigation" aria-label="F&amp;O section sub-context"${hideSubctx ? ' hidden' : ''}>${hideSubctx ? '' : this._renderSubContextHtml(tab, sym)}</div>
     </div>`;
   }
 
@@ -336,6 +347,8 @@ class FnoHomeView {
     const sym = String(symbol || this.symbol || window.AppState?.wsState?.symbol || '').trim().toUpperCase();
     if (sym) this.symbol = sym;
     const tab = this.activeTab;
+    const activeCtx = this._getActiveContextTab(tab);
+    const hideSubctx = activeCtx === 'market' || activeCtx === 'analytics';
     const activeSub = this._getActiveSubContext(tab, sym);
     if (grid.dataset) {
       grid.dataset.fnoHomeTabs = 'true';
@@ -344,12 +357,15 @@ class FnoHomeView {
       delete grid.dataset.fnoChartLayout;
     }
     grid.querySelectorAll?.('.fno-home-tabs-row .eqs-tabs button[data-fno-tab]').forEach((btn) => {
-      const active = btn.dataset.fnoTab === tab;
+      const active = btn.dataset.fnoTab === activeCtx;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-selected', String(active));
     });
     const subctx = grid.querySelector?.('#fno-tab-subcontext');
-    if (subctx) subctx.innerHTML = this._renderSubContextHtml(tab, sym);
+    if (subctx) {
+      subctx.hidden = hideSubctx;
+      subctx.innerHTML = hideSubctx ? '' : this._renderSubContextHtml(tab, sym);
+    }
     const finSlot = grid.querySelector?.('#fno-financials-slot');
     if (finSlot) finSlot.hidden = tab !== 'financials';
     if (tab === 'technical' && activeSub === 'matrix') {
@@ -406,10 +422,25 @@ class FnoHomeView {
     }
   }
 
+  openDestination(dest) {
+    const target = dest === 'market' ? 'market' : 'analytics';
+    if (typeof window.desktopPrimaryNav === 'function') {
+      window.desktopPrimaryNav(target);
+    } else if (typeof window.switchDashboardDestination === 'function') {
+      window.switchDashboardDestination(target);
+    }
+    const grid = document.querySelector?.('#dashboard > .market-header-grid');
+    if (grid) this._applyState(grid, this.symbol);
+  }
+
   setTab(tab) {
     const next = ['overview', 'financials', 'technical'].includes(tab) ? tab : 'overview';
     this.activeTab = next;
     this._persist();
+    const dest = typeof document !== 'undefined' ? (document.body?.dataset?.dashboardDestination || 'home') : 'home';
+    if (dest !== 'home' && typeof window.desktopPrimaryNav === 'function') {
+      window.desktopPrimaryNav('home');
+    }
     const grid = document.querySelector?.('#dashboard > .market-header-grid');
     this._applyState(grid, this.symbol);
     if (next === 'overview' && this.symbol) this._ensureRangeData(this.symbol);
