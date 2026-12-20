@@ -52,6 +52,8 @@ class DataService {
     this.pendingSymbol = null;
     this.pendingWireSymbol = null;
     this.symbolSwitchTimer = null;
+    this._symbolSnapshotCache = new Map();
+    this._snapshotCacheSource = null;
     this._setFeedStatus('CONNECTING');
     this.wsManager.on('open', () => {
       if (window.dashboardInstrumentMode === 'commodity') {
@@ -165,6 +167,10 @@ class DataService {
         this._markFeedMessage();
       }
       this.store.ingest(raw);
+      if (this._isMarketSnapshotMessage(raw) && (!raw || !raw.type || raw.type === 'full')) {
+        const fullPayload = raw && raw.type === 'full' ? raw.payload : raw;
+        this._cacheSymbolSnapshot(fullPayload);
+      }
     });
     this.feedStatusTimer = setInterval(() => this._checkFeedFreshness(), 1000);
     this.store.on('change', (state, change) => this.updateDashboard(state, change));
@@ -434,52 +440,127 @@ class DataService {
     feedButton.title = feedControl.reason || `${enabled ? 'Stop' : 'Start'} the complete market-data cycle`;
   }
 
+  _cacheSymbolSnapshot(payload){
+    if (!payload || typeof payload !== 'object' || !payload.symbol) return;
+    if (window.dashboardInstrumentMode === 'commodity') return;
+    const sym = String(payload.symbol).trim().toUpperCase();
+    if (!sym) return;
+    const src = String(payload.dataSource || '').trim().toUpperCase();
+    if (src && this._snapshotCacheSource && src !== this._snapshotCacheSource) {
+      this._symbolSnapshotCache.clear();
+    }
+    if (src) this._snapshotCacheSource = src;
+    this._symbolSnapshotCache.delete(sym);
+    this._symbolSnapshotCache.set(sym, payload);
+    if (this._symbolSnapshotCache.size > 25) {
+      const oldest = this._symbolSnapshotCache.keys().next().value;
+      if (oldest) this._symbolSnapshotCache.delete(oldest);
+    }
+  }
+
+  _getCachedSymbolSnapshot(symbol){
+    const sym = String(symbol || '').trim().toUpperCase();
+    if (!sym || !this._symbolSnapshotCache) return null;
+    return this._symbolSnapshotCache.get(sym) || null;
+  }
+
+  _ensureSymbolSwitchBanner(messageText){
+    const dashboard = $i('dashboard');
+    if (!dashboard) return;
+    dashboard.classList.add('symbol-switch-pending');
+    dashboard.setAttribute('aria-busy', 'true');
+    let banner = $i('symbol-switch-banner');
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = 'symbol-switch-banner';
+      banner.className = 'symbol-switch-banner';
+      banner.setAttribute('role', 'status');
+      banner.setAttribute('aria-live', 'polite');
+      banner.innerHTML = '<span class="symbol-switch-indicator" aria-hidden="true"></span><span id="symbol-switch-message"></span>';
+      dashboard.insertBefore(banner, dashboard.firstChild);
+    }
+    const message = $i('symbol-switch-message');
+    if (message && messageText != null) message.textContent = messageText;
+  }
+
   beginSymbolSwitch(symbol){
     this.pendingSymbol = String(symbol || '').trim().toUpperCase() || null;
     this.awaitingMarketSnapshot = true;
     if (this.symbolSwitchTimer !== null) window.clearTimeout(this.symbolSwitchTimer);
     const socketOpen = this.wsManager.ws?.readyState === WebSocket.OPEN;
+    const cached = this._getCachedSymbolSnapshot(this.pendingSymbol);
+    const initialMsg = this.pendingSymbol
+      ? (cached
+          ? `Refreshing ${this.pendingSymbol} · showing cached snapshot`
+          : `Loading ${this.pendingSymbol} · showing the last complete snapshot`)
+      : 'Loading symbol · showing the last complete snapshot';
+    this._symbolSwitchBannerText = initialMsg;
     this._setFeedStatus(socketOpen ? 'SWITCHING' : 'RECOVERING', this.pendingSymbol
-      ? `Loading ${this.pendingSymbol}` : 'Loading symbol');
+      ? (cached ? `Refreshing ${this.pendingSymbol}` : `Loading ${this.pendingSymbol}`)
+      : 'Loading symbol');
+
+    if (cached && typeof renderDashboard === 'function' && $i('dashboard')) {
+      try {
+        AppState.wsState = cached;
+        this.lastRenderedSymbol = this.pendingSymbol;
+        this.renderPayload(cached);
+        if (typeof app !== 'undefined' && app.chainDense && typeof app.chainDense.refreshView === 'function') {
+          app.chainDense.refreshView(AppState.wsState || cached);
+        }
+      } catch (_) {}
+    }
 
     const dashboard = $i('dashboard');
     if (dashboard) {
-      dashboard.classList.add('symbol-switch-pending');
-      dashboard.setAttribute('aria-busy', 'true');
-      // Keep the last complete dashboard snapshot visible while the next
-      // symbol loads. The banner labels it as previous data, and the actual
-      // symbol picker remains usable in the top bar.
-      let banner = $i('symbol-switch-banner');
-      if (!banner) {
-        banner = document.createElement('div');
-        banner.id = 'symbol-switch-banner';
-        banner.className = 'symbol-switch-banner';
-        banner.setAttribute('role', 'status');
-        banner.setAttribute('aria-live', 'polite');
-        banner.innerHTML = '<span class="symbol-switch-indicator" aria-hidden="true"></span><span id="symbol-switch-message"></span>';
-        dashboard.insertBefore(banner, dashboard.firstChild);
-      }
-      const message = $i('symbol-switch-message');
-      if (message) message.textContent = this.pendingSymbol
-        ? `Loading ${this.pendingSymbol} · showing the last complete snapshot`
-        : 'Loading symbol · showing the last complete snapshot';
+      this._ensureSymbolSwitchBanner(initialMsg);
       this.symbolSwitchTimer = window.setTimeout(() => {
         this.symbolSwitchTimer = null;
         if (!this.pendingSymbol) return;
+        const slowMsg = cached
+          ? `${this.pendingSymbol} is taking longer than usual · showing cached snapshot`
+          : `${this.pendingSymbol} is taking longer than usual · showing the last complete snapshot`;
+        this._symbolSwitchBannerText = slowMsg;
         const currentMessage = $i('symbol-switch-message');
-        if (currentMessage) currentMessage.textContent = `${this.pendingSymbol} is taking longer than usual · showing the last complete snapshot`;
+        if (currentMessage) currentMessage.textContent = slowMsg;
       }, 8000);
     }
 
     // Never present the previous instrument's spot/change as if it belongs
     // to the newly selected symbol while the replacement snapshot is in
-    // flight. The normal full render restores these nodes.
-    ['topbar-spot', 'spot-chg-pts', 'spot-chg-pct'].forEach((id) => {
-      const node = $i(id);
-      if (!node) return;
-      node.textContent = '—';
-      node.classList.remove('tick-flash-up', 'tick-flash-down', 'chg-pos', 'chg-neg');
-    });
+    // flight. If we already painted this exact symbol's cached snapshot
+    // above, leave its own values visible while refreshing.
+    if (!cached) {
+      ['topbar-spot', 'spot-chg-pts', 'spot-chg-pct'].forEach((id) => {
+        const node = $i(id);
+        if (!node) return;
+        node.textContent = '—';
+        node.classList.remove('tick-flash-up', 'tick-flash-down', 'chg-pos', 'chg-neg');
+      });
+      this._fetchFastSpotPreview(this.pendingSymbol);
+    }
+  }
+
+  _fetchFastSpotPreview(symbol){
+    if (!symbol || typeof fetch !== 'function') return;
+    if (typeof window !== 'undefined' && window.dashboardInstrumentMode === 'commodity') return;
+    const requested = String(symbol).trim().toUpperCase();
+    fetch(`/api/history?${new URLSearchParams({ spotQuote: '1', symbol: requested })}`, { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((quote) => {
+        if (!quote || this.pendingSymbol !== requested) return;
+        const ltp = Number(quote.ltp);
+        if (!Number.isFinite(ltp) || ltp <= 0) return;
+        const spotEl = $i('topbar-spot');
+        if (spotEl) {
+          spotEl.textContent = typeof fmtI === 'function' ? fmtI(ltp) : ltp.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+          spotEl.classList.remove('tick-flash-up', 'tick-flash-down');
+        }
+        const msg = `Loading ${requested} chain · live spot ₹${ltp.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+        this._symbolSwitchBannerText = msg;
+        const messageEl = $i('symbol-switch-message');
+        if (messageEl) messageEl.textContent = msg;
+      })
+      .catch(() => {});
   }
 
   _restoreSpotDisplay(){
@@ -933,6 +1014,9 @@ class DataService {
     if (window.updateGreeksMoneynessChart) window.updateGreeksMoneynessChart(projected);
     $i('loader').style.display='none';
     $i('dashboard').style.display='block';
+    if (this.pendingSymbol) {
+      this._ensureSymbolSwitchBanner(this._symbolSwitchBannerText || `Refreshing ${this.pendingSymbol} · showing cached snapshot`);
+    }
     if (typeof app !== 'undefined' && app.ui && typeof app.ui.restoreAfterInitialRender === 'function') {
       app.ui.restoreAfterInitialRender();
     }

@@ -142,8 +142,9 @@
          <text x="200" y="96" class="ta-gauge-tick" text-anchor="middle">Strong</text>
          <text x="200" y="106" class="ta-gauge-tick" text-anchor="middle">Buy</text>`
       : '';
+    const viewBox = isCenter ? '0 8 220 110' : '0 26 220 90';
     // Semicircle centered at (110, 108) with radius 74 divided into 5 segments (36 deg each).
-    return `<svg viewBox="0 0 220 124" class="${sizeCls}" aria-hidden="true">
+    return `<svg viewBox="${viewBox}" class="${sizeCls}" aria-hidden="true">
       <path d="M 36 108 A 74 74 0 0 1 50.1 64.5" class="ta-arc ta-arc--strong-sell"/>
       <path d="M 52.8 61.1 A 74 74 0 0 1 85.1 38.3" class="ta-arc ta-arc--sell"/>
       <path d="M 89.2 37.0 A 74 74 0 0 1 130.8 37.0" class="ta-arc ta-arc--neutral"/>

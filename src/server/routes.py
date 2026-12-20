@@ -123,17 +123,59 @@ class HttpRouteHandlers:
     async def lot_sizes(self, request):
         return await self._history_api.lot_sizes(request)
 
-    async def symbols(self, _request):
+    async def symbols(self, request):
         from aiohttp import web
 
         universe = self._symbols() or {}
-        values = [
+        values = {
             str(symbol).strip().upper()
             for group in ("indices", "stocks")
             for symbol in (universe.get(group) or [])
             if str(symbol).strip()
-        ]
-        return web.json_response(sorted(set(values)))
+        }
+        scope = str(request.query.get("scope") or "").strip().lower()
+        if scope == "equity":
+            if not hasattr(self, "_equity_symbols_cache"):
+                self._equity_symbols_cache = None
+            if self._equity_symbols_cache is None:
+                from pathlib import Path
+                import re
+
+                extra: set[str] = set()
+                try:
+                    from brokers.smartapi.client import _load_scrip_master, _scrip_indexes
+
+                    if not _scrip_indexes.get("equity_bse"):
+                        _load_scrip_master()
+                    extra.update(_scrip_indexes.get("equity", {}).keys())
+                    extra.update(_scrip_indexes.get("equity_bse", {}).keys())
+                except Exception:
+                    pass
+                root = Path(__file__).resolve().parents[2]
+                for fname, eq_only in (("NSE_symbols.txt", True), ("BSE_symbols.txt", False)):
+                    fpath = root / fname
+                    if not fpath.exists():
+                        continue
+                    try:
+                        with fpath.open(encoding="utf-8", errors="ignore") as fh:
+                            next(fh, None)
+                            for line in fh:
+                                parts = line.strip().split(",")
+                                if len(parts) < 6:
+                                    continue
+                                tok, sym, inst = parts[1].strip(), parts[3].strip().upper(), parts[5].strip().upper()
+                                if not sym:
+                                    continue
+                                if eq_only:
+                                    if inst == "EQ":
+                                        extra.add(sym)
+                                elif re.fullmatch(r"5\d{5}", tok) and inst in {"A", "B", "T", "X", "XT", "Z", "P", "M", "MT"}:
+                                    extra.add(sym)
+                    except OSError:
+                        pass
+                self._equity_symbols_cache = sorted(values | extra)
+            return web.json_response(self._equity_symbols_cache)
+        return web.json_response(sorted(values))
 
     async def commodity_quote(self, request):
         from aiohttp import web

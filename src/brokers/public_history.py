@@ -90,6 +90,46 @@ def _ticker(symbol: str) -> str:
     return _INDEX_TICKERS.get(symbol, f"{symbol}.NS")
 
 
+_EQUITY_NAME_ALIASES = {
+    "NATIONAL STOCK EXCHANGE OF INDIA": "NSE",
+    "NATIONAL STOCK EXCHANGE OF INDIA LTD": "NSE",
+    "NATIONAL STOCK EXCHANGE OF INDIA LIMITED": "NSE",
+    "NATIONAL STOCK EXCHANGE": "NSE",
+}
+
+
+def _resolve_bse_code_to_symbol(code: str) -> str | None:
+    if not re.fullmatch(r"5\d{5}", code):
+        return None
+    bse_file = Path(__file__).resolve().parents[2] / "BSE_symbols.txt"
+    try:
+        if bse_file.exists():
+            with bse_file.open(encoding="utf-8", errors="ignore") as fh:
+                next(fh, None)
+                for line in fh:
+                    parts = line.strip().split(",")
+                    if len(parts) >= 5 and parts[0].strip().upper() == "BSE" and parts[1].strip() == code:
+                        return parts[3].strip().upper() or parts[4].strip().upper() or None
+    except OSError:
+        pass
+    return None
+
+
+def _ticker_candidates(symbol: str, instrument: str) -> list[str]:
+    symbol = (symbol or "").strip().upper()
+    symbol = _EQUITY_NAME_ALIASES.get(symbol, symbol)
+    if symbol in _INDEX_TICKERS:
+        return [_INDEX_TICKERS[symbol]]
+    if symbol.endswith((".NS", ".BO")):
+        return [symbol]
+    if instrument == "EQ":
+        bse_sym = _resolve_bse_code_to_symbol(symbol)
+        if bse_sym:
+            return [f"{bse_sym}.BO", f"{bse_sym}.NS"]
+        return [f"{symbol}.NS", f"{symbol}.BO"]
+    return [f"{symbol}.NS"]
+
+
 def _cache_path(symbol, instrument, expiry, interval, days, cache_dir=None):
     identity = "_".join((symbol, instrument, expiry or "CASH", interval, str(days)))
     name = _SAFE.sub("_", identity.upper()) + ".json"
@@ -144,40 +184,45 @@ def fetch_public_history(
     if period1 >= now:
         return cached
 
-    ticker = _ticker(symbol)
-    url = (
-        "https://query1.finance.yahoo.com/v8/finance/chart/"
-        f"{quote(ticker, safe='')}?period1={period1}&period2={now}&interval={interval}"
-        "&includePrePost=false&events=div%2Csplits"
-    )
-    try:
-        response = requests.get(
-            url,
-            timeout=12,
-            headers={"User-Agent": "Mozilla/5.0 mTerminals/1.0", "Accept": "application/json"},
+    candidates = _ticker_candidates(symbol, instrument)
+    headers = {"User-Agent": "Mozilla/5.0 mTerminals/1.0", "Accept": "application/json"}
+    last_exc = None
+    for ticker in candidates:
+        url = (
+            "https://query1.finance.yahoo.com/v8/finance/chart/"
+            f"{quote(ticker, safe='')}?period1={period1}&period2={now}&interval={interval}"
+            "&includePrePost=false&events=div%2Csplits"
         )
-        response.raise_for_status()
-        result = ((response.json().get("chart") or {}).get("result") or [None])[0]
-        timestamps = (result or {}).get("timestamp") or []
-        quote_rows = ((((result or {}).get("indicators") or {}).get("quote") or [{}])[0])
-        opens, highs = quote_rows.get("open") or [], quote_rows.get("high") or []
-        lows, closes = quote_rows.get("low") or [], quote_rows.get("close") or []
-        volumes = quote_rows.get("volume") or []
-        fresh = []
-        for i, ts in enumerate(timestamps):
-            values = [a[i] if i < len(a) else None for a in (opens, highs, lows, closes)]
-            if ts is None or any(v is None for v in values):
+        try:
+            response = requests.get(url, timeout=12, headers=headers)
+            response.raise_for_status()
+            result = ((response.json().get("chart") or {}).get("result") or [None])[0]
+            timestamps = (result or {}).get("timestamp") or []
+            quote_rows = ((((result or {}).get("indicators") or {}).get("quote") or [{}])[0])
+            opens, highs = quote_rows.get("open") or [], quote_rows.get("high") or []
+            lows, closes = quote_rows.get("low") or [], quote_rows.get("close") or []
+            volumes = quote_rows.get("volume") or []
+            fresh = []
+            for i, ts in enumerate(timestamps):
+                values = [a[i] if i < len(a) else None for a in (opens, highs, lows, closes)]
+                if ts is None or any(v is None for v in values):
+                    continue
+                fresh.append({
+                    "t": int(ts) * 1000,
+                    "o": float(values[0]), "h": float(values[1]),
+                    "l": float(values[2]), "c": float(values[3]),
+                    "v": float(volumes[i]) if i < len(volumes) and volumes[i] is not None else None,
+                })
+            if not fresh and ticker != candidates[-1]:
                 continue
-            fresh.append({
-                "t": int(ts) * 1000,
-                "o": float(values[0]), "h": float(values[1]),
-                "l": float(values[2]), "c": float(values[3]),
-                "v": float(volumes[i]) if i < len(volumes) and volumes[i] is not None else None,
-            })
-        rows = _normalize_cash_rows([*cached, *fresh], interval)
-        if rows:
-            _write_cache(path, rows)
-        return rows
-    except Exception as exc:
-        logger.warning("Public history fetch failed for %s: %s", symbol, exc)
-        return cached
+            rows = _normalize_cash_rows([*cached, *fresh], interval)
+            if rows:
+                _write_cache(path, rows)
+            return rows
+        except Exception as exc:
+            last_exc = exc
+            if ticker != candidates[-1]:
+                continue
+    if last_exc is not None:
+        logger.warning("Public history fetch failed for %s: %s", symbol, last_exc)
+    return cached

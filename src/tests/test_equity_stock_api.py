@@ -2,7 +2,12 @@ import asyncio
 import json
 from types import SimpleNamespace
 
-from server.equity_stock_api import EquityStockApi, normalize_nse_equity_quote
+from server.equity_stock_api import (
+    EquityStockApi,
+    normalize_bse_equity_quote,
+    normalize_nse_equity_quote,
+    normalize_yahoo_bse_equity_quote,
+)
 
 
 def _sample_nse_response():
@@ -129,3 +134,87 @@ def test_equity_financials_api_validates_and_caches():
     second = asyncio.run(api.financials(SimpleNamespace(query={"symbol": "MOTHERSON"})))
     assert second.status == 200
     assert calls["n"] == 1
+
+
+def test_normalize_bse_equity_quote():
+    header = {
+        "Cmpname": {"FullN": "FGP Limited", "Group": "XT", "ISIN": "INE512A01016"},
+        "CurrRate": {"LTP": "12.45", "Chg": "0.35", "PcChg": "2.89"},
+        "Header": {"Open": "12.10", "High": "12.75", "Low": "12.00", "PrevClose": "12.10", "W52High": "18.50", "W52Low": "8.20", "Ason": "20 Dec 26 | 15:59"},
+    }
+    trading = {
+        "MktCapFull": "14.80",
+        "MktCapFF": "8.10",
+        "Turnover": "0.25",
+        "TTQ": "20000",
+        "WAP": "12.32",
+        "PE": "22.4",
+        "FaceVal": "10.00",
+        "LowerCktLm": "11.50",
+        "UpperCktLm": "12.70",
+    }
+    q = normalize_bse_equity_quote("FGP", header, trading, scrip_code="500142")
+    assert q["symbol"] == "FGP"
+    assert q["source"] == "BSE"
+    assert q["scripCode"] == "500142"
+    assert q["companyName"] == "FGP Limited"
+    assert q["ltp"] == 12.45
+    assert q["change"] == 0.35
+    assert q["pctChange"] == 2.89
+    assert q["yearHigh"] == 18.5
+    assert q["yearLow"] == 8.2
+    assert q["marketCap"] == 14.8e7
+    assert q["priceBand"] == "11.50-12.70"
+
+
+def test_normalize_yahoo_bse_equity_quote():
+    result = {
+        "price": {
+            "regularMarketPrice": {"raw": 2692.85},
+            "regularMarketChange": {"raw": 79.15},
+            "regularMarketChangePercent": {"raw": 0.03028},
+            "regularMarketOpen": {"raw": 2650.0},
+            "regularMarketDayHigh": {"raw": 2749.0},
+            "regularMarketDayLow": {"raw": 2645.1},
+            "regularMarketPreviousClose": {"raw": 2613.7},
+            "regularMarketVolume": {"raw": 12694423},
+            "regularMarketTime": 1797589799,
+            "shortName": "National Stock Exchange of Ind",
+            "marketCap": {"raw": 6664804106240},
+        },
+        "summaryDetail": {
+            "fiftyTwoWeekHigh": {"raw": 2749.0},
+            "fiftyTwoWeekLow": {"raw": 1640.25},
+            "trailingPE": {"raw": 58.96},
+        },
+        "assetProfile": {
+            "sector": "Financial Services",
+            "industry": "Financial Data & Stock Exchanges",
+        },
+    }
+    q = normalize_yahoo_bse_equity_quote("NSE", result, scrip_code="544937")
+    assert q["symbol"] == "NSE"
+    assert q["source"] == "BSE"
+    assert q["scripCode"] == "544937"
+    assert q["ltp"] == 2692.85
+    assert q["pctChange"] == 3.03
+    assert q["yearHigh"] == 2749.0
+    assert q["yearLow"] == 1640.25
+    assert q["pe"] == 58.96
+    assert q["sector"] == "Financial Services"
+
+
+def test_equity_stock_api_resolves_nse_company_name_alias():
+    seen = []
+
+    def fake_fetch(symbol):
+        seen.append(symbol)
+        return {"symbol": symbol, "ltp": 2692.85, "source": "BSE"}
+
+    api = EquityStockApi(fetcher=fake_fetch, cache_ttl_seconds=60.0)
+    resp = asyncio.run(
+        api.quote(SimpleNamespace(query={"symbol": "National Stock Exchange Of India"}))
+    )
+    assert resp.status == 200
+    assert seen == ["NSE"]
+    assert json.loads(resp.text)["symbol"] == "NSE"

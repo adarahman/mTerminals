@@ -1309,8 +1309,8 @@ class ModalManager {
     const futurePicker = document.getElementById('market-investigation-future');
     const summary = document.getElementById('market-investigation-contract-summary');
     if(summary){
-      summary.hidden = tab !== 'futures';
-      if(tab !== 'futures') summary.textContent = '';
+      summary.hidden = false;
+      if(tab === 'spot') summary.textContent = '';
     }
     if(futurePicker){
       futurePicker.hidden = tab !== 'futures';
@@ -1377,12 +1377,28 @@ class ModalManager {
     app.strikeDetail.selectedStrike = null;
     const title = document.querySelector('#single-strike-detail-modal .oc-modal-title');
     if(title) title.textContent = isStock ? 'Spot Market Depth' : 'Market Investigation';
+    const summary = document.getElementById('market-investigation-contract-summary');
+    const esc = (v) => typeof escapeHtml === 'function' ? escapeHtml(String(v ?? '')) : String(v ?? '');
+    const fmt = (v, dec = 2) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? n.toLocaleString('en-IN', { minimumFractionDigits: dec, maximumFractionDigits: dec }) : '—';
+    };
+    const metric = (label, value) => `<div class="sdr-metric"><span>${esc(label)}</span><strong>${value == null || value === '' ? '—' : esc(value)}</strong></div>`;
+    const renderSpotSummary = (ltpVal = null, asOfText = '') => {
+      if (!summary) return;
+      summary.hidden = false;
+      const ltpNum = Number(ltpVal);
+      const ltpStr = Number.isFinite(ltpNum) && ltpNum > 0 ? `₹${fmt(ltpNum, 2)}` : '—';
+      summary.innerHTML = `<span class="mis-primary">${esc(spotSymbol || '—')} · Spot market depth</span>`
+        + `<span class="mis-spot">Spot LTP ${ltpStr}</span>`
+        + (asOfText ? `<span class="mis-meta">${esc(asOfText)}</span>` : '');
+    };
+    renderSpotSummary(null, '');
     root.replaceChildren();
-    const heading = document.createElement('h3');
-    heading.textContent = (spotSymbol || 'Selected symbol') + ' · Spot market depth';
     const body = document.createElement('div');
+    body.className = 'sdr-empty';
     body.textContent = 'Loading spot depth…';
-    root.append(heading, body);
+    root.append(body);
     const refresh = async () => {
       if(this._marketInvestigationTab !== 'spot' || !body.isConnected) return;
       try{
@@ -1390,14 +1406,36 @@ class ModalManager {
         if(!response.ok) throw new Error('Quote unavailable');
         const quote = await response.json();
         if(!body.isConnected || this._marketInvestigationTab !== 'spot') return;
-        body.replaceChildren();
-        const ltp = document.createElement('p');
-        ltp.textContent = 'Spot LTP · ' + (Number(quote.ltp) > 0 ? '₹' + Number(quote.ltp).toFixed(2) : '—');
-        const depth = document.createElement('div');
-        depth.innerHTML = typeof window.ptRenderMarketDepthHtml === 'function'
-          ? window.ptRenderMarketDepthHtml(quote.depth) : 'Depth unavailable.';
-        body.append(ltp, depth);
-      }catch(error){ if(body.isConnected) body.textContent = 'Spot depth unavailable.'; }
+        const ltpNum = Number(quote.ltp);
+        const asOfText = 'Retrieved ' + new Date().toLocaleTimeString('en-IN');
+        renderSpotSummary(Number.isFinite(ltpNum) && ltpNum > 0 ? ltpNum : null, asOfText);
+        const depth = typeof window.ptNormalizeDepth === 'function'
+          ? window.ptNormalizeDepth(quote.depth, quote.depth)
+          : null;
+        const spread = depth && depth.bidPrice != null && depth.askPrice != null ? Math.max(0, depth.askPrice - depth.bidPrice) : null;
+        const spreadPct = spread != null && ltpNum > 0 ? (spread / ltpNum) * 100 : null;
+        const totBid = depth && depth.totalBidQty != null ? depth.totalBidQty : (depth?.buy || []).reduce((s, r) => s + (r.qty || 0), 0);
+        const totAsk = depth && depth.totalAskQty != null ? depth.totalAskQty : (depth?.sell || []).reduce((s, r) => s + (r.qty || 0), 0);
+        const totalBook = totBid + totAsk;
+        const bidShare = totalBook > 0 ? Math.round((totBid / totalBook) * 100) : null;
+        const bookBias = bidShare == null ? '—' : bidShare >= 58 ? 'Buyer-heavy book' : bidShare <= 42 ? 'Seller-heavy book' : 'Balanced book';
+        const depthHtml = typeof window.ptRenderMarketDepthHtml === 'function'
+          ? window.ptRenderMarketDepthHtml(depth, { compact: false })
+          : '<div class="mt-depth-empty">Depth unavailable.</div>';
+        body.className = '';
+        body.innerHTML = `<section class="sdr-section"><h3>Market Depth <span class="sdr-qualifier">Top-5 bid / ask &amp; order-book imbalance</span></h3>`
+          + `<div class="sdr-grid sdr-grid-4" style="margin-bottom:10px;">`
+          + metric('Best Bid', depth && depth.bidPrice != null ? `₹${fmt(depth.bidPrice, 2)}${depth.bidQty ? ` × ${fmt(depth.bidQty, 0)}` : ''}` : null)
+          + metric('Best Ask', depth && depth.askPrice != null ? `₹${fmt(depth.askPrice, 2)}${depth.askQty ? ` × ${fmt(depth.askQty, 0)}` : ''}` : null)
+          + metric('Bid / Ask Spread', spread != null ? `₹${fmt(spread, 2)}${spreadPct != null ? ` (${fmt(spreadPct, 3)}%)` : ''}` : null)
+          + metric('Order Book Read', bidShare != null ? `${bidShare}% Bid · ${bookBias}` : bookBias)
+          + `</div>${depthHtml}</section>`;
+      }catch(error){
+        if(body.isConnected){
+          body.className = 'sdr-empty';
+          body.textContent = 'Spot depth unavailable.';
+        }
+      }
     };
     refresh();
     clearInterval(this._marketSpotTimer);

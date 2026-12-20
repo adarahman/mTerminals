@@ -44,13 +44,27 @@ class StrikeDetailReportView {
     const peIv = row.peIV != null ? row.peIV : (greek && greek.iv != null ? greek.iv * 100 : null);
     const context = this._institutionalContext(d, row, n, atm);
 
+    const inlineSummary = document.getElementById('market-investigation-contract-summary');
+    if (inlineSummary) {
+      inlineSummary.hidden = false;
+      inlineSummary.innerHTML = `<span class="mis-primary">${this._escape(d.symbol || '—')} · ${this._escape(d.expiry || '—')}</span>`
+        + `<span class="mis-strike">Strike ${this._fmt(n, 0)}</span>`
+        + `<span class="mis-meta">${this._escape(moneyness)}${atm === n ? ' · ATM' : ''}</span>`
+        + `<span class="mis-feed">${this._escape(feedLabel)}</span>`
+        + `<span class="mis-meta">Timestamp ${this._escape(asOf)}</span>`
+        + `<span class="mis-spot">Spot ${this._fmt(spot, 2)}</span>`;
+    }
+
     root.innerHTML = `
-      <header class="sdr-hero" aria-labelledby="sdr-report-title">
+      ${inlineSummary ? '' : `<header class="sdr-hero" aria-labelledby="sdr-report-title">
         <div><div class="sdr-kicker">${this._escape(d.symbol || '—')} · ${this._escape(d.expiry || '—')}</div>
           <h2 id="sdr-report-title">Strike ${this._fmt(n, 0)}</h2><div class="sdr-sub">${moneyness}${atm === n ? ' · ATM' : ''}</div></div>
         <div class="sdr-live"><strong>${this._escape(feedLabel)}</strong><span>Timestamp ${this._escape(asOf)}</span><span>Spot ${this._fmt(spot, 2)}</span></div>
-      </header>
+      </header>`}
       ${feedQualification ? `<div class="sdr-feed-note" role="status">${this._escape(feedQualification)}</div>` : ''}
+      <section class="sdr-section"><h3>Market Depth <span class="sdr-qualifier">Top-5 bid / ask</span></h3><div class="sdr-legs">
+        ${this._depthLeg('CALL', row, 'ce')}${this._depthLeg('PUT', row, 'pe')}
+      </div></section>
       <section class="sdr-section"><h3>Strike Summary</h3><div class="sdr-grid sdr-grid-4">
         ${this._metric('Call state', row.ceSignal)}${this._metric('Put state', row.peSignal)}
         ${this._metric('Strike PCR', row.ceOI ? row.peOI / row.ceOI : null, 2)}
@@ -68,9 +82,6 @@ class StrikeDetailReportView {
       </div>${context.summary ? `<p class="sdr-why">${this._escape(context.summary)}</p>` : ''}</section>
       <section class="sdr-section"><h3>Positioning</h3><div class="sdr-legs">
         ${this._leg('CALL', row, 'ce', ceIv, d)}${this._leg('PUT', row, 'pe', peIv, d)}
-      </div></section>
-      <section class="sdr-section"><h3>Market Depth <span class="sdr-qualifier">Top-5 bid / ask</span></h3><div class="sdr-legs">
-        ${this._depthLeg('CALL', row, 'ce')}${this._depthLeg('PUT', row, 'pe')}
       </div></section>
       <section class="sdr-section"><h3>Greeks <span class="sdr-qualifier">Live enrichment</span></h3><div class="sdr-legs">
         ${this._greekLeg('CALL', greek, 'c', ceIv)}${this._greekLeg('PUT', greek, 'p', peIv)}

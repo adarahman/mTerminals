@@ -47,6 +47,7 @@ class EquityStockView {
     this.pollIntervalMs = 15000;
     this._symbolsLoaded = false;
     this._symbols = [...EQUITY_QUICK_PICKS];
+    this._searchSymbols = [...EQUITY_QUICK_PICKS];
     this.chartRange = '5m';
     this.chartTwoCol = false;
     this.chartSecondaryRange = '1d';
@@ -68,6 +69,7 @@ class EquityStockView {
     this._chartSecondaryResizeObserver = null;
     this._chartLastRenderArgs = null;
     this._chartSecondaryLastRenderArgs = null;
+    this._lastLtpBySymbol = new Map();
   }
 
   _getIndexEntries() {
@@ -130,9 +132,10 @@ class EquityStockView {
 
   _getDatalistSymbols() {
     const { indices, stocks } = this._getSymbolGroups();
+    const allStocks = Array.from(new Set([...(this._searchSymbols || []), ...stocks])).sort();
     if (this.subFilter === 'indices') return indices;
-    if (this.subFilter === 'stocks') return stocks;
-    return Array.from(new Set([...indices, ...stocks]));
+    if (this.subFilter === 'stocks') return allStocks;
+    return Array.from(new Set([...indices, ...allStocks]));
   }
 
   _renderSymbolSelectOptions(active) {
@@ -354,7 +357,11 @@ class EquityStockView {
 
   _getChartSymbol(symbol = this.symbol) {
     const sym = String(symbol || '').trim().toUpperCase();
-    return EQUITY_INDEX_ANALYSIS_ALIAS[sym] || sym;
+    if (EQUITY_INDEX_ANALYSIS_ALIAS[sym]) return EQUITY_INDEX_ANALYSIS_ALIAS[sym];
+    if (sym === this.symbol && this.latestQuote && this.latestQuote.symbol && this._lastRequestedSymbol === sym) {
+      return String(this.latestQuote.symbol).trim().toUpperCase();
+    }
+    return sym;
   }
 
   setChartRange(range) {
@@ -849,20 +856,29 @@ class EquityStockView {
     if (this._symbolsLoaded) return;
     this._symbolsLoaded = true;
     try {
-      const response = await fetch('/api/symbols', { cache: 'no-store' });
-      if (!response.ok) return;
-      const list = await response.json();
-      if (Array.isArray(list) && list.length) {
-        const merged = Array.from(new Set([...EQUITY_QUICK_PICKS, ...list.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)])).sort();
-        this._symbols = merged;
-        const datalist = document.getElementById('eqs-symbol-options');
-        if (datalist) {
-          datalist.innerHTML = this._getDatalistSymbols().map((s) => `<option value="${this._escape(s)}"></option>`).join('');
+      const [fnoResp, eqResp] = await Promise.all([
+        fetch('/api/symbols', { cache: 'no-store' }).catch(() => null),
+        fetch('/api/symbols?scope=equity', { cache: 'no-store' }).catch(() => null),
+      ]);
+      if (fnoResp && fnoResp.ok) {
+        const list = await fnoResp.json();
+        if (Array.isArray(list) && list.length) {
+          this._symbols = Array.from(new Set([...EQUITY_QUICK_PICKS, ...list.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)])).sort();
         }
-        const select = document.getElementById('eqs-symbol-select');
-        if (select) {
-          select.innerHTML = this._renderSymbolSelectOptions(this.symbol);
+      }
+      if (eqResp && eqResp.ok) {
+        const eqList = await eqResp.json();
+        if (Array.isArray(eqList) && eqList.length) {
+          this._searchSymbols = Array.from(new Set([...this._symbols, ...eqList.map((s) => String(s || '').trim().toUpperCase()).filter(Boolean)])).sort();
         }
+      }
+      const datalist = document.getElementById('eqs-symbol-options');
+      if (datalist) {
+        datalist.innerHTML = this._getDatalistSymbols().map((s) => `<option value="${this._escape(s)}"></option>`).join('');
+      }
+      const select = document.getElementById('eqs-symbol-select');
+      if (select) {
+        select.innerHTML = this._renderSymbolSelectOptions(this.symbol);
       }
     } catch (_) {}
   }
@@ -964,6 +980,14 @@ class EquityStockView {
         throw new Error(payload?.error || `Equity quote failed (${response.status}).`);
       }
       this.latestQuote = payload;
+      this._lastRequestedSymbol = target;
+      if (payload && payload.symbol && String(payload.symbol).trim().toUpperCase() !== target) {
+        const canonical = String(payload.symbol).trim().toUpperCase();
+        this.symbol = canonical;
+        this._lastRequestedSymbol = canonical;
+        window.stockActiveSymbol = EQUITY_INDEX_ANALYSIS_ALIAS[canonical] || canonical;
+        try { localStorage.setItem('dashboard.cashEquitySymbol', canonical); } catch (_) {}
+      }
       this.lastError = '';
       this.render(payload);
     } catch (error) {
@@ -1002,6 +1026,14 @@ class EquityStockView {
     const symbolSelectOptions = this._renderSymbolSelectOptions(sym);
     const heroLtp = isIndex ? Number(idxSnap?.last) : ltp;
     const hasHeroLtp = Number.isFinite(heroLtp) && heroLtp > 0;
+    let ltpFlashCls = '';
+    if (hasHeroLtp) {
+      const prevLtp = this._lastLtpBySymbol?.get(sym);
+      if (Number.isFinite(prevLtp) && prevLtp > 0 && heroLtp !== prevLtp) {
+        ltpFlashCls = heroLtp > prevLtp ? ' tick-flash-up' : ' tick-flash-down';
+      }
+      this._lastLtpBySymbol?.set(sym, heroLtp);
+    }
     const heroPct = isIndex ? Number(idxSnap?.percentChange) : pct;
     const heroChgCls = Number.isFinite(heroPct) ? (heroPct > 0 ? 'eqs-pos' : heroPct < 0 ? 'eqs-neg' : 'eqs-neu') : 'eqs-neu';
     const chartCardHtml = this._renderChartCardHtml(sym, isIndex, isIndex
@@ -1057,9 +1089,11 @@ class EquityStockView {
           </div>
         </div>
         <div class="eqs-hero-right">
-          <span class="eqs-ltp">${hasHeroLtp ? `${isIndex ? '' : '₹'}${this._escape(this._fmtNum(heroLtp))}` : '—'}</span>
+          ${!isIndex
+            ? `<span class="eqs-ltp${ltpFlashCls}" role="button" tabindex="0" aria-label="Open ${this._escape(sym)} spot investigation" title="Click to open ${this._escape(sym)} spot investigation" onclick="window.openMarketInvestigation?.('spot')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();window.openMarketInvestigation?.('spot');}">${hasHeroLtp ? `₹${this._escape(this._fmtNum(heroLtp))}` : '—'}</span>`
+            : `<span class="eqs-ltp${ltpFlashCls}">${hasHeroLtp ? this._escape(this._fmtNum(heroLtp)) : '—'}</span>`}
           <span class="eqs-chg ${heroChgCls}">${isIndex ? (Number.isFinite(heroPct) ? `${heroPct >= 0 ? '+' : ''}${heroPct.toFixed(2)}%` : '—') : (Number.isFinite(chg) && Number.isFinite(pct) ? `${chg >= 0 ? '+' : ''}${this._fmtNum(chg)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)` : '—')}</span>
-          <span class="eqs-updated">${isIndex ? 'NSE Index Snapshot' : (q.lastUpdated ? `As of ${this._escape(q.lastUpdated)}${q.stale ? ' · cached' : ''}` : 'NSE Cash Equity')} ${!isIndex ? '<button type="button" class="eqs-btn eqs-bidask-btn" onclick="window.openMarketInvestigation?.(\'spot\')" title="Open Top-5 Spot Bid / Ask depth">Bid / Ask</button> ' : ''}<button type="button" class="eqs-btn" onclick="window.equityStockView?.refresh(true)">Refresh</button></span>
+          <span class="eqs-updated">${isIndex ? 'NSE Index Snapshot' : (q.lastUpdated ? `As of ${this._escape(q.lastUpdated)}${q.source === 'BSE' ? ' · BSE' : ''}${q.stale ? ' · cached' : ''}` : (q.source === 'BSE' ? 'BSE Cash Equity' : 'NSE Cash Equity'))} <button type="button" class="eqs-btn" onclick="window.equityStockView?.refresh(true)">Refresh</button></span>
         </div>
       </div>
       <div class="eqs-tabs-row">

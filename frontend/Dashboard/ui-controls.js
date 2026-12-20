@@ -369,7 +369,7 @@ class UiControls {
     chain: [],
     analytics: this.analyticsSegment && this.analyticsSegment !== 'overview'
       ? [this.analyticsSegment]
-      : [],
+      : ['flow', 'institutional', 'advanced', 'validation'],
     trade: []
   };
 

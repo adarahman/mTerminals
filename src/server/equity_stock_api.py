@@ -14,7 +14,18 @@ from aiohttp import web
 
 logger = logging.getLogger(__name__)
 
-_EQUITY_SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9 &._'-]{0,31}$")
+_EQUITY_SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9 &._'-]{0,63}$")
+_EQUITY_NAME_ALIASES: dict[str, str] = {
+    "NATIONAL STOCK EXCHANGE OF INDIA": "NSE",
+    "NATIONAL STOCK EXCHANGE OF INDIA LTD": "NSE",
+    "NATIONAL STOCK EXCHANGE OF INDIA LIMITED": "NSE",
+    "NATIONAL STOCK EXCHANGE": "NSE",
+}
+
+
+def _resolve_equity_symbol(raw: str) -> str:
+    sym = _clean_text(raw).upper()
+    return _EQUITY_NAME_ALIASES.get(sym, sym)
 CACHE_TTL_SECONDS = 10.0
 FINANCIALS_CACHE_TTL_SECONDS = 300.0
 _YAHOO_CRUMB_CACHE: dict[str, Any] = {"crumb": None, "session": None, "ts": 0.0}
@@ -261,16 +272,7 @@ def _fetch_yahoo_timeseries_fallback(session: Any, ticker: str, is_quarterly: bo
     }
 
 
-def fetch_equity_financials(symbol: str) -> dict[str, Any] | None:
-    """Fetch simplified equity financials from Yahoo Finance + NSE corp info."""
-    ticker = symbol if symbol.endswith((".NS", ".BO")) else f"{symbol}.NS"
-    session, crumb = _get_yahoo_session_and_crumb()
-    modules = (
-        "summaryDetail,defaultKeyStatistics,financialData,calendarEvents,"
-        "incomeStatementHistory,incomeStatementHistoryQuarterly,"
-        "balanceSheetHistory,balanceSheetHistoryQuarterly,"
-        "cashflowStatementHistory,cashflowStatementHistoryQuarterly"
-    )
+def _fetch_yahoo_quote_summary(session: Any, crumb: str, ticker: str, modules: str):
     resp = session.get(
         f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{quote(ticker, safe='')}",
         params={"crumb": crumb, "modules": modules},
@@ -285,11 +287,39 @@ def fetch_equity_financials(symbol: str) -> dict[str, Any] | None:
             timeout=10,
         )
     if resp.status_code != 200:
-        return None
+        return None, session, crumb
     results = (resp.json() or {}).get("quoteSummary", {}).get("result") or []
-    if not results:
+    return (results[0] if results else None), session, crumb
+
+
+def fetch_equity_financials(symbol: str) -> dict[str, Any] | None:
+    """Fetch simplified equity financials from Yahoo Finance (.NS, falling back to .BO) + NSE corp info."""
+    sym = _clean_text(symbol).upper()
+    if sym.endswith((".NS", ".BO")):
+        candidates = [sym]
+    elif re.fullmatch(r"5\d{5}", sym):
+        mapped = _lookup_bse_symbol_for_code(sym)
+        if not mapped:
+            return None
+        candidates = [f"{mapped}.BO"]
+    else:
+        candidates = [f"{sym}.NS", f"{sym}.BO"]
+    session, crumb = _get_yahoo_session_and_crumb()
+    modules = (
+        "summaryDetail,defaultKeyStatistics,financialData,calendarEvents,"
+        "incomeStatementHistory,incomeStatementHistoryQuarterly,"
+        "balanceSheetHistory,balanceSheetHistoryQuarterly,"
+        "cashflowStatementHistory,cashflowStatementHistoryQuarterly"
+    )
+    r = None
+    ticker = candidates[0]
+    for cand in candidates:
+        r, session, crumb = _fetch_yahoo_quote_summary(session, crumb, cand, modules)
+        if r is not None:
+            ticker = cand
+            break
+    if r is None:
         return None
-    r = results[0]
     sd = r.get("summaryDetail") or {}
     fd = r.get("financialData") or {}
     ks = r.get("defaultKeyStatistics") or {}
@@ -327,7 +357,11 @@ def fetch_equity_financials(symbol: str) -> dict[str, Any] | None:
         for i, p in enumerate(chart_src.get("periods", []))
     ]
 
-    nse_extras = _fetch_nse_corp_extras(symbol)
+    nse_extras = (
+        _fetch_nse_corp_extras(symbol)
+        if ticker.endswith(".NS")
+        else {"recentDividends": [], "shareholding": None}
+    )
 
     def _pct(val: float | None) -> float | None:
         return round(val * 100.0, 2) if val is not None else None
@@ -456,6 +490,309 @@ def normalize_nse_equity_quote(symbol: str, payload: dict[str, Any] | None) -> d
     }
 
 
+_BSE_SCRIP_MAP_CACHE: dict[str, Any] = {"mtime": None, "map": None}
+
+
+def _clean_bse_num(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    text = str(value).strip().replace(",", "").replace("%", "")
+    if text in ("", "-", "—", "NA", "N/A", "null", "None"):
+        return None
+    return _num(text)
+
+
+def _lookup_bse_scrip_code(symbol: str) -> str | None:
+    """Resolve a BSE equity symbol (or 6-digit scrip code) to its BSE scripcode."""
+    sym = _clean_text(symbol).upper()
+    if not sym:
+        return None
+    if re.fullmatch(r"5\d{5}", sym):
+        return sym
+    try:
+        from brokers.smartapi.client import _load_scrip_master, _scrip_indexes
+
+        if not _scrip_indexes.get("equity_bse"):
+            _load_scrip_master()
+        info = (_scrip_indexes.get("equity_bse") or {}).get(sym)
+        if info and info.get("token"):
+            return str(info["token"])
+    except Exception:
+        pass
+
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    bse_file = root / "BSE_symbols.txt"
+    try:
+        if bse_file.exists():
+            mtime = bse_file.stat().st_mtime
+            if _BSE_SCRIP_MAP_CACHE["map"] is None or _BSE_SCRIP_MAP_CACHE["mtime"] != mtime:
+                mapping: dict[str, str] = {}
+                with bse_file.open(encoding="utf-8", errors="ignore") as fh:
+                    next(fh, None)  # header
+                    for line in fh:
+                        parts = line.strip().split(",")
+                        if len(parts) < 5:
+                            continue
+                        exch, token, _lot, sym_col, ts_col = parts[:5]
+                        if exch.strip().upper() != "BSE":
+                            continue
+                        tok = token.strip()
+                        if not re.fullmatch(r"5\d{5}", tok):
+                            continue
+                        for key in (sym_col.strip().upper(), ts_col.strip().upper()):
+                            if key:
+                                mapping.setdefault(key, tok)
+                _BSE_SCRIP_MAP_CACHE["mtime"] = mtime
+                _BSE_SCRIP_MAP_CACHE["map"] = mapping
+            return (_BSE_SCRIP_MAP_CACHE["map"] or {}).get(sym)
+    except OSError:
+        pass
+    return None
+
+
+def normalize_bse_equity_quote(
+    symbol: str,
+    header_payload: dict[str, Any] | None,
+    trading_payload: dict[str, Any] | None = None,
+    *,
+    scrip_code: str = "",
+) -> dict[str, Any] | None:
+    """Normalize BSE getScripHeaderData/w + StockTrading/w payloads to the shared quote shape."""
+    if not isinstance(header_payload, dict):
+        return None
+    curr = header_payload.get("CurrRate") if isinstance(header_payload.get("CurrRate"), dict) else {}
+    hdr = header_payload.get("Header") if isinstance(header_payload.get("Header"), dict) else {}
+    cmp_info = header_payload.get("Cmpname") if isinstance(header_payload.get("Cmpname"), dict) else {}
+    tr = trading_payload if isinstance(trading_payload, dict) else {}
+
+    ltp = _clean_bse_num(curr.get("LTP") or hdr.get("LTP") or tr.get("LTP"))
+    if ltp is None or ltp <= 0:
+        return None
+
+    prev_close = _clean_bse_num(hdr.get("PrevClose") or tr.get("PrevClose"))
+    chg = _clean_bse_num(curr.get("Chg"))
+    pct = _clean_bse_num(curr.get("PcChg"))
+    if chg is None and prev_close:
+        chg = round(ltp - prev_close, 2)
+    if pct is None and prev_close:
+        pct = round(((ltp - prev_close) / prev_close) * 100.0, 2)
+
+    low_band = _clean_bse_num(tr.get("LowerCktLm"))
+    high_band = _clean_bse_num(tr.get("UpperCktLm"))
+    price_band = f"{low_band:.2f}-{high_band:.2f}" if low_band and high_band else ""
+
+    mkt_cap_cr = _clean_bse_num(tr.get("MktCapFull"))
+    ff_cap_cr = _clean_bse_num(tr.get("MktCapFF"))
+    turnover_cr = _clean_bse_num(tr.get("Turnover"))
+
+    # NSE returns Market Cap / FFMC / Traded Value in raw INR; the UI divides by 1e7 for Cr.
+    def _from_cr(val: float | None) -> float | None:
+        return val * _CR if val is not None else None
+
+    vol = _clean_bse_num(tr.get("TTQ") or tr.get("Volume"))
+    group = _clean_text(cmp_info.get("Group") or hdr.get("Group"))
+    index_name = _clean_text(cmp_info.get("Index") or hdr.get("Index"))
+    company = _clean_text(cmp_info.get("FullN") or cmp_info.get("ShortN") or symbol)
+    as_on = _clean_text(hdr.get("Ason") or curr.get("Time"))
+    sym_out = _clean_text(cmp_info.get("SEOUrl") or hdr.get("Symbol") or symbol).upper()
+    if not sym_out or "/" in sym_out or " " in sym_out:
+        sym_out = _clean_text(symbol).upper()
+
+    return {
+        "symbol": _clean_text(symbol).upper(),
+        "companyName": company,
+        "isin": _clean_text(cmp_info.get("ISIN") or hdr.get("ISIN")),
+        "series": group or "BSE",
+        "macro": "",
+        "sector": _clean_text(cmp_info.get("Category") or tr.get("Industry")),
+        "industry": _clean_text(tr.get("Industry") or cmp_info.get("Category")),
+        "basicIndustry": "",
+        "index": index_name or (f"BSE {scrip_code}" if scrip_code else "BSE"),
+        "ltp": round(ltp, 2),
+        "change": round(chg, 2) if chg is not None else None,
+        "pctChange": round(pct, 2) if pct is not None else None,
+        "open": _clean_bse_num(hdr.get("Open") or tr.get("Open")),
+        "high": _clean_bse_num(hdr.get("High") or tr.get("High")),
+        "low": _clean_bse_num(hdr.get("Low") or tr.get("Low")),
+        "prevClose": prev_close,
+        "vwap": _clean_bse_num(tr.get("WAP")),
+        "yearHigh": _clean_bse_num(hdr.get("W52High") or tr.get("FiftyTwoWkHigh_adj") or tr.get("FiftyTwoWkHigh")),
+        "yearLow": _clean_bse_num(hdr.get("W52Low") or tr.get("FiftyTwoWkLow_adj") or tr.get("FiftyTwoWkLow")),
+        "yearHighDate": _clean_text(tr.get("FiftyTwoWkHigh_adjDt") or tr.get("FiftyTwoWkHighDt")),
+        "yearLowDate": _clean_text(tr.get("FiftyTwoWkLow_adjDt") or tr.get("FiftyTwoWkLowDt")),
+        "priceBand": price_band,
+        "dailyVol": None,
+        "annualVol": None,
+        "volume": vol,
+        "tradedValue": _from_cr(turnover_cr),
+        "marketCap": _from_cr(mkt_cap_cr),
+        "freeFloatCap": _from_cr(ff_cap_cr),
+        "deliveryQty": _clean_bse_num(tr.get("DelivQty")),
+        "deliveryPct": _clean_bse_num(tr.get("DelivPer")),
+        "faceValue": _clean_bse_num(tr.get("FaceVal") or cmp_info.get("FaceVal")),
+        "impactCost": None,
+        "applicableMargin": None,
+        "pe": _clean_bse_num(tr.get("PE")),
+        "sectorPe": None,
+        "lastUpdated": as_on,
+        "source": "BSE",
+        "scripCode": scrip_code,
+        "stale": False,
+    }
+
+
+def _lookup_bse_symbol_for_code(scrip_code: str) -> str | None:
+    """Resolve a 6-digit BSE scrip code (e.g. '544937') to its BSE symbol ('NSE')."""
+    code = _clean_text(scrip_code)
+    if not re.fullmatch(r"5\d{5}", code):
+        return None
+    from pathlib import Path
+
+    bse_file = Path(__file__).resolve().parents[2] / "BSE_symbols.txt"
+    try:
+        if bse_file.exists():
+            with bse_file.open(encoding="utf-8", errors="ignore") as fh:
+                next(fh, None)
+                for line in fh:
+                    parts = line.strip().split(",")
+                    if len(parts) >= 5 and parts[0].strip().upper() == "BSE" and parts[1].strip() == code:
+                        return parts[3].strip().upper() or parts[4].strip().upper() or None
+    except OSError:
+        pass
+    return None
+
+
+def normalize_yahoo_bse_equity_quote(
+    symbol: str,
+    result: dict[str, Any] | None,
+    *,
+    scrip_code: str = "",
+) -> dict[str, Any] | None:
+    """Normalize Yahoo Finance quoteSummary (.BO) response into the shared equity quote shape."""
+    if not isinstance(result, dict):
+        return None
+    price = result.get("price") if isinstance(result.get("price"), dict) else {}
+    sd = result.get("summaryDetail") if isinstance(result.get("summaryDetail"), dict) else {}
+    ap = result.get("assetProfile") if isinstance(result.get("assetProfile"), dict) else {}
+
+    ltp = _raw(price, "regularMarketPrice")
+    if ltp is None or ltp <= 0:
+        return None
+
+    pct_raw = _raw(price, "regularMarketChangePercent")
+    pct_change = round(pct_raw * 100.0, 2) if pct_raw is not None else None
+    chg = _raw(price, "regularMarketChange")
+    vol = _raw(price, "regularMarketVolume") or _raw(sd, "regularMarketVolume")
+    traded_value = round(vol * ltp, 2) if vol is not None and vol > 0 else None
+    ts_raw = _raw(price, "regularMarketTime")
+    last_updated = ""
+    if ts_raw is not None and ts_raw > 0:
+        try:
+            from datetime import datetime
+            from zoneinfo import ZoneInfo
+
+            dt = datetime.fromtimestamp(ts_raw, tz=ZoneInfo("Asia/Kolkata"))
+            last_updated = dt.strftime("%d-%b-%Y %H:%M:%S")
+        except Exception:
+            last_updated = ""
+
+    return {
+        "symbol": _clean_text(symbol).upper(),
+        "companyName": _clean_text(price.get("longName") or price.get("shortName") or symbol),
+        "isin": "",
+        "series": "BSE",
+        "macro": "",
+        "sector": _clean_text(ap.get("sector")),
+        "industry": _clean_text(ap.get("industry")),
+        "basicIndustry": "",
+        "index": f"BSE {scrip_code}" if scrip_code else "BSE",
+        "ltp": round(ltp, 2),
+        "change": round(chg, 2) if chg is not None else None,
+        "pctChange": pct_change,
+        "open": _raw(price, "regularMarketOpen") or _raw(sd, "open"),
+        "high": _raw(price, "regularMarketDayHigh") or _raw(sd, "dayHigh"),
+        "low": _raw(price, "regularMarketDayLow") or _raw(sd, "dayLow"),
+        "prevClose": _raw(price, "regularMarketPreviousClose") or _raw(sd, "previousClose"),
+        "vwap": None,
+        "yearHigh": _raw(sd, "fiftyTwoWeekHigh"),
+        "yearLow": _raw(sd, "fiftyTwoWeekLow"),
+        "yearHighDate": "",
+        "yearLowDate": "",
+        "priceBand": "",
+        "dailyVol": None,
+        "annualVol": None,
+        "volume": vol,
+        "tradedValue": traded_value,
+        "marketCap": _raw(price, "marketCap") or _raw(sd, "marketCap"),
+        "freeFloatCap": None,
+        "deliveryQty": None,
+        "deliveryPct": None,
+        "faceValue": None,
+        "impactCost": None,
+        "applicableMargin": None,
+        "pe": _raw(sd, "trailingPE"),
+        "sectorPe": None,
+        "lastUpdated": last_updated,
+        "source": "BSE",
+        "scripCode": scrip_code,
+        "stale": False,
+    }
+
+
+def fetch_yahoo_bse_equity_quote(symbol: str, *, scrip_code: str = "") -> dict[str, Any] | None:
+    """Fallback BSE equity quote via Yahoo Finance (.BO) when api.bseindia.com rejects requests (e.g. 403)."""
+    sym = _clean_text(symbol).upper()
+    if sym.endswith(".BO"):
+        ticker = sym
+        base_sym = sym[:-3]
+    elif re.fullmatch(r"5\d{5}", sym):
+        scrip_code = scrip_code or sym
+        mapped = _lookup_bse_symbol_for_code(sym)
+        if not mapped:
+            return None
+        base_sym = mapped
+        ticker = f"{mapped}.BO"
+    else:
+        base_sym = sym
+        ticker = f"{sym}.BO"
+        scrip_code = scrip_code or (_lookup_bse_scrip_code(sym) or "")
+
+    session, crumb = _get_yahoo_session_and_crumb()
+    result, _session, _crumb = _fetch_yahoo_quote_summary(
+        session, crumb, ticker, "price,summaryDetail,assetProfile"
+    )
+    if result is None:
+        return None
+    return normalize_yahoo_bse_equity_quote(base_sym, result, scrip_code=scrip_code)
+
+
+def fetch_bse_equity_quote(symbol: str) -> dict[str, Any] | None:
+    """Fetch cash equity quote from BSE India APIs, falling back to Yahoo (.BO) if blocked."""
+    from market.providers.nse_bse_client import bse_request
+
+    scrip_code = _lookup_bse_scrip_code(symbol)
+    if scrip_code:
+        header = bse_request(
+            "https://api.bseindia.com/BseIndiaAPI/api/getScripHeaderData/w",
+            params={"Debtflag": "", "scripcode": scrip_code, "seriesid": ""},
+        )
+        if header:
+            trading = bse_request(
+                "https://api.bseindia.com/BseIndiaAPI/api/StockTrading/w",
+                params={"scripcode": scrip_code},
+            )
+            normalized = normalize_bse_equity_quote(symbol, header, trading, scrip_code=scrip_code)
+            if normalized is not None:
+                return normalized
+    try:
+        return fetch_yahoo_bse_equity_quote(symbol, scrip_code=scrip_code or "")
+    except Exception as exc:
+        logger.warning("Yahoo .BO equity quote fallback failed for %s: %s", symbol, exc)
+        return None
+
+
 def fetch_nse_equity_quote(symbol: str) -> dict[str, Any] | None:
     """Fetch cash equity quote & fundamentals from NSE NextApi."""
     from market.providers.nse_bse_client import _cache_bust, nse_request
@@ -470,6 +807,17 @@ def fetch_nse_equity_quote(symbol: str) -> dict[str, Any] | None:
     return normalize_nse_equity_quote(symbol, raw)
 
 
+def fetch_equity_quote(symbol: str) -> dict[str, Any] | None:
+    """Fetch cash equity quote from NSE first, falling back to BSE (direct API or Yahoo .BO)."""
+    sym = _clean_text(symbol).upper()
+    if sym.endswith(".BO") or re.fullmatch(r"5\d{5}", sym):
+        return fetch_bse_equity_quote(sym)
+    nse = fetch_nse_equity_quote(sym)
+    if nse is not None:
+        return nse
+    return fetch_bse_equity_quote(sym)
+
+
 class EquityStockApi:
     """Serve cached cash-equity stock quotes and fundamentals."""
 
@@ -481,7 +829,7 @@ class EquityStockApi:
         cache_ttl_seconds: float = CACHE_TTL_SECONDS,
         financials_cache_ttl_seconds: float = FINANCIALS_CACHE_TTL_SECONDS,
     ) -> None:
-        self._fetcher = fetcher or fetch_nse_equity_quote
+        self._fetcher = fetcher or fetch_equity_quote
         self._financials_fetcher = financials_fetcher or fetch_equity_financials
         self._cache_ttl = float(cache_ttl_seconds)
         self._financials_cache_ttl = float(financials_cache_ttl_seconds)
@@ -489,7 +837,7 @@ class EquityStockApi:
         self._financials_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 
     async def financials(self, request) -> web.Response:
-        symbol = _clean_text(request.query.get("symbol") or "RELIANCE").upper()
+        symbol = _resolve_equity_symbol(request.query.get("symbol") or "RELIANCE")
         if not symbol or not _EQUITY_SYMBOL_RE.match(symbol):
             return web.json_response({"error": "Invalid equity symbol."}, status=400)
 
@@ -516,7 +864,7 @@ class EquityStockApi:
         return web.json_response(payload)
 
     async def quote(self, request) -> web.Response:
-        symbol = _clean_text(request.query.get("symbol") or "RELIANCE").upper()
+        symbol = _resolve_equity_symbol(request.query.get("symbol") or "RELIANCE")
         if not symbol or not _EQUITY_SYMBOL_RE.match(symbol):
             return web.json_response({"error": "Invalid equity symbol."}, status=400)
 

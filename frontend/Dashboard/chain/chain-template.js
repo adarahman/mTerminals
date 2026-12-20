@@ -219,10 +219,16 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
     && spotDisplay.cas.reason !== 'outside_cas_window';
   const casCoverage = spotDisplay.cas?.coverage || {};
   const casCoverageLabel = `${Number(casCoverage.available) || 0}/${Number(casCoverage.total) || 0} constituents received`;
-  const spotChartTitle = casTitle
-    ? `${casTitle} · Click to open ${activeSymbol} live chart`
-    : `Click to open ${activeSymbol} live chart`;
-  const spotChartTrigger = `role="button" tabindex="0" aria-label="Open ${escapeHtml(activeSymbol)} price chart" title="${escapeHtml(spotChartTitle)}" onclick="openPriceChartModal()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openPriceChartModal();}"`;
+  const spotChartTitle = mode === 'currency'
+    ? (casTitle ? `${casTitle} · Click to open ${activeSymbol} live chart` : `Click to open ${activeSymbol} live chart`)
+    : mode === 'commodity'
+      ? (casTitle ? `${casTitle} · Click to open ${activeSymbol} futures investigation` : `Click to open ${activeSymbol} futures investigation`)
+      : (casTitle ? `${casTitle} · Click to open ${activeSymbol} investigation window` : `Click to open ${activeSymbol} investigation window`);
+  const spotChartTrigger = mode === 'currency'
+    ? `role="button" tabindex="0" aria-label="Open ${escapeHtml(activeSymbol)} price chart" title="${escapeHtml(spotChartTitle)}" onclick="openPriceChartModal()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openPriceChartModal();}"`
+    : mode === 'commodity'
+      ? `role="button" tabindex="0" aria-label="Open ${escapeHtml(activeSymbol)} futures investigation" title="${escapeHtml(spotChartTitle)}" onclick="openFuturesDetailReportModal()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openFuturesDetailReportModal();}"`
+      : `role="button" tabindex="0" aria-label="Open ${escapeHtml(activeSymbol)} spot investigation" title="${escapeHtml(spotChartTitle)}" onclick="openMarketInvestigation('spot')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openMarketInvestigation('spot');}"`;
   const dataSources = Array.isArray(d.dataSources) ? d.dataSources : [];
   const activeDataSource = dataSources.find(source => source.id === d.dataSource)
     || dataSources.find(source => source.active)
@@ -332,7 +338,7 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
         </div>
         <div class="commodity-topbar-quote">
           <div class="commodity-topbar-price-row" ${spotChartTrigger}><strong id="commodity-price-ltp" class="commodity-topbar-ltp${commodityDirCls}">${commodityLtpText}</strong><span id="commodity-price-change" class="commodity-price-change commodity-topbar-change${commodityDirCls}">${commodityChgText}</span></div>
-          <div class="commodity-topbar-contract-row"><span id="commodity-futures-expiry-slot" class="commodity-topbar-contract-slot"></span><span class="commodity-topbar-lot">Lot size <b id="commodity-price-lot-size">${commodityLotText}</b></span><button type="button" class="topbar-fut-detail-btn" id="commodity-fut-detail-btn" onclick="event.stopPropagation();openFuturesDetailReportModal()" title="Open Futures Bid/Ask depth &amp; Investigation Report">Bid / Ask</button>${synPillHtml}</div>
+          <div class="commodity-topbar-contract-row"><span id="commodity-futures-expiry-slot" class="commodity-topbar-contract-slot"></span><span class="commodity-topbar-lot">Lot size <b id="commodity-price-lot-size">${commodityLotText}</b></span>${synPillHtml}</div>
         </div>
         </div>
         ${expiryRowHtml('commodity-expiry-slot', 'topbar-commodity-expiry')}
@@ -436,7 +442,6 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
           </span>
           ${synPillHtml}
           <span class="spot-meta">Lot <b id="topbar-lot-size">${d.lotSize ? Number(d.lotSize).toLocaleString('en-IN') : '—'}</b></span>
-          ${!isCurrency ? `<button type="button" class="topbar-fut-detail-btn" id="equity-fut-detail-btn" onclick="event.stopPropagation();openMarketInvestigation('spot')" title="Open Spot, Futures and Options investigation">Bid / Ask</button>` : ''}
           ${!isCurrency ? (() => {
             const vixDisplay = this._getIndiaVixDisplay(d);
             return `<span class="spot-meta spot-meta-vix" id="topbar-vix" title="${escapeHtml(vixDisplay.title)}">India VIX <b class="decision-vix-value">${vixDisplay.valueHtml}</b></span>`;

@@ -80,3 +80,27 @@ def test_public_history_folds_unaligned_trailing_quote_into_bucket(tmp_path, mon
     assert rows[-1]["h"] == 106.0
     assert rows[-1]["c"] == 105.5
     assert rows[-1]["v"] == 20.0
+
+
+def test_public_history_falls_back_from_ns_to_bo_for_bse_only_stocks(tmp_path, monkeypatch):
+    seen_urls = []
+
+    class _NotFound:
+        def raise_for_status(self):
+            raise RuntimeError("404 Not Found")
+
+    def fake_get(url, *args, **kwargs):
+        seen_urls.append(url)
+        if "FGP.NS" in url:
+            return _NotFound()
+        return _Response(_payload(1_999_900, 12.45))
+
+    monkeypatch.setattr(public_history.time, "time", lambda: 2_000_000)
+    monkeypatch.setattr(public_history.requests, "get", fake_get)
+
+    rows = public_history.fetch_public_history("FGP", "1d", 5, instrument="EQ", cache_dir=tmp_path)
+
+    assert len(seen_urls) == 2
+    assert "FGP.NS" in seen_urls[0]
+    assert "FGP.BO" in seen_urls[1]
+    assert rows[0]["c"] == 12.45

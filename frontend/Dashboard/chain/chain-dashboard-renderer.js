@@ -253,6 +253,23 @@ class FnoHomeView {
   }
 
   _getSubContextItems(tab = this.activeTab, symbol = this.symbol) {
+    if (tab === 'market') {
+      return [
+        { key: 'pulse', label: 'Market Pulse', target: 'zone-structure' },
+        { key: 'snapshot', label: 'Option Snapshot', target: 'zone-market-snapshot' },
+        { key: 'option-chain', label: 'Option Chain ↗', action: 'option-chain', sepBefore: true },
+        { key: 'oi-flow', label: 'OI Flow ↗', action: 'oi-flow' },
+        { key: 'greeks', label: 'Greeks / GEX ↗', action: 'greeks' },
+      ];
+    }
+    if (tab === 'analytics') {
+      return [
+        { key: 'flow', label: 'Participation', target: 'zone-capital-flow' },
+        { key: 'institutional', label: 'Institutional', target: 'zone-institutional' },
+        { key: 'advanced', label: 'Signal analysis', target: 'zone-advanced-analytics' },
+        { key: 'validation', label: 'Risk validation', target: 'zone-confirmation' },
+      ];
+    }
     if (tab === 'financials') {
       if (this._isIndexSymbol(symbol)) {
         return [{ key: '', label: 'Individual stocks only', disabled: true }];
@@ -282,6 +299,14 @@ class FnoHomeView {
   }
 
   _getActiveSubContext(tab = this.activeTab, symbol = this.symbol) {
+    if (tab === 'market') {
+      const seg = String(typeof app !== 'undefined' && app.ui ? app.ui.marketSegment : '').trim().toLowerCase();
+      return seg === 'pulse' || seg === 'snapshot' ? seg : 'snapshot';
+    }
+    if (tab === 'analytics') {
+      const seg = String(typeof app !== 'undefined' && app.ui ? app.ui.analyticsSegment : '').trim().toLowerCase();
+      return ['flow', 'institutional', 'advanced', 'validation'].includes(seg) ? seg : '';
+    }
     const current = String(this.subContextByTab?.[tab] || '').trim().toLowerCase();
     if (!current) return '';
     return this._getSubContextItems(tab, symbol).some((item) => !item.disabled && item.key === current)
@@ -292,13 +317,60 @@ class FnoHomeView {
   _renderSubContextHtml(tab = this.activeTab, symbol = this.symbol) {
     const items = this._getSubContextItems(tab, symbol);
     const active = this._getActiveSubContext(tab, symbol);
+    const isWorkspaceCtx = tab === 'market' || tab === 'analytics';
     return items.map((item) => {
+      const sep = item.sepBefore ? '<span class="eqs-subctx-sep" aria-hidden="true"></span>' : '';
       if (item.disabled) {
-        return `<span class="eqs-subctx-note">${_fnoHomeEscape(item.label)}</span>`;
+        return `${sep}<span class="eqs-subctx-note">${_fnoHomeEscape(item.label)}</span>`;
       }
-      const isActive = item.key === active;
-      return `<button type="button" class="eqs-subctx-pill${isActive ? ' active' : ''}" data-fno-subctx-key="${_fnoHomeEscape(item.key)}" aria-pressed="${isActive}" onclick="window.fnoHomeView?.toggleSubContext(this.dataset.fnoSubctxKey)">${_fnoHomeEscape(item.label)}</button>`;
+      const isActive = !item.action && item.key === active;
+      const handler = item.action
+        ? `window.fnoHomeView?.openMarketTool('${_fnoHomeEscape(item.action)}')`
+        : isWorkspaceCtx
+          ? `window.fnoHomeView?.selectWorkspaceSubContext('${_fnoHomeEscape(tab)}',this.dataset.fnoSubctxKey)`
+          : `window.fnoHomeView?.toggleSubContext(this.dataset.fnoSubctxKey)`;
+      const pressedAttr = item.action ? '' : ` aria-pressed="${isActive}"`;
+      return `${sep}<button type="button" class="eqs-subctx-pill${isActive ? ' active' : ''}" data-fno-subctx-key="${_fnoHomeEscape(item.key)}"${pressedAttr} onclick="${handler}">${_fnoHomeEscape(item.label)}</button>`;
     }).join('');
+  }
+
+  openMarketTool(action) {
+    if (action === 'option-chain') {
+      if (typeof app !== 'undefined' && app.ui && typeof app.ui.markMarketAction === 'function') {
+        app.ui.markMarketAction('option-chain');
+      }
+      if (typeof openOptionChainModal === 'function') openOptionChainModal();
+    } else if (action === 'oi-flow') {
+      if (typeof app !== 'undefined' && app.ui && typeof app.ui.markMarketAction === 'function') {
+        app.ui.markMarketAction('oi-flow');
+      }
+      if (typeof app !== 'undefined' && app.oiFlow) {
+        app.oiFlow.nativeChartMode = 'chg';
+      }
+      if (typeof openOIDashboardModal === 'function') openOIDashboardModal();
+    } else if (action === 'greeks') {
+      if (typeof openGreeksModal === 'function') openGreeksModal();
+    }
+  }
+
+  selectWorkspaceSubContext(ctx, key) {
+    const targetCtx = ctx === 'market' ? 'market' : 'analytics';
+    const normalized = String(key || '').trim().toLowerCase();
+    const match = this._getSubContextItems(targetCtx, this.symbol).find((item) => item.key === normalized);
+    if (!match || !match.target) return;
+    if (
+      targetCtx === 'analytics'
+      && this._getActiveSubContext('analytics', this.symbol) === normalized
+      && typeof app !== 'undefined' && app.ui && typeof app.ui.switchDashboardWorkspace === 'function'
+    ) {
+      app.ui.switchDashboardWorkspace('overview');
+    } else if (typeof window.secJump === 'function') {
+      window.secJump(match.target);
+    } else if (typeof app !== 'undefined' && app.ui && typeof app.ui.secJump === 'function') {
+      app.ui.secJump(match.target);
+    }
+    const grid = document.querySelector?.('#dashboard > .market-header-grid');
+    if (grid) this._applyState(grid, this.symbol);
   }
 
   _getActiveContextTab(tab = this.activeTab) {
@@ -313,7 +385,6 @@ class FnoHomeView {
     if (sym) this.symbol = sym;
     const tab = this.activeTab;
     const activeCtx = this._getActiveContextTab(tab);
-    const hideSubctx = activeCtx === 'market' || activeCtx === 'analytics';
     return `<div id="fno-home-tabs-row" class="eqs-tabs-row fno-home-tabs-row">
       <div class="eqs-tabs" role="tablist" aria-label="F&amp;O analysis section">
         <button type="button" role="tab" data-fno-tab="overview" class="${activeCtx === 'overview' ? 'active' : ''}" aria-selected="${activeCtx === 'overview'}" onclick="window.fnoHomeView?.setTab('overview')">Overview</button>
@@ -322,7 +393,7 @@ class FnoHomeView {
         <button type="button" role="tab" data-fno-tab="analytics" class="${activeCtx === 'analytics' ? 'active' : ''}" aria-selected="${activeCtx === 'analytics'}" onclick="window.fnoHomeView?.openDestination('analytics')">Analytics</button>
         <button type="button" role="tab" data-fno-tab="financials" class="${activeCtx === 'financials' ? 'active' : ''}" aria-selected="${activeCtx === 'financials'}" onclick="window.fnoHomeView?.setTab('financials')">Financials</button>
       </div>
-      <div id="fno-tab-subcontext" class="eqs-tab-subcontext" role="navigation" aria-label="F&amp;O section sub-context"${hideSubctx ? ' hidden' : ''}>${hideSubctx ? '' : this._renderSubContextHtml(tab, sym)}</div>
+      <div id="fno-tab-subcontext" class="eqs-tab-subcontext" role="navigation" aria-label="F&amp;O section sub-context">${this._renderSubContextHtml(activeCtx, sym)}</div>
     </div>`;
   }
 
@@ -348,7 +419,6 @@ class FnoHomeView {
     if (sym) this.symbol = sym;
     const tab = this.activeTab;
     const activeCtx = this._getActiveContextTab(tab);
-    const hideSubctx = activeCtx === 'market' || activeCtx === 'analytics';
     const activeSub = this._getActiveSubContext(tab, sym);
     if (grid.dataset) {
       grid.dataset.fnoHomeTabs = 'true';
@@ -363,8 +433,8 @@ class FnoHomeView {
     });
     const subctx = grid.querySelector?.('#fno-tab-subcontext');
     if (subctx) {
-      subctx.hidden = hideSubctx;
-      subctx.innerHTML = hideSubctx ? '' : this._renderSubContextHtml(tab, sym);
+      subctx.hidden = false;
+      subctx.innerHTML = this._renderSubContextHtml(activeCtx, sym);
     }
     const finSlot = grid.querySelector?.('#fno-financials-slot');
     if (finSlot) finSlot.hidden = tab !== 'financials';
@@ -672,8 +742,8 @@ ChainView.prototype.patchTopBarAndDecision = function(d) {
         ? `${spotDisplay.cas?.priceType === 'reference' ? 'CAS REF' : 'CAS'} · ${spotDisplay.cas?.source || 'CAS indicative'}${spotDisplay.cas?.asOf ? ` · As of ${spotDisplay.cas.asOf}` : ''}`
         : '';
       spotRowEl.title = casTitle
-        ? `${casTitle} · Click to open ${sym} live chart`
-        : `Click to open ${sym} live chart`;
+        ? `${casTitle} · Click to open ${sym} investigation window`
+        : `Click to open ${sym} investigation window`;
     }
     const pctEl = document.getElementById('spot-chg-pct');
     const ptsEl = document.getElementById('spot-chg-pts');
@@ -730,6 +800,9 @@ ChainView.prototype.patchTopBarAndDecision = function(d) {
     if (dteEl) dteEl.textContent = (d.dte||0) + 'd';
     const timeEl = document.getElementById('time-display');
     if (timeEl) timeEl.textContent = d.refreshTime || '--';
+    if (typeof this._indicateCriticalLiveChanges === 'function') {
+      this._indicateCriticalLiveChanges(d);
+    }
   }
 
   // Provider statuses refresh on 'full' snapshots without a symbol change,
@@ -948,9 +1021,86 @@ ChainView.prototype._bindDecisionDetailGuard = function() {
   }
 };
 
+ChainView.prototype._flashLiveEl = function(el, cls, markChanged = false) {
+  if (!el || !el.classList) return;
+  el.classList.remove('tick-flash-up', 'tick-flash-down', 'live-crit-flash');
+  void el.offsetWidth;
+  if (cls) el.classList.add(cls);
+  if (markChanged && el.dataset) {
+    el.dataset.liveChanged = 'true';
+    if (el._liveChangedTimer) clearTimeout(el._liveChangedTimer);
+    el._liveChangedTimer = setTimeout(() => {
+      if (el.dataset) delete el.dataset.liveChanged;
+      el._liveChangedTimer = null;
+    }, 6000);
+  }
+};
+
+ChainView.prototype._indicateCriticalLiveChanges = function(d) {
+  if (!d || typeof document === 'undefined') return;
+  const key = `${String(d.symbol || '').toUpperCase()}|${String(d.expiry || '').toUpperCase()}`;
+  const dec = (d.decision && typeof d.decision === 'object') ? d.decision : {};
+  const next = {
+    future: Number(d.future),
+    vix: Number(d.indiaVix),
+    call: String(dec.call || dec.verdict || '').trim(),
+    tradeability: String(d.tradeability || dec.tradeability || '').trim(),
+    ceWall: Number(d.ceWall),
+    peWall: Number(d.peWall),
+    maxPain: Number(d.maxPain),
+    atm: Number(d.atm),
+    regime: String(d.market?.regime || '').trim(),
+  };
+  const prev = this._lastCriticalLiveState;
+  if (!prev || this._lastCriticalLiveKey !== key) {
+    this._lastCriticalLiveKey = key;
+    this._lastCriticalLiveState = next;
+    return;
+  }
+  this._lastCriticalLiveState = next;
+
+  if (Number.isFinite(next.future) && next.future > 0 && Number.isFinite(prev.future) && prev.future > 0 && next.future !== prev.future) {
+    this._flashLiveEl(document.getElementById('topbar-future'), next.future > prev.future ? 'tick-flash-up' : 'tick-flash-down', false);
+  }
+  if (Number.isFinite(next.vix) && next.vix > 0 && Number.isFinite(prev.vix) && prev.vix > 0) {
+    const vixDiffPct = Math.abs((next.vix - prev.vix) / prev.vix) * 100;
+    if (vixDiffPct >= 0.25) {
+      this._flashLiveEl(document.getElementById('topbar-vix'), 'live-crit-flash', true);
+    }
+  }
+  if (next.call && prev.call && next.call !== prev.call) {
+    this._flashLiveEl(document.getElementById('decision-engine-card'), 'live-crit-flash', true);
+  }
+  if (next.tradeability && prev.tradeability && next.tradeability !== prev.tradeability) {
+    this._flashLiveEl(document.querySelector('#decision-engine-card .verdict-tradeability'), 'live-crit-flash', true);
+  }
+  if (Number.isFinite(next.ceWall) && next.ceWall > 0 && Number.isFinite(prev.ceWall) && prev.ceWall > 0 && next.ceWall !== prev.ceWall) {
+    this._flashLiveEl(document.querySelector('.decision-flow-walls .oic-build-row--ce'), 'live-crit-flash', true);
+  }
+  if (Number.isFinite(next.peWall) && next.peWall > 0 && Number.isFinite(prev.peWall) && prev.peWall > 0 && next.peWall !== prev.peWall) {
+    this._flashLiveEl(document.querySelector('.decision-flow-walls .oic-build-row--pe'), 'live-crit-flash', true);
+  }
+  if (Number.isFinite(next.maxPain) && next.maxPain > 0 && Number.isFinite(prev.maxPain) && prev.maxPain > 0 && next.maxPain !== prev.maxPain) {
+    this._flashLiveEl(document.querySelector('.decision-flow-level-max-pain'), 'live-crit-flash', true);
+  }
+  if (Number.isFinite(next.atm) && next.atm > 0 && Number.isFinite(prev.atm) && prev.atm > 0 && next.atm !== prev.atm) {
+    this._flashLiveEl(document.getElementById('atm-greeks-heading'), 'live-crit-flash', true);
+  }
+};
+
 ChainView.prototype.buildGreeksMoneynessHtml = function(d) {
+  let isOpen = false;
+  if (typeof document !== 'undefined') {
+    const existing = document.getElementById('sec-greeks-moneyness');
+    if (existing && existing.tagName === 'DETAILS') {
+      isOpen = Boolean(existing.open);
+    } else if (typeof loadDashboardUiState === 'function') {
+      const saved = loadDashboardUiState();
+      isOpen = Array.isArray(saved?.openDetails) && saved.openDetails.includes('sec-greeks-moneyness');
+    }
+  }
   return `
-    <details id="sec-greeks-moneyness" class="section-card sc-violet greeks-moneyness-card"
+    <details id="sec-greeks-moneyness" class="section-card sc-violet greeks-moneyness-card"${isOpen ? ' open' : ''}
       ontoggle="if(this.open&&window.resizeGreeksMoneynessChart)requestAnimationFrame(()=>window.resizeGreeksMoneynessChart('greeksChart'))">
       <summary class="greeks-moneyness-summary">
         <span class="section-title"><span class="section-icon">Δ</span>Greeks by Moneyness</span>
@@ -1434,6 +1584,12 @@ ChainView.prototype.renderDashboard = function(d) {
   const _keepInteractiveSubtrees = dashEl && dashEl.dataset.stratsSig === _stratsSig;
   const _oldStratsSection    = _keepInteractiveSubtrees ? document.getElementById('sec-strats') : null;
   const _oldGreeksMoneySect  = _keepInteractiveSubtrees ? document.getElementById('sec-greeks-moneyness') : null;
+  const _prevGreeksMoneyEl   = document.getElementById('sec-greeks-moneyness');
+  const _prevGreeksMoneyOpen = _prevGreeksMoneyEl
+    ? Boolean(_prevGreeksMoneyEl.open)
+    : (typeof loadDashboardUiState === 'function' && Array.isArray(loadDashboardUiState()?.openDetails)
+        ? loadDashboardUiState().openDetails.includes('sec-greeks-moneyness')
+        : false);
   const _oldSimSection       = _keepInteractiveSubtrees ? document.getElementById('sec-simulator') : null;
   const _oldSimDetailSection = _keepInteractiveSubtrees ? document.getElementById('sdt-panel') : null;
   const _wasSimCardOpen = Boolean(document.getElementById('strategy-simulator-card')?.open);
@@ -1527,6 +1683,9 @@ ChainView.prototype.renderDashboard = function(d) {
   if (typeof app !== 'undefined' && app.chain && typeof app.chain.renderMiniChartCanvas === 'function') {
     app.chain.renderMiniChartCanvas();
   }
+  if (typeof this._indicateCriticalLiveChanges === 'function') {
+    this._indicateCriticalLiveChanges(d);
+  }
   if(dashEl) dashEl.dataset.stratsSig = _stratsSig;
   if (window.moveExpirySelectIntoTopBar) moveExpirySelectIntoTopBar();
   // Top-bar content (VIX pill, badges, etc.) can change its rendered
@@ -1555,6 +1714,14 @@ ChainView.prototype.renderDashboard = function(d) {
   if(_oldGreeksMoneySect){
     const fresh = document.getElementById('sec-greeks-moneyness');
     if(fresh && fresh.parentNode) fresh.parentNode.replaceChild(_oldGreeksMoneySect, fresh);
+  } else {
+    const fresh = document.getElementById('sec-greeks-moneyness');
+    if(fresh && fresh.tagName === 'DETAILS') {
+      fresh.open = _prevGreeksMoneyOpen;
+      if (fresh.open && window.resizeGreeksMoneynessChart) {
+        requestAnimationFrame(() => window.resizeGreeksMoneynessChart('greeksChart'));
+      }
+    }
   }
   if(_oldSimSection){
     const fresh = document.getElementById('sec-simulator');

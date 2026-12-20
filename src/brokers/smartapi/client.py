@@ -527,7 +527,8 @@ _scrip_indexes = {
     "option": {},          # (exch, name, expiry, strike_int, CE|PE) -> {token, tradingsymbol}
     "chain": {},           # (exch, name, expiry) -> {(strike_int, CE|PE): {token, tradingsymbol}}
     "expiries": {},        # (exch, name) -> sorted list of expiry strings (ddMMMyyyy)
-    "equity": {},          # "RELIANCE" -> {token, tradingsymbol}  (NSE -EQ rows)
+    "equity": {},          # "RELIANCE" -> {token, tradingsymbol, exchange}  (NSE -EQ rows)
+    "equity_bse": {},      # "FGP" -> {token, tradingsymbol, exchange}  (BSE cash equity rows)
     "strikes": {},         # (exch, name, expiry) -> sorted unique strike ints
     "names": set(),        # F&O underlying names (NFO/BFO), for tolerant matching
 }
@@ -554,6 +555,7 @@ def _build_scrip_indexes(data) -> None:
     chain_idx = {}
     expiry_sets = {}
     equity_idx = {}
+    equity_bse_idx = {}
     strike_sets = {}
     fno_names = set()
 
@@ -563,11 +565,24 @@ def _build_scrip_indexes(data) -> None:
         symbol = row.get("symbol") or ""
         expiry = row.get("expiry") or ""
 
-        # Equity cash tokens (for F&O stock underlyings)
+        # Equity cash tokens (for F&O stock underlyings and cash-equity mode)
         if exch == "NSE" and symbol.endswith("-EQ") and name:
             equity_idx.setdefault(name.upper(), {
                 "token": row["token"],
                 "tradingsymbol": symbol,
+                "exchange": "NSE",
+            })
+        elif (
+            exch == "BSE"
+            and not (row.get("instrumenttype") or "")
+            and name
+            and str(row.get("token") or "").startswith("5")
+            and len(str(row.get("token") or "")) == 6
+        ):
+            equity_bse_idx.setdefault(name.upper(), {
+                "token": row["token"],
+                "tradingsymbol": symbol or name,
+                "exchange": "BSE",
             })
 
         if not name or not expiry:
@@ -605,6 +620,7 @@ def _build_scrip_indexes(data) -> None:
     _scrip_indexes["chain"] = chain_idx
     _scrip_indexes["expiries"] = expiries
     _scrip_indexes["equity"] = equity_idx
+    _scrip_indexes["equity_bse"] = equity_bse_idx
     _scrip_indexes["strikes"] = strikes
     _scrip_indexes["names"] = fno_names
     logger.info(
@@ -989,9 +1005,8 @@ _equity_token_cache = {}  # symbol -> {"token": ..., "tradingsymbol": ...}, buil
 
 
 def _find_equity_token(symbol):
-    """Resolve a stock's NSE cash-segment token from the ScripMaster
-    (e.g. 'SUNPHARMA' -> its '-EQ' row), for underlyings that aren't in
-    the hardcoded INDEX_TOKENS map. Indexed at ScripMaster load time."""
+    """Resolve a stock's cash-segment token from the ScripMaster
+    (preferring NSE '-EQ', falling back to BSE equity for BSE-only stocks)."""
     symbol = symbol.upper()
     if symbol in _equity_token_cache:
         return _equity_token_cache[symbol]
@@ -1001,16 +1016,18 @@ def _find_equity_token(symbol):
     if info:
         _equity_token_cache[symbol] = info
         return info
+    bse_info = _scrip_indexes.get("equity_bse", {}).get(symbol)
+    if bse_info:
+        _equity_token_cache[symbol] = bse_info
+        return bse_info
 
-    logger.warning(f"[smartapi_client] No NSE equity token found for {symbol}")
+    logger.warning(f"[smartapi_client] No NSE/BSE equity token found for {symbol}")
     return None
 
 
 def get_equity_quote(symbol):
-    """LTP + basic OHLC for an individual F&O stock (e.g. SUNPHARMA, RELIANCE),
+    """LTP + basic OHLC for an individual F&O or cash stock (NSE or BSE-only),
     resolved dynamically via the ScripMaster rather than a hardcoded table.
-    Counterpart to get_index_quote() for the ~200+ stock underlyings that
-    aren't in INDEX_TOKENS.
     """
     symbol = symbol.upper()
 
@@ -1019,8 +1036,9 @@ def get_equity_quote(symbol):
         if not info:
             return None
 
+        exchange = info.get("exchange") or "NSE"
         result = _session.call(
-            "ltpData", "NSE", info["tradingsymbol"], info["token"]
+            "ltpData", exchange, info["tradingsymbol"], info["token"]
         )
         if not result.get("status"):
             logger.warning(
@@ -1034,15 +1052,16 @@ def get_equity_quote(symbol):
 
 
 def get_equity_depth(symbol):
-    """Fetch the cash equity order book for the resolved NSE instrument."""
+    """Fetch the cash equity order book for the resolved NSE or BSE instrument."""
     from market.depth import extract_quote_depth
 
     info = _find_equity_token(symbol)
     if not info:
         return None
+    exchange = info.get("exchange") or "NSE"
     token = str(info["token"])
     rows = get_batch_quotes_by_token(
-        "NSE", [(info["tradingsymbol"], token)], mode="FULL"
+        exchange, [(info["tradingsymbol"], token)], mode="FULL"
     )
     row = rows.get(token)
     if not row:

@@ -505,11 +505,11 @@
   overflow: hidden;
 }
 .fno-symbol-tags {
+  display: none;
   position: absolute;
   top: calc(100% + 5px);
   left: 0;
   z-index: 30;
-  display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
@@ -536,6 +536,7 @@
 }
 .equity-topbar .instrument-picker-stack:hover .fno-symbol-tags:not([hidden]),
 .equity-topbar .instrument-picker-stack:focus-within .fno-symbol-tags:not([hidden]) {
+  display: flex;
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
@@ -573,6 +574,18 @@ body.currency-mode .fno-home-tabs-row,
 body.currency-mode #fno-financials-slot {
   display: none !important;
 }
+/* Market Research & Analytics overview banners (and duplicate segment navs/actions) are replaced by #fno-tab-subcontext in F&O mode */
+body:not(.stock-mode):not(.commodity-mode):not(.currency-mode)[data-dashboard-destination="market"] #workspace-positioning > .market-overview,
+body:not(.stock-mode):not(.commodity-mode):not(.currency-mode)[data-dashboard-destination="market"] #workspace-positioning > .market-overview .workspace-overview-copy,
+body:not(.stock-mode):not(.commodity-mode):not(.currency-mode)[data-dashboard-destination="market"] #workspace-positioning > .market-overview .market-segment-nav,
+body:not(.stock-mode):not(.commodity-mode):not(.currency-mode)[data-dashboard-destination="market"] #workspace-positioning .oi-snap-center-actions,
+body:not(.stock-mode):not(.commodity-mode):not(.currency-mode)[data-dashboard-destination="analytics"] .analytics-overview {
+  display: none !important;
+}
+body:not(.stock-mode):not(.commodity-mode):not(.currency-mode)[data-dashboard-destination="market"] #workspace-positioning:has(>#zone-market-snapshot:not([hidden])) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "tools" "cards";
+}
 .market-header-grid[data-fno-home-tabs="true"] .fno-home-tabs-row {
   grid-column: 1 / -1;
   grid-row: 2;
@@ -587,8 +600,19 @@ body.currency-mode #fno-financials-slot {
   grid-row: 4;
 }
 @media (min-width: 1025px) {
-  .market-header-grid[data-fno-home-tabs="true"] .market-header-instrument-row {
+  .market-header-grid[data-fno-home-tabs="true"][data-fno-tab="overview"] .market-header-instrument-row {
     grid-template-rows: auto auto auto auto;
+  }
+  .market-header-grid[data-fno-home-tabs="true"][data-fno-tab="overview"][data-fno-subctx="chart"] .market-header-instrument-row,
+  .market-header-grid[data-fno-home-tabs="true"][data-fno-tab="overview"][data-fno-subctx="levels"] .market-header-instrument-row,
+  .market-header-grid[data-fno-home-tabs="true"][data-fno-tab="overview"][data-fno-subctx="confirmation"] .market-header-instrument-row,
+  .market-header-grid[data-fno-home-tabs="true"][data-fno-tab="overview"][data-fno-subctx="news"] .market-header-instrument-row {
+    grid-template-rows: auto auto auto;
+  }
+  .market-header-grid[data-fno-home-tabs="true"]:not([data-fno-tab="overview"]) .market-header-instrument-row,
+  body[data-dashboard-destination="market"] .market-header-grid[data-fno-home-tabs="true"] .market-header-instrument-row,
+  body[data-dashboard-destination="analytics"] .market-header-grid[data-fno-home-tabs="true"] .market-header-instrument-row {
+    grid-template-rows: auto auto;
   }
 }
 @media (max-width: 1024px) {
