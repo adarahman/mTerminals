@@ -295,8 +295,8 @@
 body[data-dashboard-destination="home"] #decision-short-horizon-dock .verdict.verdict-supporting-card{overflow:visible;}
 #decision-overview-dock>.verdict-mini-chart,#decision-strategy-dock>.verdict-key-levels,#decision-confirmation-dock>.decision-confirmation-card{align-self:stretch;min-width:0;width:100%;box-sizing:border-box;margin:0;padding:12px 14px;border:1px solid var(--border);border-radius:var(--radius,8px);background:var(--bg-1);}
 #decision-overview-dock>.verdict-mini-chart{display:flex;flex-direction:column;justify-content:flex-start;gap:8px;}
-#decision-overview-dock>.verdict-mini-chart .verdict-mini-chart-stage{flex:0 0 156px;height:156px;min-height:156px;max-height:156px;overflow:hidden;}
-#decision-overview-dock>.verdict-mini-chart svg{max-height:190px;width:100%;height:auto;}
+#decision-overview-dock>.verdict-mini-chart .verdict-mini-chart-stage{flex:0 0 232px;height:232px;min-height:232px;max-height:232px;overflow:hidden;}
+#decision-overview-dock>.verdict-mini-chart svg{max-height:266px;width:100%;height:auto;}
 #decision-strategy-dock>.verdict-key-levels{display:flex;flex-direction:column;justify-content:flex-start;gap:8px;}
 #decision-confirmation-dock>.decision-confirmation-card{display:flex;flex-direction:column;justify-content:space-between;gap:6px;}
 .decision-confirmation-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;}

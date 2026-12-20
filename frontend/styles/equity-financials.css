@@ -162,18 +162,18 @@
 }
 .eqs-chart-stage {
   position: relative;
-  flex: 0 0 180px;
-  height: 180px;
-  min-height: 180px;
-  max-height: 180px;
+  flex: 0 0 256px;
+  height: 256px;
+  min-height: 256px;
+  max-height: 256px;
   width: 100%;
   overflow: hidden;
 }
 #equity-stock-view[data-eqs-subctx="chart"] .eqs-chart-stage {
   flex: 0 0 auto;
-  height: clamp(240px, 38vh, 360px);
-  min-height: 240px;
-  max-height: 360px;
+  height: clamp(316px, 46vh, 436px);
+  min-height: 316px;
+  max-height: 436px;
 }
 .eqs-chart-status {
   position: absolute;
@@ -838,9 +838,9 @@ body:not(.stock-mode):not(.commodity-mode):not(.currency-mode)[data-dashboard-de
 body:not(.stock-mode):not(.commodity-mode):not(.currency-mode):not([data-dashboard-destination]) .market-header-grid[data-fno-home-tabs="true"][data-fno-tab="overview"][data-fno-subctx="chart"] #decision-overview-dock .verdict-mini-chart-stage,
 body:not(.stock-mode):not(.commodity-mode):not(.currency-mode)[data-dashboard-destination="home"] .market-header-grid[data-fno-home-tabs="true"][data-fno-tab="overview"][data-fno-subctx="chart"] #decision-overview-dock .verdict-mini-chart-stage {
   flex: 0 0 auto;
-  height: clamp(220px, 34vh, 340px);
-  min-height: 220px;
-  max-height: 340px;
+  height: clamp(296px, 42vh, 416px);
+  min-height: 296px;
+  max-height: 416px;
 }
 body:not(.stock-mode):not(.commodity-mode):not(.currency-mode):not([data-dashboard-destination]) .market-header-grid[data-fno-home-tabs="true"][data-fno-tab="overview"][data-fno-subctx="levels"] #decision-overview-dock,
 body:not(.stock-mode):not(.commodity-mode):not(.currency-mode)[data-dashboard-destination="home"] .market-header-grid[data-fno-home-tabs="true"][data-fno-tab="overview"][data-fno-subctx="levels"] #decision-overview-dock,
