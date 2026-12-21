@@ -2621,7 +2621,7 @@ class CommodityPricesView {
       chainView.renderMiniChartCanvas?.();
       this._lastDataSources = data.dataSources;
     }
-    window.syncHomeTechnicalAnalysis?.(data);
+    window.fnoHomeView?.sync(data);
     slot.hidden = false;
     const marketOverview = document.getElementById('commodity-market-overview-host');
     if (marketOverview && typeof chainView.buildMarketOverviewHtml === 'function') {

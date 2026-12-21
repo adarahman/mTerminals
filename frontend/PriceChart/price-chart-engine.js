@@ -1033,6 +1033,7 @@ class PriceChartEngine {
       dialog.showModal();
     }
     let requestVersion = 0;
+    const requestKey = ctx.instrument + ':' + ctx.symbol;
     const load = async () => {
       const version = ++requestVersion;
       const kind = selectedKind;
@@ -1077,7 +1078,7 @@ class PriceChartEngine {
       const data = await response.json();
       if(version !== requestVersion) return;
       if(!dialog.isConnected){
-        if(mount) delete mount.dataset.analysisKey;
+        if(mount && mount.dataset.analysisKey === requestKey) delete mount.dataset.analysisKey;
         return;
       }
       content.replaceChildren();
@@ -1089,7 +1090,7 @@ class PriceChartEngine {
         return;
       }
       analysisBar.hidden = false;
-      const views = {...data.views, 'Long Term':['1w','1mo','1y'], 'All':['15m','30m','1h','4h','1d','1w','1mo','1y']};
+      const views = {...data.views, 'Long Term':['1w','1mo','1y'], 'All':['1m','5m','15m','30m','1h','4h','1d','1w','1mo','1y']};
       const table = document.createElement('table');
       table.style.cssText = 'width:100%;border-collapse:collapse;text-align:left;font-size:13px;';
       const header = table.insertRow();
@@ -1148,7 +1149,7 @@ class PriceChartEngine {
       content.append(note);
       }catch(error){
         if(version === requestVersion){
-          if(mount) delete mount.dataset.analysisKey;
+          if(mount && mount.dataset.analysisKey === requestKey) delete mount.dataset.analysisKey;
           content.textContent = 'Could not load timeframe analysis. Please try again.';
         }
       }
@@ -2251,7 +2252,7 @@ let homeTechnicalContext = null;
 window.syncHomeTechnicalAnalysis = (snapshot = null) => {
   const mode = window.dashboardInstrumentMode || 'equity';
   const instrument = mode === 'commodity' ? 'MCX_FUT' : mode === 'currency' ? 'CDS_FUT' : mode === 'equity' ? 'FUT' : 'EQ';
-  if(snapshot){
+  if(snapshot || !homeTechnicalContext || homeTechnicalContext.instrument !== instrument){
     const fallbackSym = mode === 'stock'
       ? window.stockActiveSymbol
       : mode === 'commodity'
@@ -2259,11 +2260,14 @@ window.syncHomeTechnicalAnalysis = (snapshot = null) => {
         : mode === 'currency'
           ? window.currencyActiveSymbol
           : window.AppState?.wsState?.symbol;
-    const symbol = snapshot.symbol || fallbackSym;
+    const symbol = (snapshot && snapshot.symbol) || fallbackSym;
     if(symbol) homeTechnicalContext = {
       symbol: String(symbol).toUpperCase(),
       instrument,
     };
+    else if(homeTechnicalContext && homeTechnicalContext.instrument !== instrument) {
+      homeTechnicalContext = null;
+    }
   }
   const host = document.getElementById('home-technical-analysis');
   const destination = document.body?.dataset?.dashboardDestination || 'home';
@@ -2284,7 +2288,7 @@ window.openTechnicalAnalysisForSymbol = (symbol, mode = 'equity') => {
     host
     && ((window.dashboardInstrumentMode || 'equity') === 'stock' || destination === 'home')
   ){
-    if((window.dashboardInstrumentMode || 'equity') === 'equity' && window.fnoHomeView?.setTab){
+    if(['equity', 'commodity'].includes(window.dashboardInstrumentMode || 'equity') && window.fnoHomeView?.setTab){
       window.fnoHomeView.setTab('technical');
     }
     window.syncHomeTechnicalAnalysis({symbol:name});

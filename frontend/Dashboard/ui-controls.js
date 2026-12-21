@@ -39,7 +39,7 @@ class UiControls {
   this._restoringUiState = false;
   this.dashboardDestination = saved.destination || 'home';
   this.marketSegment = saved.marketSegment || 'snapshot';
-  this.analyticsSegment = ['flow', 'institutional', 'advanced', 'validation'].includes(saved.analyticsSegment)
+  this.analyticsSegment = ['overview', 'flow', 'institutional', 'advanced', 'validation'].includes(saved.analyticsSegment)
     ? saved.analyticsSegment
     : 'institutional';
   this.dashboardWorkspace = saved.dashboardWorkspace || 'positioning';
@@ -334,7 +334,10 @@ class UiControls {
 
   this.dashboardDestination = next;
   document.body.dataset.dashboardDestination = next;
-  if(next === 'home') window.syncHomeTechnicalAnalysis?.();
+  if(next === 'home' && (
+    window.dashboardInstrumentMode === 'stock'
+    || window.fnoHomeView?._effectiveTab?.() === 'technical'
+  )) window.syncHomeTechnicalAnalysis?.();
   if(next === 'trade' && prevDestination !== 'trade' && !this._restoringUiState && !this._preservingJumpReturn && typeof window !== 'undefined' && typeof window.scrollTo === 'function'){
     window.scrollTo({ top: 0, behavior: 'auto' });
   }
@@ -474,6 +477,11 @@ class UiControls {
    * into the correct primary desktop destination.
    */
   switchDashboardWorkspace(name, invoker){
+  if(name === 'overview'){
+    this.analyticsSegment = 'overview';
+    this.switchDashboardDestination('analytics', invoker);
+    return;
+  }
   const allowed = new Set([
     'positioning',
     'flow',
@@ -543,6 +551,13 @@ class UiControls {
       this.marketAction = '';
       this.switchDashboardWorkspace('positioning');
     } else if(workspaceByTarget[id]){
+      if(typeof window !== 'undefined' && window.fnoHomeView){
+        window.fnoHomeView.analyticsFocus = id === 'strategy-simulator-card'
+          ? 'simulator'
+          : id === 'zone-advanced-analytics'
+            ? 'advanced'
+            : '';
+      }
       this.switchDashboardWorkspace(workspaceByTarget[id]);
     }
   } finally {

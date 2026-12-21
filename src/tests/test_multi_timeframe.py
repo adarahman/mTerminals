@@ -43,6 +43,8 @@ def test_analysis_endpoint_preserves_source_and_views():
     )
     response = asyncio.run(api.history(SimpleNamespace(query={"analysis": "multi", "symbol": "TEST"})))
     data = json.loads(response.text)
-    assert len(data["timeframes"]) == 8
+    assert len(data["timeframes"]) == 10
+    assert data["timeframes"][0]["timeframe"] == "1m"
     assert data["timeframes"][0]["source"] == "public-cache"
+    assert data["views"]["Intraday"] == ["1m", "5m", "15m", "30m", "1h"]
     assert data["views"]["Swing"] == ["1h", "4h", "1d"]

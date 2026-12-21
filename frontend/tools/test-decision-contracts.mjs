@@ -1195,6 +1195,45 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
     'historical experience popover must be mounted for hover/click inspection');
   assert.match(histHtml, /2026-12-17 11:42/,
     'recent similar historical instances must render in popover');
+
+  // 12. Trap Warning must not be duplicated in both Decision Engine and Active Signals
+  assert.ok(!source.includes('decision-engine-trap-pill'),
+    'Decision Engine card must not duplicate the Trap Warning banner already rendered in Active Signals');
+  assert.match(source, /<div class="dd-trap">[\s\S]*?<span class="lbl">Trap Warning<\/span>/,
+    'Active Signals card must retain the canonical Trap Warning banner');
+  assert.ok(!panelsCss.includes('.decision-engine-trap-pill'),
+    'removed .decision-engine-trap-pill rule must not linger in panels.css');
+
+  // 13. Toggling off an active Analytics sub-context must stay on Analytics overview (never jump to Market)
+  {
+    const wsEls = ['positioning', 'flow', 'institutional', 'advanced', 'validation'].map((name) => ({
+      dataset: { dashboardWorkspace: name },
+      hidden: true,
+    }));
+    const ovCtx = vm.createContext({
+      URLSearchParams,
+      window: { scrollTo: () => {}, location: { search: '' } },
+      document: {
+        body: { dataset: { dashboardDestination: 'analytics' } },
+        getElementById: () => null,
+        querySelector: () => null,
+        querySelectorAll: (sel) => (sel === '[data-dashboard-workspace]' ? wsEls : []),
+      },
+      requestAnimationFrame: () => {},
+      loadDashboardUiState: () => ({ destination: 'analytics', analyticsSegment: 'institutional' }),
+      saveDashboardUiState: () => {},
+      updateStickyOffsets: () => {},
+    });
+    vm.runInContext(`${uiControls}\nthis.UiControls = UiControls;`, ovCtx);
+    const ovUi = new ovCtx.UiControls();
+    ovUi.switchDashboardWorkspace('overview');
+    assert.equal(ovUi.dashboardDestination, 'analytics', 'switchDashboardWorkspace("overview") must stay on analytics, not redirect to market');
+    assert.equal(ovUi.analyticsSegment, 'overview');
+    assert.ok(wsEls.filter((el) => el.dataset.dashboardWorkspace !== 'positioning').every((el) => !el.hidden),
+      'Analytics overview must reveal all four analytics workspaces');
+    assert.equal(wsEls.find((el) => el.dataset.dashboardWorkspace === 'positioning').hidden, true,
+      'Market positioning workspace must remain hidden on Analytics overview');
+  }
 }
 
 console.log('Decision contracts passed');

@@ -233,4 +233,15 @@ assert.match(modal, /setMarketMeta\?\.\(d\)/,
 assert.match(chart, /_syncMiniChartPreview\(\)/,
   'changing Main Chart controls or settings must refresh the unzoomed Mini Chart preview');
 
-console.log('Price chart contracts: 59/59 passed');
+const chainRendererSrc = fs.readFileSync(
+  new URL('../Dashboard/chain/chain-dashboard-renderer.js', import.meta.url),
+  'utf8',
+);
+assert.match(chainRendererSrc, /if \(window\.dashboardInstrumentMode === 'commodity' \|\| window\.dashboardInstrumentMode === 'stock'\) \{\s*return;\s*\}/,
+  'equity websocket patchTopBarAndDecision must not pass equity snapshots to syncHomeTechnicalAnalysis while in commodity mode');
+assert.match(chart, /if\(snapshot \|\| !homeTechnicalContext \|\| homeTechnicalContext\.instrument !== instrument\)/,
+  'syncHomeTechnicalAnalysis must refresh context when switching instrument modes without a snapshot');
+assert.match(chart, /const requestKey = ctx\.instrument \+ ':' \+ ctx\.symbol;[\s\S]*mount\.dataset\.analysisKey === requestKey/,
+  'disconnected or failed timeframe requests must only clear analysisKey when it still matches that request');
+
+console.log('Price chart contracts passed');

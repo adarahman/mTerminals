@@ -13,6 +13,8 @@
 
 (function () {
   const TA_TIMEFRAME_LABELS = {
+    '1m': '1 Min',
+    '5m': '5 Min',
     '15m': '15 Min',
     '30m': '30 Min',
     '1h': '1 Hour',

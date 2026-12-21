@@ -2052,8 +2052,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
           <strong style="color:${gatesTotal > 0 && gatesPassed === gatesTotal ? 'var(--pos)' : hasTrapWarn || conflict ? 'var(--warn)' : 'var(--text-primary)'};">${escapeHtml(readinessStateText)}</strong>
           <small>${escapeHtml(readinessSubText)}</small>
         </div>
-      </div>
-      ${hasTrapWarn ? `<div class="decision-engine-trap-pill" title="${escapeHtml(risk.trapWarn)}">⚠ Trap: ${escapeHtml(risk.trapWarn)}</div>` : ''}`;
+      </div>`;
     const historicalExperienceHtml = this._buildHistoricalExperienceHtml(d, dec);
 
     return `
@@ -2225,7 +2224,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
       })()}
     </div>
     ${shHasData ? `
-    <section class="short-horizon" aria-label="Short horizon move observation">
+    <section class="short-horizon" style="--short-horizon-accent:${shDirectionColor};" aria-label="Short horizon move observation">
       <details class="short-horizon-details" data-short-horizon-details open ontoggle="if(!this.open)this.open=true;">
         <summary class="short-horizon-summary-bar" aria-label="Short Horizon summary" onclick="event.preventDefault();">
           <div class="short-horizon-summary-primary">
@@ -2272,44 +2271,44 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
       </div>
       ${shAvailable ? `
       <div class="short-horizon-grid" aria-label="Minute impulse and VWAP metrics">
-        <div class="short-horizon-metric">
+        <div class="short-horizon-metric short-horizon-metric--hero">
           <span>1m Move</span>
           <strong style="color:${shMoveColor(shPrice.move1mPct)};">${shPct(shPrice.move1mPct)}</strong>
         </div>
 
-        <div class="short-horizon-metric">
+        <div class="short-horizon-metric short-horizon-metric--hero">
           <span>2m Move</span>
           <strong style="color:${shMoveColor(shPrice.move2mPct)};">${shPct(shPrice.move2mPct)}</strong>
         </div>
 
-        <div class="short-horizon-metric">
+        <div class="short-horizon-metric short-horizon-metric--hero">
           <span>3m Move</span>
           <strong style="color:${shMoveColor(shPrice.move3mPct)};">${shPct(shPrice.move3mPct)}</strong>
         </div>
 
-        <div class="short-horizon-metric" title="Change in 1-minute velocity">
+        <div class="short-horizon-metric short-horizon-metric--muted" title="Change in 1-minute velocity">
           <span>Acceleration</span>
           <strong>${shAcceleration >= 0 ? '+' : ''}${shAcceleration.toFixed(3)}%/min²</strong>
         </div>
 
-        <div class="short-horizon-metric" title="Futures distance from session VWAP">
+        <div class="short-horizon-metric short-horizon-metric--muted" title="Futures distance from session VWAP">
           <span>Fut vs VWAP</span>
           <strong style="color:${shMoveColor(shFutures.priceVsVwapPct)};">${shPct(shFutures.priceVsVwapPct)}</strong>
         </div>
 
-        <div class="short-horizon-metric" title="Recent 3m range percentage vs prior 3m range">
+        <div class="short-horizon-metric short-horizon-metric--muted" title="Recent 3m range percentage vs prior 3m range">
           <span>3m Range</span>
           <strong>${Number.isFinite(Number(shCompression.range3mPct)) ? `${Number(shCompression.range3mPct).toFixed(2)}%${Number(shCompression.previousRange3mPct) > 0 ? ` / ${Number(shCompression.previousRange3mPct).toFixed(2)}%` : ''}` : '—'}</strong>
         </div>
       </div>
       ` : `
       <div class="short-horizon-grid short-horizon-grid--unavailable" aria-label="Short horizon data availability">
-        <div class="short-horizon-metric"><span>1m Move</span><strong>—</strong></div>
-        <div class="short-horizon-metric"><span>2m Move</span><strong>—</strong></div>
-        <div class="short-horizon-metric"><span>3m Move</span><strong>—</strong></div>
-        <div class="short-horizon-metric"><span>Acceleration</span><strong>—</strong></div>
-        <div class="short-horizon-metric"><span>Fut vs VWAP</span><strong>${window.dashboardInstrumentMode === 'commodity' ? 'Unavailable' : 'Waiting'}</strong></div>
-        <div class="short-horizon-metric"><span>3m Range</span><strong>${window.dashboardInstrumentMode === 'commodity' ? 'Unavailable' : 'Waiting'}</strong></div>
+        <div class="short-horizon-metric short-horizon-metric--hero"><span>1m Move</span><strong>—</strong></div>
+        <div class="short-horizon-metric short-horizon-metric--hero"><span>2m Move</span><strong>—</strong></div>
+        <div class="short-horizon-metric short-horizon-metric--hero"><span>3m Move</span><strong>—</strong></div>
+        <div class="short-horizon-metric short-horizon-metric--muted"><span>Acceleration</span><strong>—</strong></div>
+        <div class="short-horizon-metric short-horizon-metric--muted"><span>Fut vs VWAP</span><strong>${window.dashboardInstrumentMode === 'commodity' ? 'Unavailable' : 'Waiting'}</strong></div>
+        <div class="short-horizon-metric short-horizon-metric--muted"><span>3m Range</span><strong>${window.dashboardInstrumentMode === 'commodity' ? 'Unavailable' : 'Waiting'}</strong></div>
       </div>`}
       </div>
       <div class="short-horizon-column short-horizon-osc-column">
@@ -2321,18 +2320,18 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
           <span class="advanced-analytics-info" tabindex="0" role="img" aria-label="${escapeHtml(shOscDetailNote)}" title="${escapeHtml(shOscDetailNote)}">i</span>
         </div>
         ${shOscHasRange ? `
-        <div class="short-horizon-osc-stats">
-          <div class="short-horizon-metric"><span>Observed band</span><strong>${fmtN(shOsc.lower, 2)} – ${fmtN(shOsc.upper, 2)}</strong></div>
-          <div class="short-horizon-metric"><span>Width / midpoint</span><strong>${fmtN(shOsc.rangePoints, 1)} pts${shOsc.coiling && shOsc.recent60RangePoints != null ? ` (60m ${fmtN(shOsc.recent60RangePoints, 0)})` : ` / ${fmtN(shOsc.center, 2)}`}</strong></div>
-          <div class="short-horizon-metric"><span>Reversals</span><strong>${Number(shOsc.reversalCount) || 0}${shOscRate != null && shOscDuration >= 30 ? ` (${shOscRate.toFixed(1)}/hr)` : ''} · ${escapeHtml(shOscDurationLabel)}</strong></div>
-        </div>
-        ${shRepeatedAlert ? `<div class="short-horizon-osc-note" style="color:var(--warn);font-weight:600;">${escapeHtml(shRepeatedAlert)}</div>` : ''}
         ${shOscPos != null ? `
         <div class="short-horizon-osc-pos" title="Current spot position inside the observed intraday band">
           <span class="short-horizon-osc-pos-label">Spot in band</span>
           <div class="short-horizon-osc-track"><span class="short-horizon-osc-dot" style="left:${shOscPos.toFixed(1)}%;background:${shOscColor};"></span></div>
           <strong class="short-horizon-osc-pos-val" style="color:${shOscColor};">${Math.round(shOscPos)}%${shOscZone ? ` · ${escapeHtml(shOscZone)}` : ''}</strong>
-        </div>` : ''}` : `
+        </div>` : ''}
+        <div class="short-horizon-osc-stats">
+          <div class="short-horizon-metric"><span>Observed band</span><strong>${fmtN(shOsc.lower, Math.abs(Number(shOsc.lower)) >= 100 ? 0 : 2)} – ${fmtN(shOsc.upper, Math.abs(Number(shOsc.upper)) >= 100 ? 0 : 2)}</strong></div>
+          <div class="short-horizon-metric"><span>Width / midpoint</span><strong>${fmtN(shOsc.rangePoints, Math.abs(Number(shOsc.rangePoints)) >= 100 ? 0 : 1)} pts${shOsc.coiling && shOsc.recent60RangePoints != null ? ` (60m ${fmtN(shOsc.recent60RangePoints, 0)})` : ` · ${fmtN(shOsc.center, Math.abs(Number(shOsc.center)) >= 100 ? 0 : 2)}`}</strong></div>
+          <div class="short-horizon-metric"><span>Reversals</span><strong>${Number(shOsc.reversalCount) || 0}${shOscRate != null && shOscDuration >= 30 ? ` (${shOscRate.toFixed(1)}/hr)` : ''} · ${escapeHtml(shOscDurationLabel)}</strong></div>
+        </div>
+        ${shRepeatedAlert ? `<div class="short-horizon-osc-alert">⚠ ${escapeHtml(shRepeatedAlert)}</div>` : ''}` : `
         <div class="short-horizon-osc-note">${escapeHtml(shOsc.description || `Collected ${shOscDurationLabel} of minute history (${shOsc.sampleCount || 0} samples); at least 15 minutes are required.`)}</div>`}
       </div>` : ''}
       ${!shHasOsc && window.dashboardInstrumentMode === 'commodity' ? `<div class="short-horizon-osc" aria-label="Intraday oscillation context"><div class="short-horizon-osc-head"><span class="short-horizon-osc-kicker">Intraday Oscillation</span><strong class="short-horizon-osc-status" style="color:var(--text-tertiary);">Unavailable</strong></div><div class="short-horizon-osc-note">Collecting commodity futures history for the short-horizon view.</div></div>` : ''}
@@ -2342,13 +2341,13 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
       ${shGlanceChips ? `<div class="short-horizon-glance">${shGlanceChips}</div>` : ''}
       <div class="short-horizon-context-summary">
         <div class="short-horizon-context-signals">
-          <span class="short-horizon-osc-kicker">Signals &amp; Track Record</span>
-          ${shEvidence.length ? `<div class="short-horizon-evidence">${shEvidence.map(e => `<span class="short-horizon-evidence-chip">${escapeHtml(e)}</span>`).join('')}</div>` : '<span class="short-horizon-osc-note">No directional short-horizon triggers active.</span>'}
+          <span class="short-horizon-osc-kicker">Evidence</span>
+          ${shEvidence.length ? `<div class="short-horizon-evidence">${shEvidence.map(e => `<span class="short-horizon-evidence-chip">${escapeHtml(e)}</span>`).join('')}</div>` : '<span class="short-horizon-osc-note">No directional triggers active.</span>'}
         </div>
         ${(shCalLine || (shRepeated && shRepeated.recorded)) ? `
         <div class="short-horizon-context-records">
           ${shCalLine ? `<span class="short-horizon-cal" title="${escapeHtml(shCalTitle)}">${escapeHtml(shCalLine)}</span>` : ''}
-          ${shRepeated && shRepeated.recorded ? `<span class="short-horizon-cal">Recorded range occasions: <strong>${Number(shRepeated.occasionCount) || 0}</strong>${shRepeated.lower != null ? ` (${fmtN(shRepeated.lower, 0)}–${fmtN(shRepeated.upper, 0)})` : ''}</span>` : ''}
+          ${shRepeated && shRepeated.recorded ? `<span class="short-horizon-cal">Recorded: <strong>${Number(shRepeated.occasionCount) || 0}×</strong>${shRepeated.lower != null ? ` (${fmtN(shRepeated.lower, 0)}–${fmtN(shRepeated.upper, 0)})` : ''}</span>` : ''}
         </div>` : ''}
       </div>
       </div>

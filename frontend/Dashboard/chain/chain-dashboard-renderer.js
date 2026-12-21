@@ -66,6 +66,7 @@ class FnoHomeView {
     } catch (_) {}
     this.activeTab = savedTab;
     this.subContextByTab = savedSubctx;
+    this.analyticsFocus = '';
     this.symbol = '';
     this._rangeCache = new Map();
     this._rangePending = new Set();
@@ -252,11 +253,32 @@ class FnoHomeView {
     return false;
   }
 
+  _isCommodityMode() {
+    return (window.dashboardInstrumentMode || 'equity') === 'commodity';
+  }
+
+  _isTabbedHomeMode() {
+    const mode = window.dashboardInstrumentMode || 'equity';
+    return mode === 'equity' || mode === 'commodity';
+  }
+
+  _effectiveTab(tab = this.activeTab) {
+    if (tab === 'financials' && this._isCommodityMode()) return 'overview';
+    return ['overview', 'financials', 'technical'].includes(tab) ? tab : 'overview';
+  }
+
+  _activeSymbolFallback() {
+    return this._isCommodityMode()
+      ? (window.commodityActiveSymbol || '')
+      : (window.AppState?.wsState?.symbol || '');
+  }
+
   _getSubContextItems(tab = this.activeTab, symbol = this.symbol) {
     if (tab === 'market') {
+      const isCommodity = this._isCommodityMode();
       return [
-        { key: 'pulse', label: 'Market Pulse', target: 'zone-structure' },
-        { key: 'snapshot', label: 'Option Snapshot', target: 'zone-market-snapshot' },
+        { key: 'pulse', label: 'Market Pulse', target: isCommodity ? 'commodity-market-pulse-section' : 'zone-structure' },
+        { key: 'snapshot', label: 'Option Snapshot', target: isCommodity ? 'commodity-option-chain' : 'zone-market-snapshot' },
         { key: 'option-chain', label: 'Option Chain ↗', action: 'option-chain', sepBefore: true },
         { key: 'oi-flow', label: 'OI Flow ↗', action: 'oi-flow' },
         { key: 'greeks', label: 'Greeks / GEX ↗', action: 'greeks' },
@@ -267,6 +289,7 @@ class FnoHomeView {
         { key: 'flow', label: 'Participation', target: 'zone-capital-flow' },
         { key: 'institutional', label: 'Institutional', target: 'zone-institutional' },
         { key: 'advanced', label: 'Signal analysis', target: 'zone-advanced-analytics' },
+        { key: 'simulator', label: 'Strategy & Simulator', target: 'strategy-simulator-card' },
         { key: 'validation', label: 'Risk validation', target: 'zone-confirmation' },
       ];
     }
@@ -305,6 +328,7 @@ class FnoHomeView {
     }
     if (tab === 'analytics') {
       const seg = String(typeof app !== 'undefined' && app.ui ? app.ui.analyticsSegment : '').trim().toLowerCase();
+      if (seg === 'advanced' && this.analyticsFocus === 'simulator') return 'simulator';
       return ['flow', 'institutional', 'advanced', 'validation'].includes(seg) ? seg : '';
     }
     const current = String(this.subContextByTab?.[tab] || '').trim().toLowerCase();
@@ -358,6 +382,21 @@ class FnoHomeView {
     const normalized = String(key || '').trim().toLowerCase();
     const match = this._getSubContextItems(targetCtx, this.symbol).find((item) => item.key === normalized);
     if (!match || !match.target) return;
+    let togglingOffFocus = false;
+    if (targetCtx === 'analytics') {
+      const currentSub = this._getActiveSubContext('analytics', this.symbol);
+      if (normalized === 'simulator' || normalized === 'advanced') {
+        togglingOffFocus = currentSub === normalized;
+        this.analyticsFocus = togglingOffFocus ? '' : normalized;
+      } else {
+        this.analyticsFocus = '';
+      }
+    }
+    if (togglingOffFocus) {
+      const grid = document.querySelector?.('#dashboard > .market-header-grid');
+      if (grid) this._applyState(grid, this.symbol);
+      return;
+    }
     if (
       targetCtx === 'analytics'
       && this._getActiveSubContext('analytics', this.symbol) === normalized
@@ -381,19 +420,22 @@ class FnoHomeView {
   }
 
   renderTabsRowHtml(symbol = this.symbol) {
-    const sym = String(symbol || this.symbol || window.AppState?.wsState?.symbol || '').trim().toUpperCase();
+    const sym = String(symbol || this.symbol || this._activeSymbolFallback() || '').trim().toUpperCase();
     if (sym) this.symbol = sym;
-    const tab = this.activeTab;
+    const isCommodity = this._isCommodityMode();
+    const tab = this._effectiveTab(this.activeTab);
     const activeCtx = this._getActiveContextTab(tab);
+    const navLabel = isCommodity ? 'Commodity analysis section' : 'F&amp;O analysis section';
+    const subLabel = isCommodity ? 'Commodity section sub-context' : 'F&amp;O section sub-context';
     return `<div id="fno-home-tabs-row" class="eqs-tabs-row fno-home-tabs-row">
-      <div class="eqs-tabs" role="tablist" aria-label="F&amp;O analysis section">
+      <div class="eqs-tabs" role="tablist" aria-label="${navLabel}">
         <button type="button" role="tab" data-fno-tab="overview" class="${activeCtx === 'overview' ? 'active' : ''}" aria-selected="${activeCtx === 'overview'}" onclick="window.fnoHomeView?.setTab('overview')">Overview</button>
         <button type="button" role="tab" data-fno-tab="market" class="${activeCtx === 'market' ? 'active' : ''}" aria-selected="${activeCtx === 'market'}" onclick="window.fnoHomeView?.openDestination('market')">Market</button>
         <button type="button" role="tab" data-fno-tab="technical" class="${activeCtx === 'technical' ? 'active' : ''}" aria-selected="${activeCtx === 'technical'}" onclick="window.fnoHomeView?.setTab('technical')">Technical</button>
-        <button type="button" role="tab" data-fno-tab="analytics" class="${activeCtx === 'analytics' ? 'active' : ''}" aria-selected="${activeCtx === 'analytics'}" onclick="window.fnoHomeView?.openDestination('analytics')">Analytics</button>
-        <button type="button" role="tab" data-fno-tab="financials" class="${activeCtx === 'financials' ? 'active' : ''}" aria-selected="${activeCtx === 'financials'}" onclick="window.fnoHomeView?.setTab('financials')">Financials</button>
+        <button type="button" role="tab" data-fno-tab="analytics" class="${activeCtx === 'analytics' ? 'active' : ''}" aria-selected="${activeCtx === 'analytics'}" onclick="window.fnoHomeView?.openDestination('analytics')">Analytics</button>${isCommodity ? '' : `
+        <button type="button" role="tab" data-fno-tab="financials" class="${activeCtx === 'financials' ? 'active' : ''}" aria-selected="${activeCtx === 'financials'}" onclick="window.fnoHomeView?.setTab('financials')">Financials</button>`}
       </div>
-      <div id="fno-tab-subcontext" class="eqs-tab-subcontext" role="navigation" aria-label="F&amp;O section sub-context">${this._renderSubContextHtml(activeCtx, sym)}</div>
+      <div id="fno-tab-subcontext" class="eqs-tab-subcontext" role="navigation" aria-label="${subLabel}">${this._renderSubContextHtml(activeCtx, sym)}</div>
     </div>`;
   }
 
@@ -406,8 +448,7 @@ class FnoHomeView {
 
   _applyState(grid, symbol = this.symbol) {
     if (!grid) return;
-    const isFno = (window.dashboardInstrumentMode || 'equity') === 'equity';
-    if (!isFno) {
+    if (!this._isTabbedHomeMode()) {
       if (grid.dataset) {
         delete grid.dataset.fnoHomeTabs;
         delete grid.dataset.fnoTab;
@@ -415,9 +456,10 @@ class FnoHomeView {
       }
       return;
     }
-    const sym = String(symbol || this.symbol || window.AppState?.wsState?.symbol || '').trim().toUpperCase();
+    const isCommodity = this._isCommodityMode();
+    const sym = String(symbol || this.symbol || this._activeSymbolFallback() || '').trim().toUpperCase();
     if (sym) this.symbol = sym;
-    const tab = this.activeTab;
+    const tab = this._effectiveTab(this.activeTab);
     const activeCtx = this._getActiveContextTab(tab);
     const activeSub = this._getActiveSubContext(tab, sym);
     if (grid.dataset) {
@@ -427,6 +469,7 @@ class FnoHomeView {
       delete grid.dataset.fnoChartLayout;
     }
     grid.querySelectorAll?.('.fno-home-tabs-row .eqs-tabs button[data-fno-tab]').forEach((btn) => {
+      if (btn.dataset.fnoTab === 'financials') btn.hidden = isCommodity;
       const active = btn.dataset.fnoTab === activeCtx;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-selected', String(active));
@@ -437,7 +480,7 @@ class FnoHomeView {
       subctx.innerHTML = this._renderSubContextHtml(activeCtx, sym);
     }
     const finSlot = grid.querySelector?.('#fno-financials-slot');
-    if (finSlot) finSlot.hidden = tab !== 'financials';
+    if (finSlot) finSlot.hidden = isCommodity || tab !== 'financials';
     if (tab === 'technical' && activeSub === 'matrix') {
       const details = grid.querySelector?.('#home-technical-analysis .ta-matrix-details');
       if (details && details.tagName === 'DETAILS') details.open = true;
@@ -455,14 +498,24 @@ class FnoHomeView {
       const taShell = grid.querySelector?.('#home-technical-analysis .ta-shell');
       if (taShell?.dataset) delete taShell.dataset.taSubctx;
     }
+    const advWorkspace = typeof document !== 'undefined' ? document.getElementById('workspace-advanced') : null;
+    if (advWorkspace?.dataset) {
+      if (activeCtx === 'analytics' && (this.analyticsFocus === 'advanced' || this.analyticsFocus === 'simulator')) {
+        advWorkspace.dataset.analyticsFocus = this.analyticsFocus;
+      } else {
+        delete advWorkspace.dataset.analyticsFocus;
+      }
+    }
   }
 
   _loadTabContent(data = null) {
-    if ((window.dashboardInstrumentMode || 'equity') !== 'equity') return;
-    const sym = String(data?.symbol || this.symbol || window.AppState?.wsState?.symbol || '').trim().toUpperCase();
+    if (!this._isTabbedHomeMode()) return;
+    const isCommodity = this._isCommodityMode();
+    const sym = String(data?.symbol || this.symbol || this._activeSymbolFallback() || '').trim().toUpperCase();
     if (!sym) return;
     this.symbol = sym;
-    if (this.activeTab === 'financials') {
+    const tab = this._effectiveTab(this.activeTab);
+    if (tab === 'financials' && !isCommodity) {
       const finSlot = document.getElementById('fno-financials-slot');
       if (!finSlot) return;
       if (this._isIndexSymbol(sym)) {
@@ -473,21 +526,23 @@ class FnoHomeView {
       } else {
         window.equityFinancialsView?.load(sym, false, finSlot);
       }
-    } else if (this.activeTab === 'technical' && window.syncHomeTechnicalAnalysis) {
+    } else if (tab === 'technical' && window.syncHomeTechnicalAnalysis) {
       window.syncHomeTechnicalAnalysis(data || { symbol: sym });
     }
   }
 
   sync(data = null) {
-    if (data && typeof data === 'object') this._lastRangeSnapshot = data;
+    if (data && typeof data === 'object' && !this._isCommodityMode()) this._lastRangeSnapshot = data;
     const grid = document.querySelector?.('#dashboard > .market-header-grid');
     if (!grid) return;
-    const sym = String(data?.symbol || window.AppState?.wsState?.symbol || this.symbol || '').trim().toUpperCase();
+    const sym = String(data?.symbol || this._activeSymbolFallback() || this.symbol || '').trim().toUpperCase();
     if (sym) this.symbol = sym;
     this._applyState(grid, sym);
-    if ((window.dashboardInstrumentMode || 'equity') === 'equity') {
-      if (sym) this._ensureRangeData(sym);
-      this.patchSymbolTags(sym);
+    if (this._isTabbedHomeMode()) {
+      if ((window.dashboardInstrumentMode || 'equity') === 'equity') {
+        if (sym) this._ensureRangeData(sym);
+        this.patchSymbolTags(sym);
+      }
       this._loadTabContent(data);
     }
   }
@@ -504,7 +559,7 @@ class FnoHomeView {
   }
 
   setTab(tab) {
-    const next = ['overview', 'financials', 'technical'].includes(tab) ? tab : 'overview';
+    const next = this._effectiveTab(tab);
     this.activeTab = next;
     this._persist();
     const dest = typeof document !== 'undefined' ? (document.body?.dataset?.dashboardDestination || 'home') : 'home';
@@ -513,16 +568,19 @@ class FnoHomeView {
     }
     const grid = document.querySelector?.('#dashboard > .market-header-grid');
     this._applyState(grid, this.symbol);
-    if (next === 'overview' && this.symbol) this._ensureRangeData(this.symbol);
+    if (next === 'overview' && (window.dashboardInstrumentMode || 'equity') === 'equity' && this.symbol) {
+      this._ensureRangeData(this.symbol);
+    }
     this._loadTabContent();
   }
 
   toggleSubContext(key) {
     const normalized = String(key || '').trim().toLowerCase();
-    const valid = this._getSubContextItems(this.activeTab, this.symbol).some((item) => !item.disabled && item.key === normalized);
+    const tab = this._effectiveTab(this.activeTab);
+    const valid = this._getSubContextItems(tab, this.symbol).some((item) => !item.disabled && item.key === normalized);
     if (!valid) return;
-    const current = this._getActiveSubContext(this.activeTab, this.symbol);
-    this.subContextByTab[this.activeTab] = current === normalized ? '' : normalized;
+    const current = this._getActiveSubContext(tab, this.symbol);
+    this.subContextByTab[tab] = current === normalized ? '' : normalized;
     this._persist();
     const grid = document.querySelector?.('#dashboard > .market-header-grid');
     this._applyState(grid, this.symbol);
@@ -538,15 +596,16 @@ ChainView.prototype.renderMarketHeaderHtml = function(d, isBear = isBearBias(d),
   const topBar = topBarTemplate.content.querySelector('#sec-topbar');
   const tickerLine = topBar?.querySelector('.topbar-marketline');
   tickerLine?.remove();
-  const isFnoHome = (window.dashboardInstrumentMode || 'equity') === 'equity';
-  const fnoTabs = isFnoHome && window.fnoHomeView ? window.fnoHomeView : null;
-  const fnoTab = fnoTabs ? fnoTabs.activeTab : 'overview';
+  const mode = window.dashboardInstrumentMode || 'equity';
+  const isTabbedHome = mode === 'equity' || mode === 'commodity';
+  const fnoTabs = isTabbedHome && window.fnoHomeView ? window.fnoHomeView : null;
+  const fnoTab = fnoTabs ? fnoTabs._effectiveTab(fnoTabs.activeTab) : 'overview';
   const fnoSub = fnoTabs ? fnoTabs._getActiveSubContext(fnoTab, d?.symbol) : '';
   const gridAttrs = fnoTabs
     ? ` data-fno-home-tabs="true" data-fno-tab="${_fnoHomeEscape(fnoTab)}" data-fno-subctx="${_fnoHomeEscape(fnoSub)}"`
     : '';
   const tabsRowHtml = fnoTabs ? fnoTabs.renderTabsRowHtml(d?.symbol) : '';
-  const finSlotHtml = fnoTabs
+  const finSlotHtml = fnoTabs && mode === 'equity'
     ? `<div id="fno-financials-slot" class="fno-financials-slot"${fnoTab !== 'financials' ? ' hidden' : ''}></div>`
     : '';
   return `<div class="market-header-grid"${gridAttrs}>
@@ -655,9 +714,9 @@ ChainView.prototype.patchTopBarAndDecision = function(d) {
   if (window.dashboardInstrumentMode === 'currency' && window.currencyRates) d = window.currencyRates.projectPayload(d);
   this.patchTopBarDte(d);
   // MCX quotes and chain data arrive through the commodity instrument adapter.
-  // Do not let the equity websocket repaint their shared dashboard components.
+  // Do not let the equity websocket repaint their shared dashboard components
+  // or overwrite commodity Technical Analysis with the active equity symbol.
   if (window.dashboardInstrumentMode === 'commodity' || window.dashboardInstrumentMode === 'stock') {
-    if (window.dashboardInstrumentMode === 'commodity') window.syncHomeTechnicalAnalysis?.(d);
     return;
   }
   const topBarEl = document.getElementById('sec-topbar');
@@ -1366,7 +1425,11 @@ ChainView.prototype.buildAnalyticsWorkspacesHtml = function(d, options = {}) {
   </div>`;
   h += '</section>';
 
-  h += `<section id="workspace-advanced" class="dashboard-workspace" data-dashboard-workspace="advanced"${workspaceVisible('advanced') ? '' : ' hidden'}>`;
+  const advFocus = (typeof window !== 'undefined' && window.fnoHomeView?.analyticsFocus) || '';
+  const advFocusAttr = (advFocus === 'advanced' || advFocus === 'simulator')
+    ? ` data-analytics-focus="${advFocus}"`
+    : '';
+  h += `<section id="workspace-advanced" class="dashboard-workspace" data-dashboard-workspace="advanced"${workspaceVisible('advanced') ? '' : ' hidden'}${advFocusAttr}>`;
   h += '<div id="zone-advanced-analytics" aria-hidden="true"></div>';
   h += this.buildAdvancedAnalyticsHtml(d);
   h += this.buildStrategySimulatorCardHtml(d);

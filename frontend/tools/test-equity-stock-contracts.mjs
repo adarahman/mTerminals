@@ -622,4 +622,45 @@ const fnoRendererSrc = fs.readFileSync(
 const fnoTabOrder = ['overview', 'market', 'technical', 'analytics', 'financials'].map((t) => fnoRendererSrc.indexOf(`data-fno-tab="${t}"`));
 assert.ok(fnoTabOrder.every((idx, i) => idx >= 0 && (i === 0 || idx > fnoTabOrder[i - 1])), 'F&O tabs must follow Overview | Market | Technical | Analytics | Financials');
 
+// Commodity mode context bar contract: Overview | Market | Technical | Analytics (no Financials), MCX Market targets, Technical sync.
+fnoCtx.window.dashboardInstrumentMode = 'commodity';
+fnoCtx.window.commodityActiveSymbol = 'CRUDEOIL';
+fnoCtx.document.body = { dataset: { dashboardDestination: 'home' } };
+syncedTaArgs = null;
+fnoHome.setTab('financials');
+assert.equal(fnoGrid.dataset.fnoTab, 'overview', 'Commodity mode must coerce Financials tab to Overview');
+const commodityTabsHtml = fnoHome.renderTabsRowHtml('CRUDEOIL');
+assert.ok(commodityTabsHtml.includes('data-fno-tab="overview"'));
+assert.ok(commodityTabsHtml.includes('data-fno-tab="market"'));
+assert.ok(commodityTabsHtml.includes('data-fno-tab="technical"'));
+assert.ok(commodityTabsHtml.includes('data-fno-tab="analytics"'));
+assert.ok(!commodityTabsHtml.includes('data-fno-tab="financials"'), 'Commodity mode must omit Financials tab');
+assert.ok(commodityTabsHtml.includes('Chart &amp; Horizon'));
+assert.ok(commodityTabsHtml.includes('Levels'));
+assert.ok(commodityTabsHtml.includes('Confirmation'));
+assert.ok(commodityTabsHtml.includes('Latest News'));
+const commodityMarketItems = fnoHome._getSubContextItems('market', 'CRUDEOIL');
+assert.equal(commodityMarketItems.find((i) => i.key === 'pulse')?.target, 'commodity-market-pulse-section');
+assert.equal(commodityMarketItems.find((i) => i.key === 'snapshot')?.target, 'commodity-option-chain');
+fnoHome.setTab('technical');
+assert.equal(fnoGrid.dataset.fnoTab, 'technical');
+assert.equal(syncedTaArgs?.symbol, 'CRUDEOIL', 'Commodity Technical tab must sync Technical Analysis for active commodity');
+assert.ok(fnoSubctxEl.innerHTML.includes('Pivot Points'));
+assert.ok(fnoSubctxEl.innerHTML.includes('All Timeframes'));
+fnoCtx.document.body.dataset.dashboardDestination = 'analytics';
+fnoHome._applyState(fnoGrid, 'CRUDEOIL');
+assert.ok(fnoSubctxEl.innerHTML.includes('Participation'));
+assert.ok(fnoSubctxEl.innerHTML.includes('Strategy &amp; Simulator'));
+assert.ok(fnoSubctxEl.innerHTML.includes('Risk validation'));
+const analyticsItems = fnoHome._getSubContextItems('analytics', 'CRUDEOIL');
+assert.equal(analyticsItems.find((i) => i.key === 'simulator')?.target, 'strategy-simulator-card');
+const simOrder = ['flow', 'institutional', 'advanced', 'simulator', 'validation'].map((k) => analyticsItems.findIndex((i) => i.key === k));
+assert.ok(simOrder.every((idx, i) => idx >= 0 && (i === 0 || idx > simOrder[i - 1])), 'Analytics pills must follow Participation | Institutional | Signal analysis | Strategy & Simulator | Risk validation');
+fnoCtx.document.body.dataset.dashboardDestination = 'market';
+fnoHome._applyState(fnoGrid, 'CRUDEOIL');
+assert.ok(fnoSubctxEl.innerHTML.includes('Market Pulse'));
+assert.ok(fnoSubctxEl.innerHTML.includes('Option Snapshot'));
+assert.ok(!equityFinCss.includes('body.commodity-mode .fno-home-tabs-row,'),
+  'Commodity mode must display .fno-home-tabs-row');
+
 console.log('Equity stock view contracts: passed');

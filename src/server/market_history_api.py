@@ -600,8 +600,8 @@ class MarketHistoryApi:
                 logger.exception("Multi-timeframe history failed for %s", period)
                 return [], "unavailable"
 
-        (m15, s15), (m30, s30), (hour, sh), (daily, sd) = await asyncio.gather(
-            load("15m"), load("30m"), load("1h"), load("1d")
+        (m1, s1), (m5, s5), (m15, s15), (m30, s30), (hour, sh), (daily, sd) = await asyncio.gather(
+            load("1m"), load("5m"), load("15m"), load("30m"), load("1h"), load("1d")
         )
         instrument = str(query.get("instrument", "EQ")).upper()
         # Cash and index sessions start at 09:15 IST. MCX sessions start at 09:00.
@@ -623,8 +623,8 @@ class MarketHistoryApi:
             except Exception:
                 logger.exception("Long-term history unavailable")
         series = [
-            ("15m", m15, s15), ("30m", m30, s30), ("1h", hour, sh),
-            ("4h", four_hour, sh), ("1d", daily, sd),
+            ("1m", m1, s1), ("5m", m5, s5), ("15m", m15, s15), ("30m", m30, s30),
+            ("1h", hour, sh), ("4h", four_hour, sh), ("1d", daily, sd),
         ]
         for period in ("1w", "1mo", "1y"):
             series.append((period, calendar_bars(daily, period), sd))
@@ -636,7 +636,7 @@ class MarketHistoryApi:
                 for period, rows, source in series
             ],
             "views": {
-                "Intraday": ["15m", "30m", "1h"],
+                "Intraday": ["1m", "5m", "15m", "30m", "1h"],
                 "Swing": ["1h", "4h", "1d"],
                 "Positional": ["1d", "1w", "1mo"],
             },
