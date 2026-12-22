@@ -266,3 +266,28 @@ def test_data_only_provider_stays_ready_without_a_check():
     status = connection.check_connection("NSE_BSE")
 
     assert status.ready is True
+
+
+def test_broker_health_schedules_throttled_background_probe(monkeypatch):
+    import threading
+    from server import health_api
+    from brokers import market_data_registry
+
+    done = threading.Event()
+    calls = []
+
+    def fake_status(*, probe_inactive=False):
+        calls.append(probe_inactive)
+        if probe_inactive:
+            done.set()
+        return []
+
+    monkeypatch.setattr(market_data_registry, "provider_status", fake_status)
+    monkeypatch.setattr(health_api, "_BG_PROBE_RUNNING", False)
+    monkeypatch.setattr(health_api, "_BG_PROBE_LAST_TS", 0.0)
+
+    health_api._schedule_inactive_broker_probe()
+    # Second immediate call must be throttled and not spawn a duplicate probe.
+    health_api._schedule_inactive_broker_probe()
+    assert done.wait(timeout=2.0)
+    assert calls == [True]

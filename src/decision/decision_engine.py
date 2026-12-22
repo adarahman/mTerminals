@@ -50,7 +50,9 @@ from decision.signal_builder import (
     emit_oversold_support_signal,
     emit_price_action_signal,
     emit_repeated_range_signal,
+    emit_sustained_volume_signals,
     emit_volume_price_signal,
+    _SUSTAINED_VOL_TRACKER,
 )
 from oi.capital_metrics import compute_chain_metrics
 from decision.basic_scores import effective_pcr, score_atm_bias_basket
@@ -421,6 +423,15 @@ class DecisionEngine:
         out.volume_price_confirmation = volume_price
         emit_volume_price_signal(out, volume_price)
 
+        sustained_volume = _SUSTAINED_VOL_TRACKER.update_and_detect(
+            symbol=symbol,
+            expiry=getattr(er, "expiry", ""),
+            chain_rows=getattr(er, "chain_rows", None),
+            spot=spot,
+            strike_step=strike_step,
+        )
+        emit_sustained_volume_signals(out, sustained_volume)
+
         expiry_alert = _expiry_short_covering_alert(
             dte=dte,
             timestamp=out.decision_timestamp,
@@ -459,6 +470,7 @@ class DecisionEngine:
             "intraday_countertrend_clamp": intraday_countertrend,
             "price_action_confirmation": price_action,
             "volume_price_confirmation": volume_price,
+            "sustained_volume": sustained_volume,
         }
 
         # ── Top-line derivation ───────────────────────────────────────────────

@@ -482,3 +482,86 @@ def test_expiry_dte_years_preserves_intraday_zero_dte_fraction():
     today_smart = date.today().strftime("%d%b%Y").upper()
     years = _expiry_dte_years(today_dash, today_smart)
     assert 0.0 < years < (1.0 / 365.0)
+
+
+def test_oi_velocity_suppresses_low_volume_alerts():
+    vel_df = _vel_df(rows=[
+        {"window": 5, "strike": 24100, "ceNow": 200, "ceDOI": 60,
+         "ceLTPChangePct": 5.0, "peNow": 0, "peDOI": 0},
+    ])
+    out_low = DecisionResult()
+    score_oi_velocity(
+        vel_df, spot=24100, step=50, out=out_low,
+        vol_oi_ratios={"24100": {"ce": 1.045, "pe": 0.0, "ce_vol": 209, "pe_vol": 0}},
+    )
+    assert out_low.active_signals == []
+
+    out_high = DecisionResult()
+    score_oi_velocity(
+        vel_df, spot=24100, step=50, out=out_high,
+        vol_oi_ratios={"24100": {"ce": 1.2, "pe": 0.0, "ce_vol": 5000, "pe_vol": 0}},
+    )
+    assert any("CE Buying" in sig.text and "5,000" in sig.text for sig in out_high.active_signals)
+
+
+def test_sustained_volume_tracker_detects_continuous_ce_buying():
+    from decision.signal_builder import SustainedVolumeTracker, emit_sustained_volume_signals
+
+    tracker = SustainedVolumeTracker(min_streak=3, min_delta=500, accel_mult=1.5)
+
+    def snap(ts, vol, oi, ltp):
+        return tracker.update_and_detect(
+            symbol="NIFTY",
+            expiry="24-DEC-2026",
+            chain_rows=[{
+                "strike": 24100,
+                "ceVol": vol, "ceOI": oi, "ceLTP": ltp,
+                "peVol": 0, "peOI": 0, "peLTP": 0,
+            }],
+            spot=24100,
+            strike_step=50,
+            now_ts=ts,
+        )
+
+    # Initial snapshot + tiny noise delta (209) must not alert.
+    assert snap(100, 1000, 5000, 100.0) == []
+    assert snap(110, 1209, 5100, 102.0) == []
+    # Quiet baseline of 400 (below min_delta)
+    assert snap(120, 1609, 5200, 103.0) == []
+    # Duplicate poll (no new volume) keeps history intact without alerting
+    assert snap(125, 1609, 5200, 103.0) == []
+    # 3 consecutive surges of 1500 (>= 1.5x baseline) with LTP up and OI up
+    assert snap(130, 3109, 5500, 105.0) == []
+    assert snap(140, 4609, 5900, 108.0) == []
+    events = snap(150, 6109, 6400, 111.0)
+    assert len(events) == 1
+    assert events[0]["side"] == "CE"
+    assert events[0]["action"] == "Buying BuildUp"
+    assert events[0]["streak"] == 3
+    assert events[0]["burstVolume"] == 4500
+
+    out = DecisionResult()
+    emit_sustained_volume_signals(out, events)
+    assert any(sig.signal_id == "sustained-vol:ce:24100:long-buildup" for sig in out.active_signals)
+    # Volume rollover resets cleanly.
+    assert snap(160, 100, 6500, 112.0) == []
+
+
+def test_sustained_volume_tracker_prunes_inactive_contracts():
+    from decision.signal_builder import SustainedVolumeTracker
+
+    tracker = SustainedVolumeTracker(max_age_seconds=60)
+    row = {"strike": 24100, "ceVol": 1000, "ceOI": 10000, "ceLTP": 100}
+    tracker.update_and_detect(
+        symbol="NIFTY", expiry="2026-12-31", chain_rows=[row],
+        spot=24100, strike_step=50, now_ts=100,
+    )
+    assert tracker._last_snapshot
+
+    # An empty later snapshot must still retire stale contracts.
+    tracker.update_and_detect(
+        symbol="BANKNIFTY", expiry="2026-12-31", chain_rows=[],
+        spot=0, strike_step=50, now_ts=161,
+    )
+    assert tracker._last_snapshot == {}
+    assert tracker._deltas == {}

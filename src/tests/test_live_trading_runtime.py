@@ -59,3 +59,27 @@ def test_token_resolver_normalizes_expiry_for_fallback_lookup():
     assert calls == [("NIFTY", "28AUG2026", 25000, "CE", "NFO")]
     assert resolver.resolve("NIFTY", "FUT", "28-Aug-2026", 0) is None
     assert resolver.resolve("NIFTY", "CE", "invalid", 25000) is None
+    assert resolver.resolve("NIFTY", "INDEX", "", None) is None
+
+
+def test_token_resolver_resolves_cash_equity_eq_orders(monkeypatch):
+    import sys
+    import types
+
+    fake_client = types.ModuleType("brokers.smartapi.client")
+    fake_client._find_equity_token = lambda sym: (
+        {"exchange": "NSE", "tradingsymbol": "RELIANCE-EQ", "token": "2885"}
+        if sym == "RELIANCE"
+        else None
+    )
+    monkeypatch.setitem(sys.modules, "brokers.smartapi.client", fake_client)
+
+    resolver = LiveOrderTokenResolver(
+        bse_symbols=set(),
+        resolve_option_contract=None,
+        find_option_token=lambda *_args: None,
+    )
+
+    assert resolver.resolve("RELIANCE", "EQ", "", None) == ("NSE", "RELIANCE-EQ", "2885")
+    assert resolver.resolve("UNKNOWN", "EQ", "", None) is None
+    assert resolver.resolve("NIFTY", "INDEX", "", None) is None

@@ -19,45 +19,74 @@ def test_rejects_invalid_symbol_without_starting_process(monkeypatch):
         supervisor.start("NIFTY; rm")
 
 
-def test_control_page_contains_minimum_launcher_controls():
-    page = control_server.CONTROL_PAGE
-    assert 'id="symbol"' not in page
-    assert 'id="expiry"' not in page
-    assert "Start backend to open dashboard." not in page
-    assert "Choose the symbol and expiry" not in page
-    assert 'id="broker"' in page
-    assert 'id="credentials"' in page
-    assert 'id="modify-credentials"' in page
-    assert '<option value="no" selected>Use saved</option>' in page
-    assert 'id="start"' in page
-    assert 'id="stop"' in page
-    assert "Start Backend" in page
-    assert "mTerminals Launcher" in page
-    assert "result.lines.join('\\n')" in page
-    assert 'id="mobile-mode"' in page
-    assert 'id="mobile-start"' in page
-    assert 'id="mobile-stop"' in page
-    assert 'id="backend-log"' in page
-    assert "refreshBackendLog()" in page
-    assert 'target="_blank"' not in page
-    assert "window.location.replace(s.dashboardUrl)" in page
+def test_control_root_redirects_to_dashboard_and_blocks_traversal(monkeypatch, tmp_path):
+    dist_dir = tmp_path / "frontend" / "dist" / "Dashboard"
+    dist_dir.mkdir(parents=True)
+    (dist_dir / "DashboardPro.html").write_text("<h1>mTerminals</h1>", encoding="utf-8")
+    (tmp_path / "secret.txt").write_text("nope", encoding="utf-8")
+    monkeypatch.setattr(control_server, "PROJECT_ROOT", tmp_path)
+
+    class Handler(control_server.ControlHandler):
+        supervisor = control_server.BackendSupervisor(control_port=5401)
+        mobile = control_server.MobileSupervisor()
+
+    class NoRedirect(control_server.urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    server = control_server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = control_server.threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    opener = control_server.urllib.request.build_opener(NoRedirect)
+    try:
+        with pytest.raises(control_server.urllib.error.HTTPError) as redirect_err:
+            opener.open(f"http://127.0.0.1:{server.server_port}/", timeout=2)
+        assert redirect_err.value.code == 302
+        assert redirect_err.value.headers["Location"] == "/dist/Dashboard/DashboardPro.html"
+
+        with control_server.urllib.request.urlopen(
+            f"http://127.0.0.1:{server.server_port}/dist/Dashboard/DashboardPro.html",
+            timeout=2,
+        ) as response:
+            assert b"mTerminals" in response.read()
+
+        assert control_server._safe_frontend_file("/../secret.txt") is None
+        assert not hasattr(control_server, "CONTROL_PAGE")
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
 
 
-def test_dashboard_control_origin_is_limited_to_local_backend_port():
-    handler = object.__new__(control_server.ControlHandler)
-    handler.supervisor = control_server.BackendSupervisor(backend_port=5599)
+def test_single_origin_proxy_returns_503_when_backend_stopped():
+    class Handler(control_server.ControlHandler):
+        supervisor = control_server.BackendSupervisor(backend_port=59997, control_port=5401)
+        mobile = control_server.MobileSupervisor()
 
-    assert handler._dashboard_origin_allowed("http://127.0.0.1:5599")
-    assert handler._dashboard_origin_allowed("http://localhost:5599")
-    assert not handler._dashboard_origin_allowed("http://127.0.0.1:5500")
-    assert not handler._dashboard_origin_allowed("http://example.com:5599")
+    server = control_server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = control_server.threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        assert not Handler._is_backend_proxy_path(Handler, "/api/status")
+        assert Handler._is_backend_proxy_path(Handler, "/api/history")
+        assert Handler._is_backend_proxy_path(Handler, "/health")
+        with pytest.raises(control_server.urllib.error.HTTPError) as exc:
+            control_server.urllib.request.urlopen(
+                f"http://127.0.0.1:{server.server_port}/api/history?symbol=NIFTY",
+                timeout=2,
+            )
+        assert exc.value.code == 503
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
 
 
-def test_dashboard_status_url_carries_the_control_port():
+def test_dashboard_status_url_stays_on_control_origin():
     supervisor = control_server.BackendSupervisor(backend_port=5599, control_port=5401)
 
     assert supervisor.status()["dashboardUrl"] == (
-        "http://127.0.0.1:5599/dist/Dashboard/DashboardPro.html?controlPort=5401"
+        "http://127.0.0.1:5401/dist/Dashboard/DashboardPro.html"
     )
 
 
@@ -89,6 +118,37 @@ def test_backend_ready_terminal_message_is_emitted_once(monkeypatch, capsys):
     assert supervisor.status()["ready"] is True
     assert supervisor.status()["ready"] is True
     assert capsys.readouterr().out.count("Backend ready; opening the dashboard.") == 1
+
+
+def test_backend_degraded_health_503_counts_as_ready_not_starting(monkeypatch):
+    import io
+
+    class FakeProcess:
+        pid = 5678
+        returncode = None
+
+        def poll(self):
+            return None
+
+    def raise_degraded(*_args, **_kwargs):
+        body = control_server.json.dumps({
+            "service": "mterminals",
+            "status": "degraded",
+            "http": {"status": "ok"},
+            "reasons": ["Option chain refresh timed out"],
+        }).encode("utf-8")
+        raise control_server.urllib.error.HTTPError(
+            "http://127.0.0.1:5500/health", 503, "Service Unavailable", {}, io.BytesIO(body)
+        )
+
+    supervisor = control_server.BackendSupervisor()
+    supervisor.process = FakeProcess()
+    monkeypatch.setattr(control_server.urllib.request, "urlopen", raise_degraded)
+
+    status = supervisor.status()
+    assert status["ready"] is True
+    assert status["degraded"] is True
+    assert status["healthReason"] == "Option chain refresh timed out"
 
 
 def test_backend_log_tail_is_bounded(monkeypatch, tmp_path):
@@ -131,63 +191,65 @@ def test_log_tail_endpoint_returns_lines(monkeypatch, tmp_path):
         thread.join(timeout=2)
 
 
-def test_dashboard_can_use_local_launcher_controls_with_cors():
+def test_control_server_proxies_backend_http_and_blocks_cross_origin_posts():
+    import http.server
+
+    class UpstreamHandler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            body = control_server.json.dumps({"proxied": self.path}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_args):
+            return
+
+    upstream = control_server.ThreadingHTTPServer(("127.0.0.1", 0), UpstreamHandler)
+    upstream_thread = control_server.threading.Thread(target=upstream.serve_forever, daemon=True)
+    upstream_thread.start()
+
     class Handler(control_server.ControlHandler):
-        supervisor = control_server.BackendSupervisor(backend_port=5599)
+        supervisor = control_server.BackendSupervisor(backend_port=upstream.server_port)
         mobile = control_server.MobileSupervisor()
 
     server = control_server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     thread = control_server.threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     control_url = f"http://127.0.0.1:{server.server_port}"
-    dashboard_origin = "http://127.0.0.1:5599"
     try:
-        status_request = control_server.urllib.request.Request(
-            f"{control_url}/api/status",
-            headers={"Origin": dashboard_origin},
-        )
-        with control_server.urllib.request.urlopen(status_request, timeout=2) as response:
-            assert response.headers["Access-Control-Allow-Origin"] == dashboard_origin
+        with control_server.urllib.request.urlopen(
+            f"{control_url}/api/symbols?scope=equity", timeout=2
+        ) as response:
+            assert control_server.json.load(response) == {"proxied": "/api/symbols?scope=equity"}
 
-        for path in ("/api/start", "/api/stop"):
-            preflight = control_server.urllib.request.Request(
-                f"{control_url}{path}",
-                method="OPTIONS",
-                headers={
-                    "Origin": dashboard_origin,
-                    "Access-Control-Request-Method": "POST",
-                    "Access-Control-Request-Headers": "content-type",
-                },
-            )
-            with control_server.urllib.request.urlopen(preflight, timeout=2) as response:
-                assert response.status == 204
-                assert response.headers["Access-Control-Allow-Methods"] == "GET, POST, OPTIONS"
-
-        mobile_preflight = control_server.urllib.request.Request(
-            f"{control_url}/api/mobile/start",
-            method="OPTIONS",
-            headers={
-                "Origin": dashboard_origin,
-                "Access-Control-Request-Method": "POST",
-                "Access-Control-Request-Headers": "content-type",
-            },
-        )
-        with pytest.raises(control_server.urllib.error.HTTPError) as error:
-            control_server.urllib.request.urlopen(mobile_preflight, timeout=2)
-        assert error.value.code == 403
-
-        stop_request = control_server.urllib.request.Request(
+        cross_origin_stop = control_server.urllib.request.Request(
             f"{control_url}/api/stop",
             data=b"{}",
             method="POST",
-            headers={"Origin": dashboard_origin, "Content-Type": "application/json"},
+            headers={"Origin": "http://127.0.0.1:9999", "Content-Type": "application/json"},
         )
-        with control_server.urllib.request.urlopen(stop_request, timeout=2) as response:
-            assert response.headers["Access-Control-Allow-Origin"] == dashboard_origin
+        with pytest.raises(control_server.urllib.error.HTTPError) as error:
+            control_server.urllib.request.urlopen(cross_origin_stop, timeout=2)
+        assert error.value.code == 403
+
+        same_origin_stop = control_server.urllib.request.Request(
+            f"{control_url}/api/stop",
+            data=b"{}",
+            method="POST",
+            headers={"Origin": control_url, "Content-Type": "application/json"},
+        )
+        with control_server.urllib.request.urlopen(same_origin_stop, timeout=2) as response:
+            assert response.status == 200
+            assert "Access-Control-Allow-Origin" not in response.headers
     finally:
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+        upstream.shutdown()
+        upstream.server_close()
+        upstream_thread.join(timeout=2)
 
 
 def test_start_and_stop_manage_only_the_owned_backend(monkeypatch, tmp_path, capsys):
@@ -226,13 +288,14 @@ def test_start_and_stop_manage_only_the_owned_backend(monkeypatch, tmp_path, cap
     supervisor = control_server.BackendSupervisor(backend_port=5599)
 
     started = supervisor.start("NIFTY", "2026-09-08", "UPSTOX", {"UPSTOX_ACCESS_TOKEN": "fresh-token"})
-    assert "dashboard will open automatically when ready" in capsys.readouterr().out
+    assert "dashboard will connect automatically when ready" in capsys.readouterr().out
     assert started["running"] is True
     command = calls[0][1]
     assert command[-4:] == ["--symbol", "NIFTY", "--expiry", "08-Sep-2026"]
     assert "--http-port" in command and "5599" in command
     assert calls[0][2]["env"]["MARKET_DATA_PROVIDER"] == "UPSTOX"
     assert calls[0][2]["env"]["LIVE_FEED_PROVIDER"] == "UPSTOX"
+    assert "http://127.0.0.1:5400" in calls[0][2]["env"]["ALLOWED_ORIGINS"]
     env_text = (tmp_path / ".env").read_text()
     assert "MARKET_DATA_PROVIDER=UPSTOX" in env_text
     assert "LIVE_FEED_PROVIDER=UPSTOX" in env_text
@@ -253,6 +316,31 @@ def test_update_env_preserves_blank_credentials_and_other_settings(monkeypatch, 
     assert "KEEP_ME=yes" in text
     assert "UPSTOX_ACCESS_TOKEN=old-token" in text
     assert "MARKET_DATA_PROVIDER=UPSTOX" in text
+
+
+def test_save_single_credential_updates_only_selected_field_and_never_leaks_values(monkeypatch, tmp_path):
+    monkeypatch.setattr(control_server, "PROJECT_ROOT", tmp_path)
+    env_path = tmp_path / ".env"
+    env_path.write_text(
+        "BREEZE_API_KEY=keep-key\nBREEZE_API_SECRET=keep-secret\nBREEZE_API_SESSION=old-session\n",
+        encoding="utf-8",
+    )
+    supervisor = control_server.BackendSupervisor()
+    status = supervisor.save_credentials("BREEZE", {"BREEZE_API_SESSION": "new-session"})
+    updated = env_path.read_text(encoding="utf-8")
+    assert "BREEZE_API_KEY=keep-key" in updated
+    assert "BREEZE_API_SECRET=keep-secret" in updated
+    assert "BREEZE_API_SESSION=new-session" in updated
+    assert status["broker"] == "BREEZE"
+    assert status["configured"]["BREEZE"] == {
+        "BREEZE_API_KEY": True,
+        "BREEZE_API_SECRET": True,
+        "BREEZE_API_SESSION": True,
+    }
+    serialized = control_server.json.dumps(status)
+    assert "keep-key" not in serialized
+    assert "keep-secret" not in serialized
+    assert "new-session" not in serialized
 
 
 def test_rejects_credentials_for_a_different_broker():

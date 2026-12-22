@@ -164,13 +164,16 @@ class LiveOrderGateway:
         # caches the verified result. Membership checks bypass __missing__
         # on dict subclasses, which made valid MCX symbols look unknown
         # and rejected them before the broker was ever called.
-        try:
-            lot_size = int(self._lot_sizes[intent.symbol])
-            if lot_size <= 0:
-                raise ValueError("lot size must be positive")
-            self._lot_sizes[intent.symbol] = lot_size
-        except (KeyError, TypeError, ValueError, RuntimeError):
-            return f"no verified lot size for {intent.symbol} — refusing to guess on a live order"
+        if intent.instrument_type == "EQ":
+            lot_size = 1
+        else:
+            try:
+                lot_size = int(self._lot_sizes[intent.symbol])
+                if lot_size <= 0:
+                    raise ValueError("lot size must be positive")
+                self._lot_sizes[intent.symbol] = lot_size
+            except (KeyError, TypeError, ValueError, RuntimeError):
+                return f"no verified lot size for {intent.symbol} — refusing to guess on a live order"
         tripped, trip_reason = self._guard.is_tripped()
         if tripped:
             return f"account risk guard tripped: {trip_reason}"

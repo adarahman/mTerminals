@@ -1,6 +1,7 @@
 """Concurrent, provider-neutral option-chain market input gathering."""
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
@@ -9,6 +10,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from .requests import MarketDataRequestPlan
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -142,6 +145,8 @@ class ConcurrentMarketDataGatherer:
                     warm.result(timeout=min(self._warm_timeout_seconds, remaining))
                 except FutureTimeoutError:
                     warm.cancel()
+                except Exception as exc:
+                    logger.warning("optional broker batch warmup failed: %s", exc)
 
             # Quote consumers depend on the populated batch cache; only fan
             # them out once warm_batch above has refilled it.
@@ -182,6 +187,14 @@ class ConcurrentMarketDataGatherer:
             try:
                 futures_value = result(futures, "futures")
             except TimeoutError:
+                futures_value = None
+                stale_operations.append("futures")
+            except Exception as exc:
+                logger.warning(
+                    "futures fetch failed for %s (%s); continuing without futures",
+                    request.symbol,
+                    exc,
+                )
                 futures_value = None
                 stale_operations.append("futures")
 

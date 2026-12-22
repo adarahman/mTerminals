@@ -235,9 +235,10 @@ class MarketEngineCycle:
             data_sources_payload as warm_data_sources,
         )
 
-        warm_institutional()
-        warm_fno_symbols()
-        warm_data_sources()
+        # Keep startup warming off the event loop so HTTP/WS respond immediately.
+        await asyncio.to_thread(warm_institutional)
+        await asyncio.to_thread(warm_fno_symbols)
+        await asyncio.to_thread(warm_data_sources)
         while True:
             if self._wait_until_running is not None:
                 await self._wait_until_running()

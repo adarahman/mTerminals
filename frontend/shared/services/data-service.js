@@ -908,11 +908,12 @@ class DataService {
 }
 
   triggerPaste(){
-  $i('paste-area').style.display='block';
-  $i('load-go').style.display='inline-block';
-  $i('paste-area').focus();
-  err('');
-}
+    const details = $i('loader-advanced-details');
+    if (details) details.open = true;
+    const area = $i('paste-area');
+    if (area) area.focus();
+    err('');
+  }
 
   loadFromPaste(){
   this.parseAndRender($i('paste-area').value.trim());

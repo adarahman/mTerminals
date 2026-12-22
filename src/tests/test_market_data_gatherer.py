@@ -95,6 +95,28 @@ def test_gatherer_uses_stale_chain_and_keeps_completed_context():
     assert result.stale_operations == ("chain",)
 
 
+def test_gatherer_continues_when_futures_or_warmup_raise():
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("429 UDAPI10005")
+
+    gatherer = ConcurrentMarketDataGatherer(
+        fetch_chain=lambda request: "fallback-chain",
+        fetch_futures=boom,
+        fetch_indices=lambda: "indices",
+        warm_broker_batch=boom,
+        fetch_ticker_payload=lambda: ["ticker"],
+        fetch_vix=lambda: (13.0, 0.0),
+        fetch_sensex_quote=lambda: None,
+    )
+
+    result = gatherer.gather(_request(True))
+
+    assert result.chain == "fallback-chain"
+    assert result.futures is None
+    assert result.indices == "indices"
+    assert result.stale_operations == ("futures",)
+
+
 def test_gatherer_does_not_block_on_optional_batch_warmup():
     release = threading.Event()
     calls = []

@@ -64,6 +64,16 @@ class OrderSubmissionService:
             strike=intent.strike,
             instrument_type=intent.instrument_type,
         )
+        if current_ltp is None and intent.instrument_type == "EQ":
+            # Cash equity spot prices are cached under the underlying INDEX key.
+            current_ltp = _lookup_price(
+                current_prices,
+                instrument_key=self._instrument_key(intent.symbol, "", None, "INDEX"),
+                symbol=intent.symbol,
+                expiry="",
+                strike=None,
+                instrument_type="INDEX",
+            )
         is_commodity = intent.symbol in await asyncio.to_thread(self._commodity_symbols)
         if current_ltp is None and is_commodity:
             current_ltp = await self._commodity_ltp(intent)

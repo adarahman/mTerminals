@@ -2,8 +2,10 @@ import asyncio
 import json
 from types import SimpleNamespace
 
+from server import equity_stock_api
 from server.equity_stock_api import (
     EquityStockApi,
+    fetch_equity_quote,
     normalize_bse_equity_quote,
     normalize_nse_equity_quote,
     normalize_yahoo_bse_equity_quote,
@@ -218,3 +220,25 @@ def test_equity_stock_api_resolves_nse_company_name_alias():
     assert resp.status == 200
     assert seen == ["NSE"]
     assert json.loads(resp.text)["symbol"] == "NSE"
+
+
+def test_fetch_equity_quote_skips_nse_for_bse_only_symbol(monkeypatch):
+    calls = []
+
+    monkeypatch.setattr(equity_stock_api, "_is_nse_listed_equity", lambda _sym: False)
+    monkeypatch.setattr(equity_stock_api, "_lookup_bse_scrip_code", lambda _sym: "512344")
+    monkeypatch.setattr(
+        equity_stock_api,
+        "fetch_nse_equity_quote",
+        lambda sym: calls.append(("nse", sym)),
+    )
+    monkeypatch.setattr(
+        equity_stock_api,
+        "fetch_bse_equity_quote",
+        lambda sym: (calls.append(("bse", sym)) or {"symbol": sym, "source": "BSE"}),
+    )
+
+    result = fetch_equity_quote("ARAVALIS")
+
+    assert result == {"symbol": "ARAVALIS", "source": "BSE"}
+    assert calls == [("bse", "ARAVALIS")]

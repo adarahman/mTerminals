@@ -82,12 +82,25 @@ def shoonya(monkeypatch):
 def test_login_uses_totp_and_configured_credentials(shoonya):
     module, api = shoonya
     module._session.ensure_session()
+    assert module._last_login_response["url"] == "https://api.shoonya.com/NorenWClientTP/QuickAuth"
     payload = json.loads(module._last_login_response["data"][6:])  # strip "jData="
     assert payload["uid"] == "USER"
     assert payload["vc"] == "VENDOR"
     assert payload["factor2"].isdigit() and len(payload["factor2"]) == 6
     # Successful auth seeds the SDK session so subsequent calls use the token.
     assert api.session_set == ("USER", "PASS", "token")
+
+
+def test_login_url_normalizes_duplicate_slashes(shoonya):
+    module, _ = shoonya
+
+    class SlashedApi:
+        _NorenApi__service_config = {
+            "host": "https://api.shoonya.com/NorenWClientTP/",
+            "routes": {"authorize": "/QuickAuth"},
+        }
+
+    assert module._login_url(SlashedApi()) == "https://api.shoonya.com/NorenWClientTP/QuickAuth"
 
 
 def test_place_order_translates_shape_and_uses_tag(shoonya):

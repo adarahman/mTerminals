@@ -213,6 +213,52 @@ def _safe_json(response) -> dict:
 _TOKEN_UNSET = object()
 
 
+_UPSTOX_MIN_INTERVAL_S = 0.25
+_UPSTOX_429_COOLDOWN_S = 10.0
+_rate_limit_lock = threading.Lock()
+_last_request_ts = 0.0
+_rate_limit_until = 0.0
+
+
+def _upstox_rate_limit_wait() -> None:
+    """Space Upstox REST calls across threads to stay under UDAPI10005 limits."""
+    global _last_request_ts
+    with _rate_limit_lock:
+        now = time.monotonic()
+        wait = _UPSTOX_MIN_INTERVAL_S - (now - _last_request_ts)
+        if wait > 0:
+            time.sleep(wait)
+            now = time.monotonic()
+        _last_request_ts = now
+
+
+def _upstox_cooling_down() -> bool:
+    with _rate_limit_lock:
+        return time.monotonic() < _rate_limit_until
+
+
+def _upstox_set_cooldown(seconds: float) -> None:
+    global _rate_limit_until
+    with _rate_limit_lock:
+        _rate_limit_until = max(_rate_limit_until, time.monotonic() + max(0.0, seconds))
+
+
+def _upstox_clear_cooldown() -> None:
+    global _rate_limit_until
+    with _rate_limit_lock:
+        _rate_limit_until = 0.0
+
+
+def _retry_after_seconds(response, default: float) -> float:
+    raw = (getattr(response, "headers", None) or {}).get("Retry-After")
+    if not raw:
+        return default
+    try:
+        return max(1.0, min(30.0, float(raw)))
+    except (TypeError, ValueError):
+        return default
+
+
 class UpstoxSession:
     """Thin holder for the access_token plus a retrying request helper.
     Does NOT mint tokens itself — see module docstring for why Upstox's
@@ -261,6 +307,8 @@ class UpstoxSession:
         this codebase's general instinct — see smartapi_history.py's
         conservative pacing — of not hammering a broker endpoint that's
         already signalling trouble)."""
+        if _upstox_cooling_down():
+            raise UpstoxError(f"{method} {url} -> 429: rate-limit cooldown active")
         content_type = (
             "application/x-www-form-urlencoded"
             if form_body is not None
@@ -268,6 +316,7 @@ class UpstoxSession:
         )
         last_exc = None
         for attempt in range(max_retries):
+            _upstox_rate_limit_wait()
             try:
                 response = requests.request(
                     method,
@@ -283,8 +332,14 @@ class UpstoxSession:
                 time.sleep(0.5 * (2**attempt))
                 continue
 
+            if response.status_code == 429:
+                cooldown = _retry_after_seconds(response, _UPSTOX_429_COOLDOWN_S)
+                _upstox_set_cooldown(cooldown)
+                payload = _safe_json(response)
+                raise UpstoxError(f"{method} {url} -> 429: {payload}")
+
             if (
-                response.status_code in (429, 500, 502, 503, 504)
+                response.status_code in (500, 502, 503, 504)
                 and attempt < max_retries - 1
             ):
                 time.sleep(0.5 * (2**attempt))
@@ -292,7 +347,8 @@ class UpstoxSession:
 
             payload = _safe_json(response)
             if response.status_code >= 400:
-                raise UpstoxError(f"{method}{url} -> {response.status_code}: {payload}")
+                raise UpstoxError(f"{method} {url} -> {response.status_code}: {payload}")
+            _upstox_clear_cooldown()
             return payload
 
         raise UpstoxError(

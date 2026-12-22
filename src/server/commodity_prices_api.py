@@ -196,7 +196,7 @@ BENCHMARK_HISTORY_RANGES = {
     "1d": ("1D", 180, "1d", "1y"),
     "all": ("1D", 365, "1d", "5y"),
 }
-BENCHMARK_CACHE_SECONDS = 1
+BENCHMARK_CACHE_SECONDS = 15
 GOOGLE_NEWS_RSS_API = "https://news.google.com/rss/search"
 EIA_CRUDE_STOCKS_API = "https://api.eia.gov/v2/seriesid/PET.WCESTUS1.W"
 EIA_NATURAL_GAS_STORAGE_API = "https://api.eia.gov/v2/natural-gas/stor/wkly/data/"
@@ -1118,6 +1118,8 @@ class CommodityPricesApi:
             ) else "unavailable" if token_lot_sizes else "pending"
 
         async def load_baselines():
+            consecutive_failures = 0
+            last_error = None
             try:
                 for index, (token, lot_size, baseline_key, retry_key) in enumerate(due):
                     try:
@@ -1131,14 +1133,28 @@ class CommodityPricesApi:
                             value = value / lot_size
                         self._previous_close_oi[baseline_key] = value
                         self._previous_close_oi_retry_at.pop(retry_key, None)
+                        consecutive_failures = 0
                     except Exception as error:
+                        consecutive_failures += 1
+                        last_error = error
+                        backoff = 1800 if consecutive_failures >= 3 else 300
                         self._previous_close_oi_retry_at[retry_key] = (
-                            time.monotonic() + 300
+                            time.monotonic() + backoff
                         )
-                        logger.warning(
-                            "Previous-close OI unavailable for MCX %s %s token %s: %s",
-                            symbol, expiry, token, error,
-                        )
+                        if consecutive_failures == 1:
+                            logger.warning(
+                                "Previous-close OI unavailable for MCX %s %s token %s: %s",
+                                symbol, expiry, token, error,
+                            )
+                        if consecutive_failures >= 3:
+                            until = time.monotonic() + 1800
+                            for _rem_tok, _rem_lot, _rem_base, rem_retry in due[index + 1:]:
+                                self._previous_close_oi_retry_at[rem_retry] = until
+                            logger.warning(
+                                "Skipping remaining %d MCX previous-close OI lookups for %s %s (%s) after 3 failures: %s",
+                                len(due) - index - 1, symbol, expiry, provider_key or "unknown", last_error,
+                            )
+                            break
                     if index < len(due) - 1:
                         await asyncio.sleep(0.35)
             finally:

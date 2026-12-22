@@ -64,10 +64,27 @@ _market_schema_ready_for: set[str] = set()
 _market_last_pruned_at: dict[str, datetime] = {}
 
 
+_SQLITE_TIMEOUT_S = 15.0
+_wal_ready_for: set[str] = set()
+
+
+def _connect(db_path: str) -> sqlite3.Connection:
+    conn = sqlite3.connect(db_path, timeout=_SQLITE_TIMEOUT_S)
+    conn.execute(f"PRAGMA busy_timeout={int(_SQLITE_TIMEOUT_S * 1000)}")
+    if db_path not in _wal_ready_for:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.execute("PRAGMA synchronous=NORMAL")
+            _wal_ready_for.add(db_path)
+        except sqlite3.OperationalError:
+            pass
+    return conn
+
+
 def _ensure_market_schema(db_path: str) -> None:
     if db_path in _market_schema_ready_for:
         return
-    with sqlite3.connect(db_path) as conn:
+    with _connect(db_path) as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS option_price_snapshots (
                 snapshot_time TEXT NOT NULL,
@@ -180,7 +197,7 @@ def log_option_price_snapshot(
             ))
         if not rows:
             return
-        with _lock, sqlite3.connect(db_path) as conn:
+        with _lock, _connect(db_path) as conn:
             if decision_dict:
                 conn.execute(
                     "INSERT OR REPLACE INTO market_decision_snapshots "
@@ -245,7 +262,7 @@ def load_option_price_snapshots(
         query += " AND p.snapshot_time < ?"
         params.append(end_bound)
     query += " ORDER BY p.snapshot_time, p.expiry, p.strike"
-    with sqlite3.connect(db_path) as conn:
+    with _connect(db_path) as conn:
         return pd.read_sql_query(query, conn, params=params)
 
 
@@ -271,7 +288,7 @@ def load_decision_market_snapshots(
         query += " AND d.snapshot_time < ?"
         params.append(end_bound)
     query += " GROUP BY d.snapshot_time,d.symbol,d.expiry,d.spot,d.decision_json ORDER BY d.snapshot_time"
-    with sqlite3.connect(db_path) as conn:
+    with _connect(db_path) as conn:
         rows = conn.execute(query, params).fetchall()
     return [
         {
@@ -289,7 +306,7 @@ def load_decision_market_snapshots(
 def _ensure_schema(db_path: str):
     if db_path in _schema_ready_for:
         return
-    with sqlite3.connect(db_path) as conn:
+    with _connect(db_path) as conn:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS decision_snapshots (
                 snapshot_time      TEXT NOT NULL,
@@ -353,7 +370,7 @@ def log_decision_snapshot(engine_result, decision_dict: dict, db_path: str | Non
             decision_dict.get("strategyCaution") or "",
             json.dumps(decision_dict, default=str),
         )
-        with _lock, sqlite3.connect(db_path) as conn:
+        with _lock, _connect(db_path) as conn:
             conn.execute(
                 "INSERT INTO decision_snapshots (snapshot_time, symbol, expiry, dte, "
                 "spot, atm, strike_step, lot_size, india_vix, bias, bias_strength, "
@@ -393,7 +410,7 @@ def load_decision_snapshots(symbol: str, start: str | None = None, end: str | No
         params.append(end_bound)
     query += " ORDER BY snapshot_time ASC"
 
-    with sqlite3.connect(db_path) as conn:
+    with _connect(db_path) as conn:
         conn.row_factory = sqlite3.Row
         rows = conn.execute(query, params).fetchall()
     return [dict(r) for r in rows]

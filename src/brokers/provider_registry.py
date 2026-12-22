@@ -35,6 +35,8 @@ PROVIDER_SPECS: tuple[ProviderSpec, ...] = (
     ProviderSpec("KITE", "ZERODHA", True, False, True),
     ProviderSpec("BREEZE", "ICICI DIRECT", True, False, True),
     ProviderSpec("KOTAK", "KOTAK NEO", True, True, False),
+    ProviderSpec("PAYTM", "PAYTM MONEY", True, True, True),
+    ProviderSpec("GROWW", "GROWW", True, True, True),
     ProviderSpec("NSE_BSE", "NSE/BSE API", True, False, False),
 )
 

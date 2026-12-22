@@ -64,6 +64,8 @@ _CHECKS: dict[str, Callable[[], tuple[bool, Optional[str]]]] = {
     "UPSTOX": _adapter_healthcheck("brokers.upstox.client"),
     "KITE": _adapter_healthcheck("brokers.kite.client"),
     "KOTAK": _adapter_healthcheck("brokers.kotak.client"),
+    "PAYTM": _adapter_healthcheck("brokers.paytm.client"),
+    "GROWW": _adapter_healthcheck("brokers.groww.client"),
     "SHOONYA": _adapter_healthcheck("brokers.shoonya.client"),
     "BREEZE": _adapter_healthcheck("brokers.breeze.client"),
 }
@@ -106,6 +108,8 @@ EXECUTION_ADAPTERS: dict[str, str] = {
     "KITE": "brokers.kite.execution",
     "SHOONYA": "brokers.shoonya.client",
     "BREEZE": "brokers.breeze.client",
+    "PAYTM": "brokers.paytm.execution",
+    "GROWW": "brokers.groww.execution",
 }
 def get_execution_adapter(provider: str) -> ModuleType:
     """Load a broker's common order/account adapter on demand.

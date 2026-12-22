@@ -104,3 +104,29 @@ def test_public_history_falls_back_from_ns_to_bo_for_bse_only_stocks(tmp_path, m
     assert "FGP.NS" in seen_urls[0]
     assert "FGP.BO" in seen_urls[1]
     assert rows[0]["c"] == 12.45
+
+
+def test_public_history_trims_old_rows_from_cache(tmp_path, monkeypatch):
+    now = 2_000_000
+    old_ts = (now - 10 * 86400) * 1000
+    recent_ts = (now - 600) * 1000
+    cache_file = tmp_path / "NIFTY_EQ_CASH_1M_5.json"
+    cache_file.write_text(
+        json.dumps([
+            {"t": old_ts, "o": 1, "h": 1, "l": 1, "c": 1, "v": 1},
+            {"t": recent_ts, "o": 2, "h": 2, "l": 2, "c": 2, "v": 2},
+        ]),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(public_history.time, "time", lambda: now)
+    monkeypatch.setattr(
+        public_history.requests,
+        "get",
+        lambda *a, **k: _Response(_payload(now - 60, 25000)),
+    )
+
+    rows = public_history.fetch_public_history("NIFTY", "1m", 5, cache_dir=tmp_path)
+
+    assert all(r["t"] >= old_ts + 86400 * 1000 for r in rows)
+    saved = json.loads(cache_file.read_text(encoding="utf-8"))
+    assert len(saved) == 2

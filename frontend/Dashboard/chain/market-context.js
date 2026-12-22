@@ -757,6 +757,13 @@ function onSymbolPicked(val){
     return;
   }
   if(val === '__other__'){
+    const searchInput = document.getElementById('eqs-symbol-input');
+    if (searchInput) {
+      searchInput.focus();
+      searchInput.select?.();
+      window.equityStockView?._loadSymbolList?.();
+      return;
+    }
     const sym = prompt('Symbol to switch to (e.g. RELIANCE):');
     if(sym) switchActiveIndex(sym.trim().toUpperCase());
     else {
@@ -813,7 +820,7 @@ function _resolveFnoSymbolFromEquity() {
   return candidate;
 }
 
-function setDashboardInstrumentMode(mode){
+function setDashboardInstrumentMode(mode, explicitSymbol = ''){
   const prevMode = window.dashboardInstrumentMode;
   const nextMode = ['commodity', 'currency', 'stock'].includes(mode) ? mode : 'equity';
   const topBar = document.getElementById('sec-topbar');
@@ -825,10 +832,12 @@ function setDashboardInstrumentMode(mode){
           ? topBar.classList.contains('currency-topbar')
           : topBar.classList.contains('equity-topbar'))
         && window.dashboardInstrumentMode === nextMode;
-  if(window.dashboardInstrumentMode === nextMode && topBarMatchesMode) return;
-  const handoffEquitySymbol = (prevMode === 'equity' && nextMode === 'stock')
-    ? _resolveEquitySymbolFromFno()
-    : '';
+  if(window.dashboardInstrumentMode === nextMode && topBarMatchesMode && !explicitSymbol) return;
+  const handoffEquitySymbol = explicitSymbol
+    ? String(explicitSymbol).trim().toUpperCase()
+    : (prevMode === 'equity' && nextMode === 'stock')
+      ? _resolveEquitySymbolFromFno()
+      : '';
   const handoffFnoSymbol = (prevMode === 'stock' && nextMode === 'equity')
     ? _resolveFnoSymbolFromEquity()
     : '';
@@ -927,15 +936,17 @@ window.addEventListener('DOMContentLoaded', () => {
   } else if (window.dashboardInstrumentMode === 'currency') {
     setDashboardInstrumentMode('currency');
   } else if (window.dashboardInstrumentMode === 'stock') {
+    syncInstrumentSubFilter('others');
     setDashboardInstrumentMode('stock');
   }
 });
 
-// Inside dashboard.js, within the DataService or global scope:
+// Unified Equity sub-filter: 'all' (no filter), 'indices' (F&O Index),
+// 'stocks' (F&O Stocks), or 'others' (non-F&O cash stocks & indices).
 window.fnoSubFilter = (() => {
   try {
     const saved = String(localStorage.getItem('dashboard.fnoSubFilter') || '').trim().toLowerCase();
-    return ['indices', 'stocks'].includes(saved) ? saved : 'all';
+    return ['indices', 'stocks', 'others'].includes(saved) ? saved : 'all';
   } catch (_) {
     return 'all';
   }
@@ -943,10 +954,10 @@ window.fnoSubFilter = (() => {
 
 function syncInstrumentSubFilter(nextFilter) {
   const normalized = String(nextFilter || '').trim().toLowerCase();
-  const next = ['indices', 'stocks'].includes(normalized) ? normalized : 'all';
+  const next = ['indices', 'stocks', 'others'].includes(normalized) ? normalized : 'all';
   window.fnoSubFilter = next;
   if (window.equityStockView) {
-    window.equityStockView.subFilter = next;
+    window.equityStockView.subFilter = next === 'others' ? 'all' : next;
   }
   try {
     if (next === 'all') {
@@ -963,10 +974,20 @@ window.syncInstrumentSubFilter = syncInstrumentSubFilter;
 
 function setFnoSubFilter(nextFilter) {
   const normalized = String(nextFilter || '').trim().toLowerCase();
-  const next = ['indices', 'stocks'].includes(normalized)
+  const next = ['indices', 'stocks', 'others'].includes(normalized)
     ? (window.fnoSubFilter === normalized ? 'all' : normalized)
     : 'all';
   syncInstrumentSubFilter(next);
+  if (next === 'others') {
+    if (window.dashboardInstrumentMode !== 'stock') {
+      setDashboardInstrumentMode('stock');
+    }
+    return;
+  }
+  if (window.dashboardInstrumentMode === 'stock') {
+    setDashboardInstrumentMode('equity');
+    return;
+  }
   document.querySelectorAll('.topbar-marketline .instrument-subfilter button[data-subfilter]').forEach((btn) => {
     const active = btn.dataset.subfilter === next;
     btn.classList.toggle('active', active);
@@ -978,6 +999,73 @@ function setFnoSubFilter(nextFilter) {
     sel.innerHTML = app.chain.renderSymbolOptions(activeSym, window.AppState?.wsState?.fnoSymbols, 'equity');
   }
 }
+function submitEquityScripSearch(event) {
+  if (event && typeof event.preventDefault === 'function') event.preventDefault();
+  const input = document.getElementById('eqs-symbol-input');
+  const raw = String(input?.value || '').trim().toUpperCase();
+  if (!raw) return false;
+  const allList = typeof window.equityStockView?._getDatalistSymbols === 'function'
+    ? window.equityStockView._getDatalistSymbols()
+    : [];
+  let resolved = raw;
+  if (allList.length && !allList.includes(raw)) {
+    const prefixMatches = allList.filter((s) => s.startsWith(raw));
+    const matches = prefixMatches.length ? prefixMatches : allList.filter((s) => s.includes(raw));
+    if (matches.length === 1) {
+      resolved = matches[0];
+    } else if (matches.length > 1 && input) {
+      // Partial match with multiple candidates: show them in the input tooltip and keep focus.
+      input.setCustomValidity?.(`Multiple matches: ${matches.slice(0, 6).join(', ')}`);
+      input.reportValidity?.();
+      window.setTimeout(() => input.setCustomValidity?.(''), 2500);
+      return false;
+    }
+  }
+  const candidate = EQUITY_TO_FNO_INDEX_ALIAS[resolved] || resolved;
+  const universe = window.AppState?.wsState?.fnoSymbols
+    || (typeof app !== 'undefined' && app.chain?._fnoSymbolsCache)
+    || null;
+  const indices = (universe?.indices || []).map((s) => String(s || '').trim().toUpperCase());
+  const stocks = (universe?.stocks || []).map((s) => String(s || '').trim().toUpperCase());
+  const isFno = indices.includes(candidate) || stocks.includes(candidate);
+  if (input) {
+    input.setCustomValidity?.('');
+    input.value = '';
+  }
+  if (isFno) {
+    syncInstrumentSubFilter(indices.includes(candidate) ? 'indices' : 'stocks');
+    if (window.dashboardInstrumentMode === 'stock') {
+      if (window.equityStockView) window.equityStockView.symbol = resolved;
+      setDashboardInstrumentMode('equity');
+    } else {
+      switchActiveIndex(candidate);
+    }
+    return false;
+  }
+  window.stockActiveSymbol = resolved;
+  if (window.equityStockView) window.equityStockView.symbol = resolved;
+  syncInstrumentSubFilter('others');
+  if (window.dashboardInstrumentMode !== 'stock') {
+    setDashboardInstrumentMode('stock', resolved);
+  } else if (window.equityStockView) {
+    window.equityStockView.select(resolved);
+  }
+  return false;
+}
+window.submitEquityScripSearch = submitEquityScripSearch;
+
+function onEquityScripInputChange(input) {
+  const val = String(input?.value || '').trim().toUpperCase();
+  if (!val) return;
+  const allList = typeof window.equityStockView?._getDatalistSymbols === 'function'
+    ? window.equityStockView._getDatalistSymbols()
+    : [];
+  if (allList.includes(val)) {
+    submitEquityScripSearch();
+  }
+}
+window.onEquityScripInputChange = onEquityScripInputChange;
+
 window.setFnoSubFilter = setFnoSubFilter;
 
 function switchActiveIndex(sym) {
@@ -1079,6 +1167,24 @@ async function refreshDataSourceStatus(){
     if (!providers || typeof providers !== 'object') return;
 
     const select = document.getElementById('dataSourceSelect');
+    if (select && document.activeElement !== select) {
+      Array.from(select.options).forEach((option) => {
+        const entry = providers[option.value];
+        if (!entry) return;
+        const st = String(entry.status || 'unknown').toUpperCase();
+        const dot =
+          st === 'AVAILABLE' ? '🟢' :
+          st === 'POLLING' ? '🔵' :
+          st === 'AUTH_FAILED' || st === 'SESSION_EXPIRED' ? '🟡' :
+          st === 'API_UNAVAILABLE' ? '🔴' :
+          '⚪';
+        const baseLabel = String(option.textContent || option.value)
+          .replace(/^[🟢🔵🟡🔴⚪]\s*/, '');
+        option.textContent = `${dot} ${baseLabel}`;
+        const reason = entry.error ? ` — ${entry.error}` : '';
+        option.title = `Status: ${st}${reason}`;
+      });
+    }
     // The select reflects the runtime market source supplied by the latest
     // snapshot. The health endpoint's `active` marker can lag one hand-off,
     // so never let it overwrite the selected source's status in the UI.

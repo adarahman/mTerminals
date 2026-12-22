@@ -6,6 +6,7 @@
   width:100%;
   box-sizing:border-box;
 }
+#fno-breadth-slot > .market-breadth-panel:not([hidden]),
 body.stock-mode #eqs-breadth-slot > .market-breadth-panel:not([hidden]){
   display:grid;
 }

@@ -82,7 +82,12 @@ def get_candle_data(exchange, symboltoken, interval, fromdate, todate):
         "fromdate": fromdate,
         "todate": todate,
     }
-    result = _session.call("getCandleData", params)
+    result = _session.call(
+        "getCandleData",
+        params,
+        _rate_limit_max_retries=2,
+        _rate_limit_backoff_s=1.0,
+    )
 
     if not result.get("status"):
         logger.warning(f"[smartapi_history] getCandleData failed: {result}")
@@ -181,6 +186,11 @@ def fetch_candles_chunked(exchange, symboltoken, interval, fromdate, todate,
     for i, (start, end) in enumerate(chunks):
         rows = get_candle_data(exchange, symboltoken, interval, start, end)
         all_rows.extend(rows)
+        if not rows:
+            from brokers.smartapi.client import _is_endpoint_cooling_down
+
+            if _is_endpoint_cooling_down("getCandleData"):
+                break
         if i < len(chunks) - 1:
             time.sleep(pause_between_calls)
 

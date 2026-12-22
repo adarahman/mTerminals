@@ -1,6 +1,8 @@
 """HTTP adapters for service health and operational metrics."""
 
 import logging
+import threading
+import time
 
 from aiohttp import web
 
@@ -8,9 +10,45 @@ from server.health import HealthInputs, build_snapshot, log_transition
 from server import runtime_state
 
 _LOGGER = logging.getLogger("mterminals.server")
+_BG_PROBE_LOCK = threading.Lock()
+_BG_PROBE_RUNNING = False
+_BG_PROBE_LAST_TS = 0.0
+_BG_PROBE_MIN_INTERVAL_S = 60.0
+
+
+def _schedule_inactive_broker_probe() -> None:
+    """Kick off a single-flight background probe for inactive configured brokers.
+
+    Never blocks the HTTP response. Respects provider_status()'s existing
+    per-broker TTL cache (180s ready / 900s unavailable), and caps probe
+    sweeps to at most once every 60s.
+    """
+    global _BG_PROBE_RUNNING, _BG_PROBE_LAST_TS
+    now = time.monotonic()
+    with _BG_PROBE_LOCK:
+        if _BG_PROBE_RUNNING or (now - _BG_PROBE_LAST_TS) < _BG_PROBE_MIN_INTERVAL_S:
+            return
+        _BG_PROBE_RUNNING = True
+        _BG_PROBE_LAST_TS = now
+
+    def _run() -> None:
+        global _BG_PROBE_RUNNING
+        try:
+            from brokers.market_data_registry import provider_status
+
+            provider_status(probe_inactive=True)
+        except Exception:
+            _LOGGER.debug("Background inactive broker probe failed", exc_info=True)
+        finally:
+            with _BG_PROBE_LOCK:
+                _BG_PROBE_RUNNING = False
+
+    threading.Thread(target=_run, name="broker-health-probe", daemon=True).start()
 
 _BROKER_PROVIDERS = [
     "KOTAK",
+    "PAYTM",
+    "GROWW",
     "UPSTOX",
     "KITE",
     "BREEZE",
@@ -36,6 +74,7 @@ async def broker_health(request):
     # optional broker SDKs are not installed.
     from brokers.market_data_registry import provider_status
 
+    _schedule_inactive_broker_probe()
     providers = {
         entry["id"]: {
             "provider": entry["id"],

@@ -1,17 +1,20 @@
 #!/usr/bin/env python3
-"""Lightweight local launcher for the mTerminals analytics backend.
+"""Lightweight local control server for the mTerminals analytics backend.
 
 Run this small supervisor instead of starting ``python -m main`` directly.
-The control page remains available while the market backend is stopped.
+The dashboard stays available while the market backend is stopped.
 """
 
 from __future__ import annotations
 
 import argparse
 import atexit
+import http.client
 import json
+import mimetypes
 import os
 import re
+import select
 import signal
 import shutil
 import secrets
@@ -19,6 +22,7 @@ import socket
 import subprocess
 import sys
 import threading
+import urllib.error
 from urllib.parse import urlsplit
 import urllib.request
 import webbrowser
@@ -29,16 +33,32 @@ from pathlib import Path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-BACKEND_URL = "http://127.0.0.1:5500"
 SYMBOL_RE = re.compile(r"^[A-Z0-9][A-Z0-9 .&_-]{0,63}$")
-DATA_PROVIDERS = {"SMARTAPI", "UPSTOX", "KITE", "SHOONYA", "BREEZE", "KOTAK", "NSE_BSE"}
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+LAUNCHER_GET_PATHS = frozenset({"/api/status", "/api/log-tail", "/api/mobile/status"})
+LAUNCHER_POST_PATHS = frozenset({
+    "/api/start",
+    "/api/stop",
+    "/api/credentials",
+    "/api/mobile/start",
+    "/api/mobile/stop",
+})
+WEBSOCKET_PROXY_PATHS = frozenset({"/ws", "/bridge", "/dashboard-relay"})
+DATA_PROVIDERS = {"SMARTAPI", "UPSTOX", "KITE", "SHOONYA", "BREEZE", "KOTAK", "PAYTM", "GROWW", "NSE_BSE"}
 BROKER_CREDENTIALS = {
     "SMARTAPI": (("SMARTAPI_KEY", "API key"), ("SMARTAPI_CLIENT_CODE", "Client code"), ("SMARTAPI_PIN", "PIN"), ("SMARTAPI_TOTP_SECRET", "TOTP secret")),
     "UPSTOX": (("UPSTOX_ACCESS_TOKEN", "Daily access token"),),
     "KITE": (("KITE_API_KEY", "API key"), ("KITE_ACCESS_TOKEN", "Daily access token")),
-    "SHOONYA": (("SHOONYA_USER_ID", "User ID"), ("SHOONYA_PASSWORD", "Password"), ("SHOONYA_TOTP_SECRET", "TOTP secret"), ("SHOONYA_VENDOR_CODE", "Vendor code"), ("SHOONYA_API_SECRET", "API secret")),
+    "SHOONYA": (("SHOONYA_USER_ID", "User ID"), ("SHOONYA_PASSWORD", "Password"), ("SHOONYA_TOTP_SECRET", "TOTP secret"), ("SHOONYA_VENDOR_CODE", "Vendor code"), ("SHOONYA_API_SECRET", "API secret"), ("SHOONYA_ACCESS_TOKEN", "OAuth access token (optional)")),
     "BREEZE": (("BREEZE_API_KEY", "API key"), ("BREEZE_API_SECRET", "API secret"), ("BREEZE_API_SESSION", "Daily API session")),
     "KOTAK": (("KOTAK_CONSUMER_KEY", "Consumer key"), ("KOTAK_MOBILE", "Mobile number"), ("KOTAK_UCC", "UCC"), ("KOTAK_TOTP_SECRET", "TOTP secret"), ("KOTAK_MPIN", "MPIN")),
+    "PAYTM": (("PAYTM_API_KEY", "API key"), ("PAYTM_ACCESS_TOKEN", "Daily access token")),
+    "GROWW": (
+        ("GROWW_API_KEY", "API key"),
+        ("GROWW_API_SECRET", "API secret"),
+        ("GROWW_TOTP_SECRET", "TOTP secret (optional)"),
+        ("GROWW_ACCESS_TOKEN", "Daily access token (optional)"),
+    ),
     "NSE_BSE": (),
 }
 _ENV_LOCK = threading.RLock()
@@ -89,74 +109,49 @@ def update_env(values: dict[str, str]) -> None:
             temporary.unlink(missing_ok=True)
 
 
-CONTROL_PAGE = """<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>mTerminals Control</title><style>
-:root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#07101f;color:#e8eef8}*{box-sizing:border-box}[hidden]{display:none!important}
-body{margin:0;width:100%;height:100vh;height:100dvh;padding:0;display:grid;place-items:stretch;overflow:hidden;background:radial-gradient(circle at top,#12233e,#07101f 55%)}
-main{width:100%;height:100vh;height:100dvh;max-height:none;display:flex;flex-direction:column;border:0;border-radius:0;background:#0c1729;box-shadow:none;overflow:hidden}
-.header{padding:20px 22px 0;flex:none}.header-top{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.form-scroll{min-height:0;flex:1 1 auto;padding:0 22px 18px;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable}.footer{padding:12px 22px 18px;border-top:1px solid #263b59;background:#0c1729;box-shadow:0 -10px 24px #07101fcc;flex:none}
-h1{font-size:22px;margin:0}.status{display:flex;align-items:center;gap:9px;padding:9px 12px;border-radius:10px;background:#101f35;white-space:nowrap}
-.dot{width:10px;height:10px;border-radius:50%;background:#64748b}.dot.ready{background:#22c55e}.dot.starting{background:#f59e0b}.dot.stopped{background:#ef4444}
-label{display:block;color:#aebdd2;font-size:12px;margin:11px 0 5px}input,select{width:100%;padding:9px 11px;border:1px solid #314662;border-radius:9px;background:#081321;color:#f5f8fc;font-size:14px}
-.broker-settings-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start}.credential-grid{display:grid;grid-template-columns:1fr 1fr;column-gap:12px}.credentials{margin-top:12px;padding:10px 12px 12px;border:1px solid #263b59;border-radius:10px}.broker-settings-grid .credentials{min-width:0;margin-top:0;padding:0;border:0}.credentials legend{color:#aebdd2;font-size:12px}.hint{color:#7186a4;font-size:11px;margin:7px 0 0}
-.backend-log{height:clamp(240px,45dvh,520px);min-height:200px;margin:0;padding:10px;overflow:auto;white-space:pre;border:1px solid #263b59;border-radius:8px;background:#081321;color:#b9c9de;font:11px/1.5 ui-monospace,SFMono-Regular,monospace;tab-size:2}
-.actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}button,a.button{border:0;border-radius:9px;padding:11px;text-align:center;font-weight:700;text-decoration:none;cursor:pointer}
-#start{background:#22c55e;color:#052e16}#stop{background:#ef4444;color:white}.button{display:block;margin-top:8px;background:#2563eb;color:white}.button.disabled{opacity:.4;pointer-events:none}
-button:disabled{opacity:.4;cursor:not-allowed}input:disabled,select:disabled{opacity:.55;cursor:not-allowed}.msg{min-height:16px;margin-top:7px;color:#fbbf24;font-size:12px}
-@media(max-width:520px){body{padding:0;place-items:stretch}main{width:100%;height:100vh;height:100dvh;border:0;border-radius:0}.header{padding:14px 16px 0}.form-scroll{padding:0 16px 12px}.footer{padding:10px 16px 12px}.broker-settings-grid{grid-template-columns:1fr;gap:0}.broker-settings-grid .credentials{margin-top:12px}.credential-grid{grid-template-columns:1fr}h1{font-size:19px}}
-@media(max-height:650px){.header{padding-top:12px}.status{margin-top:5px}.form-scroll{padding-bottom:10px}label{margin-top:8px}.footer{padding-top:9px;padding-bottom:9px}}
-</style></head><body><main>
-<div class="header"><div class="header-top"><div><h1>mTerminals Launcher</h1></div>
-<div class="status"><span id="dot" class="dot stopped"></span><strong id="status">Backend stopped</strong></div></div>
-<p id="backend-hint" class="hint" hidden></p>
-</div><div class="form-scroll">
-<div id="broker-settings" class="broker-settings-grid">
-<div>
-<label for="broker">Market-data broker</label><select id="broker">
-<option value="SMARTAPI">Angel One (SmartAPI)</option><option value="UPSTOX">Upstox</option>
-<option value="KITE">Zerodha (Kite)</option><option value="SHOONYA">Shoonya</option>
-<option value="BREEZE">ICICI Direct (Breeze)</option><option value="KOTAK">Kotak Neo</option>
-<option value="NSE_BSE">NSE/BSE public data</option></select>
-</div>
-<fieldset id="credentials" class="credentials">
-<label for="modify-credentials">Broker credentials</label><select id="modify-credentials"><option value="no" selected>Use saved</option><option value="yes">Edit</option></select>
-<div id="credential-fields" class="credential-grid" hidden></div><p id="credential-hint" class="hint" hidden>Leave a field blank to keep its existing value in .env.</p></fieldset>
-</div>
-<p style="margin:7px 0 0;color:#7186a4;font-size:11px">Live-order execution broker remains the protected <code>EXECUTION_BROKER</code> configured in .env.</p>
-<fieldset class="credentials"><legend>Mobile app</legend>
-<div id="mobile-status" class="hint">Checking mobile server…</div>
-<label for="mobile-mode">Open mobile in</label>
-<select id="mobile-mode"><option value="expo">Expo (QR code)</option><option value="web">Web browser</option><option value="android">Android emulator</option><option value="ios">iOS simulator</option></select>
-<div class="actions" style="margin-top:10px"><button id="mobile-start">Start Mobile</button><button id="mobile-stop">Stop Mobile</button></div>
-<p class="hint">Stop mobile before choosing another mode. Expo QR code appears in the terminal.</p>
-<div id="mobile-msg" class="msg"></div></fieldset>
-<fieldset class="credentials"><legend>Backend log</legend>
-<pre id="backend-log" class="backend-log" role="log" aria-live="off">Waiting for backend startup…</pre></fieldset>
-</div><div class="footer">
-<div class="actions"><button id="start">Start Backend</button><button id="stop">Stop Backend</button></div>
-<a id="dashboard" class="button disabled" href="http://127.0.0.1:5500/dist/Dashboard/DashboardPro.html">Open Dashboard</a>
-<div id="msg" class="msg"></div>
-</div></main><script>
-const $=id=>document.getElementById(id);let busy=false;
-const credentialSchema=__CREDENTIAL_SCHEMA__;
-function drawCredentials(){const fields=$('credential-fields');fields.replaceChildren();const schema=credentialSchema[$('broker').value]||[];$('credentials').style.display=schema.length?'block':'none';$('broker-settings').style.gridTemplateColumns=schema.length?'':'1fr';const open=$('modify-credentials').value==='yes'&&schema.length>0;fields.hidden=!open;$('credential-hint').hidden=!open;if(!open)return;for(const [key,label] of schema){const group=document.createElement('div');const l=document.createElement('label');l.htmlFor='cred-'+key;l.textContent=label;const input=document.createElement('input');input.id='cred-'+key;input.dataset.envKey=key;input.type='password';input.autocomplete='off';input.placeholder='Existing value remains if blank';group.append(l,input);fields.append(group)}}
-function credentials(){return Object.fromEntries([...document.querySelectorAll('[data-env-key]')].map(input=>[input.dataset.envKey,input.value]))}
-async function request(path,body){const r=await fetch(path,{method:body?'POST':'GET',headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw new Error(d.error||'Request failed');return d}
-async function refreshBackendLog(){const log=$('backend-log');try{const result=await request('/api/log-tail');const text=result.lines.join('\\n')||'Waiting for backend startup…';if(log.textContent!==text){log.textContent=text;log.scrollTop=log.scrollHeight}}catch(e){log.textContent='Cannot read backend log: '+e.message}}
-function paint(s){$('status').textContent=s.ready?'Backend ready':s.running?'Backend starting…':'Backend stopped';$('dot').className='dot '+(s.ready?'ready':s.running?'starting':'stopped');$('start').disabled=busy||s.running;$('stop').disabled=busy||!s.running;$('broker').disabled=s.running;$('modify-credentials').disabled=s.running;document.querySelectorAll('[data-env-key]').forEach(input=>input.disabled=s.running);$('dashboard').classList.toggle('disabled',!s.ready);$('dashboard').href=s.dashboardUrl;const hint=$('backend-hint');hint.hidden=!s.running;hint.textContent=s.running?'Data-source settings are locked while the backend is active. Stop Backend before changing the broker.':'';if(s.error)$('msg').textContent=s.error;else if(!busy)$('msg').textContent=''}
-async function refresh(){try{const s=await request('/api/status');paint(s);if(s.ready)window.location.replace(s.dashboardUrl)}catch(e){$('msg').textContent=e.message}}
-$('broker').onchange=drawCredentials;
-$('modify-credentials').onchange=drawCredentials;
-function setBusy(value){busy=value;$('start').disabled=value||$('status').textContent!=='Backend stopped';$('stop').disabled=value||$('status').textContent==='Backend stopped'}
-$('start').onclick=async()=>{setBusy(true);$('msg').textContent='Saving configuration and starting…';try{paint(await request('/api/start',{broker:$('broker').value,credentials:credentials()}))}catch(e){$('msg').textContent=e.message}finally{setBusy(false);refresh()}};
-$('stop').onclick=async()=>{if(!confirm('Stop the analytics backend completely?'))return;setBusy(true);$('msg').textContent='Stopping…';try{paint(await request('/api/stop',{}));$('msg').textContent='Backend stopped.'}catch(e){$('msg').textContent=e.message}finally{setBusy(false);refresh()}};
-let mobileBusy=false;
-async function refreshMobile(){try{const s=await request('/api/mobile/status');$('mobile-status').textContent=s.running?'Mobile server running ('+s.mode+')':'Mobile server stopped';$('mobile-start').disabled=mobileBusy||s.running;$('mobile-stop').disabled=mobileBusy||!s.running;$('mobile-mode').disabled=mobileBusy||s.running;if(s.running)$('mobile-mode').value=s.mode;$('mobile-msg').textContent=s.error||''}catch(e){$('mobile-msg').textContent=e.message}}
-async function mobileAction(action){mobileBusy=true;await refreshMobile();try{await request('/api/mobile/'+action,{mode:$('mobile-mode').value})}catch(e){$('mobile-msg').textContent=e.message}finally{mobileBusy=false;await refreshMobile()}}
-$('mobile-start').onclick=()=>mobileAction('start');$('mobile-stop').onclick=()=>mobileAction('stop');
-drawCredentials();refresh();refreshMobile();refreshBackendLog();setInterval(refresh,1000);setInterval(refreshMobile,1500);setInterval(refreshBackendLog,1000);
-</script></body></html>"""
+def _read_env_map() -> dict[str, str]:
+    """Read key presence safely without exposing secret values to clients."""
+    path = _env_path()
+    if not path.is_file():
+        return {}
+    result: dict[str, str] = {}
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        match = re.match(r"^\s*(?:export\s+)?([A-Z][A-Z0-9_]*)\s*=(.*)$", line)
+        if not match:
+            continue
+        key, raw = match.group(1), match.group(2).strip()
+        if (raw.startswith("'") and raw.endswith("'")) or (raw.startswith('"') and raw.endswith('"')):
+            raw = raw[1:-1]
+        result[key] = raw.strip()
+    return result
+
+
+def all_credential_presence() -> dict[str, dict[str, bool]]:
+    env_map = _read_env_map()
+    return {
+        broker: {key: bool(env_map.get(key)) for key, _label in fields}
+        for broker, fields in BROKER_CREDENTIALS.items()
+    }
+
+
+def active_env_broker(fallback: str = "SMARTAPI") -> str:
+    env_map = _read_env_map()
+    candidate = (env_map.get("MARKET_DATA_PROVIDER") or env_map.get("LIVE_FEED_PROVIDER") or fallback).strip().upper()
+    return candidate if candidate in DATA_PROVIDERS else fallback
+
+
+def _safe_frontend_file(url_path: str) -> Path | None:
+    """Resolve a read-only static asset path strictly inside frontend/."""
+    frontend_root = (PROJECT_ROOT / "frontend").resolve()
+    rel = urlsplit(url_path).path.lstrip("/")
+    if not rel or ".." in Path(rel).parts:
+        return None
+    candidate = (frontend_root / rel).resolve()
+    try:
+        candidate.relative_to(frontend_root)
+    except ValueError:
+        return None
+    return candidate if candidate.is_file() else None
 
 
 class BackendSupervisor:
@@ -167,18 +162,39 @@ class BackendSupervisor:
         self.process: subprocess.Popen | None = None
         self.log_handle = None
         self.last_error = ""
-        self.last_broker = "SMARTAPI"
+        self.last_broker = active_env_broker("SMARTAPI")
         self._ready_reported = False
         self._lock = threading.RLock()
 
-    def _ready(self) -> bool:
+    def _health_state(self) -> tuple[bool, bool, str]:
+        """Return (ready, degraded, reason) by inspecting /health."""
         if not self.running:
-            return False
+            return False, False, ""
         try:
-            with urllib.request.urlopen(f"{self.backend_url}/health", timeout=0.25) as response:
-                return response.status == HTTPStatus.OK
+            with urllib.request.urlopen(f"{self.backend_url}/health", timeout=0.5) as response:
+                return response.status == HTTPStatus.OK, False, ""
+        except urllib.error.HTTPError as exc:
+            if exc.code == HTTPStatus.SERVICE_UNAVAILABLE:
+                try:
+                    payload = json.loads(exc.read() or b"{}")
+                except Exception:
+                    return False, False, ""
+                if (
+                    isinstance(payload, dict)
+                    and payload.get("service") == "mterminals"
+                    and isinstance(payload.get("http"), dict)
+                    and payload["http"].get("status") == "ok"
+                ):
+                    reasons = payload.get("reasons")
+                    reason = (
+                        "; ".join(str(r) for r in reasons if str(r).strip())
+                        if isinstance(reasons, list)
+                        else ""
+                    )
+                    return True, True, reason or "Backend is live but degraded."
+            return False, False, ""
         except Exception:
-            return False
+            return False, False, ""
 
     @property
     def running(self) -> bool:
@@ -193,20 +209,51 @@ class BackendSupervisor:
                     self.last_error = f"Backend exited{detail}. Check runtime/control_backend.log."
                     print(f"[control] {self.last_error}", flush=True)
                 self._close_log()
-            ready = self._ready()
+            ready, degraded, health_reason = self._health_state()
             if ready and not self._ready_reported:
-                print("[control] Backend ready; opening the dashboard.", flush=True)
+                label = "degraded" if degraded else "ready"
+                print(f"[control] Backend {label}; opening the dashboard.", flush=True)
                 self._ready_reported = True
             return {
                 "running": self.running,
                 "ready": ready,
+                "degraded": degraded,
+                "healthReason": health_reason,
                 "pid": self.process.pid if self.running else None,
+                "broker": active_env_broker(self.last_broker),
+                "brokers": BROKER_CREDENTIALS,
+                "configured": all_credential_presence(),
                 "dashboardUrl": (
-                    f"{self.backend_url}/dist/Dashboard/DashboardPro.html"
-                    f"?controlPort={self.control_port}"
+                    f"http://127.0.0.1:{self.control_port}/dist/Dashboard/DashboardPro.html"
                 ),
                 "error": self.last_error,
             }
+
+    def _validate_broker_credentials(
+        self, broker: str | None, credentials: dict | None
+    ) -> tuple[str, dict]:
+        resolved = (broker or self.last_broker).strip().upper()
+        if resolved not in DATA_PROVIDERS:
+            raise ValueError("Select a valid market-data broker.")
+        creds = credentials or {}
+        if not isinstance(creds, dict):
+            raise ValueError("Broker credentials must be valid fields.")
+        allowed_keys = {key for key, _label in BROKER_CREDENTIALS[resolved]}
+        if set(creds) - allowed_keys:
+            raise ValueError("Unexpected broker credential field.")
+        return resolved, creds
+
+    def save_credentials(self, broker: str | None = None, credentials: dict | None = None) -> dict:
+        broker, credentials = self._validate_broker_credentials(broker, credentials)
+        non_empty = {key: value for key, value in credentials.items() if str(value).strip()}
+        if not non_empty:
+            raise ValueError("Enter at least one credential value to save.")
+        with self._lock:
+            self.last_broker = broker
+            env_updates = {"MARKET_DATA_PROVIDER": broker, "LIVE_FEED_PROVIDER": broker}
+            env_updates.update(non_empty)
+            update_env(env_updates)
+            return self.status()
 
     def log_tail(self) -> list[str]:
         log_path = PROJECT_ROOT / "runtime" / "control_backend.log"
@@ -229,15 +276,7 @@ class BackendSupervisor:
         symbol = (symbol or "").strip().upper()
         if not SYMBOL_RE.fullmatch(symbol):
             raise ValueError("Enter a valid symbol.")
-        broker = (broker or self.last_broker).strip().upper()
-        if broker not in DATA_PROVIDERS:
-            raise ValueError("Select a valid market-data broker.")
-        credentials = credentials or {}
-        if not isinstance(credentials, dict):
-            raise ValueError("Broker credentials must be valid fields.")
-        allowed_keys = {key for key, _label in BROKER_CREDENTIALS[broker]}
-        if set(credentials) - allowed_keys:
-            raise ValueError("Unexpected broker credential field.")
+        broker, credentials = self._validate_broker_credentials(broker, credentials)
         expiry = ""
         if expiry_iso:
             try:
@@ -261,7 +300,7 @@ class BackendSupervisor:
             self.last_broker = broker
             self._ready_reported = False
             print(
-                "[control] Backend starting; dashboard will open automatically when ready.",
+                "[control] Backend starting; dashboard will connect automatically when ready.",
                 flush=True,
             )
             env_updates = {"MARKET_DATA_PROVIDER": broker, "LIVE_FEED_PROVIDER": broker}
@@ -279,6 +318,16 @@ class BackendSupervisor:
             environment = os.environ.copy()
             environment["MARKET_DATA_PROVIDER"] = broker
             environment["LIVE_FEED_PROVIDER"] = broker
+            existing_origins = [
+                o.strip() for o in environment.get("ALLOWED_ORIGINS", "").split(",") if o.strip()
+            ]
+            for origin in (
+                f"http://127.0.0.1:{self.control_port}",
+                f"http://localhost:{self.control_port}",
+            ):
+                if origin not in existing_origins:
+                    existing_origins.append(origin)
+            environment["ALLOWED_ORIGINS"] = ",".join(existing_origins)
             src_path = str(PROJECT_ROOT / "src")
             environment["PYTHONPATH"] = src_path + os.pathsep + environment.get("PYTHONPATH", "")
             try:
@@ -412,116 +461,172 @@ class ControlHandler(BaseHTTPRequestHandler):
     def _json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload).encode()
         self.send_response(status)
-        self._add_dashboard_cors_headers()
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
-    def _dashboard_origin_allowed(self, origin: str) -> bool:
-        try:
-            parsed = urlsplit(origin)
-            return (
-                parsed.scheme == "http"
-                and parsed.hostname in {"127.0.0.1", "localhost", "::1"}
-                and parsed.port == self.supervisor.backend_port
-                and not parsed.username
-                and not parsed.password
-            )
-        except ValueError:
+    def _is_backend_proxy_path(self, path: str) -> bool:
+        if path in LAUNCHER_GET_PATHS or path in LAUNCHER_POST_PATHS:
             return False
+        return path in {"/health", "/metrics"} or path.startswith("/api/")
 
-    def _add_dashboard_cors_headers(self) -> None:
-        origin = self.headers.get("Origin", "")
-        if (
-            self.path in {"/api/status", "/api/start", "/api/stop"}
-            and self._dashboard_origin_allowed(origin)
-        ):
-            self.send_header("Access-Control-Allow-Origin", origin)
-            self.send_header("Vary", "Origin")
+    def _request_origin_valid(self) -> tuple[bool, str]:
+        host = urlsplit(f"//{self.headers.get('Host', '')}")
+        expected_port = self.server.server_port
+        if host.hostname not in LOOPBACK_HOSTS or (host.port or 80) != expected_port:
+            return False, "Requests must target the local control server."
+        origin = self.headers.get("Origin")
+        if origin:
+            parsed_origin = urlsplit(origin)
+            if (
+                parsed_origin.scheme != "http"
+                or parsed_origin.hostname not in LOOPBACK_HOSTS
+                or (parsed_origin.port or 80) != expected_port
+            ):
+                return False, "Cross-origin control requests are not allowed."
+        return True, ""
 
-    def do_OPTIONS(self) -> None:
-        if (
-            self.path not in {
-                "/api/status",
-                "/api/start",
-                "/api/stop",
-            }
-            or not self._dashboard_origin_allowed(self.headers.get("Origin", ""))
-        ):
-            self.send_error(HTTPStatus.FORBIDDEN)
+    def _proxy_http(self, method: str, body: bytes | None = None) -> None:
+        hop_by_hop = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+                      "te", "trailers", "transfer-encoding", "upgrade", "host", "content-length"}
+        headers = {k: v for k, v in self.headers.items() if k.lower() not in hop_by_hop}
+        headers["Host"] = f"127.0.0.1:{self.supervisor.backend_port}"
+        if body is not None:
+            headers["Content-Length"] = str(len(body))
+        conn = http.client.HTTPConnection("127.0.0.1", self.supervisor.backend_port, timeout=30)
+        try:
+            conn.request(method, self.path, body=body, headers=headers)
+            upstream = conn.getresponse()
+            data = upstream.read()
+            self.send_response(upstream.status, upstream.reason)
+            for key, value in upstream.getheaders():
+                if key.lower() in hop_by_hop or key.lower() == "content-length":
+                    continue
+                self.send_header(key, value)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+        except (OSError, http.client.HTTPException):
+            self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Backend is unavailable."})
+        finally:
+            conn.close()
+
+    def _proxy_websocket(self) -> None:
+        try:
+            upstream = socket.create_connection(("127.0.0.1", self.supervisor.backend_port), timeout=5)
+        except (OSError, http.client.HTTPException):
+            self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Backend is unavailable."})
             return
-        self.send_response(HTTPStatus.NO_CONTENT)
-        self._add_dashboard_cors_headers()
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.send_header("Access-Control-Max-Age", "600")
-        self.end_headers()
+        try:
+            lines = [f"{self.command} {self.path} HTTP/1.1"]
+            for key, value in self.headers.items():
+                if key.lower() == "host":
+                    continue
+                lines.append(f"{key}: {value}")
+            lines.append(f"Host: 127.0.0.1:{self.supervisor.backend_port}")
+            raw_request = ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
+            upstream.sendall(raw_request)
+            downstream = self.connection
+            upstream.settimeout(None)
+            downstream.settimeout(None)
+            sockets = [downstream, upstream]
+            while True:
+                readable, _, exceptional = select.select(sockets, [], sockets, 60)
+                if exceptional:
+                    break
+                if not readable:
+                    continue
+                for sock in readable:
+                    chunk = sock.recv(65536)
+                    if not chunk:
+                        return
+                    target = upstream if sock is downstream else downstream
+                    target.sendall(chunk)
+        except OSError:
+            return
+        finally:
+            try:
+                upstream.close()
+            except OSError:
+                pass
+            self.close_connection = True
 
     def do_GET(self) -> None:  # noqa: N802 - stdlib handler contract
-        if self.path == "/":
-            schema = json.dumps(BROKER_CREDENTIALS).replace("<", "\\u003c")
-            body = CONTROL_PAGE.replace("__CREDENTIAL_SCHEMA__", schema).replace(BACKEND_URL, self.supervisor.backend_url).encode()
-            self.send_response(HTTPStatus.OK)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
+        path = urlsplit(self.path).path
+        if path in WEBSOCKET_PROXY_PATHS and self.headers.get("Upgrade", "").lower() == "websocket":
+            self._proxy_websocket()
+            return
+        if path == "/":
+            self.send_response(HTTPStatus.FOUND)
+            self.send_header("Location", "/dist/Dashboard/DashboardPro.html")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            self.wfile.write(body)
-        elif self.path == "/api/status":
+        elif path == "/api/status":
             self._json(HTTPStatus.OK, self.supervisor.status())
-        elif self.path == "/api/log-tail":
+        elif path == "/api/log-tail":
             try:
                 self._json(HTTPStatus.OK, {"lines": self.supervisor.log_tail()})
             except OSError as exc:
                 self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"Cannot read backend log: {exc}"})
-        elif self.path == "/api/mobile/status":
+        elif path == "/api/mobile/status":
             with self.mobile.lock:
                 self._json(HTTPStatus.OK, self.mobile.status())
+        elif self._is_backend_proxy_path(path):
+            self._proxy_http("GET")
         else:
-            self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+            asset = _safe_frontend_file(path)
+            if asset is None:
+                self._json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
+                return
+            content_type = mimetypes.guess_type(str(asset))[0] or "application/octet-stream"
+            if content_type.startswith("text/") or content_type in {"application/javascript", "application/json"}:
+                content_type += "; charset=utf-8"
+            body = asset.read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
 
     def do_POST(self) -> None:  # noqa: N802 - stdlib handler contract
         try:
-            host = urlsplit(f"//{self.headers.get('Host', '')}")
-            loopback_hosts = {"127.0.0.1", "localhost", "::1"}
-            expected_port = self.server.server_port
-            if host.hostname not in loopback_hosts or (host.port or 80) != expected_port:
-                self._json(HTTPStatus.FORBIDDEN, {"error": "Requests must target the local control server."})
+            ok, reason = self._request_origin_valid()
+            if not ok:
+                self._json(HTTPStatus.FORBIDDEN, {"error": reason})
                 return
-            origin = self.headers.get("Origin")
-            if origin:
-                parsed_origin = urlsplit(origin)
-                if (parsed_origin.scheme != "http"
-                        or parsed_origin.hostname not in loopback_hosts
-                        or not (
-                            (parsed_origin.port or 80) == expected_port
-                            or (
-                                self.path in {"/api/start", "/api/stop"}
-                                and (parsed_origin.port or 80) == self.supervisor.backend_port
-                            )
-                        )):
-                    self._json(HTTPStatus.FORBIDDEN, {"error": "Cross-origin control requests are not allowed."})
-                    return
+            path = urlsplit(self.path).path
+            if self._is_backend_proxy_path(path):
+                length = int(self.headers.get("Content-Length", "0"))
+                if length < 0 or length > 1_048_576:
+                    raise ValueError("Request is too large.")
+                self._proxy_http("POST", self.rfile.read(length) if length else b"")
+                return
             length = int(self.headers.get("Content-Length", "0"))
             if length < 0 or length > 4096:
                 raise ValueError("Request is too large.")
             payload = json.loads(self.rfile.read(length) or b"{}")
             if not isinstance(payload, dict):
                 raise ValueError("Request body must be a JSON object.")
-            if self.path == "/api/start":
+            if path == "/api/start":
                 result = self.supervisor.start(
                     payload.get("symbol", "NIFTY"),
                     payload.get("expiry", ""),
                     payload.get("broker"),
                     payload.get("credentials", {}),
                 )
-            elif self.path == "/api/stop":
+            elif path == "/api/credentials":
+                result = self.supervisor.save_credentials(
+                    payload.get("broker"),
+                    payload.get("credentials", {}),
+                )
+            elif path == "/api/stop":
                 result = self.supervisor.stop()
-            elif self.path in {"/api/mobile/start", "/api/mobile/stop"}:
+            elif path in {"/api/mobile/start", "/api/mobile/stop"}:
                 with self.mobile.lock:
-                    if self.path.endswith("/start"):
+                    if path.endswith("/start"):
                         self.mobile.start(payload.get("mode", "expo"), self.mobile_port)
                     else:
                         self.mobile.stop()
@@ -543,13 +648,13 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=5400)
     parser.add_argument("--backend-port", type=int, default=5500)
     parser.add_argument("--mobile", choices=("expo", "web", "android", "ios", "off"), default="off",
-                        help="Optional mobile startup mode (default: off; start it later from the launcher page).")
+                        help="Optional mobile startup mode (default: off).")
     parser.add_argument("--mobile-port", type=int, default=8081)
     parser.add_argument("--mobile-host", help="Override the automatically detected computer IP for mobile data.")
     parser.add_argument(
         "--no-browser",
         action="store_true",
-        help="Do not open the launcher page automatically.",
+        help="Do not open the dashboard automatically.",
     )
     args = parser.parse_args()
     if args.host not in {"127.0.0.1", "localhost", "::1"}:
@@ -568,11 +673,11 @@ def main() -> None:
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, shutdown)
-    print(f"[control] launcher available at http://{args.host}:{args.port}/")
+    print(f"[control] dashboard available at http://{args.host}:{args.port}/")
     print("[control] analytics backend is stopped until Start Backend is clicked")
     if not args.no_browser:
-        launcher_url = f"http://{args.host}:{args.port}/"
-        opener = threading.Timer(0.25, webbrowser.open, args=(launcher_url,))
+        dashboard_url = f"http://{args.host}:{args.port}/"
+        opener = threading.Timer(0.25, webbrowser.open, args=(dashboard_url,))
         opener.daemon = True
         opener.start()
     try:

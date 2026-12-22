@@ -212,12 +212,19 @@
         <button type="button" class="tab-btn" data-oi-native-mode="oi" onclick="switchNativeOiFlowChart('oi',this)">Open Interest</button>
         <button type="button" class="tab-btn" data-oi-native-mode="chg" onclick="switchNativeOiFlowChart('chg',this)">OI Chg</button>
         <button type="button" class="tab-btn active-oif" data-oi-native-mode="combined" onclick="switchNativeOiFlowChart('combined',this)">Combined</button>
-        <span id="oi-native-velocity-tabs" class="oi-native-velocity-tabs" hidden>
-          <button type="button" class="tab-btn" data-oi-vel-window="0" onclick="setNativeOiVelocity(0,this)">Intraday</button>
-          <button type="button" class="tab-btn" data-oi-vel-window="5" onclick="setNativeOiVelocity(5,this)">5m</button>
-          <button type="button" class="tab-btn" data-oi-vel-window="15" onclick="setNativeOiVelocity(15,this)">15m</button>
-          <button type="button" class="tab-btn" data-oi-vel-window="30" onclick="setNativeOiVelocity(30,this)">30m</button>
-        </span>
+      </div>
+    </div>
+    <div class="oi-native-subbar" aria-label="OI Flow filters">
+      <div id="oi-native-velocity-tabs" class="oi-native-velocity-tabs" role="group" aria-label="OI change velocity window" hidden>
+        <span class="oi-filter-label">Velocity</span>
+        <button type="button" class="tab-btn" data-oi-vel-window="0" onclick="setNativeOiVelocity(0,this)">Intraday</button>
+        <button type="button" class="tab-btn" data-oi-vel-window="5" onclick="setNativeOiVelocity(5,this)">5m</button>
+        <button type="button" class="tab-btn" data-oi-vel-window="15" onclick="setNativeOiVelocity(15,this)">15m</button>
+        <button type="button" class="tab-btn" data-oi-vel-window="30" onclick="setNativeOiVelocity(30,this)">30m</button>
+      </div>
+      <div class="oi-native-range-group" role="group" aria-label="OI Flow ATM strike range">
+        <span class="oi-filter-label">Strike Range</span>
+        <div class="tab-group" id="range-tabs-oi" data-range-tabs></div>
       </div>
     </div>
     <div id="oi-flow-native-content" class="oi-native-modal-body"></div>
@@ -599,6 +606,44 @@
   </div>
 </div>
 
+<!-- ── SIGNAL BUILDER MESSAGE HISTORY MODAL (frozen click-to-review) ── -->
+<div id="signal-history-modal" class="oc-modal">
+  <div class="oc-modal-panel sig-history-panel">
+    <div class="oc-modal-bar">
+      <div class="oc-modal-id">
+        <button id="signal-history-modal-close" class="oc-modal-back" onclick="closeSignalHistoryModal()" aria-label="Close Signal Builder History">←</button>
+        <span class="oc-modal-title">🧭 Signal Builder Messages</span>
+        <span id="sig-history-scope" class="sig-history-scope"></span>
+      </div>
+      <div class="sig-history-head-actions">
+        <span id="sig-history-status" class="sig-history-status is-frozen">Frozen</span>
+        <button type="button" id="sig-history-load-new" class="sig-history-btn sig-history-btn--accent" hidden>Load 0 new</button>
+        <button type="button" id="sig-history-freeze-toggle" class="sig-history-btn">Resume Live</button>
+      </div>
+    </div>
+    <div class="sig-history-toolbar">
+      <div class="sig-history-filters" role="group" aria-label="Filter signals by severity">
+        <button type="button" class="sig-history-chip is-active" data-sig-sev="all">All</button>
+        <button type="button" class="sig-history-chip" data-sig-sev="warn">Warning</button>
+        <button type="button" class="sig-history-chip" data-sig-sev="ok">Confirm</button>
+        <button type="button" class="sig-history-chip" data-sig-sev="info">Info</button>
+      </div>
+      <div class="sig-history-filters" role="group" aria-label="Filter signals by view mode">
+        <button type="button" class="sig-history-chip is-active" data-sig-mode="all">All Events</button>
+        <button type="button" class="sig-history-chip" data-sig-mode="current">Current Only</button>
+        <button type="button" class="sig-history-chip" data-sig-mode="changes">Changes Only</button>
+      </div>
+      <input type="search" id="sig-history-search" class="sig-history-search" placeholder="Search full signal text…" aria-label="Search signal messages">
+      <div id="sig-history-slot-pill" class="sig-history-slot-pill" hidden>
+        <span id="sig-history-slot-label"></span>
+        <button type="button" id="sig-history-slot-clear" aria-label="Show all signals">Show all ×</button>
+      </div>
+    </div>
+    <div id="sig-history-meta" class="sig-history-meta"></div>
+    <div id="sig-history-list" class="sig-history-list" role="region" aria-label="Signal Builder message log"></div>
+  </div>
+</div>
+
 <!-- ── PDS-03 SINGLE-STRIKE INVESTIGATION MODAL ── -->
 <div id="single-strike-detail-modal" class="oc-modal" onclick="if(event.target===this) closeStrikeDetailReportModal()">
   <div class="oc-modal-panel">
@@ -662,6 +707,33 @@
 
     <button type="button"
             class="sec-btn primary-nav-btn"
+            id="rail-option-chain-btn"
+            onclick="app.ui.markMarketAction('option-chain');openOptionChainModal()"
+            title="Option Chain — full option chain ledger"
+            aria-label="Option Chain">
+      <span aria-hidden="true">⛓</span><strong>Chain</strong>
+    </button>
+
+    <button type="button"
+            class="sec-btn primary-nav-btn"
+            id="rail-oi-flow-btn"
+            onclick="app.ui.markMarketAction('oi-flow');if(app.oiFlow)app.oiFlow.nativeChartMode='chg';openOIDashboardModal()"
+            title="OI Flow — strike OI and change-in-OI flow dashboard"
+            aria-label="OI Flow">
+      <span aria-hidden="true">📊</span><strong>OI Flow</strong>
+    </button>
+
+    <button type="button"
+            class="sec-btn primary-nav-btn"
+            id="rail-greeks-gex-btn"
+            onclick="app.ui.markMarketAction('greeks-gex');openGreeksModal()"
+            title="Greeks / GEX — per-strike Greeks and Net GEX table"
+            aria-label="Greeks and GEX">
+      <span aria-hidden="true">Δ</span><strong>Greeks GEX</strong>
+    </button>
+
+    <button type="button"
+            class="sec-btn primary-nav-btn"
             data-primary-nav="trade"
             onclick="desktopPrimaryNav('trade', this)"
             title="Trade — portfolio, positions, orders and P&amp;L">
@@ -711,10 +783,67 @@
     <button type="button" class="sec-btn" id="backend-control-action" hidden>
       <span aria-hidden="true">⏻</span><strong>Stop</strong>
     </button>
-    <a class="sec-btn backend-control-return" id="backend-control-return" title="Open the launcher to start the backend or change broker settings" hidden>Open launcher</a>
+    <button type="button" class="sec-btn" id="backend-control-open-btn" title="Edit broker, credentials, mobile server, or live startup logs">
+      <span aria-hidden="true">🔑</span><strong>Broker / Logs</strong>
+    </button>
     <p class="service-control-message" id="backend-control-message" role="status" aria-live="polite"></p>
   </div>
 </details>
+</div>
+
+<div id="backend-control-modal" class="u-modal-overlay backend-control-modal" role="dialog" aria-modal="true" aria-labelledby="backend-modal-title" hidden>
+  <div class="backend-modal-panel" tabindex="-1">
+    <div class="backend-modal-head">
+      <div>
+        <h2 id="backend-modal-title">Broker, Backend &amp; Mobile</h2>
+        <p class="backend-modal-sub">Configure broker credentials, start/stop the engine, manage mobile access, and view live logs.</p>
+      </div>
+      <div class="backend-modal-head-right">
+        <span id="backend-modal-status-pill" class="loader-log-badge">Checking</span>
+        <button type="button" class="backend-modal-close" id="backend-control-modal-close" aria-label="Close Broker and Backend control">✕</button>
+      </div>
+    </div>
+    <div class="backend-modal-grid">
+      <label>Market-data broker
+        <select id="backend-control-broker" aria-label="Market-data broker"></select>
+      </label>
+      <label>Credential field
+        <select id="backend-control-cred-field" aria-label="Credential field to update"></select>
+      </label>
+    </div>
+    <div id="backend-control-cred-wrap" class="backend-modal-cred-wrap">
+      <div id="backend-control-cred-fields" class="backend-modal-cred-grid"></div>
+      <div class="backend-modal-cred-actions">
+        <span class="backend-modal-sub">Blank fields keep saved <code>.env</code> values. Start Backend also saves entered fields.</span>
+        <button type="button" id="backend-control-cred-save" class="backend-modal-btn-ghost">Save only</button>
+      </div>
+    </div>
+    <div class="backend-modal-actions">
+      <button type="button" id="backend-modal-start-btn" class="loader-btn-start">Start Backend</button>
+      <button type="button" id="backend-modal-stop-btn" class="backend-modal-btn-stop">Stop Backend</button>
+    </div>
+    <details class="backend-modal-mobile" id="backend-mobile-details">
+      <summary>Mobile server (Expo)</summary>
+      <div class="backend-modal-mobile-row">
+        <select id="backend-mobile-mode" aria-label="Mobile server mode">
+          <option value="expo">Expo QR (LAN)</option>
+          <option value="web">Web</option>
+          <option value="android">Android</option>
+          <option value="ios">iOS</option>
+        </select>
+        <button type="button" id="backend-mobile-start-btn" class="backend-modal-btn-save">Start Mobile</button>
+        <button type="button" id="backend-mobile-stop-btn" class="backend-modal-btn-stop">Stop Mobile</button>
+        <span id="backend-mobile-status" class="loader-log-badge">Stopped</span>
+      </div>
+      <p id="backend-mobile-msg" class="backend-modal-msg" role="status" aria-live="polite"></p>
+    </details>
+    <div class="backend-modal-log-head">
+      <span>Live Backend Log</span>
+      <span id="backend-modal-log-badge" class="loader-log-badge">Idle</span>
+    </div>
+    <pre class="backend-modal-log" id="backend-control-log" role="log" aria-live="off">Waiting for backend startup…</pre>
+    <p class="backend-modal-msg" id="backend-modal-message" role="status" aria-live="polite"></p>
+  </div>
 </div>
 
 <!-- Global expiry control — the ONLY expiry selector in the app. Kept as
@@ -734,21 +863,65 @@
 
 <!-- ── LOADER ── -->
 <div id="loader" style="display: block;">
-  <div class="load-zone">
-    <div class="load-title">📊 Live Dashboard Feed</div>
-    <div class="load-sub">
-      <span id="ws-status" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--red);margin-right:6px;"></span>
-      Connecting to Python engine over WebSocket at <code style="font-size:11px;background:var(--bg2);padding:2px 8px;border-radius:4px;font-family:var(--mono);" id="ws-url-label">ws://localhost:8765</code>. Updates push automatically — no polling, no file.
+  <section id="loader-deck" class="load-zone engine-deck" data-state="stopped" aria-label="Engine connection and startup deck">
+    <header class="engine-deck-head">
+      <div class="engine-deck-brand">
+        <span class="engine-deck-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12h4l3-7 4 14 3-7h4"/>
+          </svg>
+        </span>
+        <div class="engine-deck-titles">
+          <h1 class="load-title">mTerminals</h1>
+          <p class="load-sub" id="engine-deck-sub">Connecting automatically to your local market engine</p>
+        </div>
+      </div>
+      <div class="engine-deck-status-group">
+        <span class="engine-state-pill" id="engine-state-pill">
+          <span id="ws-status" class="engine-state-dot" aria-hidden="true"></span>
+          <span id="engine-state-text">Disconnected</span>
+        </span>
+        <code class="engine-endpoint-chip" id="ws-url-label" title="Target WebSocket engine endpoint">ws://127.0.0.1:5500/ws</code>
+      </div>
+    </header>
+
+    <div id="loader-control-box" class="loader-control-bar" hidden>
+      <div class="loader-control-summary">
+        <strong id="loader-control-status">Backend stopped</strong>
+        <span id="loader-control-msg" class="loader-control-msg" role="status" aria-live="polite"></span>
+      </div>
+      <div class="loader-control-actions">
+        <button type="button" id="loader-start-btn" class="loader-btn-start">Start Backend</button>
+        <button type="button" id="loader-settings-btn" class="loader-btn-browse">Broker, Logs &amp; Mobile</button>
+        <button type="button" id="loader-browse-btn" class="loader-btn-browse">Open Offline</button>
+      </div>
     </div>
-    <div class="load-methods" style="grid-template-columns:1fr 1fr;">
-      <button type="button" class="load-btn" onclick="(function(){const u=prompt('WebSocket URL', _wsUrl); if(u) connectWebSocket(u);})()"><span>🔌 Change URL</span><small>Point to a different engine</small></button>
-      <button type="button" class="load-btn" onclick="triggerPaste()"><span>📋 Paste JSON</span><small>Manual fallback snapshot</small></button>
-    </div>
-    <input type="file" id="file-input" accept=".json" style="display:none;" onchange="handleFile(event)">
-    <textarea id="paste-area" placeholder="Paste JSON here…"></textarea>
-    <button id="load-go" onclick="loadFromPaste()">Load dashboard</button>
-    <div id="err-msg"></div>
-  </div>
+
+    <details id="loader-advanced-details" class="engine-advanced">
+      <summary>Advanced: Engine URL &amp; Snapshot JSON</summary>
+      <div class="engine-drawer">
+        <label class="engine-drawer-label" for="loader-ws-input">WebSocket engine endpoint</label>
+        <div class="engine-drawer-row">
+          <input id="loader-ws-input" type="url" class="engine-drawer-input" spellcheck="false" autocomplete="off" placeholder="ws://127.0.0.1:5500/ws" aria-label="WebSocket engine URL">
+          <button type="button" id="loader-ws-connect" class="engine-drawer-btn primary">Connect</button>
+          <button type="button" id="loader-ws-reset" class="engine-drawer-btn">Default</button>
+        </div>
+      </div>
+      <div class="engine-drawer">
+        <div class="engine-drawer-head">
+          <label class="engine-drawer-label" for="paste-area">Manual fallback snapshot (.json)</label>
+          <button type="button" id="loader-file-btn" class="engine-drawer-btn">Upload .json</button>
+        </div>
+        <input type="file" id="file-input" accept=".json" style="display:none;" onchange="handleFile(event)">
+        <textarea id="paste-area" placeholder="Paste snapshot JSON here…"></textarea>
+        <div class="engine-drawer-actions">
+          <button type="button" id="load-go" onclick="loadFromPaste()">Load snapshot</button>
+        </div>
+      </div>
+    </details>
+
+    <div id="err-msg" role="alert"></div>
+  </section>
 </div>
 <!-- Option Chain is intentionally dashboard-native: the compact red/green
      snapshot is canonical, and strike actions open the in-page detail report. -->

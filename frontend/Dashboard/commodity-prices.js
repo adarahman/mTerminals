@@ -2501,7 +2501,11 @@ class CommodityPricesView {
       const activeDest = ui?.dashboardDestination || document.body.dataset.dashboardDestination || 'home';
       const activeSeg = ui?.analyticsSegment || 'overview';
       const visibleWorkspaces = new Set(
-        activeDest === 'analytics' && activeSeg !== 'overview' ? [activeSeg] : []
+        activeDest === 'analytics'
+          ? (activeSeg && activeSeg !== 'overview'
+            ? [activeSeg]
+            : ['flow', 'institutional', 'advanced', 'validation'])
+          : []
       );
       dashboard.insertAdjacentHTML(
         'beforeend',
@@ -2626,7 +2630,7 @@ class CommodityPricesView {
     const marketOverview = document.getElementById('commodity-market-overview-host');
     if (marketOverview && typeof chainView.buildMarketOverviewHtml === 'function') {
       marketOverview.innerHTML = chainView.buildMarketOverviewHtml(
-        (typeof app !== 'undefined' && app.ui && app.ui.marketSegment) || 'snapshot',
+        (typeof app !== 'undefined' && app.ui && app.ui.marketSegment) || '',
         { pulse: 'commodity-market-pulse-section', snapshot: 'commodity-option-chain' },
       );
     }

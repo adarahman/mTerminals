@@ -48,7 +48,7 @@ class IndexQuoteFetcher:
     def provider(self):
         state = self.state()
         source, out = state["data_source"], {}
-        if source in {"UPSTOX", "SHOONYA", "KITE", "BREEZE", "KOTAK"}:
+        if source in {"UPSTOX", "SHOONYA", "KITE", "BREEZE", "KOTAK", "PAYTM", "GROWW"}:
             targets = [("NIFTY", "NIFTY"), ("BANKNIFTY", "BANKNIFTY"), ("MIDCPNIFTY", "MIDCPNIFTY"), ("INDIA VIX", "INDIAVIX" if source == "UPSTOX" else "INDIA VIX"), ("SENSEX", "SENSEX")]
             for key, lookup in targets:
                 try:

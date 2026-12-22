@@ -200,7 +200,7 @@ def fetch_option_chain_wide(
     provider = get_active_provider()
     dividend_yield = get_dividend_yield(underlying)
 
-    if provider in ("UPSTOX", "SHOONYA", "BREEZE", "KITE", "KOTAK", "NSE_BSE"):
+    if provider in ("UPSTOX", "SHOONYA", "BREEZE", "KITE", "KOTAK", "PAYTM", "GROWW", "NSE_BSE"):
         chain = None
         chain_error = None
         try:
@@ -335,13 +335,13 @@ def fetch_option_chain_wide(
             # same unit as exchange OI), so it needs the same conversion.
             if (
                 not row_is_lots
-                and provider in ("UPSTOX", "SHOONYA", "KITE", "BREEZE", "KOTAK")
+                and provider in ("UPSTOX", "SHOONYA", "KITE", "BREEZE", "KOTAK", "PAYTM", "GROWW")
                 and lot_size
             ):
                 oi_now = oi_now / lot_size
             if (
                 not row_vol_is_lots
-                and provider in ("UPSTOX", "SHOONYA", "KITE", "BREEZE", "KOTAK")
+                and provider in ("UPSTOX", "SHOONYA", "KITE", "BREEZE", "KOTAK", "PAYTM", "GROWW")
                 and lot_size
             ):
                 # These broker quote feeds expose derivatives volume as

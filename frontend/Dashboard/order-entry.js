@@ -127,6 +127,21 @@ window.ptSetOrderSymbolFilter = ptSetOrderSymbolFilter;
 // bottom-right button) into two: Order GUI (this panel) and Portfolio
 // Tracker (P&L, Fund, positions, trade log — portfolio-tracker.js).
 // toggleOrderPanel() (below) opens this panel next to its rail button.
+function ptIsFnoEquitySymbol(symbol){
+  const sym = String(symbol || '').trim().toUpperCase();
+  if(!sym) return true;
+  const universe = window.AppState?.wsState?.fnoSymbols;
+  if(!universe || (!Array.isArray(universe.indices) && !Array.isArray(universe.stocks))) return true;
+  const indices = (universe.indices || []).map(s => String(s || '').trim().toUpperCase());
+  const stocks = (universe.stocks || []).map(s => String(s || '').trim().toUpperCase());
+  return indices.includes(sym) || stocks.includes(sym);
+}
+function ptIsIndexSymbolForOrder(symbol){
+  const sym = String(symbol || '').trim().toUpperCase();
+  const indices = (window.AppState?.wsState?.fnoSymbols?.indices || [])
+    .map(s => String(s || '').trim().toUpperCase());
+  return indices.includes(sym) || ['NIFTY','BANKNIFTY','FINNIFTY','MIDCPNIFTY','NIFTYNXT50','SENSEX','BANKEX','SENSEX50'].includes(sym);
+}
 function ptMountOrderPanel(){
   const depthWasOpen = Boolean(document.getElementById('pt-order-depth-panel') && !document.getElementById('pt-order-depth-panel').hidden);
   document.getElementById('pt-order-panel')?.remove();
@@ -154,7 +169,7 @@ function ptMountOrderPanel(){
         <select id="pt-asset-class" style="display:none;"><option value="EQ">EQ</option><option value="FUT">FUT</option><option value="OPT" selected>OPT</option></select>
         <select id="pt-instype" style="display:none;">
           <option value="CE" selected>CE</option><option value="PE">PE</option>
-          <option value="FUT">FUT</option><option value="INDEX">EQ</option>
+          <option value="FUT">FUT</option><option value="EQ">EQ</option><option value="INDEX">EQ</option>
         </select>
       </div>
       <div class="pt-row pt-option-type-row" id="pt-option-type-row">
@@ -263,15 +278,33 @@ function ptMountOrderPanel(){
   function ptUpdateAssetClassUi(){
     const symbol = $i('pt-symbol')?.value;
     const isCommodity = ptIsCommoditySymbol(symbol);
+    const isNonFnoStock = !isCommodity && !ptIsFnoEquitySymbol(symbol);
+    const isIndex = !isCommodity && ptIsIndexSymbolForOrder(symbol);
     const eqBtn = $i('pt-asset-toggle')?.querySelector('[data-value="EQ"]');
     const futBtn = $i('pt-asset-toggle')?.querySelector('[data-value="FUT"]');
+    const optBtn = $i('pt-asset-toggle')?.querySelector('[data-value="OPT"]');
     if(eqBtn){
       eqBtn.disabled = isCommodity;
-      eqBtn.title = isCommodity ? 'MCX commodities trade FUT and OPT contracts' : '';
+      eqBtn.title = isCommodity
+        ? 'MCX commodities trade FUT and OPT contracts'
+        : isIndex
+          ? 'Cash/Spot index (paper trading only; qty in units)'
+          : 'Cash equity spot order (qty in shares)';
+    }
+    if(futBtn){
+      futBtn.disabled = isNonFnoStock;
+      futBtn.title = isNonFnoStock ? 'FUT is available for F&O symbols and commodities only' : '';
+    }
+    if(optBtn){
+      optBtn.disabled = isNonFnoStock;
+      optBtn.title = isNonFnoStock ? 'OPT is available for F&O symbols and commodities only' : '';
     }
     if(isCommodity && $i('pt-asset-class').value === 'EQ'){
       $i('pt-asset-class').value = 'FUT';
       $i('pt-asset-toggle')?.querySelectorAll('.pt-toggle-btn').forEach(b => b.classList.toggle('active', b === futBtn));
+    } else if(isNonFnoStock && $i('pt-asset-class').value !== 'EQ'){
+      $i('pt-asset-class').value = 'EQ';
+      $i('pt-asset-toggle')?.querySelectorAll('.pt-toggle-btn').forEach(b => b.classList.toggle('active', b === eqBtn));
     }
     const assetClass = $i('pt-asset-class').value;
     const optionRow = $i('pt-option-type-row');
@@ -280,10 +313,11 @@ function ptMountOrderPanel(){
     if(assetClass === 'OPT'){
       const activeOption = $i('pt-option-type-toggle').querySelector('.pt-toggle-btn.active');
       instype.value = activeOption ? activeOption.dataset.value : 'CE';
+    } else if(assetClass === 'FUT'){
+      instype.value = 'FUT';
     } else {
-      // The backend prices the cash underlying under its historical INDEX
-      // instrument key; the visible trader-facing label remains EQ.
-      instype.value = assetClass === 'FUT' ? 'FUT' : 'INDEX';
+      // Cash stocks submit true EQ orders (NSE/BSE); indices remain INDEX for paper-only spot.
+      instype.value = isIndex ? 'INDEX' : 'EQ';
     }
     instype.dispatchEvent(new Event('change'));
     ptUpdateLotSizeHint();
@@ -468,6 +502,13 @@ function ptRefreshOrderDepthWindow(){
     panel.dataset.depthHtmlSig = nextHtml;
     panel.innerHTML = nextHtml;
     panel.querySelectorAll('[data-depth-price]').forEach(button => button.addEventListener('click', () => {
+      const targetSide = button.dataset.depthSide === 'SELL' ? 'SELL' : 'BUY';
+      const sideBtn = document.querySelector(`#pt-side-toggle [data-value="${targetSide}"]`);
+      if(sideBtn && !sideBtn.classList.contains('active')) sideBtn.click();
+      else if($i('pt-side')){
+        $i('pt-side').value = targetSide;
+        $i('pt-side').dispatchEvent(new Event('change'));
+      }
       const price = $i('pt-limitprice');
       if(price){ price.value = button.dataset.depthPrice || ''; price.disabled = false; }
       const limitBtn = document.querySelector('#pt-ordtype-toggle [data-value="LIMIT"]');
@@ -618,14 +659,15 @@ async function ptLoadMcxOrderData(symbol, requestedType = $i('pt-instype')?.valu
         }
       }
     }
-    if (override?.expiry && requestedType !== 'INDEX') {
+    if (override?.expiry && requestedType !== 'INDEX' && requestedType !== 'EQ') {
       const normOverExp = ptNormalizeExpiry(override.expiry);
       if (!expiries.some(e => e === override.expiry || (normOverExp && ptNormalizeExpiry(e) === normOverExp))) {
         expiries = [override.expiry, ...expiries];
       }
     }
-    expirySelect.replaceChildren(...(requestedType === 'INDEX' ? [new Option('N/A','')] : expiries.map(expiry => new Option(expiry, expiry))));
-    expirySelect.disabled = requestedType === 'INDEX' || !expiries.length;
+    const isCashType = requestedType === 'INDEX' || requestedType === 'EQ';
+    expirySelect.replaceChildren(...(isCashType ? [new Option('N/A','')] : expiries.map(expiry => new Option(expiry, expiry))));
+    expirySelect.disabled = isCashType || !expiries.length;
     if (expiries.length) {
       const preferredExpiry = (activeMcxView && String(activeMcxView.symbol || '').toUpperCase() === symbol)
         ? (requestedType === 'FUT' ? activeMcxView.futureExpiry : activeMcxView.expiry)
@@ -805,7 +847,7 @@ function ptResolveLtp(symbol, instrument_type, expiry, strike){
   }
   if(!AppState.wsState) return null;
   const sameSymbol = AppState.wsState.symbol === symbol;
-  if(instrument_type === 'INDEX'){
+  if(instrument_type === 'INDEX' || instrument_type === 'EQ'){
     const cached = AppState.wsState.indexQuotes && AppState.wsState.indexQuotes[symbol];
     return parseFloat(sameSymbol ? AppState.wsState.spot : (cached && cached.spot)) || null;
   }
@@ -1027,7 +1069,8 @@ function ptOpenOrderFormForSpec(spec){
   const rawInst = String(spec.instrument_type || 'CE').trim().toUpperCase();
   const assetClass = (rawInst === 'INDEX' || rawInst === 'EQ') ? 'EQ'
     : (rawInst === 'FUT' ? 'FUT' : 'OPT');
-  const resolvedInst = assetClass === 'EQ' ? 'INDEX'
+  const resolvedInst = assetClass === 'EQ'
+    ? (ptIsIndexSymbolForOrder(symbol) ? 'INDEX' : 'EQ')
     : (assetClass === 'FUT' ? 'FUT' : (rawInst === 'PE' ? 'PE' : 'CE'));
   const targetExpiry = String(spec.expiry || '').trim();
   if(isCommodity){
@@ -1270,8 +1313,12 @@ function ptOpenQuickOrder(evt, strike, instrument_type, ltp){
   });
   pop.querySelectorAll('[data-depth-price]').forEach(btn => {
     btn.onclick = () => {
+      const targetSide = btn.dataset.depthSide === 'SELL' ? 'SELL' : 'BUY';
       priceInput.value = btn.dataset.depthPrice || '';
       syncQuickOrderType('LIMIT');
+      buyBtn?.classList.toggle('is-depth-selected', targetSide === 'BUY');
+      sellBtn?.classList.toggle('is-depth-selected', targetSide === 'SELL');
+      (targetSide === 'SELL' ? sellBtn : buyBtn)?.focus?.({ preventScroll: true });
     };
   });
   // Same lot-size/total-qty hint and stepping as the main panel, keyed off the

@@ -175,9 +175,13 @@ def fetch_public_history(
         raise ValueError(f"Unsupported public-history interval: {interval}")
 
     path = _cache_path(symbol, instrument, expiry, interval, days, cache_dir)
-    cached = _normalize_cash_rows(_read_cache(path), interval)
     now = int(time.time())
     requested_start = now - max(1, int(days)) * 86400
+    retain_cutoff_ms = (requested_start - 2 * 86400) * 1000
+    cached = [
+        row for row in _normalize_cash_rows(_read_cache(path), interval)
+        if int(row.get("t") or 0) >= retain_cutoff_ms
+    ]
     step = _INTERVAL_SECONDS[interval]
     # Incremental reload: ask only for candles after the last cached bucket.
     period1 = max(requested_start, int(cached[-1]["t"] / 1000) + step) if cached else requested_start
@@ -215,7 +219,10 @@ def fetch_public_history(
                 })
             if not fresh and ticker != candidates[-1]:
                 continue
-            rows = _normalize_cash_rows([*cached, *fresh], interval)
+            rows = [
+                row for row in _normalize_cash_rows([*cached, *fresh], interval)
+                if int(row.get("t") or 0) >= retain_cutoff_ms
+            ]
             if rows:
                 _write_cache(path, rows)
             return rows

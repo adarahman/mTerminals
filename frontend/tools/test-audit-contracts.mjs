@@ -29,9 +29,9 @@ const checks = [
   ['strike handoff evidence exists', sync.includes('openOptionChainAtStrike') && sync.includes('openStrikeDetailReportModal(n)')],
   ['compact breakpoint evidence exists', responsive.includes('@media (max-width:1279px)') && responsive.includes('.capital-flow-grid,')],
   ['modal accessibility evidence exists', modal.includes('aria-modal') && modal.includes('invoker.focus()') && modal.includes("e.key !== 'Tab'")],
-  ['metric ownership evidence exists', template.includes('<span>Max Pain</span>') && execView.includes('capital-concentration-wall-label') && execView.includes('FII / DII Cash Flow')],
-  ['D-12 ledger evidence exists', execView.includes('oic-ledger-row') && execView.includes('footprintRanked')],
-  ['unchanged Greeks skip redraw', chart.includes('lastGreeksSignature') && chart.includes('if(!force && signature === lastGreeksSignature && !canvasChanged) return;')],
+  ['metric ownership evidence exists', template.includes('max-pain-popover-title') && template.includes('Max Pain ·') && execView.includes('capital-concentration-wall-label') && execView.includes('FII / DII Cash Flow')],
+  ['D-12 ledger evidence exists', template.includes('class="oc-ledger-row') && execView.includes('footprintRanked')],
+  ['unchanged Greeks skip redraw', chart.includes('lastSigByCanvas') && chart.includes('if (!targets.length) return;') && chart.includes('lastCanvasElById')],
   ['residual performance risks have triggers', current.includes('R-01 — Hot-card patch granularity') && current.includes('R-02 — Deferred heavy rendering') && current.includes('Trigger:')],
   ['closed heavy modals skip live rendering', domUtils.includes('export function isModalOpen') && renderer.includes("if(isModalOpen('greeks-dashboard-modal')) renderGreeksGex") && renderer.includes("if(isModalOpen('iv-surface-modal')) this.renderIvSurfaceModal") && modal.includes('if(window.renderGreeksGex) renderGreeksGex') && modal.includes('app.chain.renderIvSurfaceModal()')],
 ];

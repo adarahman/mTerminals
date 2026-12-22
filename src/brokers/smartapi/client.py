@@ -242,6 +242,8 @@ class SmartApiSession:
         and make Angel's rate limit worse. Those paths sleep + retry once.
         """
         _rate_limit_wait(fn_name)
+        if fn_name == "getCandleData" and _is_endpoint_cooling_down(fn_name):
+            return {"status": False, "message": f"{fn_name} rate-limit cooldown active"}
         smart_api = self.ensure_session()
         method = getattr(smart_api, fn_name)
         try:
@@ -318,6 +320,8 @@ class SmartApiSession:
                 _rate_limit_wait(fn_name)
                 result = method(*args, **kwargs)
 
+        if isinstance(result, dict) and result.get("status", True):
+            _clear_endpoint_cooldown(fn_name)
         return result
 
     def _retry_after_rate_limit(
@@ -365,7 +369,10 @@ class SmartApiSession:
                 if _is_rate_limited(msg) or errorcode in {"AB8050", "AB8051"}:
                     delay *= 2
                     continue
+            _clear_endpoint_cooldown(fn_name)
             return result
+        if fn_name == "getCandleData":
+            _set_endpoint_cooldown(fn_name, _CANDLE_COOLDOWN_S)
         logger.warning(
             f"[smartapi_client] {fn_name} still rate-limited after "
             f"{max_retries} retries; giving up for this call"
@@ -400,9 +407,26 @@ _RATE_LIMIT_MIN_INTERVAL = {
 _RATE_LIMIT_DEFAULT_INTERVAL = 0.15  # ~6.7/s soft ceiling for RMS/orderBook/position etc
 _RATE_LIMIT_BACKOFF_S = 3.0  # Moderate backoff time for recovery
 _RATE_LIMIT_MAX_RETRIES = 6  # Moderate retries for resilience
+_CANDLE_COOLDOWN_S = 15.0
 _rate_limit_lock = threading.Lock()
 _rate_limit_last_ts: dict[str, float] = {}
 _rate_limit_global_last = 0.0
+_endpoint_cooldown_until: dict[str, float] = {}
+
+
+def _is_endpoint_cooling_down(fn_name: str) -> bool:
+    with _rate_limit_lock:
+        return time.monotonic() < _endpoint_cooldown_until.get(fn_name, 0.0)
+
+
+def _set_endpoint_cooldown(fn_name: str, seconds: float) -> None:
+    with _rate_limit_lock:
+        _endpoint_cooldown_until[fn_name] = time.monotonic() + max(0.0, seconds)
+
+
+def _clear_endpoint_cooldown(fn_name: str) -> None:
+    with _rate_limit_lock:
+        _endpoint_cooldown_until.pop(fn_name, None)
 
 
 def _is_rate_limited(err) -> bool:

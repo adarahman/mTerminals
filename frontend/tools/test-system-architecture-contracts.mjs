@@ -121,6 +121,8 @@ const checks = [
     },
     _data: { symbol: 'NIFTY', expiry: '10-Dec-2026', chain: [] },
     requestAnimationFrame: (fn) => fn(),
+    setInterval: () => 0,
+    clearInterval: () => {},
   });
   modalCtx.window.eventBus = { emit() {} };
   vm.runInContext(`${modal}\nthis.ModalManager = ModalManager;`, modalCtx);

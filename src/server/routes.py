@@ -26,6 +26,7 @@ class ServerRoutes:
     commodity_benchmarks: Callable[..., Any] | None = None
     commodity_symbols: Callable[..., Any] | None = None
     broker_trades: Callable[..., Any] | None = None
+    broker_holdings: Callable[..., Any] | None = None
     broker_account: Callable[..., Any] | None = None
     broker_positions: Callable[..., Any] | None = None
     broker_orders: Callable[..., Any] | None = None
@@ -133,7 +134,8 @@ class HttpRouteHandlers:
             for symbol in (universe.get(group) or [])
             if str(symbol).strip()
         }
-        scope = str(request.query.get("scope") or "").strip().lower()
+        query = getattr(request, "query", None) or {}
+        scope = str(query.get("scope") or "").strip().lower()
         if scope == "equity":
             if not hasattr(self, "_equity_symbols_cache"):
                 self._equity_symbols_cache = None
@@ -143,12 +145,18 @@ class HttpRouteHandlers:
 
                 extra: set[str] = set()
                 try:
-                    from brokers.smartapi.client import _load_scrip_master, _scrip_indexes
+                    from brokers.smartapi.client import _load_scrip_master, _scrip_indexes, _scrip_master_cache
 
                     if not _scrip_indexes.get("equity_bse"):
                         _load_scrip_master()
                     extra.update(_scrip_indexes.get("equity", {}).keys())
                     extra.update(_scrip_indexes.get("equity_bse", {}).keys())
+                    master_rows = getattr(_scrip_master_cache, "value", None) or []
+                    for row in master_rows:
+                        if str(row.get("instrumenttype") or "").upper() == "AMXIDX":
+                            idx_name = str(row.get("name") or "").strip().upper()
+                            if idx_name:
+                                extra.add(idx_name)
                 except Exception:
                     pass
                 root = Path(__file__).resolve().parents[2]
@@ -173,8 +181,18 @@ class HttpRouteHandlers:
                                     extra.add(sym)
                     except OSError:
                         pass
-                self._equity_symbols_cache = sorted(values | extra)
-            return web.json_response(self._equity_symbols_cache)
+                self._equity_symbols_cache = set(values | extra)
+            merged = set(self._equity_symbols_cache)
+            # Merge cached breadth indices without triggering blocking network I/O.
+            breadth_cache = getattr(self._market_breadth, "_cache", None) if self._market_breadth is not None else None
+            breadth_snap = breadth_cache[1] if isinstance(breadth_cache, tuple) and len(breadth_cache) == 2 else None
+            if isinstance(breadth_snap, dict):
+                for group in ("benchmarks", "derivativeIndices", "sectors", "allIndices"):
+                    for item in (breadth_snap.get(group) or []):
+                        idx_name = str(item.get("index") or "").strip().upper()
+                        if idx_name:
+                            merged.add(idx_name)
+            return web.json_response(sorted(merged))
         return web.json_response(sorted(values))
 
     async def commodity_quote(self, request):
@@ -237,21 +255,94 @@ class HttpRouteHandlers:
             return web.json_response({"error": "Commodity symbols are not configured."}, status=501)
         return await self._commodity_prices.symbols(request)
 
-    async def broker_trades(self, request):
-        """Executed trades from the configured execution broker (Angel One
-        tradeBook). Charge figures are NOT in this feed — the frontend
-        estimates statutory breakup client-side and labels it as such."""
+    _READONLY_ACCOUNT_ADAPTERS = {
+        "KOTAK": "brokers.kotak.account",
+    }
+
+    def _resolve_account_broker(self, request):
+        """Resolve an optional ?broker=KEY for read-only multi-broker account browsing.
+
+        Returns (broker_key, adapter_module, is_primary) or an aiohttp 400 Response.
+        Order execution, cancel/modify, and reconciliation remain pinned to the
+        primary EXECUTION_BROKER.
+        """
+        from importlib import import_module
+
+        from aiohttp import web
+
+        from brokers.connection import EXECUTION_ADAPTERS, get_execution_adapter
+        from brokers.provider_registry import normalize_provider
+        from infrastructure.config import settings
+        from server import broker_services
+
+        primary_key = normalize_provider(settings.execution_broker)
+        query = getattr(request, "query", None) or {}
+        requested = normalize_provider(query.get("broker") or "")
+        if not requested or requested == primary_key:
+            return primary_key, broker_services, True
+        supported = set(EXECUTION_ADAPTERS) | set(self._READONLY_ACCOUNT_ADAPTERS)
+        if requested not in supported:
+            valid = ", ".join(sorted(supported))
+            return web.json_response(
+                {"error": f"Account view unavailable for {requested!r}. Supported: {valid}"},
+                status=400,
+            )
+        if not getattr(broker_services, "BROKER_SERVICES_ENABLED", False):
+            return web.json_response(
+                {"error": "Broker services are disabled by configuration"},
+                status=503,
+            )
+        if requested in self._READONLY_ACCOUNT_ADAPTERS:
+            return requested, import_module(self._READONLY_ACCOUNT_ADAPTERS[requested]), False
+        return requested, get_execution_adapter(requested), False
+
+    async def broker_holdings(self, request):
+        """Read-only demat holdings for the selected (default: execution) broker."""
         import asyncio
 
         from aiohttp import web
 
-        from server import broker_services
+        from brokers.holdings import get_holdings
 
+        resolved = self._resolve_account_broker(request)
+        if isinstance(resolved, web.Response):
+            return resolved
+        key, _adapter, is_primary = resolved
         try:
-            rows = await asyncio.to_thread(broker_services.get_trade_book)
+            payload = await asyncio.to_thread(get_holdings, key)
         except Exception as exc:
             return web.json_response(
-                {"error": f"Broker trade book unavailable: {exc}"}, status=502
+                {"error": f"Holdings unavailable ({key})"}, status=502
+            )
+        payload["is_primary"] = is_primary
+        return web.json_response(payload)
+
+    async def broker_trades(self, request):
+        """Return executed fills for the selected (default: execution) broker."""
+        import asyncio
+
+        from aiohttp import web
+
+        resolved = self._resolve_account_broker(request)
+        if isinstance(resolved, web.Response):
+            return resolved
+        key, adapter, is_primary = resolved
+        get_trade_book = getattr(adapter, "get_trade_book", None)
+        if get_trade_book is None:
+            return web.json_response({
+                "broker": key,
+                "is_primary": is_primary,
+                "trades": [],
+                "count": 0,
+                "estimated_charges_total": 0.0,
+                "error": f"{key} does not expose a trade book endpoint.",
+            })
+
+        try:
+            rows = await asyncio.to_thread(get_trade_book)
+        except Exception as exc:
+            return web.json_response(
+                {"error": f"Broker trade book unavailable ({key})"}, status=502
             )
 
         def _num(value):
@@ -285,6 +376,8 @@ class HttpRouteHandlers:
 
         estimated_charges_total = annotate_trade_book_charges(trades)
         return web.json_response({
+            "broker": key,
+            "is_primary": is_primary,
             "trades": trades,
             "count": len(trades),
             "charge_rates": dict(NSE_OPTIONS_CHARGE_RATES),
@@ -366,16 +459,19 @@ class HttpRouteHandlers:
             last_known[key] = ltp
 
     async def broker_positions(self, request):
-        """Live open positions from the execution broker (Angel One
-        position book) — net qty, average price, LTP and P&L."""
+        """Live open positions for the selected (default: execution) broker."""
         from aiohttp import web
 
-        from server import broker_services
+        resolved = self._resolve_account_broker(request)
+        if isinstance(resolved, web.Response):
+            return resolved
+        key, adapter, is_primary = resolved
 
-        rows = await self._broker_book(broker_services.get_positions, "Positions")
+        rows = await self._broker_book(adapter.get_positions, f"Positions ({key})")
         if isinstance(rows, web.Response):
             return rows
-        self._seed_paper_price_book(rows, self._broker_num)
+        if is_primary:
+            self._seed_paper_price_book(rows, self._broker_num)
         # Realised P&L lives on the squared-off rows we filter out below —
         # sum it across the whole book first so the UI can show it.
         realised_total = 0.0
@@ -429,30 +525,54 @@ class HttpRouteHandlers:
                 "lot_size": self._broker_num(row.get("lotsize") or row.get("marketlot")),
             })
         return web.json_response({
+            "broker": key,
+            "is_primary": is_primary,
             "positions": positions,
             "count": len(positions),
             "realised_total": round(realised_total, 2),
         })
 
     async def broker_account(self, request):
-        """Selected execution broker identity + live account funds/margin
-        (Angel One rmsLimit) for the Portfolio Tracker Live tab header."""
+        """Broker identity + live account funds/margin for the selected broker."""
         import asyncio
 
         from aiohttp import web
 
+        from brokers.connection import EXECUTION_ADAPTERS
+        from brokers.market_data_registry import provider_has_credentials
+        from brokers.provider_registry import PROVIDERS, normalize_provider
+        from execution.charges import NSE_OPTIONS_CHARGE_RATES
         from infrastructure.config import settings
         from server import broker_services
 
-        from brokers.provider_registry import PROVIDERS, normalize_provider
+        resolved = self._resolve_account_broker(request)
+        if isinstance(resolved, web.Response):
+            return resolved
+        key, adapter, is_primary = resolved
 
-        from execution.charges import NSE_OPTIONS_CHARGE_RATES
-
-        key = normalize_provider(settings.execution_broker)
+        primary_key = normalize_provider(settings.execution_broker)
         spec = PROVIDERS.get(key)
+        available_brokers = []
+        for bkey in list(EXECUTION_ADAPTERS) + [k for k in self._READONLY_ACCOUNT_ADAPTERS if k not in EXECUTION_ADAPTERS]:
+            bspec = PROVIDERS.get(bkey)
+            try:
+                configured = bool(provider_has_credentials(bkey))
+            except Exception:
+                configured = False
+            available_brokers.append({
+                "id": bkey,
+                "label": bspec.label if bspec else bkey,
+                "primary": bkey == primary_key,
+                "configured": configured,
+                "readonly": bkey in self._READONLY_ACCOUNT_ADAPTERS,
+            })
+
         payload = {
             "broker": key,
             "broker_label": spec.label if spec else key,
+            "is_primary": is_primary,
+            "primary_broker": primary_key,
+            "available_brokers": available_brokers,
             "enabled": bool(getattr(broker_services, "BROKER_SERVICES_ENABLED", False)),
             "charge_rates": dict(NSE_OPTIONS_CHARGE_RATES),
         }
@@ -464,20 +584,34 @@ class HttpRouteHandlers:
             except Exception:
                 pass
         try:
-            funds = await asyncio.to_thread(broker_services.get_funds)
+            from brokers.account_profile import get_account_profile
+
+            profile = await asyncio.to_thread(get_account_profile, key)
+            if profile:
+                payload["profile"] = profile
+                if not payload.get("client_code") and profile.get("client_id"):
+                    payload["client_code"] = profile["client_id"]
+        except Exception:
+            pass
+        try:
+            funds = await asyncio.to_thread(adapter.get_funds)
             payload["funds"] = funds
         except Exception as exc:
-            payload["funds_error"] = str(exc)
+            payload["funds_error"] = "Broker funds are temporarily unavailable"
         return web.json_response(payload)
 
     async def broker_orders(self, request):
-        """Live order book from the execution broker — all orders incl.
-        pending/rejected, with status and fill details."""
+        """Live order book for the selected (default: execution) broker."""
         from aiohttp import web
 
         from server import broker_services
 
-        rows = await self._broker_book(broker_services.get_order_book, "Order book")
+        resolved = self._resolve_account_broker(request)
+        if isinstance(resolved, web.Response):
+            return resolved
+        key, adapter, is_primary = resolved
+
+        rows = await self._broker_book(adapter.get_order_book, f"Order book ({key})")
         if isinstance(rows, web.Response):
             return rows
         orders = []
@@ -516,9 +650,14 @@ class HttpRouteHandlers:
                     or row.get("ordertime") or ""
                 ),
             })
-        from server import broker_services
-        actionable = bool(getattr(broker_services, "BROKER_ORDER_MANAGEMENT_ENABLED", False))
-        return web.json_response({"orders": orders, "count": len(orders), "can_manage": actionable})
+        actionable = is_primary and bool(getattr(broker_services, "BROKER_ORDER_MANAGEMENT_ENABLED", False))
+        return web.json_response({
+            "broker": key,
+            "is_primary": is_primary,
+            "orders": orders,
+            "count": len(orders),
+            "can_manage": actionable,
+        })
 
     async def broker_order_action(self, request):
         """Cancel or modify a currently open broker order."""
@@ -535,6 +674,8 @@ class HttpRouteHandlers:
             data = await request.json()
         except Exception:
             return web.json_response({"error": "Invalid JSON body"}, status=400)
+        if not isinstance(data, dict):
+            return web.json_response({"error": "JSON body must be an object"}, status=400)
         action = str(data.get("action") or "").strip().lower()
         order_id = str(data.get("order_id") or "").strip()
         if action not in {"cancel", "modify"} or not order_id:
@@ -564,7 +705,7 @@ class HttpRouteHandlers:
                 await asyncio.to_thread(broker_services.modify_order, order_id, quantity=quantity, price=float(price))
             return web.json_response({"ok": True, "action": action, "order_id": order_id})
         except Exception as exc:
-            return web.json_response({"error": str(exc)}, status=502)
+            return web.json_response({"error": "Broker order action failed"}, status=502)
 
     async def paper_import_broker(self, request):
         """Import the broker's executed trade book into the paper-trading

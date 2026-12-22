@@ -28,6 +28,7 @@ class DataSourceSwitcher:
         current_symbol: Callable[[], str],
         current_expiry: Callable[[], Any],
         signal_refresh: Callable[[], Any],
+        select_fallback: Callable[[str], str] | None = None,
     ):
         self._valid_sources = valid_sources
         self._current_source = current_source
@@ -40,6 +41,7 @@ class DataSourceSwitcher:
         self._current_symbol = current_symbol
         self._current_expiry = current_expiry
         self._signal_refresh = signal_refresh
+        self._select_fallback = select_fallback
 
     async def switch(self, requested_source: str):
         new_source = (requested_source or "").strip().upper()
@@ -71,6 +73,39 @@ class DataSourceSwitcher:
                 self._signal_refresh()
                 return False
             if not switched:
+                fallback = (
+                    (self._select_fallback(new_source) or "").strip().upper()
+                    if self._select_fallback is not None
+                    else ""
+                )
+                if fallback and fallback in valid_sources and fallback != new_source:
+                    if fallback == old_source:
+                        logger.warning(
+                            f"{new_source} unavailable for market data; "
+                            f"keeping active provider {old_source}"
+                        )
+                        self._signal_refresh()
+                        return False
+                    try:
+                        fb_ok = self._activate_provider(fallback)
+                    except Exception as exc:
+                        logger.warning(f"fallback {fallback} failed: {exc}")
+                        fb_ok = False
+                    if fb_ok:
+                        self._stop_feed(old_source)
+                        self._commit_source(fallback)
+                        if self._supports_websocket(fallback):
+                            self._restart_feed(
+                                fallback,
+                                self._current_symbol(),
+                                self._current_expiry(),
+                            )
+                        self._signal_refresh()
+                        logger.warning(
+                            f"{new_source} unavailable for market data; "
+                            f"auto-selected {fallback}"
+                        )
+                        return True
                 logger.warning(
                     f"{new_source} unavailable; "
                     f"remaining on {old_source}"

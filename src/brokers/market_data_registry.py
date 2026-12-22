@@ -41,6 +41,21 @@ PROVIDER_DISPLAY_NAMES: dict[str, str] = provider_display_names()
 # an honest status instead of a fabricated "ready" dot. Probed-and-down brokers
 # render red; brokers never probed render UNKNOWN (grey) — never a false green.
 _PROVIDER_HEALTH_CACHE: dict[str, tuple[float, dict]] = {}
+_INDICATIVE_QUOTE_COOLDOWNS: dict[str, float] = {}
+_INDICATIVE_QUOTE_FAILURE_TTL = 300.0
+_PERMISSION_ERROR_MARKERS = (
+    "insufficient permission",
+    "unauthorized",
+    "forbidden",
+    "access denied",
+    "invalid token",
+    "token is invalid",
+)
+
+
+def _is_permission_error(exc: Exception) -> bool:
+    text = str(exc).lower()
+    return any(marker in text for marker in _PERMISSION_ERROR_MARKERS)
 
 # How long a real connectivity probe result is trusted before we re-probe a
 # non-active broker. Keeps the dropdown showing live health for every
@@ -86,7 +101,9 @@ def _health_cache_is_fresh(cached, now: float, *, active: bool) -> bool:
 def _provider_classes():
     from brokers.breeze.adapter import BreezeMarketData
     from brokers.kite.market_data import KiteMarketData
+    from brokers.groww.market_data import GrowwMarketData
     from brokers.kotak.adapter import KotakMarketData
+    from brokers.paytm.market_data import PaytmMarketData
     from brokers.shoonya.adapter import ShoonyaMarketData
     from brokers.smartapi.market_data import SmartApiMarketData
     from brokers.upstox.market_data import UpstoxMarketData
@@ -100,6 +117,8 @@ def _provider_classes():
         "KITE": KiteMarketData,
         "BREEZE": BreezeMarketData,
         "KOTAK": KotakMarketData,
+        "PAYTM": PaytmMarketData,
+        "GROWW": GrowwMarketData,
         "NSE_BSE": NseBseMarketData,
     }
 
@@ -145,6 +164,15 @@ def provider_has_credentials(name: str) -> bool:
             and s.kotak_mpin
         )
 
+    if name == "PAYTM":
+        return bool(s.paytm_access_token)
+
+    if name == "GROWW":
+        return bool(
+            s.groww_access_token
+            or (s.groww_api_key and (s.groww_api_secret or s.groww_totp_secret))
+        )
+
     return False
 
 
@@ -155,8 +183,15 @@ def fetch_provider_spot_quotes(symbol: str) -> dict[str, dict]:
         return {}
 
     quotes: dict[str, dict] = {}
+    now = time.time()
     for key in PROVIDER_KEYS:
         if key != "NSE_BSE" and not provider_has_credentials(key):
+            continue
+        cached = _PROVIDER_HEALTH_CACHE.get(key)
+        if key != "NSE_BSE" and cached and _health_cache_is_fresh(cached, now, active=(key == _active_provider_name)):
+            if not cached[1].get("ready"):
+                continue
+        if key != "NSE_BSE" and now < _INDICATIVE_QUOTE_COOLDOWNS.get(key, 0.0):
             continue
         try:
             provider = _PROVIDERS[key]()
@@ -171,6 +206,7 @@ def fetch_provider_spot_quotes(symbol: str) -> dict[str, dict]:
             price = float(raw_price)
             if not math.isfinite(price) or price <= 0:
                 continue
+            _INDICATIVE_QUOTE_COOLDOWNS.pop(key, None)
             quotes[key] = {
                 "price": round(price, 2),
                 "asOf": datetime.now().astimezone().isoformat(timespec="seconds"),
@@ -178,6 +214,22 @@ def fetch_provider_spot_quotes(symbol: str) -> dict[str, dict]:
         except (TypeError, ValueError):
             continue
         except Exception as exc:
+            if key != "NSE_BSE":
+                if _is_permission_error(exc):
+                    _PROVIDER_HEALTH_CACHE[key] = (
+                        now,
+                        {
+                            "id": key,
+                            "label": PROVIDER_DISPLAY_NAMES.get(key, key),
+                            "status": "AUTH_FAILED",
+                            "active": False,
+                            "ready": False,
+                            "error": str(exc),
+                            "capabilities": PROVIDER_CAPABILITIES.get(key, {}),
+                        },
+                    )
+                else:
+                    _INDICATIVE_QUOTE_COOLDOWNS[key] = now + _INDICATIVE_QUOTE_FAILURE_TTL
             logger.warning(
                 "[indicative-price] %s quote failed for %s: %s",
                 key,
@@ -330,17 +382,77 @@ def set_active_provider(name: str) -> bool:
     return True
 
 
-def provider_status() -> list[dict]:
+def select_best_data_provider(exclude: str | None = None) -> str:
+    """Return the best healthy market-data provider: streaming first, then snapshot, else NSE_BSE."""
+    excluded = normalize_provider(exclude) if exclude else ""
+    now = time.time()
+
+    streaming = [
+        k for k in PROVIDER_KEYS
+        if k != "NSE_BSE" and k != excluded and PROVIDER_CAPABILITIES.get(k, {}).get("websocket")
+    ]
+    snapshot = [
+        k for k in PROVIDER_KEYS
+        if k != "NSE_BSE" and k != excluded and not PROVIDER_CAPABILITIES.get(k, {}).get("websocket")
+    ]
+
+    for tier in (streaming, snapshot):
+        # Fast path: prefer an already-known healthy broker without extra probes.
+        for key in tier:
+            cached = _PROVIDER_HEALTH_CACHE.get(key)
+            if cached and _health_cache_is_fresh(cached, now, active=(key == _active_provider_name)):
+                if cached[1].get("ready"):
+                    return key
+        # Probe remaining configured brokers not freshly marked down.
+        for key in tier:
+            if not provider_has_credentials(key):
+                continue
+            cached = _PROVIDER_HEALTH_CACHE.get(key)
+            if cached and _health_cache_is_fresh(cached, now, active=(key == _active_provider_name)):
+                continue
+            try:
+                connection = check_connection(key)
+            except Exception:
+                continue
+            _PROVIDER_HEALTH_CACHE[key] = (now, _health_from_connection(key, connection))
+            if connection.ready:
+                return key
+
+    return "NSE_BSE"
+
+
+def provider_status(*, probe_inactive: bool = False) -> list[dict]:
     if refresh_settings_from_env():
         # A fresh OAuth token must not inherit the old token's result or wait
         # for its cache TTL. This session is shared by health and market data.
         _PROVIDER_HEALTH_CACHE.clear()
+        _INDICATIVE_QUOTE_COOLDOWNS.clear()
         try:
             from brokers.upstox.client import _session as upstox_session
 
             upstox_session.set_token(_md_settings.upstox_access_token or "")
         except Exception:  # optional provider dependency must remain optional
             logger.debug("Could not refresh the Upstox session token", exc_info=True)
+        try:
+            from brokers.paytm.client import set_credentials as paytm_set_credentials
+
+            paytm_set_credentials(
+                api_key=_md_settings.paytm_api_key or "",
+                access_token=_md_settings.paytm_access_token or "",
+            )
+        except Exception:  # optional provider dependency must remain optional
+            logger.debug("Could not refresh Paytm Money credentials", exc_info=True)
+        try:
+            from brokers.groww.client import set_credentials as groww_set_credentials
+
+            groww_set_credentials(
+                api_key=_md_settings.groww_api_key or "",
+                api_secret=_md_settings.groww_api_secret or "",
+                totp_secret=_md_settings.groww_totp_secret or "",
+                access_token=_md_settings.groww_access_token or "",
+            )
+        except Exception:  # optional provider dependency must remain optional
+            logger.debug("Could not refresh Groww credentials", exc_info=True)
 
     out = []
     now = time.time()
@@ -373,29 +485,16 @@ def provider_status() -> list[dict]:
             connection = check_connection(key)
             entry = _health_from_connection(key, connection)
             _PROVIDER_HEALTH_CACHE[key] = (now, entry)
-        else:
-            if provider_has_credentials(key):
-                # Configured broker: probe for real status, but throttled by the
-                # TTL above so we don't log in / fire TOTP on every render.
-                try:
-                    connection = check_connection(key)
-                except Exception:
-                    connection = None
-                if connection is not None:
-                    entry = _health_from_connection(key, connection)
-                else:
-                    entry = {
-                        "id": key,
-                        "label": PROVIDER_DISPLAY_NAMES.get(key, key),
-                        "status": "UNKNOWN",
-                        "active": False,
-                        "ready": False,
-                        "error": None,
-                        "capabilities": caps,
-                    }
-                _PROVIDER_HEALTH_CACHE[key] = (now, entry)
+        elif probe_inactive and provider_has_credentials(key):
+            # Only probe inactive brokers when explicitly requested so startup
+            # and status polls never block on unused/slow broker logins.
+            try:
+                connection = check_connection(key)
+            except Exception:
+                connection = None
+            if connection is not None:
+                entry = _health_from_connection(key, connection)
             else:
-                # Not configured: never attempt a login, honestly unknown.
                 entry = {
                     "id": key,
                     "label": PROVIDER_DISPLAY_NAMES.get(key, key),
@@ -405,6 +504,19 @@ def provider_status() -> list[dict]:
                     "error": None,
                     "capabilities": caps,
                 }
+            _PROVIDER_HEALTH_CACHE[key] = (now, entry)
+        else:
+            # Never log into inactive brokers during startup or passive status
+            # reads; real connectivity is checked when switching to a broker.
+            entry = {
+                "id": key,
+                "label": PROVIDER_DISPLAY_NAMES.get(key, key),
+                "status": "UNKNOWN",
+                "active": False,
+                "ready": False,
+                "error": None,
+                "capabilities": caps,
+            }
 
         entry = dict(entry)
         entry["active"] = active

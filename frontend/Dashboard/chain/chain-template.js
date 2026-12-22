@@ -71,8 +71,7 @@ ChainView.prototype.renderSymbolOptions = function(active, fnoSymbols, mode) {
       + `<option value="__other__">Other…</option>`;
 };
 
-// DATA SOURCE options — the seven runtime market-data providers
-// (SMARTAPI/UPSTOX/KITE/SHOONYA/BREEZE/KOTAK/NSE_BSE) from the backend's
+// DATA SOURCE options — the runtime market-data providers from the backend's
 // d.dataSources [{id,label,status,active,capabilities,
 // indicativePrice,indicativeAsOf}]. Each provider's spot indication and
 // status are visible in the option text and tooltip; the active provider's
@@ -90,6 +89,8 @@ const DATA_SOURCE_FALLBACK = [
   { id: 'KITE',     label: 'ZERODHA' },
   { id: 'BREEZE',   label: 'ICICI DIRECT' },
   { id: 'KOTAK',    label: 'KOTAK NEO' },
+  { id: 'PAYTM',    label: 'PAYTM MONEY' },
+  { id: 'GROWW',    label: 'GROWW' },
   { id: 'NSE_BSE',  label: 'NSE/BSE API' },
 ];
 
@@ -104,6 +105,7 @@ ChainView.prototype.renderDataSourceOptions = function(sources, active, showIndi
 
 const icon =
     status === "AVAILABLE" ? "🟢" :
+    status === "POLLING" ? "🔵" :
     status === "AUTH_FAILED" || status === "SESSION_EXPIRED" ? "🟡" :
     status === "API_UNAVAILABLE" ? "🔴" :
     "⚪";
@@ -270,16 +272,20 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
           </span>`;
   const expiryRowHtml = (slotId, extraClass = '') => `<div class="topbar-expiry-row${extraClass ? ` ${extraClass}` : ''}"><span class="expiry-pill-label">Expiry · <b id="dte-display">${Number(d.dte) || 0}d</b></span><span id="${slotId}"></span></div>`;
   const fnoSubFilter = String(window.fnoSubFilter || 'all').toLowerCase();
-  const fnoSubFilterHtml = mode === 'equity'
-    ? `<div class="instrument-subfilter" role="group" aria-label="Filter F&amp;O symbols by type">
-      <button type="button" data-subfilter="indices" class="${fnoSubFilter === 'indices' ? 'active' : ''}" aria-pressed="${fnoSubFilter === 'indices'}" onclick="setFnoSubFilter('indices')">Indices</button>
-      <button type="button" data-subfilter="stocks" class="${fnoSubFilter === 'stocks' ? 'active' : ''}" aria-pressed="${fnoSubFilter === 'stocks'}" onclick="setFnoSubFilter('stocks')">Stocks</button>
+  const isEquityGroup = mode === 'equity' || mode === 'stock';
+  const fnoSubFilterHtml = isEquityGroup
+    ? `<div class="instrument-subfilter" role="group" aria-label="Filter Equity symbols by type">
+      <button type="button" data-subfilter="indices" class="${fnoSubFilter === 'indices' ? 'active' : ''}" aria-pressed="${fnoSubFilter === 'indices'}" onclick="setFnoSubFilter('indices')">F&amp;O Index</button>
+      <button type="button" data-subfilter="stocks" class="${fnoSubFilter === 'stocks' ? 'active' : ''}" aria-pressed="${fnoSubFilter === 'stocks'}" onclick="setFnoSubFilter('stocks')">F&amp;O Stocks</button>
+      <form class="eqs-search-form eqs-header-search" onsubmit="return window.submitEquityScripSearch?.(event)">
+        <input id="eqs-symbol-input" class="eqs-symbol-input eqs-header-search-input" list="eqs-symbol-options" value="" placeholder="Search any scrip…" aria-label="Search any NSE/BSE scrip" onfocus="window.equityStockView?._loadSymbolList?.()" onchange="window.onEquityScripInputChange?.(this)">
+        <datalist id="eqs-symbol-options"></datalist>
+      </form>
     </div>`
     : '';
   const modeSwitch = `<div class="instrument-mode-stack">
     <div class="instrument-mode-switch" role="group" aria-label="Instrument category">
-      <div class="instrument-mode-option"><button type="button" data-mode="equity" class="${mode === 'equity' ? 'active' : ''}" aria-pressed="${mode === 'equity'}" onclick="setDashboardInstrumentMode('equity')">F&amp;O</button></div>
-      <div class="instrument-mode-option"><button type="button" data-mode="stock" class="${mode === 'stock' ? 'active' : ''}" aria-pressed="${mode === 'stock'}" onclick="setDashboardInstrumentMode('stock')">Equity</button></div>
+      <div class="instrument-mode-option"><button type="button" data-mode="equity" class="${isEquityGroup ? 'active' : ''}" aria-pressed="${isEquityGroup}" onclick="setDashboardInstrumentMode('equity')">Equity</button></div>
       <div class="instrument-mode-option"><button type="button" data-mode="commodity" class="${mode === 'commodity' ? 'active' : ''}" aria-pressed="${mode === 'commodity'}" onclick="setDashboardInstrumentMode('commodity')">Commodities</button></div>
       <div class="instrument-mode-option"><button type="button" data-mode="currency" class="${mode === 'currency' ? 'active' : ''}" aria-pressed="${mode === 'currency'}" onclick="setDashboardInstrumentMode('currency')">Currency</button></div>
     </div>${fnoSubFilterHtml}
@@ -334,7 +340,6 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
         <div class="topbar-instrument-grid">
         <div class="instrument-picker-stack">
           <div class="active-symbol-pill" title="${escapeHtml(activeSymbol)} · MCX Futures"><select id="symbolSelect" class="symbol symbol-select" title="Select commodity" onchange="onSymbolPicked(this.value)">${this.renderSymbolOptions(activeSymbol, d.fnoSymbols, mode)}</select><span class="symbol-name">MCX Futures</span></div>
-          <button type="button" class="home-technical-link" data-symbol="${escapeHtml(activeSymbol)}" data-mode="commodity" onclick="openTechnicalAnalysisForSymbol(this.dataset.symbol,this.dataset.mode)">Technical Analysis ↗</button>
         </div>
         <div class="commodity-topbar-quote">
           <div class="commodity-topbar-price-row" ${spotChartTrigger}><strong id="commodity-price-ltp" class="commodity-topbar-ltp${commodityDirCls}">${commodityLtpText}</strong><span id="commodity-price-change" class="commodity-price-change commodity-topbar-change${commodityDirCls}">${commodityChgText}</span></div>
@@ -413,14 +418,6 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
           <select id="symbolSelect" class="symbol symbol-select" title="Switch ${mode === 'currency' ? 'currency pair' : 'equity or index'}" onchange="onSymbolPicked(this.value)">${this.renderSymbolOptions(activeSymbol, d.fnoSymbols, mode)}</select>
           <span class="symbol-name">${escapeHtml(symbolName)}</span>
         </div>
-        ${mode === 'equity'
-          ? (() => {
-              const tagsHtml = window.fnoHomeView?.renderSymbolTagsHtml
-                ? window.fnoHomeView.renderSymbolTagsHtml(activeSymbol)
-                : '';
-              return `<div id="fno-symbol-tags" class="eqs-tags fno-symbol-tags"${tagsHtml ? '' : ' hidden'}>${tagsHtml}</div>`;
-            })()
-          : ''}
       </div>
       <span class="spot-block">
         <span class="spot-row" ${spotChartTrigger}>
@@ -450,6 +447,14 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
           ${isCurrency ? `<span class="spot-meta" id="currency-quote-status" role="status" title="${escapeHtml(d.quoteError || 'Currency futures quote status')}">${d.quoteError ? 'CDS · unavailable' : d.quoteAvailable ? 'CDS · live' : 'CDS · connecting'}</span>` : ''}
         </span>
       </span>
+      ${mode === 'equity'
+        ? (() => {
+            const tagsHtml = window.fnoHomeView?.renderSymbolTagsHtml
+              ? window.fnoHomeView.renderSymbolTagsHtml(activeSymbol)
+              : '';
+            return `<div id="fno-symbol-tags" class="eqs-tags fno-symbol-tags"${tagsHtml ? '' : ' hidden'}>${tagsHtml}</div>`;
+          })()
+        : ''}
       <div class="commodity-inventory-slot"></div>
     </div>
     ${expiryRowHtml('expiry-slot', 'topbar-equity-expiry')}
@@ -1213,14 +1218,20 @@ ChainView.prototype.patchCommodityMiniChart = function(d) {
 };
 
 ChainView.prototype._mergeActiveSignalTimeline = function(d, rawSigs) {
+  const MAX_EVENT_LOG = 200;
   const incoming = Array.isArray(rawSigs) ? rawSigs : [];
   if (!this._activeSignalTimelines) this._activeSignalTimelines = new Map();
-  const scopeKey = `${String((d && d.symbol) || 'MARKET').toUpperCase()}::${String((d && d.expiry) || '')}`;
+  const symbol = String((d && d.symbol) || 'MARKET').toUpperCase();
+  const expiry = String((d && d.expiry) || '');
+  const scopeKey = `${symbol}::${expiry}`;
+  this._lastActiveSignalScopeKey = scopeKey;
   let state = this._activeSignalTimelines.get(scopeKey);
   if (!state) {
-    state = { batchSeq: 0, entries: new Map() };
+    state = { symbol, expiry, scopeKey, batchSeq: 0, eventSeq: 0, entries: new Map(), eventLog: [] };
     this._activeSignalTimelines.set(scopeKey, state);
   }
+  if (!Array.isArray(state.eventLog)) state.eventLog = [];
+  if (typeof state.eventSeq !== 'number') state.eventSeq = 0;
   if (!incoming.length && state.entries.size === 0) {
     return { signals: [], latestSeq: state.batchSeq };
   }
@@ -1270,7 +1281,20 @@ ChainView.prototype._mergeActiveSignalTimeline = function(d, rawSigs) {
     return null;
   };
 
+  const appendEvent = (entry) => {
+    state.eventSeq += 1;
+    state.eventLog.unshift({
+      eventSeq: state.eventSeq,
+      ...entry,
+    });
+    if (state.eventLog.length > MAX_EVENT_LOG) {
+      state.eventLog.length = MAX_EVENT_LOG;
+    }
+  };
+
   const decTs = (d && d.decision && d.decision.decisionTimestamp) || '';
+  const parsedDecMs = decTs ? Date.parse(decTs) : NaN;
+  const fallbackMs = Number.isFinite(parsedDecMs) ? parsedDecMs : Date.now();
   const activeSlots = new Set();
   const newlyTriggered = [];
   incoming.forEach((s, idx) => {
@@ -1301,7 +1325,29 @@ ChainView.prototype._mergeActiveSignalTimeline = function(d, rawSigs) {
       }
     }
     if (changed) {
-      newlyTriggered.push({ slotKey, id, s: { ...s, text: displayText }, fromDivergence, idx, obsIso, obsMs });
+      const eventType = !prev
+        ? 'NEW'
+        : prev.isCurrent === false
+          ? 'REACTIVATED'
+          : prev.id !== id
+            ? 'FLIPPED'
+            : 'SEVERITY';
+      const prevText = prev && prev.text && prev.text !== displayText ? prev.text : '';
+      const prevId = prev && prev.id && prev.id !== id ? prev.id : '';
+      const prevSeverity = prev && prev.severity && prev.severity !== (s.severity || 'info') ? prev.severity : '';
+      newlyTriggered.push({
+        slotKey,
+        id,
+        s: { ...s, text: displayText },
+        fromDivergence,
+        idx,
+        obsIso,
+        obsMs,
+        eventType,
+        prevText,
+        prevId,
+        prevSeverity,
+      });
     } else {
       prev.isCurrent = true;
       prev.text = displayText;
@@ -1311,25 +1357,50 @@ ChainView.prototype._mergeActiveSignalTimeline = function(d, rawSigs) {
   });
 
   for (const [slotKey, entry] of state.entries.entries()) {
-    if (!activeSlots.has(slotKey)) {
+    if (!activeSlots.has(slotKey) && entry.isCurrent !== false) {
       entry.isCurrent = false;
+      appendEvent({
+        id: entry.id,
+        slotKey,
+        text: entry.text,
+        severity: entry.severity || 'info',
+        observedAt: decTs || new Date(fallbackMs).toISOString(),
+        _observedMs: fallbackMs,
+        eventType: 'CLEARED',
+        previousText: '',
+        previousId: '',
+        previousSeverity: '',
+      });
     }
   }
 
   if (newlyTriggered.length > 0) {
     state.batchSeq += 1;
     const seq = state.batchSeq;
-    newlyTriggered.forEach(({ slotKey, id, s, fromDivergence, idx, obsIso, obsMs }) => {
+    newlyTriggered.forEach(({ slotKey, id, s, fromDivergence, idx, obsIso, obsMs, eventType, prevText, prevId, prevSeverity }) => {
+      const resolvedObsAt = obsIso || new Date(obsMs).toISOString();
       state.entries.set(slotKey, {
         ...s,
         id,
         _slotKey: slotKey,
         _fromDivergence: Boolean(fromDivergence),
-        observedAt: obsIso || new Date(obsMs).toISOString(),
+        observedAt: resolvedObsAt,
         _observedMs: obsMs,
         _batchSeq: seq,
         _batchIndex: idx,
         isCurrent: true,
+      });
+      appendEvent({
+        id,
+        slotKey,
+        text: s.text,
+        severity: s.severity || 'info',
+        observedAt: resolvedObsAt,
+        _observedMs: obsMs,
+        eventType,
+        previousText: prevText,
+        previousId: prevId,
+        previousSeverity: prevSeverity,
       });
     });
   }
@@ -1354,6 +1425,36 @@ ChainView.prototype._mergeActiveSignalTimeline = function(d, rawSigs) {
   }
 
   return { signals: kept, latestSeq: state.batchSeq };
+};
+
+ChainView.prototype.getActiveSignalLog = function(requestedScopeKey) {
+  const timelines = this._activeSignalTimelines;
+  if (!timelines || !timelines.size) {
+    return { scopeKey: '', symbol: '', expiry: '', latestEventSeq: 0, currentSlotIds: new Map(), events: [] };
+  }
+  const key = requestedScopeKey && timelines.has(requestedScopeKey)
+    ? requestedScopeKey
+    : (this._lastActiveSignalScopeKey && timelines.has(this._lastActiveSignalScopeKey)
+      ? this._lastActiveSignalScopeKey
+      : timelines.keys().next().value);
+  const state = timelines.get(key);
+  if (!state) {
+    return { scopeKey: '', symbol: '', expiry: '', latestEventSeq: 0, currentSlotIds: new Map(), events: [] };
+  }
+  const currentSlotIds = new Map();
+  for (const [slotKey, entry] of state.entries.entries()) {
+    if (entry && entry.isCurrent !== false) {
+      currentSlotIds.set(slotKey, entry.id);
+    }
+  }
+  return {
+    scopeKey: state.scopeKey || key,
+    symbol: state.symbol || '',
+    expiry: state.expiry || '',
+    latestEventSeq: Number(state.eventSeq) || 0,
+    currentSlotIds,
+    events: (state.eventLog || []).map((ev) => ({ ...ev })),
+  };
 };
 
 // ── EQUITY 5-MINUTE MOMENTUM STRIP ──
@@ -2369,6 +2470,7 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
             <span class="active-signals-title"><span class="ic">🧭</span> Active Signals · ${escapeHtml(activeSignalCountLabel)} · ${escapeHtml(signalFreshness)}</span>
             ${currentSigs.length ? `<div class="signal-family-summary" aria-label="Active signal families">${signalFamilySummaryHtml}</div>` : ''}
             <span class="active-signals-observed">Observed ${escapeHtml(signalObservedLabel)}</span>
+            <button type="button" class="dd-sig-review-btn" data-open-signal-modal="all" aria-label="Review full signal history" title="Open frozen Signal Builder message history">Review ↗</button>
           </div>
           ${hasTrapWarn ? `
           <div class="dd-trap">
@@ -2385,8 +2487,9 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
             const badgeText = s.isCurrent === false
               ? 'OLD'
               : (s.severity==='warn'?'WARNING':s.severity==='ok'?'CONFIRM':'INFO');
+            const sigSlot = s._slotKey || s.id || s.text;
             return `
-            <div class="dd-sig${s.isCurrent === false ? ' is-old' : ''}" data-signal-id="${escapeHtml(s.id || s.text)}">
+            <div class="dd-sig${s.isCurrent === false ? ' is-old' : ''}" role="button" tabindex="0" data-signal-id="${escapeHtml(s.id || s.text)}" data-signal-slot="${escapeHtml(sigSlot)}" title="Click to read full message &amp; transition history">
               <span style="color:${sevClr(s.severity)};font-weight:700;flex-shrink:0;">${sevDot(s.severity)}</span>
               <span style="color:${s.severity==='warn'||s.severity==='ok'?'var(--text-primary)':'var(--text-tertiary)'};">${escapeHtml(s.text)}</span>
               <span class="dd-sig-meta">

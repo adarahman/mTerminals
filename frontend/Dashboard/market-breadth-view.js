@@ -66,7 +66,8 @@ class MarketBreadthView {
   }
 
   _isEquitySegment() {
-    return (window.dashboardInstrumentMode || 'equity') === 'stock';
+    const mode = window.dashboardInstrumentMode || 'equity';
+    return mode === 'equity' || mode === 'stock';
   }
 
   placePanel(dashboard = document.getElementById('dashboard')) {
@@ -75,8 +76,9 @@ class MarketBreadthView {
     const isEquity = this._isEquitySegment();
     panel.hidden = !isEquity;
     if (!isEquity) return;
-    const stockSlot = document.getElementById('eqs-breadth-slot');
-    if (stockSlot && panel.parentNode !== stockSlot) stockSlot.append(panel);
+    const targetSlot = document.getElementById('fno-breadth-slot')
+      || document.getElementById('eqs-breadth-slot');
+    if (targetSlot && panel.parentNode !== targetSlot) targetSlot.append(panel);
   }
 
   syncVisibility() {

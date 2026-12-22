@@ -64,6 +64,27 @@ def same_origin_mutations(allowed_origins):
     return check_origin
 
 
+def same_origin_account_reads(allowed_origins):
+    """Prevent cross-origin browser reads of private broker account data."""
+    protected_paths = {
+        "/api/broker/trades",
+        "/api/broker/holdings",
+        "/api/broker/account",
+        "/api/broker/positions",
+        "/api/broker/orders",
+    }
+
+    @web.middleware
+    async def check_origin(request, handler):
+        if request.method == "GET" and request.path in protected_paths:
+            origin = request.headers.get("Origin")
+            if origin is not None and origin not in allowed_origins:
+                return web.json_response({"error": "Request origin is not allowed"}, status=403)
+        return await handler(request)
+
+    return check_origin
+
+
 def create_app(routes: ServerRoutes, config: ServerConfig) -> web.Application:
     """Build the HTTP application without importing runtime state."""
     allowed_origins = build_allowed_origins(
@@ -75,6 +96,7 @@ def create_app(routes: ServerRoutes, config: ServerConfig) -> web.Application:
         middlewares=[
             local_dashboard_only,
             same_origin_mutations(allowed_origins),
+            same_origin_account_reads(allowed_origins),
             config.middleware,
         ]
     )
@@ -112,6 +134,8 @@ def create_app(routes: ServerRoutes, config: ServerConfig) -> web.Application:
         app.router.add_get("/api/commodities/symbols", routes.commodity_symbols)
     if routes.broker_trades is not None:
         app.router.add_get("/api/broker/trades", routes.broker_trades)
+    if routes.broker_holdings is not None:
+        app.router.add_get("/api/broker/holdings", routes.broker_holdings)
     if routes.broker_account is not None:
         app.router.add_get("/api/broker/account", routes.broker_account)
     if routes.broker_positions is not None:

@@ -125,10 +125,14 @@ assert.equal(scrolled.length, 1);
 
 ctx.window.dashboardInstrumentMode = 'equity';
 ctx.mb.syncVisibility();
-assert.equal(panel.hidden, true, 'F&O mode must hide market breadth panel');
+assert.equal(panel.hidden, false, 'Unified Equity mode must show market breadth panel');
 
 ctx.window.dashboardInstrumentMode = 'commodity';
 ctx.mb.syncVisibility();
 assert.equal(panel.hidden, true, 'Commodity mode must hide market breadth panel');
+
+ctx.window.dashboardInstrumentMode = 'currency';
+ctx.mb.syncVisibility();
+assert.equal(panel.hidden, true, 'Currency mode must hide market breadth panel');
 
 console.log('Market breadth contracts: passed');

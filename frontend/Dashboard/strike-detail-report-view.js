@@ -62,7 +62,7 @@ class StrikeDetailReportView {
         <div class="sdr-live"><strong>${this._escape(feedLabel)}</strong><span>Timestamp ${this._escape(asOf)}</span><span>Spot ${this._fmt(spot, 2)}</span></div>
       </header>`}
       ${feedQualification ? `<div class="sdr-feed-note" role="status">${this._escape(feedQualification)}</div>` : ''}
-      <section class="sdr-section"><h3>Market Depth <span class="sdr-qualifier">Top-5 bid / ask</span></h3><div class="sdr-legs">
+      <section class="sdr-section"><h3>Market Depth <span class="sdr-qualifier">Top-5 bid / ask · click Ask to Buy / Bid to Sell</span></h3><div class="sdr-legs">
         ${this._depthLeg('CALL', row, 'ce')}${this._depthLeg('PUT', row, 'pe')}
       </div></section>
       <section class="sdr-section"><h3>Strike Summary</h3><div class="sdr-grid sdr-grid-4">
@@ -100,6 +100,21 @@ class StrikeDetailReportView {
       <section class="sdr-section"><h3>Flow</h3><div class="sdr-legs">
         ${this._flowLeg('CALL', row, 'ce', velocity.ce)}${this._flowLeg('PUT', row, 'pe', velocity.pe)}
       </div></section>`;
+    if (typeof window.ptBindDepthOrderClicks === 'function') {
+      window.ptBindDepthOrderClicks(root, (btn) => {
+        const legEl = btn.closest ? btn.closest('[data-depth-leg]') : null;
+        const optType = legEl && legEl.dataset && legEl.dataset.depthLeg === 'PE' ? 'PE' : 'CE';
+        const isComm = window.dashboardInstrumentMode === 'commodity';
+        return {
+          symbol: String(d.symbol || 'NIFTY').toUpperCase(),
+          instrument_type: optType,
+          expiry: d.expiry || '',
+          strike: n,
+          lot_size: d.lotSize || undefined,
+          exchange: isComm ? 'MCX' : '',
+        };
+      });
+    }
     return true;
   }
 
@@ -149,7 +164,7 @@ class StrikeDetailReportView {
     const bidShare = totalBook > 0 ? Math.round((totBid / totalBook) * 100) : null;
     const bookBias = bidShare == null ? '—' : bidShare >= 58 ? 'Buyer-heavy book' : bidShare <= 42 ? 'Seller-heavy book' : 'Balanced book';
     const depthHtml = typeof window.ptRenderMarketDepthHtml === 'function'
-      ? window.ptRenderMarketDepthHtml(depth, { compact: false })
+      ? window.ptRenderMarketDepthHtml(depth, { compact: false, clickablePrices: true })
       : '<div class="mt-depth-empty">Depth unavailable.</div>';
 
     const regime = (d.marketRegime && typeof d.marketRegime === 'object') ? d.marketRegime : {};
@@ -174,7 +189,7 @@ class StrikeDetailReportView {
         </div>
         <div class="sdr-live"><strong>${this._escape(String(feedLabel).replaceAll('_', ' '))}</strong><span>Timestamp ${this._escape(asOf)}</span><span>Lot size ${this._fmt(selectedQuote ? quote.LotSize : d.lotSize ?? quote.LotSize, 0)}</span></div>
       </header>`}
-      <section class="sdr-section"><h3>Market Depth <span class="sdr-qualifier">Top-5 bid / ask &amp; order-book imbalance</span></h3>
+      <section class="sdr-section"><h3>Market Depth <span class="sdr-qualifier">Top-5 bid / ask &amp; order-book imbalance · click Ask to Buy / Bid to Sell</span></h3>
         <div class="sdr-grid sdr-grid-4" style="margin-bottom:10px;">
           ${this._metric('Best Bid', depth && depth.bidPrice != null ? `₹${this._fmt(depth.bidPrice, 2)}${depth.bidQty ? ` × ${this._fmt(depth.bidQty, 0)}` : ''}` : null)}
           ${this._metric('Best Ask', depth && depth.askPrice != null ? `₹${this._fmt(depth.askPrice, 2)}${depth.askQty ? ` × ${this._fmt(depth.askQty, 0)}` : ''}` : null)}
@@ -213,6 +228,15 @@ class StrikeDetailReportView {
         ${this._metric('Max Pain', d.maxPain, 0)}
         ${this._metric('Option Expiry', d.expiry || '—')}
       </div></section>`;
+    if (typeof window.ptBindDepthOrderClicks === 'function') {
+      window.ptBindDepthOrderClicks(root, {
+        symbol,
+        instrument_type: 'FUT',
+        expiry: expiry === '—' ? '' : expiry,
+        lot_size: selectedQuote ? quote.LotSize : (d.lotSize ?? quote.LotSize),
+        exchange: isCommodity ? 'MCX' : '',
+      });
+    }
     return true;
   }
 
@@ -235,10 +259,11 @@ class StrikeDetailReportView {
   }
   _depthLeg(label, r, p) {
     const depth = typeof window.ptResolveOptionDepth === 'function' ? window.ptResolveOptionDepth(r, p) : null;
+    const leg = p === 'pe' ? 'PE' : 'CE';
     const html = typeof window.ptRenderMarketDepthHtml === 'function'
-      ? window.ptRenderMarketDepthHtml(depth, { compact: false })
+      ? window.ptRenderMarketDepthHtml(depth, { compact: false, clickablePrices: true })
       : '<div class="mt-depth-empty">Depth unavailable.</div>';
-    return `<div class="sdr-leg"><h4>${label}</h4>${html}</div>`;
+    return `<div class="sdr-leg" data-depth-leg="${leg}"><h4>${label}</h4>${html}</div>`;
   }
   _greekLeg(label, g, p, iv) {
     return `<div class="sdr-leg"><h4>${label}</h4><div class="sdr-grid">${this._metric('Delta', g && g[p + 'Delta'], 4)}${this._metric('Gamma', g && g[p + 'Gamma'], 6)}${this._metric('Theta', g && g[p + 'Theta'], 4)}${this._metric('Vega', g && g[p + 'Vega'], 4)}${this._metric('IV', iv, 2, '%')}</div></div>`;

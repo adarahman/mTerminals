@@ -122,7 +122,7 @@ class ChainView {
   try { localStorage.setItem(CHAIN_RANGE_STORAGE_KEY, String(range)); } catch (_) {}
   this.centerChainOnATM = true;
 
-  ['range-tabs-chain','range-tabs-grk','range-tabs-iv'].forEach(gid => {
+  ['range-tabs-chain','range-tabs-grk','range-tabs-iv','range-tabs-oi'].forEach(gid => {
     const g = document.getElementById(gid);
     if(!g) return;
     g.querySelectorAll('.tab-btn').forEach(b => {
@@ -203,6 +203,11 @@ class ChainView {
         }
       });
     }
+  }
+
+  const oiModal = document.getElementById('oi-flow-modal');
+  if(oiModal && oiModal.classList.contains('open') && typeof app !== 'undefined' && app.oiFlow && typeof app.oiFlow.renderNativeChart === 'function'){
+    app.oiFlow.renderNativeChart(app.oiFlow.nativeChartMode || 'oi');
   }
 
   if (window.eventBus) window.eventBus.emit('range:change', { range });

@@ -389,3 +389,21 @@ def test_get_index_quotes_batch_matches_by_token_not_display_name(
     result = smartapi_client.get_index_quotes_batch(["NIFTY", "INDIA VIX"])
     assert result["NIFTY"]["ltp"] == 25728.55
     assert result["INDIA VIX"]["ltp"] == 13.39
+
+
+def test_get_candle_data_enters_cooldown_after_rate_limit_exhaustion(smartapi_modules, session, monkeypatch):
+    smartapi_client, _ = smartapi_modules
+    smartapi_client._clear_endpoint_cooldown("getCandleData")
+    session.mock_api.getCandleData.side_effect = [
+        {"status": False, "errorcode": "AB1021", "message": "Too many requests"},
+        {"status": False, "errorcode": "AB1021", "message": "Too many requests"},
+    ]
+
+    first = session.call("getCandleData", {}, _rate_limit_max_retries=1, _rate_limit_backoff_s=0.1)
+    second = session.call("getCandleData", {}, _rate_limit_max_retries=1, _rate_limit_backoff_s=0.1)
+
+    assert first["status"] is False
+    assert second["status"] is False
+    assert "cooldown" in second["message"].lower()
+    assert session.mock_api.getCandleData.call_count == 2
+    smartapi_client._clear_endpoint_cooldown("getCandleData")

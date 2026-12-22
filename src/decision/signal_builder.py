@@ -12,6 +12,7 @@ no scoring logic, thresholds, or output changed.
 from __future__ import annotations
 import math
 import time
+from collections import deque
 from datetime import datetime, time as dt_time
 from zoneinfo import ZoneInfo
 
@@ -334,13 +335,20 @@ def score_oi_velocity(vel_df, spot: float, step: int,
         s_score = 0.0
         atm_tag = " [ATM]" if is_atm else ""
 
-        for otype, doi, pct, ltp_chg, vol_mul, vol_oi_r, vol_abs in [
-            ("CE", ce_doi, ce_pct, ce_ltp_chg, ce_vol_mul, ce_vol_oi, ce_vol_abs),
-            ("PE", pe_doi, pe_pct, pe_ltp_chg, pe_vol_mul, pe_vol_oi, pe_vol_abs),
+        for otype, doi, pct, ltp_chg, vol_mul, vol_oi_r, vol_abs, has_vol in [
+            ("CE", ce_doi, ce_pct, ce_ltp_chg, ce_vol_mul, ce_vol_oi, ce_vol_abs, "ce_vol" in vol_entry),
+            ("PE", pe_doi, pe_pct, pe_ltp_chg, pe_vol_mul, pe_vol_oi, pe_vol_abs, "pe_vol" in vol_entry),
         ]:
             strength = abs(pct)
             if strength < mild_threshold:
                 continue
+
+            # When volume data is present and below the minimum floor, treat it
+            # as low-conviction (no ActiveSignal alert) so illiquid strikes
+            # like vol=209 cannot trigger "high conviction" alerts off small OI.
+            below_min_volume = has_vol and vol_abs < T.OI_VEL_MIN_VOLUME
+            if below_min_volume:
+                vol_mul = min(vol_mul, 0.75)
 
             # Weight by distance-from-ATM: ATM strikes score full weight
             dist_steps = abs(strike - spot) / step if step > 0 else 1
@@ -353,7 +361,7 @@ def score_oi_velocity(vel_df, spot: float, step: int,
 
             s_score += contrib
 
-            if strength >= T.OI_VEL_MODERATE:
+            if strength >= T.OI_VEL_MODERATE and not below_min_volume:
                 # Enrich signal text with volume context when available
                 vol_tag = ""
                 if vol_oi_r >= _VOL_CONFIRM_STRONG:
@@ -1076,3 +1084,197 @@ def emit_repeated_range_signal(out: DecisionResult, osc_range: dict | None) -> N
         9,
         f"range-hang:{int(round(float(low)))}-{int(round(float(high)))}",
     ))
+
+
+class SustainedVolumeTracker:
+    """Detect continuous buying/writing volume surges across consecutive polls.
+
+    Tracks per-(symbol, expiry, strike, side) incremental volume deltas so a
+    single cumulative snapshot or tiny illiquid jump cannot trigger an alert.
+    """
+
+    def __init__(
+        self,
+        *,
+        min_streak: int = T.SUSTAINED_VOL_MIN_STREAK,
+        min_delta: float = T.SUSTAINED_VOL_MIN_DELTA,
+        accel_mult: float = T.SUSTAINED_VOL_ACCEL_MULT,
+        max_age_seconds: float = T.SUSTAINED_VOL_MAX_AGE_SECONDS,
+        max_deltas: int = 24,
+    ) -> None:
+        self.min_streak = max(2, int(min_streak))
+        self.min_delta = max(1.0, float(min_delta))
+        self.accel_mult = max(1.0, float(accel_mult))
+        self.max_age_seconds = max(60.0, float(max_age_seconds))
+        self._max_deltas = max(self.min_streak + 1, int(max_deltas))
+        self._last_snapshot: dict[tuple[str, str, int, str], tuple[float, float, float, float]] = {}
+        self._deltas: dict[tuple[str, str, int, str], deque[tuple[float, float, float, float]]] = {}
+
+    def clear(self) -> None:
+        self._last_snapshot.clear()
+        self._deltas.clear()
+
+    def _classify_delta(self, d_ltp: float, d_oi: float) -> tuple[str, str] | None:
+        if d_ltp > 0 and d_oi > 0:
+            return "Buying BuildUp", "long-buildup"
+        if d_ltp > 0 and d_oi < 0:
+            return "Short Covering", "short-covering"
+        if d_ltp < 0 and d_oi > 0:
+            return "Writing BuildUp", "short-buildup"
+        return None
+
+    def update_and_detect(
+        self,
+        *,
+        symbol: str,
+        expiry: str,
+        chain_rows,
+        spot: float,
+        strike_step: int | float,
+        now_ts: float | None = None,
+    ) -> list[dict]:
+        """Record one snapshot of chain_rows and return sustained volume events."""
+        now = time.monotonic() if now_ts is None else float(now_ts)
+        cutoff = now - self.max_age_seconds
+        # Remove contracts that have not been observed recently even when the
+        # current snapshot no longer contains their symbol/expiry/strike.
+        # Without this sweep the process-wide tracker grows across rollovers.
+        for key, snapshot in list(self._last_snapshot.items()):
+            if snapshot[0] < cutoff:
+                self._last_snapshot.pop(key, None)
+                self._deltas.pop(key, None)
+        if not chain_rows or not spot or not strike_step or strike_step <= 0:
+            return []
+        sym = str(symbol or "").strip().upper()
+        exp = str(expiry or "").strip().upper()
+        candidates: list[dict] = []
+
+        for row in chain_rows:
+            if not isinstance(row, dict):
+                continue
+            try:
+                strike_f = float(row.get("strike"))
+            except (TypeError, ValueError):
+                continue
+            if not math.isfinite(strike_f) or abs(strike_f - spot) > float(strike_step) * 4:
+                continue
+            strike = int(round(strike_f))
+            is_atm = abs(strike - spot) <= float(strike_step)
+
+            for side, prefix in (("CE", "ce"), ("PE", "pe")):
+                try:
+                    vol = float(row.get(f"{prefix}Vol"))
+                    oi = float(row.get(f"{prefix}OI"))
+                    ltp = float(row.get(f"{prefix}LTP"))
+                except (TypeError, ValueError):
+                    continue
+                if not all(math.isfinite(v) for v in (vol, oi, ltp)) or vol < 0 or ltp <= 0:
+                    continue
+
+                key = (sym, exp, strike, side)
+                prev = self._last_snapshot.get(key)
+                self._last_snapshot[key] = (now, vol, oi, ltp)
+                if prev is None:
+                    continue
+                prev_ts, prev_vol, prev_oi, prev_ltp = prev
+                if now - prev_ts > self.max_age_seconds or vol < prev_vol:
+                    # Stale gap or new trading session reset.
+                    self._deltas.pop(key, None)
+                    continue
+                d_vol = vol - prev_vol
+                if d_vol <= 0:
+                    # Duplicate poll with no new traded volume; keep streak intact.
+                    continue
+                d_oi = oi - prev_oi
+                d_ltp = ltp - prev_ltp
+                history = self._deltas.setdefault(key, deque(maxlen=self._max_deltas))
+                history.append((now, d_vol, d_oi, d_ltp))
+                while history and history[0][0] < cutoff:
+                    history.popleft()
+
+                if len(history) < self.min_streak:
+                    continue
+                recent = list(history)[-self.min_streak:]
+                if any(item[1] < self.min_delta for item in recent):
+                    continue
+                classes = [self._classify_delta(item[3], item[2]) for item in recent]
+                if any(c is None for c in classes):
+                    continue
+                if len({c[0] for c in classes}) != 1:
+                    continue
+
+                action, slug = classes[-1]
+                recent_avg = sum(item[1] for item in recent) / len(recent)
+                prior = list(history)[:-self.min_streak]
+                baseline_avg = (
+                    sum(item[1] for item in prior) / len(prior)
+                    if prior
+                    else None
+                )
+                ratio = (recent_avg / baseline_avg) if (baseline_avg and baseline_avg > 0) else None
+                if ratio is not None and ratio < self.accel_mult:
+                    continue
+
+                dist_steps = abs(strike - spot) / float(strike_step)
+                proximity_wt = max(0.3, 1.0 - dist_steps * 0.15)
+                burst_vol = sum(item[1] for item in recent)
+                candidates.append({
+                    "symbol": sym,
+                    "expiry": exp,
+                    "strike": strike,
+                    "side": side,
+                    "isAtm": is_atm,
+                    "action": action,
+                    "slug": slug,
+                    "streak": len(recent),
+                    "burstVolume": int(round(burst_vol)),
+                    "avgDeltaVolume": int(round(recent_avg)),
+                    "accelRatio": round(ratio, 2) if ratio is not None else None,
+                    "netOiDelta": int(round(sum(item[2] for item in recent))),
+                    "netLtpDelta": round(sum(item[3] for item in recent), 2),
+                    "score": burst_vol * proximity_wt,
+                })
+
+        if not candidates:
+            return []
+        candidates.sort(key=lambda item: item["score"], reverse=True)
+        selected: list[dict] = []
+        side_counts: dict[str, int] = {"CE": 0, "PE": 0}
+        for item in candidates:
+            if side_counts[item["side"]] >= 2:
+                continue
+            selected.append(item)
+            side_counts[item["side"]] += 1
+            if len(selected) >= 4:
+                break
+        return selected
+
+
+_SUSTAINED_VOL_TRACKER = SustainedVolumeTracker()
+
+
+def emit_sustained_volume_signals(out: DecisionResult, events: list[dict]) -> None:
+    """Append ActiveSignal alerts for continuous buying/writing volume surges."""
+    for idx, ev in enumerate(events or []):
+        side = ev["side"]
+        action = ev["action"]
+        strike = ev["strike"]
+        atm_tag = " [ATM]" if ev.get("isAtm") else ""
+        burst = int(ev.get("burstVolume") or 0)
+        ratio = ev.get("accelRatio")
+        ratio_tag = f" · {ratio:.1f}× avg" if ratio is not None else ""
+        oi_arrow = "↑" if (ev.get("netOiDelta") or 0) > 0 else "↓"
+        ltp_arrow = "↑" if (ev.get("netLtpDelta") or 0) > 0 else "↓"
+        if action == "Buying BuildUp":
+            severity = "ok" if side == "CE" else "warn"
+        elif action == "Short Covering":
+            severity = "ok"
+        else:
+            severity = "warn" if side == "CE" else "ok"
+        out.active_signals.append(ActiveSignal(
+            f"Sustained {side} {action} at {strike}{atm_tag} — "
+            f"{ev['streak']} consecutive surges (Δvol {burst:,}{ratio_tag} · LTP {ltp_arrow} · OI {oi_arrow})",
+            severity,
+            10 + idx,
+            f"sustained-vol:{side.lower()}:{strike}:{ev['slug']}",
+        ))

@@ -350,6 +350,8 @@ window.closeInstitutionalStrikeReportModal = (...args) => app.modal.closeInstitu
 window.openGreeksChartModal = (...args) => app.modal.openGreeksChartModal(...args);
 window.closeGreeksChartModal = (...args) => app.modal.closeGreeksChartModal(...args);
 window._greeksChartEscHandler = (...args) => app.modal._greeksChartEscHandler(...args);
+window.openSignalHistoryModal = (...args) => app.modal.openSignalHistoryModal(...args);
+window.closeSignalHistoryModal = (...args) => app.modal.closeSignalHistoryModal(...args);
 
 // ── Canonical option-chain row mapping and expiry population. The
 // dense in-dashboard table, its right analytics panel, and their

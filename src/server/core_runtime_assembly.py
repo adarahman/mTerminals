@@ -152,6 +152,11 @@ def build_core_runtime(
         ),
         restart_feed=feed_manager._restart_live_feed,
     )
+    def _select_fallback_provider(excluded: str) -> str:
+        from brokers.market_data_registry import select_best_data_provider
+
+        return select_best_data_provider(exclude=excluded)
+
     data_source_switcher = DataSourceSwitcher(
         valid_sources=lambda: provider_keys,
         current_source=lambda: runtime_state.MARKET_SELECTION.data_source,
@@ -164,6 +169,7 @@ def build_core_runtime(
         current_symbol=lambda: runtime_state.MARKET_SELECTION.symbol,
         current_expiry=lambda: runtime_state.MARKET_SELECTION.expiry,
         signal_refresh=runtime_state.SYMBOL_SWITCH_EVENT.set,
+        select_fallback=_select_fallback_provider,
     )
     return CoreRuntime(
         broadcaster=broadcaster,

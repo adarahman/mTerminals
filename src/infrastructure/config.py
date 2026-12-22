@@ -213,6 +213,33 @@ class Settings:
         default_factory=lambda: os.getenv("KOTAK_MPIN")
     )
 
+    # -- Paytm Money credentials (brokers/paytm/client.py) ---------------
+    # Market-data + WebSocket streaming only (daily pasted JWT access token).
+    paytm_api_key: Optional[str] = field(
+        default_factory=lambda: os.getenv("PAYTM_API_KEY")
+    )
+    paytm_access_token: Optional[str] = field(
+        default_factory=lambda: os.getenv("PAYTM_ACCESS_TOKEN")
+    )
+
+    # -- Groww Trade API credentials (brokers/groww/client.py) -----------
+    # Supports any of:
+    #   1. GROWW_API_KEY + GROWW_TOTP_SECRET (automated token generation)
+    #   2. GROWW_API_KEY + GROWW_API_SECRET  (approval-flow token generation)
+    #   3. GROWW_ACCESS_TOKEN                (daily pasted Bearer token)
+    groww_api_key: Optional[str] = field(
+        default_factory=lambda: os.getenv("GROWW_API_KEY")
+    )
+    groww_api_secret: Optional[str] = field(
+        default_factory=lambda: os.getenv("GROWW_API_SECRET")
+    )
+    groww_totp_secret: Optional[str] = field(
+        default_factory=lambda: os.getenv("GROWW_TOTP_SECRET")
+    )
+    groww_access_token: Optional[str] = field(
+        default_factory=lambda: os.getenv("GROWW_ACCESS_TOKEN")
+    )
+
     # -- Market-data provider selector -------------------------------------
     # Independent of execution_broker: which feed backs brokers/market_data.py's
     # `market_data` singleton (list_expiries/get_atm_chain/find_option_token/
@@ -289,6 +316,15 @@ class Settings:
     )
     shoonya_api_secret: Optional[str] = field(
         default_factory=lambda: os.getenv("SHOONYA_API_SECRET")
+    )
+    shoonya_access_token: Optional[str] = field(
+        default_factory=lambda: os.getenv("SHOONYA_ACCESS_TOKEN")
+    )
+    shoonya_client_id: Optional[str] = field(
+        default_factory=lambda: os.getenv("SHOONYA_CLIENT_ID")
+    )
+    shoonya_secret_code: Optional[str] = field(
+        default_factory=lambda: os.getenv("SHOONYA_SECRET_CODE")
     )
     shoonya_imei: str = field(
         default_factory=lambda: os.getenv("SHOONYA_IMEI", "mTerminals")

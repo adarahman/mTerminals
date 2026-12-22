@@ -66,7 +66,7 @@ def _normalize_scrip_row(raw: dict) -> dict | None:
 _CONTRACTS_TTL_SECONDS = 30.0
 _CONTRACTS_CACHE_LOCK = threading.Lock()
 _CONTRACTS_INFLIGHT: dict[tuple[str, str], threading.Lock] = {}
-_CONTRACTS_CACHE: dict[tuple[str, str, int, int], tuple[float, list[dict]]] = {}
+_CONTRACTS_CACHE: dict[tuple[str, str], tuple[float, object, list[dict]]] = {}
 
 
 def _contracts_for(underlying: str) -> list[dict]:
@@ -74,22 +74,21 @@ def _contracts_for(underlying: str) -> list[dict]:
     symbol = underlying.upper()
     segment = _fo_segment(underlying)
     client = getattr(_session, "client", None)
-    search_fn = getattr(client, "search_scrip", None)
-    cache_key = (segment, symbol, id(client), id(search_fn))
+    cache_key = (segment, symbol)
 
     now = time.monotonic()
     with _CONTRACTS_CACHE_LOCK:
         cached = _CONTRACTS_CACHE.get(cache_key)
-        if cached is not None and (now - cached[0]) < _CONTRACTS_TTL_SECONDS:
-            return cached[1]
+        if cached is not None and cached[1] is client and (now - cached[0]) < _CONTRACTS_TTL_SECONDS:
+            return cached[2]
         key_lock = _CONTRACTS_INFLIGHT.setdefault((segment, symbol), threading.Lock())
 
     with key_lock:
         now = time.monotonic()
         with _CONTRACTS_CACHE_LOCK:
             cached = _CONTRACTS_CACHE.get(cache_key)
-            if cached is not None and (now - cached[0]) < _CONTRACTS_TTL_SECONDS:
-                return cached[1]
+            if cached is not None and cached[1] is client and (now - cached[0]) < _CONTRACTS_TTL_SECONDS:
+                return cached[2]
         rows: list[dict] = []
         try:
             result = _session.client.search_scrip(
@@ -108,7 +107,9 @@ def _contracts_for(underlying: str) -> list[dict]:
             rows = [row for row in _load_fo_scrips(segment) if row.get("name") == symbol]
         if rows:
             with _CONTRACTS_CACHE_LOCK:
-                _CONTRACTS_CACHE[cache_key] = (time.monotonic(), rows)
+                # Retain the client object alongside rows: comparing only id()
+                # can hit stale cache entries if Python reuses an object id.
+                _CONTRACTS_CACHE[cache_key] = (time.monotonic(), client, rows)
         return rows
 
 

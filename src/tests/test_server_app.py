@@ -325,3 +325,315 @@ def test_broker_orders_excludes_unsubmitted_placeholder_rows(monkeypatch):
         "261210001518999",
     ]
     assert body["orders"][2]["reason"] == "Insufficient margin"
+
+
+def test_broker_account_and_orders_support_readonly_broker_selection(monkeypatch):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+    from server.routes import HttpRouteHandlers
+    from server import broker_services
+    from brokers import connection, market_data_registry
+    from infrastructure import config
+
+    monkeypatch.setattr(
+        config,
+        "settings",
+        SimpleNamespace(execution_broker="SMARTAPI", paytm_api_key="pk", paytm_access_token="ptok"),
+    )
+    monkeypatch.setattr(broker_services, "BROKER_SERVICES_ENABLED", True)
+    monkeypatch.setattr(broker_services, "BROKER_ORDER_MANAGEMENT_ENABLED", True)
+    monkeypatch.setattr(market_data_registry, "provider_has_credentials", lambda k: k in {"SMARTAPI", "GROWW"})
+
+    fake_groww = SimpleNamespace(
+        get_funds=lambda: {"available_cash": 42000.0, "available_margin": 42000.0},
+        get_order_book=lambda: [{"orderid": "G1", "orderstatus": "COMPLETE", "tradingsymbol": "NIFTY22DEC2625500CE", "quantity": 75}],
+        get_positions=lambda: [],
+    )
+    monkeypatch.setattr(connection, "get_execution_adapter", lambda key: fake_groww if key == "GROWW" else None)
+
+    handlers = HttpRouteHandlers(
+        history_api=object(),
+        backtest_response=lambda *_args: None,
+        default_symbol=lambda: "NIFTY",
+        run_backtest=lambda *_args: None,
+        health_response=lambda *_args: None,
+        health_snapshot=lambda: {},
+        record_health_transition=lambda *_args: None,
+        metrics_response=lambda *_args: None,
+        metrics=object(),
+        symbols=lambda: {},
+    )
+
+    # Read-only GROWW account exploration
+    resp = asyncio.run(handlers.broker_account(SimpleNamespace(query={"broker": "GROWW"})))
+    assert resp.status == 200
+    body = json.loads(resp.text)
+    assert body["broker"] == "GROWW"
+    assert body["is_primary"] is False
+    assert body["primary_broker"] == "SMARTAPI"
+    assert body["funds"]["available_cash"] == 42000.0
+    assert any(b["id"] == "GROWW" and b["configured"] for b in body["available_brokers"])
+
+    # Read-only GROWW orders must never expose cancel/modify (can_manage=False)
+    oresp = asyncio.run(handlers.broker_orders(SimpleNamespace(query={"broker": "GROWW"})))
+    assert oresp.status == 200
+    obody = json.loads(oresp.text)
+    assert obody["broker"] == "GROWW"
+    assert obody["is_primary"] is False
+    assert obody["can_manage"] is False
+    assert obody["orders"][0]["order_id"] == "G1"
+
+    # Unknown broker rejected with 400
+    bad = asyncio.run(handlers.broker_account(SimpleNamespace(query={"broker": "BOGUS"})))
+    assert bad.status == 400
+
+
+def test_kotak_and_paytm_readonly_account_adapters(monkeypatch):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+    from brokers.kotak import account as kotak_acct
+    from brokers.paytm import account as paytm_acct
+    from brokers import market_data_registry
+    from infrastructure import config
+    from server import broker_services
+    from server.routes import HttpRouteHandlers
+
+    # Kotak Neo normalization
+    fake_neo = SimpleNamespace(
+        limits=lambda: {"data": {"Net": "25000.5", "MarginUsed": "5000", "CollateralValue": "10000"}},
+        positions=lambda: {"data": [{"trdSym": "NIFTY26D2225500CE", "exSeg": "nse_fo", "prod": "NRML", "flBuyQty": "75", "flSellQty": "0", "buyAmt": "7500", "ltp": "110", "urmtom": "750", "rpnl": "0"}]},
+        order_report=lambda: {"data": [{"nOrdNo": "K1", "trdSym": "NIFTY26D2225500CE", "exSeg": "nse_fo", "prod": "NRML", "trnsTp": "B", "qty": "75", "prc": "100", "avgPrc": "100", "prcTp": "L", "ordSt": "complete"}]},
+        trade_report=lambda: {"data": [{"nOrdNo": "K1", "trdSym": "NIFTY26D2225500CE", "exSeg": "nse_fo", "prod": "NRML", "trnsTp": "B", "fldQty": "75", "avgPrc": "100", "exTm": "10:00:01"}]},
+    )
+    monkeypatch.setattr(kotak_acct, "_client", lambda: fake_neo)
+    assert kotak_acct.get_funds()["available_cash"] == 25000.5
+    assert kotak_acct.get_positions()[0]["netqty"] == 75
+    assert kotak_acct.get_positions()[0]["buyavgprice"] == 100.0
+    assert kotak_acct.get_order_book()[0]["orderid"] == "K1"
+    assert kotak_acct.get_trade_book()[0]["fillsize"] == 75.0
+
+    # Paytm Money normalization
+    def fake_paytm_req(_method, url, params=None, **_k):
+        if "/funds/summary" in url:
+            return {"data": {"funds_summary": {"trade_balance": 18000.0, "utilized_amount": 2000.0}}}
+        if "/position" in url:
+            return {"data": [{"display_name": "NIFTY26D2225500PE", "exchange": "NSE", "product": "M", "net_qty": -75, "sell_avg": 90.0, "last_traded_price": 80.0, "unrealised_profit": 750.0}]}
+        if "/user/orders" in url:
+            return {"data": [{"order_no": "P1", "display_name": "NIFTY26D2225500PE", "exchange": "NSE", "product": "M", "txn_type": "S", "quantity": 75, "avg_traded_price": 90.0, "status": "Executed"}]}
+        raise AssertionError(url)
+
+    monkeypatch.setattr(paytm_acct._session, "request", fake_paytm_req)
+    assert paytm_acct.get_funds()["available_cash"] == 18000.0
+    assert paytm_acct.get_positions()[0]["netqty"] == -75
+    assert paytm_acct.get_order_book()[0]["orderid"] == "P1"
+
+    # Both appear as readonly=True in /api/broker/account and resolve via ?broker=
+    monkeypatch.setattr(
+        config,
+        "settings",
+        SimpleNamespace(execution_broker="SMARTAPI", paytm_api_key="pk", paytm_access_token="ptok"),
+    )
+    monkeypatch.setattr(broker_services, "BROKER_SERVICES_ENABLED", True)
+    monkeypatch.setattr(market_data_registry, "provider_has_credentials", lambda k: k in {"KOTAK", "PAYTM"})
+
+    handlers = HttpRouteHandlers(
+        history_api=object(),
+        backtest_response=lambda *_args: None,
+        default_symbol=lambda: "NIFTY",
+        run_backtest=lambda *_args: None,
+        health_response=lambda *_args: None,
+        health_snapshot=lambda: {},
+        record_health_transition=lambda *_args: None,
+        metrics_response=lambda *_args: None,
+        metrics=object(),
+        symbols=lambda: {},
+    )
+    kresp = asyncio.run(handlers.broker_account(SimpleNamespace(query={"broker": "KOTAK"})))
+    assert kresp.status == 200
+    kbody = json.loads(kresp.text)
+    assert kbody["broker"] == "KOTAK"
+    assert kbody["is_primary"] is False
+    assert kbody["funds"]["available_cash"] == 25000.5
+    ids = {b["id"]: b for b in kbody["available_brokers"]}
+    assert ids["KOTAK"]["readonly"] is True
+    assert ids["PAYTM"]["readonly"] is False
+
+    from brokers.paytm import account as paytm_acct, execution as paytm_exec
+    monkeypatch.setattr(
+        paytm_exec,
+        "settings",
+        SimpleNamespace(paytm_api_key="pk", paytm_access_token="ptok"),
+    )
+    monkeypatch.setattr(paytm_exec, "_token_applied", False)
+    presp = asyncio.run(handlers.broker_account(SimpleNamespace(query={"broker": "PAYTM"})))
+    assert presp.status == 200
+    assert json.loads(presp.text)["funds"]["available_cash"] == 18000.0
+
+
+def test_account_profile_normalizes_and_caches(monkeypatch):
+    from brokers import account_profile
+    from brokers.groww import client as groww_client
+    from brokers.upstox import client as upstox_client
+
+    monkeypatch.setattr(account_profile, "_CACHE", {})
+    calls = []
+
+    def fake_groww_req(_method, url, **_k):
+        calls.append(url)
+        return {
+            "status": "SUCCESS",
+            "payload": {
+                "ucc": "924189",
+                "nse_enabled": True,
+                "bse_enabled": False,
+                "ddpi_enabled": True,
+                "active_segments": ["CASH", "FNO"],
+            },
+        }
+
+    monkeypatch.setattr(groww_client._session, "request", fake_groww_req)
+    p1 = account_profile.get_account_profile("GROWW")
+    p2 = account_profile.get_account_profile("GROWW")
+    assert p1 == p2
+    assert len(calls) == 1
+    assert p1["client_id"] == "924189"
+    assert p1["exchanges"] == ["NSE"]
+    assert p1["segments"] == ["CASH", "FNO"]
+    assert p1["ddpi"] is True
+
+    monkeypatch.setattr(
+        upstox_client._session,
+        "request",
+        lambda *_a, **_k: {
+            "data": {
+                "user_id": "UX123",
+                "user_name": "Test User",
+                "email": "t@example.com",
+                "exchanges": ["NSE", "NFO"],
+                "products": ["I", "D"],
+            }
+        },
+    )
+    up = account_profile.get_account_profile("UPSTOX")
+    assert up["client_id"] == "UX123"
+    assert up["name"] == "Test User"
+    assert up["email"] == "t@example.com"
+    assert up["exchanges"] == ["NSE", "NFO"]
+
+
+def test_broker_holdings_normalizes_and_serves_per_broker(monkeypatch):
+    import asyncio
+    import json
+    from types import SimpleNamespace
+    from brokers import holdings
+    from infrastructure import config
+    from server import broker_services
+    from server.routes import HttpRouteHandlers
+
+    monkeypatch.setitem(
+        holdings._FETCHERS,
+        "GROWW",
+        lambda: [
+            holdings._row(
+                symbol="INFY",
+                exchange="NSE",
+                isin="INE009A01021",
+                qty=10,
+                t1_qty=2,
+                avg_price=1500.0,
+                ltp=1600.0,
+                close=1580.0,
+                pledged_qty=5,
+            )
+        ],
+    )
+    monkeypatch.setattr(config, "settings", SimpleNamespace(execution_broker="PAYTM"))
+    monkeypatch.setattr(broker_services, "BROKER_SERVICES_ENABLED", True)
+
+    handlers = HttpRouteHandlers(
+        history_api=object(),
+        backtest_response=lambda *_args: None,
+        default_symbol=lambda: "NIFTY",
+        run_backtest=lambda *_args: None,
+        health_response=lambda *_args: None,
+        health_snapshot=lambda: {},
+        record_health_transition=lambda *_args: None,
+        metrics_response=lambda *_args: None,
+        metrics=object(),
+        symbols=lambda: {},
+    )
+    resp = asyncio.run(handlers.broker_holdings(SimpleNamespace(query={"broker": "GROWW"})))
+    assert resp.status == 200
+    body = json.loads(resp.text)
+    assert body["broker"] == "GROWW"
+    assert body["is_primary"] is False
+    assert body["count"] == 1
+    assert body["holdings"][0]["qty"] == 12.0
+    assert body["invested_total"] == 18000.0
+    assert body["current_total"] == 19200.0
+    assert body["pnl_total"] == 1200.0
+    assert body["day_pnl_total"] == 240.0
+    assert body["pnl_pct"] == 6.67
+
+    # Breeze falls back to get_portfolio_holdings when get_demat_holdings is empty
+    from brokers.breeze import client as breeze_client
+
+    class FakeBreezeApi:
+        def get_demat_holdings(self):
+            return {"Success": [], "Status": 200, "Error": None}
+
+        def get_portfolio_holdings(self, exch, *_a):
+            if exch in ("NSE", "BSE"):
+                return {
+                    "Success": [
+                        {
+                            "stock_code": "TCS",
+                            "stock_ISIN": "INE467B01029",
+                            "available_quantity": 5,
+                            "average_price": 3500.0,
+                            "current_market_price": 3800.0,
+                        }
+                    ]
+                }
+            return {"Success": []}
+
+    monkeypatch.setattr(breeze_client._session, "ensure_session", lambda: None)
+    monkeypatch.setattr(breeze_client._session, "_api", FakeBreezeApi())
+    bdata = holdings.get_holdings("BREEZE")
+    assert bdata["count"] == 1
+    assert bdata["holdings"][0]["symbol"] == "TCS"
+    assert bdata["holdings"][0]["qty"] == 5.0
+    assert bdata["pnl_total"] == 1500.0
+
+    # Kite and SmartAPI use ensure_session() (regression guard)
+    from brokers import account_profile
+    from brokers.kite import client as kite_client
+    from brokers.smartapi import client as smartapi_client
+
+    monkeypatch.setattr(account_profile, "_CACHE", {})
+    monkeypatch.setattr(
+        kite_client._session,
+        "ensure_session",
+        lambda: SimpleNamespace(
+            holdings=lambda: [{"tradingsymbol": "RELIANCE", "exchange": "NSE", "isin": "INE002A01018", "quantity": 2, "t1_quantity": 0, "average_price": 2500.0, "last_price": 2600.0, "close_price": 2580.0, "pnl": 200.0}],
+            profile=lambda: {"user_id": "ZR123", "user_name": "Kite User", "email": "k@example.com", "exchanges": ["NSE"]},
+        ),
+    )
+    kdata = holdings.get_holdings("KITE")
+    assert kdata["count"] == 1 and kdata["holdings"][0]["symbol"] == "RELIANCE"
+    assert account_profile.get_account_profile("KITE")["client_id"] == "ZR123"
+
+    monkeypatch.setattr(
+        smartapi_client._session,
+        "ensure_session",
+        lambda: SimpleNamespace(
+            allholding=lambda: {"data": {"holdings": [{"tradingsymbol": "SBIN-EQ", "exchange": "NSE", "isin": "INE062A01020", "quantity": 4, "averageprice": 700.0, "ltp": 750.0, "close": 740.0}]}},
+            getProfile=lambda _r: {"data": {"clientcode": "SA123", "name": "Angel User"}},
+        ),
+    )
+    monkeypatch.setattr(smartapi_client._session, "_refresh_token", "ref-tok")
+    sdata = holdings.get_holdings("SMARTAPI")
+    assert sdata["count"] == 1 and sdata["holdings"][0]["symbol"] == "SBIN-EQ"
+    assert account_profile.get_account_profile("SMARTAPI")["client_id"] == "SA123"

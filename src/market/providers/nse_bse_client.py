@@ -21,6 +21,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta
 from urllib.parse import quote
 import time
+import threading
 import logging
 
 import requests
@@ -895,13 +896,36 @@ BSE_HEADERS = {
 }
 
 
+_BSE_403_COOLDOWN_S = 300.0
+_bse_403_lock = threading.Lock()
+_bse_403_until = 0.0
+
+
 def bse_request(url: str, params: dict | None = None):
     """GET a BSE JSON endpoint (stateless, no session needed)."""
+    global _bse_403_until
+    now = time.monotonic()
+    with _bse_403_lock:
+        if now < _bse_403_until:
+            return None
     try:
         resp = requests.get(url, headers=BSE_HEADERS, params=params, timeout=10)
+        if resp.status_code == 403:
+            with _bse_403_lock:
+                already_paused = time.monotonic() < _bse_403_until
+                _bse_403_until = time.monotonic() + _BSE_403_COOLDOWN_S
+            if not already_paused:
+                logger.warning(
+                    "[-] BSE HTTP 403 for %s — pausing BSE API requests for %ds",
+                    url,
+                    int(_BSE_403_COOLDOWN_S),
+                )
+            return None
         if resp.status_code != 200:
             logger.error(f"[-] BSE HTTP {resp.status_code} for {url}")
             return None
+        with _bse_403_lock:
+            _bse_403_until = 0.0
         return resp.json()
     except Exception as e:
         logger.error(f"[-] BSE request error: {e}")

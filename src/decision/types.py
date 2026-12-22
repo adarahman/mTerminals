@@ -36,6 +36,16 @@ class T:
     OI_VEL_MILD     = 0.08
     OI_VEL_MODERATE = 0.15
     OI_VEL_STRONG   = 0.25
+    # Minimum absolute volume required before emitting an OI-velocity alert
+    # when volume data is provided (prevents illiquid/tiny-volume strikes
+    # like vol=209 from firing alerts just because OI is also small).
+    OI_VEL_MIN_VOLUME = 1000
+
+    # Sustained (continuous) buying/selling volume detection across polls.
+    SUSTAINED_VOL_MIN_STREAK      = 3
+    SUSTAINED_VOL_MIN_DELTA       = 500
+    SUSTAINED_VOL_ACCEL_MULT      = 1.5
+    SUSTAINED_VOL_MAX_AGE_SECONDS = 900
 
     IV_LOW     = 30            # iv_rank
     IV_MID     = 50

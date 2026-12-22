@@ -305,24 +305,69 @@ class ModalManager {
   openOptionChainModal(){
   var modal = document.getElementById('option-chain-modal');
   var host = document.getElementById('option-chain-modal-body');
+  if(!modal || !host) return;
+  const isCommodity = window.dashboardInstrumentMode === 'commodity';
+  const payload = (isCommodity && window.commodityPrices && typeof window.commodityPrices._toSharedDashboardData === 'function')
+    ? (typeof window.commodityPrices._projectSharedData === 'function'
+      ? window.commodityPrices._projectSharedData(window.commodityPrices._toSharedDashboardData())
+      : window.commodityPrices._toSharedDashboardData())
+    : (typeof _data !== 'undefined' && _data
+      ? _data
+      : ((window.AppState && AppState.wsState) || null));
   var table = document.getElementById('option-chain-table');
-  if(!modal || !host || !table) return;
-  table.hidden = false;
-  host.appendChild(table);
-  if(typeof app !== 'undefined' && app.chain) {
-    app.chain.chainTableOpen = true;
-    if(typeof app.chain.syncOptionChainTable === 'function' && typeof _data !== 'undefined' && _data){
-      app.chain.syncOptionChainTable(_data);
+  if(!table && isCommodity && window.commodityPrices && typeof window.commodityPrices._renderSharedOptionChain === 'function'){
+    window.commodityPrices._renderSharedOptionChain();
+    table = document.getElementById('option-chain-table');
+  }
+  if(!table && payload && typeof app !== 'undefined' && app.chain && typeof app.chain.buildOptionChainTableHtml === 'function'){
+    const hasRows = Array.isArray(payload.chain) && payload.chain.length > 0;
+    if(hasRows){
+      const template = document.createElement('template');
+      template.innerHTML = app.chain.buildOptionChainTableHtml(payload, true).trim();
+      const built = template.content.firstElementChild;
+      if(built){
+        built.hidden = false;
+        built._syncedPayload = payload;
+        built._syncedRange = typeof _chainRange !== 'undefined' ? _chainRange : '';
+        host.querySelector?.('[data-oc-empty]')?.remove?.();
+        host.appendChild(built);
+        table = built;
+      }
     }
   }
-  if(typeof setOptionChainLedgerView === 'function' && typeof app !== 'undefined' && app.chain){
-    setOptionChainLedgerView(app.chain.chainLedgerView || 'positioning');
+  if(table){
+    host.querySelector?.('[data-oc-empty]')?.remove?.();
+    table.hidden = false;
+    host.appendChild(table);
+    if(typeof app !== 'undefined' && app.chain) {
+      app.chain.chainTableOpen = true;
+      if(typeof app.chain.syncOptionChainTable === 'function' && payload){
+        app.chain.syncOptionChainTable(payload);
+      }
+    }
+    if(typeof setOptionChainLedgerView === 'function' && typeof app !== 'undefined' && app.chain){
+      setOptionChainLedgerView(app.chain.chainLedgerView || 'positioning');
+    }
+  } else {
+    const emptyMsg = window.dashboardInstrumentMode === 'stock'
+      ? 'No option chain available for this cash stock.'
+      : 'Awaiting option-chain data…';
+    if(!host.querySelector?.('[data-oc-empty]')){
+      host.innerHTML = `<div class="oic-empty" data-oc-empty="true">${emptyMsg}</div>`;
+    } else {
+      const el = host.querySelector('[data-oc-empty]');
+      if(el) el.textContent = emptyMsg;
+    }
   }
-  this._updateOptionChainContext();
+  if(payload && typeof this.renderOptionChainContext === 'function'){
+    this.renderOptionChainContext(payload);
+  } else {
+    this._updateOptionChainContext();
+  }
   this._openModal(modal, () => this.closeOptionChainModal(), {
     reopenFn: () => this.openOptionChainModal(),
   });
-  const scroll = table.querySelector('.oc-native-scroll');
+  const scroll = table && table.querySelector('.oc-native-scroll');
   if(scroll){
     if(Number.isFinite(this._optionChainScrollTop)){
       const savedTop = this._optionChainScrollTop;
@@ -1056,12 +1101,26 @@ class ModalManager {
   openGreeksModal(){
   var modal = document.getElementById('greeks-dashboard-modal');
   if(!modal) return;
+  const isCommodity = window.dashboardInstrumentMode === 'commodity';
+  const payload = (isCommodity && window.commodityPrices && typeof window.commodityPrices._toSharedDashboardData === 'function')
+    ? (typeof window.commodityPrices._projectSharedData === 'function'
+      ? window.commodityPrices._projectSharedData(window.commodityPrices._toSharedDashboardData())
+      : window.commodityPrices._toSharedDashboardData())
+    : (typeof _data !== 'undefined' && _data
+      ? _data
+      : ((window.AppState && AppState.wsState) || null));
+  if(!payload){
+    if(typeof ptToast === 'function'){
+      ptToast('No Greeks / GEX data available for the selected instrument yet.', 'err');
+    }
+    return;
+  }
   this._openModal(modal, () => this.closeGreeksModal());
   document.addEventListener('keydown', _greeksEscHandler);
   // Refresh immediately on open too, in case something changed the
   // underlying data without a live tick firing in between (e.g. a
   // paste-load or an expiry switch made while the modal was closed).
-  if(window.renderGreeksGex) renderGreeksGex(_grkView);
+  if(window.renderGreeksGex) renderGreeksGex(_grkView, payload);
 }
 
   closeGreeksModal(){
@@ -1420,16 +1479,19 @@ class ModalManager {
         const bidShare = totalBook > 0 ? Math.round((totBid / totalBook) * 100) : null;
         const bookBias = bidShare == null ? '—' : bidShare >= 58 ? 'Buyer-heavy book' : bidShare <= 42 ? 'Seller-heavy book' : 'Balanced book';
         const depthHtml = typeof window.ptRenderMarketDepthHtml === 'function'
-          ? window.ptRenderMarketDepthHtml(depth, { compact: false })
+          ? window.ptRenderMarketDepthHtml(depth, { compact: false, clickablePrices: true })
           : '<div class="mt-depth-empty">Depth unavailable.</div>';
         body.className = '';
-        body.innerHTML = `<section class="sdr-section"><h3>Market Depth <span class="sdr-qualifier">Top-5 bid / ask &amp; order-book imbalance</span></h3>`
+        body.innerHTML = `<section class="sdr-section"><h3>Market Depth <span class="sdr-qualifier">Top-5 bid / ask &amp; order-book imbalance · click Ask to Buy / Bid to Sell</span></h3>`
           + `<div class="sdr-grid sdr-grid-4" style="margin-bottom:10px;">`
           + metric('Best Bid', depth && depth.bidPrice != null ? `₹${fmt(depth.bidPrice, 2)}${depth.bidQty ? ` × ${fmt(depth.bidQty, 0)}` : ''}` : null)
           + metric('Best Ask', depth && depth.askPrice != null ? `₹${fmt(depth.askPrice, 2)}${depth.askQty ? ` × ${fmt(depth.askQty, 0)}` : ''}` : null)
           + metric('Bid / Ask Spread', spread != null ? `₹${fmt(spread, 2)}${spreadPct != null ? ` (${fmt(spreadPct, 3)}%)` : ''}` : null)
           + metric('Order Book Read', bidShare != null ? `${bidShare}% Bid · ${bookBias}` : bookBias)
           + `</div>${depthHtml}</section>`;
+        if (typeof window.ptBindDepthOrderClicks === 'function') {
+          window.ptBindDepthOrderClicks(body, { symbol: spotSymbol, instrument_type: 'EQ' });
+        }
       }catch(error){
         if(body.isConnected){
           body.className = 'sdr-empty';
@@ -1580,5 +1642,262 @@ class ModalManager {
 
   _greeksChartEscHandler(e){
   if(e.key === 'Escape') closeGreeksChartModal();
+}
+
+  // ── SIGNAL BUILDER MESSAGE REVIEW MODAL ──
+  // Opens on a frozen snapshot of ChainView's append-only signal event log so
+  // live broadcasts never yank scroll position or overwrite text while reading.
+  _ensureSignalHistoryState(){
+  if(!this._signalHistoryState){
+    this._signalHistoryState = {
+      frozen: true,
+      severity: 'all',
+      mode: 'all',
+      search: '',
+      slotKey: '',
+      signalId: '',
+      snapshot: null,
+      snapshotSeq: 0,
+      snapshotAt: '',
+    };
+  }
+  return this._signalHistoryState;
+}
+
+  _bindSignalHistoryControls(modal){
+  if(!modal || modal.dataset.sigHistoryBound === '1') return;
+  modal.dataset.sigHistoryBound = '1';
+  modal.addEventListener('click', (e) => {
+    const sevBtn = e.target?.closest?.('[data-sig-sev]');
+    if(sevBtn){
+      const st = this._ensureSignalHistoryState();
+      st.severity = sevBtn.dataset.sigSev || 'all';
+      this._renderSignalHistoryModal();
+      return;
+    }
+    const modeBtn = e.target?.closest?.('[data-sig-mode]');
+    if(modeBtn){
+      const st = this._ensureSignalHistoryState();
+      st.mode = modeBtn.dataset.sigMode || 'all';
+      this._renderSignalHistoryModal();
+      return;
+    }
+    if(e.target?.closest?.('#sig-history-load-new')){
+      this.refreshSignalHistoryModal();
+      return;
+    }
+    if(e.target?.closest?.('#sig-history-freeze-toggle')){
+      this.toggleSignalHistoryFreeze();
+      return;
+    }
+    if(e.target?.closest?.('#sig-history-slot-clear')){
+      const st = this._ensureSignalHistoryState();
+      st.slotKey = '';
+      st.signalId = '';
+      this._renderSignalHistoryModal();
+    }
+  });
+  const searchEl = modal.querySelector('#sig-history-search');
+  if(searchEl){
+    searchEl.addEventListener('input', () => {
+      const st = this._ensureSignalHistoryState();
+      st.search = searchEl.value || '';
+      this._renderSignalHistoryModal();
+    });
+  }
+}
+
+  _getCurrentSignalLog(){
+  if(typeof app === 'undefined' || !app.chain || typeof app.chain.getActiveSignalLog !== 'function'){
+    return { scopeKey: '', symbol: '', expiry: '', latestEventSeq: 0, currentSlotIds: new Map(), events: [] };
+  }
+  return app.chain.getActiveSignalLog();
+}
+
+  _captureSignalHistorySnapshot(){
+  const st = this._ensureSignalHistoryState();
+  const log = this._getCurrentSignalLog();
+  st.snapshot = log;
+  st.snapshotSeq = Number(log.latestEventSeq) || 0;
+  st.snapshotAt = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return log;
+}
+
+  openSignalHistoryModal(opts = {}){
+  const modal = document.getElementById('signal-history-modal');
+  if(!modal) return;
+  const st = this._ensureSignalHistoryState();
+  st.frozen = true;
+  st.slotKey = String((opts && opts.slotKey) || '').trim();
+  st.signalId = String((opts && opts.signalId) || '').trim();
+  st.severity = 'all';
+  st.mode = 'all';
+  st.search = '';
+  const searchEl = modal.querySelector('#sig-history-search');
+  if(searchEl) searchEl.value = '';
+  this._bindSignalHistoryControls(modal);
+  this._captureSignalHistorySnapshot();
+  this._renderSignalHistoryModal();
+  this._openModal(modal, () => this.closeSignalHistoryModal(), { dialog: true });
+}
+
+  closeSignalHistoryModal(){
+  const modal = document.getElementById('signal-history-modal');
+  if(modal) this._closeModal(modal);
+}
+
+  refreshSignalHistoryModal(){
+  this._captureSignalHistorySnapshot();
+  this._renderSignalHistoryModal();
+}
+
+  toggleSignalHistoryFreeze(){
+  const st = this._ensureSignalHistoryState();
+  st.frozen = !st.frozen;
+  if(!st.frozen){
+    this._captureSignalHistorySnapshot();
+  }
+  this._renderSignalHistoryModal();
+}
+
+  notifySignalHistoryUpdate(){
+  const modal = document.getElementById('signal-history-modal');
+  if(!modal || !modal.classList.contains('open')) return;
+  const st = this._ensureSignalHistoryState();
+  const latest = this._getCurrentSignalLog();
+  if(!st.frozen){
+    st.snapshot = latest;
+    st.snapshotSeq = Number(latest.latestEventSeq) || 0;
+    st.snapshotAt = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    this._renderSignalHistoryModal();
+    return;
+  }
+  this._updateSignalHistoryPendingBadge(modal, st, latest);
+}
+
+  _updateSignalHistoryPendingBadge(modal, st, latest){
+  const loadBtn = modal.querySelector('#sig-history-load-new');
+  if(!loadBtn) return;
+  const snapScope = st.snapshot?.scopeKey || '';
+  const sameScope = !snapScope || !latest.scopeKey || snapScope === latest.scopeKey;
+  const pending = sameScope
+    ? Math.max(0, (Number(latest.latestEventSeq) || 0) - (Number(st.snapshotSeq) || 0))
+    : (Array.isArray(latest.events) ? latest.events.length : 0);
+  if(st.frozen && pending > 0){
+    loadBtn.hidden = false;
+    loadBtn.textContent = sameScope ? `Load ${pending} new` : 'Load latest symbol';
+  } else {
+    loadBtn.hidden = true;
+  }
+}
+
+  _renderSignalHistoryModal(){
+  const modal = document.getElementById('signal-history-modal');
+  if(!modal) return;
+  const esc = typeof escapeHtml === 'function'
+    ? escapeHtml
+    : (v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  const st = this._ensureSignalHistoryState();
+  const snap = st.snapshot || this._captureSignalHistorySnapshot();
+  const events = Array.isArray(snap.events) ? snap.events : [];
+  const currentSlotIds = snap.currentSlotIds instanceof Map ? snap.currentSlotIds : new Map();
+
+  const scopeEl = modal.querySelector('#sig-history-scope');
+  if(scopeEl){
+    const parts = [snap.symbol, snap.expiry].filter(Boolean);
+    scopeEl.textContent = parts.length ? parts.join(' · ') : '';
+    scopeEl.hidden = !parts.length;
+  }
+  const statusEl = modal.querySelector('#sig-history-status');
+  if(statusEl){
+    statusEl.textContent = st.frozen ? `Frozen @ ${st.snapshotAt || '—'}` : 'Live';
+    statusEl.classList.toggle('is-frozen', st.frozen);
+    statusEl.classList.toggle('is-live', !st.frozen);
+  }
+  const freezeBtn = modal.querySelector('#sig-history-freeze-toggle');
+  if(freezeBtn){
+    freezeBtn.textContent = st.frozen ? 'Resume Live' : 'Freeze View';
+  }
+  modal.querySelectorAll('[data-sig-sev]').forEach((btn) => {
+    btn.classList.toggle('is-active', (btn.dataset.sigSev || 'all') === st.severity);
+  });
+  modal.querySelectorAll('[data-sig-mode]').forEach((btn) => {
+    btn.classList.toggle('is-active', (btn.dataset.sigMode || 'all') === st.mode);
+  });
+  const slotPill = modal.querySelector('#sig-history-slot-pill');
+  const slotLabel = modal.querySelector('#sig-history-slot-label');
+  if(slotPill && slotLabel){
+    if(st.slotKey){
+      slotPill.hidden = false;
+      slotLabel.textContent = `Filtered to: ${st.slotKey}`;
+    } else {
+      slotPill.hidden = true;
+      slotLabel.textContent = '';
+    }
+  }
+
+  const query = String(st.search || '').trim().toLowerCase();
+  const filtered = events.filter((ev) => {
+    if(!ev) return false;
+    if(st.slotKey && ev.slotKey !== st.slotKey) return false;
+    if(st.severity !== 'all' && String(ev.severity || 'info') !== st.severity) return false;
+    const isLiveNow = ev.eventType !== 'CLEARED' && currentSlotIds.get(ev.slotKey) === ev.id;
+    if(st.mode === 'current' && !isLiveNow) return false;
+    if(st.mode === 'changes' && ev.eventType === 'NEW' && !ev.previousText) return false;
+    if(query){
+      const hay = `${ev.text || ''} ${ev.previousText || ''} ${ev.id || ''} ${ev.slotKey || ''}`.toLowerCase();
+      if(!hay.includes(query)) return false;
+    }
+    return true;
+  });
+
+  // Deduplicate "Current Only" so each active slot appears once with its latest text.
+  const displayed = st.mode === 'current'
+    ? (() => {
+        const seen = new Set();
+        return filtered.filter((ev) => {
+          if(seen.has(ev.slotKey)) return false;
+          seen.add(ev.slotKey);
+          return true;
+        });
+      })()
+    : filtered;
+
+  const metaEl = modal.querySelector('#sig-history-meta');
+  if(metaEl){
+    metaEl.textContent = `Showing ${displayed.length} of ${events.length} buffered signal event${events.length === 1 ? '' : 's'} (up to 200 kept per symbol/expiry).`;
+  }
+
+  const listEl = modal.querySelector('#sig-history-list');
+  if(listEl){
+    if(!displayed.length){
+      listEl.innerHTML = `<div class="sig-history-empty">${events.length ? 'No signals match the active filters.' : 'No signal builder events captured for this instrument yet.'}</div>`;
+    } else {
+      const sevLabel = (sev) => sev === 'warn' ? 'WARNING' : sev === 'ok' ? 'CONFIRM' : 'INFO';
+      const sevIcon = (sev) => sev === 'warn' ? '⚠' : sev === 'ok' ? '✓' : '·';
+      listEl.innerHTML = displayed.map((ev) => {
+        const sev = ev.severity === 'warn' || ev.severity === 'ok' ? ev.severity : 'info';
+        const isLiveNow = ev.eventType !== 'CLEARED' && currentSlotIds.get(ev.slotKey) === ev.id;
+        const timeStr = ev.observedAt
+          ? new Date(ev.observedAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+          : '';
+        const typeLabel = String(ev.eventType || 'NEW').toUpperCase();
+        return `
+        <article class="sig-history-item is-${sev}${ev.eventType === 'CLEARED' ? ' is-cleared' : ''}">
+          <div class="sig-history-item-head">
+            <span class="sig-history-sev is-${sev}">${sevIcon(sev)} ${sevLabel(sev)}</span>
+            <span class="sig-history-event is-${esc(typeLabel.toLowerCase())}">${esc(typeLabel)}</span>
+            <span class="sig-history-state${isLiveNow ? ' is-live' : ''}">${isLiveNow ? 'CURRENT' : 'PAST'}</span>
+            ${timeStr ? `<span class="sig-history-time">${esc(timeStr)}</span>` : ''}
+          </div>
+          <div class="sig-history-text">${esc(ev.text || '')}</div>
+          ${ev.previousText ? `<div class="sig-history-prev"><span>Previous:</span> ${esc(ev.previousText)}</div>` : ''}
+          <div class="sig-history-id">${esc(ev.id || ev.slotKey || '')}</div>
+        </article>`;
+      }).join('');
+    }
+  }
+
+  this._updateSignalHistoryPendingBadge(modal, st, this._getCurrentSignalLog());
 }
 }

@@ -15,7 +15,7 @@ ChainView.prototype.buildAnalyticsOverviewHtml = function(activeAnalyticsSegment
   </section>`;
 };
 
-ChainView.prototype.buildMarketOverviewHtml = function(activeSegment = app.ui.marketSegment || 'snapshot', targets = {}) {
+ChainView.prototype.buildMarketOverviewHtml = function(activeSegment = app.ui.marketSegment || '', targets = {}) {
   const pulseTarget = targets.pulse || 'zone-structure';
   const snapshotTarget = targets.snapshot || 'zone-market-snapshot';
   return `<div class="workspace-overview market-overview" aria-label="Market research overview">
@@ -51,21 +51,12 @@ function _fnoHomeEscape(value) {
 class FnoHomeView {
   constructor() {
     let savedTab = 'overview';
-    let savedSubctx = { overview: '', financials: '', technical: '' };
     try {
       const tb = String(localStorage.getItem('dashboard.fnoHomeTab') || '').trim().toLowerCase();
       if (['overview', 'financials', 'technical'].includes(tb)) savedTab = tb;
-      const rawSub = JSON.parse(localStorage.getItem('dashboard.fnoHomeSubctx') || '{}');
-      if (rawSub && typeof rawSub === 'object') {
-        savedSubctx = {
-          overview: String(rawSub.overview || ''),
-          financials: String(rawSub.financials || ''),
-          technical: String(rawSub.technical || ''),
-        };
-      }
     } catch (_) {}
     this.activeTab = savedTab;
-    this.subContextByTab = savedSubctx;
+    this.subContextByTab = { overview: '', financials: '', technical: '' };
     this.analyticsFocus = '';
     this.symbol = '';
     this._rangeCache = new Map();
@@ -94,6 +85,7 @@ class FnoHomeView {
       ...(Array.isArray(payload?.benchmarks) ? payload.benchmarks : []),
       ...(Array.isArray(payload?.derivativeIndices) ? payload.derivativeIndices : []),
       ...(Array.isArray(payload?.sectors) ? payload.sectors : []),
+      ...(Array.isArray(payload?.allIndices) ? payload.allIndices : []),
     ];
     return rows.find((r) => {
       const idx = String(r?.index || '').trim().toUpperCase();
@@ -138,6 +130,7 @@ class FnoHomeView {
       ...(Array.isArray(payload.benchmarks) ? payload.benchmarks : []),
       ...(Array.isArray(payload.derivativeIndices) ? payload.derivativeIndices : []),
       ...(Array.isArray(payload.sectors) ? payload.sectors : []),
+      ...(Array.isArray(payload.allIndices) ? payload.allIndices : []),
     ];
     for (const row of rows) {
       const idx = String(row?.index || '').trim().toUpperCase();
@@ -227,6 +220,52 @@ class FnoHomeView {
     tagsEl.hidden = !html;
   }
 
+  _fmtMetricNum(v, digits = 2) {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return '—';
+    return n.toLocaleString('en-IN', { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  }
+
+  _fmtMetricVol(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n <= 0) return '—';
+    if (n >= 1e7) return `${(n / 1e7).toFixed(2)} Cr`;
+    if (n >= 1e5) return `${(n / 1e5).toFixed(2)} L`;
+    return n.toLocaleString('en-IN', { maximumFractionDigits: 0 });
+  }
+
+  _fmtMetricCr(v) {
+    const n = Number(v);
+    if (!Number.isFinite(n) || n <= 0) return '—';
+    return `₹${(n / 1e7).toLocaleString('en-IN', { maximumFractionDigits: 2 })} Cr`;
+  }
+
+  renderEquityMetricsHtml(symbol = this.symbol, allowCash = false) {
+    if (!allowCash && (window.dashboardInstrumentMode || 'equity') !== 'equity') return '';
+    const sym = String(symbol || this.symbol || window.AppState?.wsState?.symbol || '').trim().toUpperCase();
+    if (!sym || this._isIndexSymbol(sym)) return '';
+    const q = this._rangeCache.get(sym);
+    if (!q || typeof q !== 'object') return '';
+    return `<div class="eqs-metrics-grid fno-equity-metrics-grid">
+      <div class="eqs-metric"><span>Prev Close</span><strong>₹${_fnoHomeEscape(this._fmtMetricNum(q.prevClose))}</strong></div>
+      <div class="eqs-metric"><span>VWAP</span><strong>₹${_fnoHomeEscape(this._fmtMetricNum(q.vwap))}</strong></div>
+      <div class="eqs-metric"><span>Volume</span><strong>${_fnoHomeEscape(this._fmtMetricVol(q.volume))}</strong><small>${_fnoHomeEscape(this._fmtMetricCr(q.tradedValue))}</small></div>
+      <div class="eqs-metric"><span>Delivery %</span><strong>${q.deliveryPct != null ? `${this._fmtMetricNum(q.deliveryPct)}%` : '—'}</strong><small>${_fnoHomeEscape(this._fmtMetricVol(q.deliveryQty))} shares</small></div>
+      <div class="eqs-metric"><span>Market Cap</span><strong>${_fnoHomeEscape(this._fmtMetricCr(q.marketCap))}</strong><small>FF: ${_fnoHomeEscape(this._fmtMetricCr(q.freeFloatCap))}</small></div>
+      <div class="eqs-metric"><span>P/E Ratio</span><strong>${q.pe != null ? this._fmtMetricNum(q.pe) : '—'}</strong><small>Sector P/E: ${q.sectorPe != null ? this._fmtMetricNum(q.sectorPe) : '—'}</small></div>
+      <div class="eqs-metric"><span>Volatility</span><strong>${q.annualVol != null ? `${this._fmtMetricNum(q.annualVol)}% ann.` : '—'}</strong><small>Daily: ${q.dailyVol != null ? `${this._fmtMetricNum(q.dailyVol)}%` : '—'}</small></div>
+      <div class="eqs-metric"><span>Price Band</span><strong>${_fnoHomeEscape(q.priceBand || '—')}</strong><small>FV ₹${q.faceValue != null ? this._fmtMetricNum(q.faceValue, 0) : '—'} · Margin ${q.applicableMargin != null ? `${this._fmtMetricNum(q.applicableMargin)}%` : '—'}</small></div>
+    </div>`;
+  }
+
+  patchEquityMetrics(symbol = this.symbol) {
+    const slot = typeof document !== 'undefined' ? document.getElementById('fno-equity-metrics-slot') : null;
+    if (!slot) return;
+    const html = this.renderEquityMetricsHtml(symbol);
+    if (slot.innerHTML !== html) slot.innerHTML = html;
+    slot.hidden = !html || this._effectiveTab(this.activeTab) !== 'overview';
+  }
+
   patchRanges(data = null) {
     if (data && typeof data === 'object') this._lastRangeSnapshot = data;
     if ((window.dashboardInstrumentMode || 'equity') !== 'equity') return;
@@ -240,6 +279,7 @@ class FnoHomeView {
       else rangesEl.setAttribute?.('data-empty', 'true');
     }
     this.patchSymbolTags(sym);
+    this.patchEquityMetrics(sym);
     if (sym) this._ensureRangeData(sym);
   }
 
@@ -251,6 +291,220 @@ class FnoHomeView {
       return Boolean(window.equityStockView._isIndexSymbol(sym));
     }
     return false;
+  }
+
+  renderUnifiedCashDashboard(eqs, quote = null) {
+    if (!eqs || typeof document === 'undefined') return false;
+    const dashboard = document.getElementById('dashboard');
+    if (!dashboard) return false;
+    const oldView = document.getElementById('equity-stock-view');
+    if (oldView) oldView.hidden = true;
+    dashboard.style.display = 'block';
+
+    const existingGrid = dashboard.querySelector?.('.market-header-grid');
+    const q = quote || {};
+    const sym = String(eqs.symbol || this.symbol || 'RELIANCE').trim().toUpperCase();
+    this.symbol = sym;
+    const isIndex = eqs._isIndexSymbol(sym);
+    const idxSnap = isIndex ? eqs._getIndexSnapshot(sym) : null;
+    const ltp = Number(q.ltp);
+    const hasLtp = Number.isFinite(ltp) && ltp > 0;
+    const heroLtp = isIndex ? Number(idxSnap?.last) : ltp;
+    const hasHeroLtp = Number.isFinite(heroLtp) && heroLtp > 0;
+    const chg = Number(q.change);
+    const pct = Number(q.pctChange);
+    const heroPct = isIndex ? Number(idxSnap?.percentChange) : pct;
+    const tab = eqs.activeTab || 'overview';
+    const subctx = eqs._getActiveSubContext(tab);
+    const chartLayout = eqs.chartTwoCol ? '2col' : '1col';
+    if (q && typeof q === 'object' && hasLtp) this._rangeCache.set(sym, q);
+
+    const rawTags = isIndex
+      ? ['NSE Index', idxSnap?.label]
+      : [q.macro, q.sector, q.basicIndustry || q.industry, q.index, q.isin];
+    const seenTags = new Set();
+    const tags = rawTags.filter((t) => {
+      const clean = String(t || '').trim();
+      const key = clean.toLowerCase();
+      if (!clean || seenTags.has(key)) return false;
+      seenTags.add(key);
+      return true;
+    });
+    const metricsHtml = !isIndex && hasLtp ? this.renderEquityMetricsHtml(sym, true) : '';
+    const updatedLabel = isIndex
+      ? 'NSE Index Snapshot'
+      : (q.lastUpdated ? `${q.lastUpdated}${q.source === 'BSE' ? ' · BSE' : ''}${q.stale ? ' · cached' : ''}` : (q.source === 'BSE' ? 'BSE Cash Equity' : 'NSE Cash Equity'));
+    const subctxHtml = eqs._renderSubContextHtml(tab);
+    const chgCls = Number.isFinite(heroPct) ? (heroPct >= 0 ? 'chg-pos' : 'chg-neg') : '';
+    const spotTrigger = !isIndex
+      ? `role="button" tabindex="0" title="Click to open ${_fnoHomeEscape(sym)} spot investigation" onclick="window.openMarketInvestigation?.('spot')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();window.openMarketInvestigation?.('spot');}"`
+      : '';
+    const spotText = hasHeroLtp
+      ? (isIndex ? _fnoHomeEscape(eqs._fmtNum(heroLtp)) : `₹${_fnoHomeEscape(eqs._fmtNum(heroLtp))}`)
+      : '—';
+    const chgRowHtml = Number.isFinite(heroPct)
+      ? `<span class="spot-change-row">
+          ${!isIndex && Number.isFinite(chg) ? `<span id="spot-chg-pts" class="chg-token ${chgCls}">${chg >= 0 ? '+' : ''}${eqs._fmtNum(chg)}</span>` : ''}
+          <span id="spot-chg-pct" class="chg-token ${chgCls}">${heroPct >= 0 ? '▲' : '▼'} ${Math.abs(heroPct).toFixed(2)}%</span>
+        </span>`
+      : '';
+    const spotBlockInner = `<span class="spot-row" ${spotTrigger}>
+        <span id="topbar-spot" class="spot${heroPct < 0 ? ' bearish' : ''}">${spotText}</span>
+        ${chgRowHtml}
+      </span>
+      <span class="spot-meta-row">
+        <span class="spot-meta">${isIndex ? 'NSE Index' : 'Lot <b id="topbar-lot-size">1</b>'}</span>
+        <span class="spot-meta">${_fnoHomeEscape(q.source === 'BSE' ? 'BSE EQ' : isIndex ? 'Index' : 'NSE EQ')}</span>
+      </span>`;
+    const companyLabel = isIndex
+      ? (idxSnap?.index || sym)
+      : (q.companyName || (hasLtp ? sym : 'Cash Equity'));
+    const tagsHtml = tags.map((t) => `<span class="eqs-tag">${_fnoHomeEscape(t)}</span>`).join('');
+
+    // Fast path: patch quote/name/tags/metrics in place without detaching live
+    // News, Market Breadth, or Technical Analysis DOM subtrees.
+    const sameCashGrid = Boolean(
+      existingGrid
+      && existingGrid.dataset?.fnoCashOnly === 'true'
+      && existingGrid.dataset?.fnoCashSymbol === sym
+    );
+    if (sameCashGrid && existingGrid.querySelector('.spot-block')) {
+      const sb = existingGrid.querySelector('.spot-block');
+      if (sb) sb.innerHTML = spotBlockInner;
+      const sn = existingGrid.querySelector('.active-symbol-pill .symbol-name');
+      if (sn && sn.textContent !== companyLabel) sn.textContent = companyLabel;
+      const pill = existingGrid.querySelector('.active-symbol-pill');
+      if (pill && pill.title !== companyLabel) pill.title = companyLabel;
+      const tagsEl = existingGrid.querySelector('#fno-symbol-tags');
+      if (tagsEl) {
+        if (tagsEl.innerHTML !== tagsHtml) tagsEl.innerHTML = tagsHtml;
+        tagsEl.hidden = !tagsHtml;
+      }
+      const upd = existingGrid.querySelector('.topbar-feed-update .time-val');
+      if (upd && upd.textContent !== updatedLabel) upd.textContent = updatedLabel;
+      const mSlot = existingGrid.querySelector('#fno-equity-metrics-slot');
+      if (mSlot) {
+        if (mSlot.innerHTML !== metricsHtml) mSlot.innerHTML = metricsHtml;
+        mSlot.hidden = !metricsHtml || tab !== 'overview';
+      }
+      const tabsRow = existingGrid.querySelector('#fno-tab-subcontext');
+      if (tabsRow && tabsRow.innerHTML !== subctxHtml) tabsRow.innerHTML = subctxHtml;
+      existingGrid.dataset.fnoTab = tab;
+      existingGrid.dataset.fnoSubctx = subctx;
+      existingGrid.dataset.eqsChartLayout = chartLayout;
+      return true;
+    }
+
+    // Preserve live shared nodes before rewriting #dashboard innerHTML.
+    const newsCard = document.querySelector?.('.commodity-news') || eqs._parkedNewsCard || null;
+    if (newsCard && dashboard.contains(newsCard)) {
+      eqs._parkedNewsCard = newsCard;
+      newsCard.remove();
+    }
+    const breadthPanel = document.getElementById('market-breadth-panel') || eqs._parkedBreadthPanel || null;
+    if (breadthPanel && dashboard.contains(breadthPanel)) {
+      eqs._parkedBreadthPanel = breadthPanel;
+      breadthPanel.remove();
+    }
+    const techHost = document.getElementById('home-technical-analysis') || eqs._parkedTechHost || null;
+    if (techHost && dashboard.contains(techHost)) {
+      eqs._parkedTechHost = techHost;
+      techHost.remove();
+    }
+    const tickerData = window.AppState?.wsState || { symbol: sym, indexQuotes: {} };
+    const tickerHtml = typeof renderIndexTicker === 'function' ? renderIndexTicker(tickerData) : '';
+    const symbolSelectOptions = eqs._renderSymbolSelectOptions(sym);
+    const chartCardHtml = eqs._renderChartCardHtml(sym, isIndex, isIndex
+      ? { open: idxSnap?.open, low: idxSnap?.low, high: idxSnap?.high, yearHigh: idxSnap?.yearHigh, yearLow: idxSnap?.yearLow }
+      : { open: q.open, low: q.low, high: q.high, yearHigh: q.yearHigh, yearLow: q.yearLow });
+    const modeSwitchHtml = eqs._modeSwitchHtml();
+
+    dashboard.innerHTML = `<div class="market-header-grid" data-fno-home-tabs="true" data-fno-cash-only="true" data-fno-cash-symbol="${_fnoHomeEscape(sym)}" data-fno-tab="${_fnoHomeEscape(tab)}" data-fno-subctx="${_fnoHomeEscape(subctx)}" data-eqs-chart-layout="${chartLayout}">
+      <div class="topbar-marketline">${modeSwitchHtml}${tickerHtml}
+        <div class="expiry-strip topbar-feed-update">
+          <div class="expiry-pill"><span class="expiry-pill-label">Feed</span><span class="feed-status-pill" data-status="polling">${isIndex ? 'NSE INDEX' : 'CASH EQ'}</span></div>
+          <div class="expiry-pill"><span class="expiry-pill-label">Updated</span><span class="expiry-pill-val time-val">${_fnoHomeEscape(updatedLabel)}</span></div>
+        </div>
+      </div>
+      <div class="market-header-instrument-row">
+        <div id="sec-topbar" class="top-bar equity-topbar">
+          <div class="topbar-primary">
+            <div class="topbar-instrument-grid">
+              <div class="instrument-picker-stack">
+                <div class="active-symbol-pill" title="${_fnoHomeEscape(companyLabel)}">
+                  <select id="eqs-symbol-select" class="symbol symbol-select" aria-label="Select equity stock or index" onchange="window.equityStockView?.select(this.value)">${symbolSelectOptions}</select>
+                  <span class="symbol-name">${_fnoHomeEscape(companyLabel)}</span>
+                </div>
+              </div>
+              <span class="spot-block">${spotBlockInner}</span>
+              <div id="fno-symbol-tags" class="eqs-tags fno-symbol-tags"${tagsHtml ? '' : ' hidden'}>${tagsHtml}</div>
+              <div class="commodity-inventory-slot"></div>
+            </div>
+          </div>
+        </div>
+        ${eqs.lastError ? `<div class="eqs-error">${_fnoHomeEscape(eqs.lastError)}</div>` : ''}
+        <div id="fno-home-tabs-row" class="eqs-tabs-row fno-home-tabs-row">
+          <div class="eqs-tabs" role="tablist" aria-label="Equity analysis section">
+            <button type="button" role="tab" data-fno-tab="overview" class="${tab === 'overview' ? 'active' : ''}" aria-selected="${tab === 'overview'}" onclick="window.equityStockView?.setTab('overview')">Overview</button>
+            <button type="button" role="tab" data-fno-tab="technical" class="${tab === 'technical' ? 'active' : ''}" aria-selected="${tab === 'technical'}" onclick="window.equityStockView?.setTab('technical')">Technical</button>
+            <button type="button" role="tab" data-fno-tab="financials" class="${tab === 'financials' ? 'active' : ''}" aria-selected="${tab === 'financials'}" onclick="window.equityStockView?.setTab('financials')">Financials</button>
+          </div>
+          <div id="fno-tab-subcontext" class="eqs-tab-subcontext" role="navigation" aria-label="Equity section sub-context">${subctxHtml}</div>
+        </div>
+        <div id="eqs-overview-hero-slot" class="eqs-overview-hero-slot"${tab !== 'overview' ? ' hidden' : ''}>${chartCardHtml}</div>
+        <div id="fno-equity-metrics-slot" class="fno-equity-metrics-slot"${metricsHtml && tab === 'overview' ? '' : ' hidden'}>${metricsHtml}</div>
+      </div>
+      <div id="eqs-news-slot"${tab !== 'overview' ? ' hidden' : ''}></div>
+      <div id="fno-breadth-slot" class="fno-breadth-slot"${tab !== 'overview' ? ' hidden' : ''}></div>
+      <div id="fno-financials-slot" class="fno-financials-slot"${tab !== 'financials' ? ' hidden' : ''}></div>
+      <section id="home-technical-analysis" class="home-technical-analysis" aria-label="Technical Analysis"${tab !== 'technical' ? ' hidden' : ''}></section>
+    </div>`;
+
+    const grid = dashboard.querySelector('.market-header-grid');
+    if (newsCard) {
+      const nSlot = grid?.querySelector('#eqs-news-slot');
+      if (nSlot) { newsCard.hidden = false; nSlot.appendChild(newsCard); eqs._parkedNewsCard = null; }
+    }
+    if (breadthPanel) {
+      const bSlot = grid?.querySelector('#fno-breadth-slot');
+      if (bSlot) { breadthPanel.hidden = false; bSlot.appendChild(breadthPanel); eqs._parkedBreadthPanel = null; }
+    } else if (window.marketBreadth?.placePanel) {
+      window.marketBreadth.placePanel(dashboard);
+    }
+    if (techHost) {
+      const tSlot = grid?.querySelector('#home-technical-analysis');
+      if (tSlot && tSlot !== techHost) {
+        tSlot.replaceWith(techHost);
+        techHost.hidden = tab !== 'technical';
+        eqs._parkedTechHost = null;
+      }
+    }
+    if (subctx === 'heatmap') {
+      const hm = grid?.querySelector('#fno-breadth-slot .mb-heatmap-details');
+      if (hm && hm.tagName === 'DETAILS') hm.open = true;
+    } else if (subctx === 'matrix') {
+      const mx = grid?.querySelector('#home-technical-analysis .ta-matrix-details');
+      if (mx && mx.tagName === 'DETAILS') mx.open = true;
+    }
+    if (tab === 'financials') {
+      const finSlot = grid?.querySelector('#fno-financials-slot');
+      if (finSlot) {
+        if (isIndex) {
+          finSlot.innerHTML = '<div class="eqf-empty">Financial statements are available for individual stocks. Select a stock (e.g. RELIANCE, MOTHERSON, TCS).</div>';
+        } else if (window.equityFinancialsView?.lastSymbol === sym && window.equityFinancialsView?.cache?.has(sym)) {
+          window.equityFinancialsView.lastContainerId = 'fno-financials-slot';
+          window.equityFinancialsView.render(finSlot, window.equityFinancialsView.cache.get(sym));
+        } else {
+          window.equityFinancialsView?.load(sym, false, finSlot);
+        }
+      }
+    } else if (tab === 'technical' && window.syncHomeTechnicalAnalysis) {
+      window.syncHomeTechnicalAnalysis({ symbol: sym });
+    } else if (tab === 'overview') {
+      eqs._loadEquityChart(sym);
+      if (subctx === 'chart' && eqs.chartTwoCol) eqs._loadEquitySecondaryChart(sym);
+    }
+    return true;
   }
 
   _isCommodityMode() {
@@ -276,13 +530,17 @@ class FnoHomeView {
   _getSubContextItems(tab = this.activeTab, symbol = this.symbol) {
     if (tab === 'market') {
       const isCommodity = this._isCommodityMode();
-      return [
+      const items = [
         { key: 'pulse', label: 'Market Pulse', target: isCommodity ? 'commodity-market-pulse-section' : 'zone-structure' },
         { key: 'snapshot', label: 'Option Snapshot', target: isCommodity ? 'commodity-option-chain' : 'zone-market-snapshot' },
-        { key: 'option-chain', label: 'Option Chain ↗', action: 'option-chain', sepBefore: true },
-        { key: 'oi-flow', label: 'OI Flow ↗', action: 'oi-flow' },
-        { key: 'greeks', label: 'Greeks / GEX ↗', action: 'greeks' },
       ];
+      if (!isCommodity) {
+        items.push(
+          { key: 'breadth', label: 'Market Breadth', target: 'fno-breadth-slot' },
+          { key: 'heatmap', label: 'Sectoral Heatmap', target: 'fno-breadth-slot' },
+        );
+      }
+      return items;
     }
     if (tab === 'analytics') {
       return [
@@ -324,7 +582,7 @@ class FnoHomeView {
   _getActiveSubContext(tab = this.activeTab, symbol = this.symbol) {
     if (tab === 'market') {
       const seg = String(typeof app !== 'undefined' && app.ui ? app.ui.marketSegment : '').trim().toLowerCase();
-      return seg === 'pulse' || seg === 'snapshot' ? seg : 'snapshot';
+      return ['pulse', 'snapshot', 'breadth', 'heatmap'].includes(seg) ? seg : '';
     }
     if (tab === 'analytics') {
       const seg = String(typeof app !== 'undefined' && app.ui ? app.ui.analyticsSegment : '').trim().toLowerCase();
@@ -343,38 +601,15 @@ class FnoHomeView {
     const active = this._getActiveSubContext(tab, symbol);
     const isWorkspaceCtx = tab === 'market' || tab === 'analytics';
     return items.map((item) => {
-      const sep = item.sepBefore ? '<span class="eqs-subctx-sep" aria-hidden="true"></span>' : '';
       if (item.disabled) {
-        return `${sep}<span class="eqs-subctx-note">${_fnoHomeEscape(item.label)}</span>`;
+        return `<span class="eqs-subctx-note">${_fnoHomeEscape(item.label)}</span>`;
       }
-      const isActive = !item.action && item.key === active;
-      const handler = item.action
-        ? `window.fnoHomeView?.openMarketTool('${_fnoHomeEscape(item.action)}')`
-        : isWorkspaceCtx
-          ? `window.fnoHomeView?.selectWorkspaceSubContext('${_fnoHomeEscape(tab)}',this.dataset.fnoSubctxKey)`
-          : `window.fnoHomeView?.toggleSubContext(this.dataset.fnoSubctxKey)`;
-      const pressedAttr = item.action ? '' : ` aria-pressed="${isActive}"`;
-      return `${sep}<button type="button" class="eqs-subctx-pill${isActive ? ' active' : ''}" data-fno-subctx-key="${_fnoHomeEscape(item.key)}"${pressedAttr} onclick="${handler}">${_fnoHomeEscape(item.label)}</button>`;
+      const isActive = item.key === active;
+      const handler = isWorkspaceCtx
+        ? `window.fnoHomeView?.selectWorkspaceSubContext('${_fnoHomeEscape(tab)}',this.dataset.fnoSubctxKey)`
+        : `window.fnoHomeView?.toggleSubContext(this.dataset.fnoSubctxKey)`;
+      return `<button type="button" class="eqs-subctx-pill${isActive ? ' active' : ''}" data-fno-subctx-key="${_fnoHomeEscape(item.key)}" aria-pressed="${isActive}" onclick="${handler}">${_fnoHomeEscape(item.label)}</button>`;
     }).join('');
-  }
-
-  openMarketTool(action) {
-    if (action === 'option-chain') {
-      if (typeof app !== 'undefined' && app.ui && typeof app.ui.markMarketAction === 'function') {
-        app.ui.markMarketAction('option-chain');
-      }
-      if (typeof openOptionChainModal === 'function') openOptionChainModal();
-    } else if (action === 'oi-flow') {
-      if (typeof app !== 'undefined' && app.ui && typeof app.ui.markMarketAction === 'function') {
-        app.ui.markMarketAction('oi-flow');
-      }
-      if (typeof app !== 'undefined' && app.oiFlow) {
-        app.oiFlow.nativeChartMode = 'chg';
-      }
-      if (typeof openOIDashboardModal === 'function') openOIDashboardModal();
-    } else if (action === 'greeks') {
-      if (typeof openGreeksModal === 'function') openGreeksModal();
-    }
   }
 
   selectWorkspaceSubContext(ctx, key) {
@@ -382,24 +617,36 @@ class FnoHomeView {
     const normalized = String(key || '').trim().toLowerCase();
     const match = this._getSubContextItems(targetCtx, this.symbol).find((item) => item.key === normalized);
     if (!match || !match.target) return;
-    let togglingOffFocus = false;
-    if (targetCtx === 'analytics') {
-      const currentSub = this._getActiveSubContext('analytics', this.symbol);
-      if (normalized === 'simulator' || normalized === 'advanced') {
-        togglingOffFocus = currentSub === normalized;
-        this.analyticsFocus = togglingOffFocus ? '' : normalized;
-      } else {
-        this.analyticsFocus = '';
+    const prevSub = this._getActiveSubContext(targetCtx, this.symbol);
+    if (targetCtx === 'market') {
+      if (prevSub === normalized && typeof app !== 'undefined' && app.ui && typeof app.ui.switchDashboardDestination === 'function') {
+        app.ui.marketSegment = '';
+        app.ui.switchDashboardDestination('market');
+      } else if (normalized === 'breadth' || normalized === 'heatmap') {
+        if (typeof app !== 'undefined' && app.ui) {
+          app.ui.marketSegment = normalized;
+          if (typeof app.ui.switchDashboardDestination === 'function') {
+            app.ui.switchDashboardDestination('market');
+          }
+        }
+        const bSlot = typeof document !== 'undefined' ? document.getElementById('fno-breadth-slot') : null;
+        if (bSlot?.scrollIntoView) bSlot.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else if (typeof window.secJump === 'function') {
+        window.secJump(match.target);
+      } else if (typeof app !== 'undefined' && app.ui && typeof app.ui.secJump === 'function') {
+        app.ui.secJump(match.target);
       }
-    }
-    if (togglingOffFocus) {
       const grid = document.querySelector?.('#dashboard > .market-header-grid');
       if (grid) this._applyState(grid, this.symbol);
       return;
     }
+    if (normalized === 'simulator' || normalized === 'advanced') {
+      this.analyticsFocus = prevSub === normalized ? '' : normalized;
+    } else {
+      this.analyticsFocus = '';
+    }
     if (
-      targetCtx === 'analytics'
-      && this._getActiveSubContext('analytics', this.symbol) === normalized
+      prevSub === normalized
       && typeof app !== 'undefined' && app.ui && typeof app.ui.switchDashboardWorkspace === 'function'
     ) {
       app.ui.switchDashboardWorkspace('overview');
@@ -442,7 +689,6 @@ class FnoHomeView {
   _persist() {
     try {
       localStorage.setItem('dashboard.fnoHomeTab', this.activeTab);
-      localStorage.setItem('dashboard.fnoHomeSubctx', JSON.stringify(this.subContextByTab));
     } catch (_) {}
   }
 
@@ -481,6 +727,29 @@ class FnoHomeView {
     }
     const finSlot = grid.querySelector?.('#fno-financials-slot');
     if (finSlot) finSlot.hidden = isCommodity || tab !== 'financials';
+    const breadthSlot = typeof document !== 'undefined' ? document.getElementById('fno-breadth-slot') : null;
+    if (breadthSlot && grid.dataset?.fnoCashOnly !== 'true') {
+      const marketSub = activeCtx === 'market' ? activeSub : '';
+      const showBreadth = !isCommodity
+        && activeCtx === 'market'
+        && (!marketSub || marketSub === 'breadth' || marketSub === 'heatmap');
+      breadthSlot.hidden = !showBreadth;
+      if (breadthSlot.dataset) {
+        if (marketSub === 'breadth' || marketSub === 'heatmap') {
+          breadthSlot.dataset.breadthFilter = marketSub;
+        } else {
+          delete breadthSlot.dataset.breadthFilter;
+        }
+      }
+      if (showBreadth && window.marketBreadth?.syncVisibility) {
+        window.marketBreadth.syncVisibility();
+      }
+      if (showBreadth && marketSub === 'heatmap') {
+        const hm = breadthSlot.querySelector?.('.mb-heatmap-details');
+        if (hm && hm.tagName === 'DETAILS') hm.open = true;
+      }
+    }
+    this.patchEquityMetrics(sym);
     if (tab === 'technical' && activeSub === 'matrix') {
       const details = grid.querySelector?.('#home-technical-analysis .ta-matrix-details');
       if (details && details.tagName === 'DETAILS') details.open = true;
@@ -549,6 +818,13 @@ class FnoHomeView {
 
   openDestination(dest) {
     const target = dest === 'market' ? 'market' : 'analytics';
+    // Always open Market / Analytics with full subcontext until a pill is clicked.
+    if (target === 'market' && typeof app !== 'undefined' && app.ui) {
+      app.ui.marketSegment = '';
+    } else if (target === 'analytics') {
+      this.analyticsFocus = '';
+      if (typeof app !== 'undefined' && app.ui) app.ui.analyticsSegment = 'overview';
+    }
     if (typeof window.desktopPrimaryNav === 'function') {
       window.desktopPrimaryNav(target);
     } else if (typeof window.switchDashboardDestination === 'function') {
@@ -561,6 +837,8 @@ class FnoHomeView {
   setTab(tab) {
     const next = this._effectiveTab(tab);
     this.activeTab = next;
+    // Entering a context always shows its full subcontext until a pill is clicked.
+    this.subContextByTab[next] = '';
     this._persist();
     const dest = typeof document !== 'undefined' ? (document.body?.dataset?.dashboardDestination || 'home') : 'home';
     if (dest !== 'home' && typeof window.desktopPrimaryNav === 'function') {
@@ -608,6 +886,12 @@ ChainView.prototype.renderMarketHeaderHtml = function(d, isBear = isBearBias(d),
   const finSlotHtml = fnoTabs && mode === 'equity'
     ? `<div id="fno-financials-slot" class="fno-financials-slot"${fnoTab !== 'financials' ? ' hidden' : ''}></div>`
     : '';
+  const metricsHtml = fnoTabs && mode === 'equity' && fnoTab === 'overview'
+    ? fnoTabs.renderEquityMetricsHtml(d?.symbol)
+    : '';
+  const metricsSlotHtml = fnoTabs && mode === 'equity'
+    ? `<div id="fno-equity-metrics-slot" class="fno-equity-metrics-slot"${metricsHtml ? '' : ' hidden'}>${metricsHtml}</div>`
+    : '';
   return `<div class="market-header-grid"${gridAttrs}>
     ${tickerLine ? tickerLine.outerHTML : ''}
     <div class="market-header-instrument-row">
@@ -616,6 +900,7 @@ ChainView.prototype.renderMarketHeaderHtml = function(d, isBear = isBearBias(d),
       <div id="decision-detail-dock" class="market-bottom-detail"></div>
       ${tabsRowHtml}
       <div id="decision-overview-dock">${decisionParts.overviewHtml}</div>
+      ${metricsSlotHtml}
       <div id="decision-strategy-dock">${decisionParts.strategyHtml}</div>
       <div id="decision-confirmation-dock">${decisionParts.confirmationHtml || ''}</div>
       <div id="decision-short-horizon-dock">${decisionParts.supportingHtml || decisionParts.shortHorizonHtml || ''}</div>
@@ -952,7 +1237,7 @@ ChainView.prototype.refreshDecisionBoxGuarded = function(d) {
   // has focus or is being activated by a pointer or keyboard.
   const detailInteractionActive = detailNode && (
     detailNode.contains(document.activeElement) ||
-    detailNode.querySelector('summary:hover, summary:focus-within, .dd-strategy-jump:hover, .dd-sig-list:hover')
+    detailNode.querySelector('summary:hover, summary:focus-within, .dd-strategy-jump:hover, .dd-sig-list:hover, .dd-sig-review-btn:hover, .dd-sig-review-btn:focus-visible, .dd-sig-review-btn:active')
   );
   const prevSigList = detailNode?.querySelector?.('.dd-sig-list');
   const prevSigListScrollTop = prevSigList?.scrollTop || 0;
@@ -988,6 +1273,10 @@ ChainView.prototype.refreshDecisionBoxGuarded = function(d) {
     if (riskPlanDock) riskPlanDock.replaceChildren(...(freshRiskPlan ? [freshRiskPlan] : []));
     window.ptPlaceDecisionRiskPlanForDestination?.();
   }
+  if (typeof this._bindDecisionDetailGuard === 'function') this._bindDecisionDetailGuard();
+  if (typeof app !== 'undefined' && app.modal && typeof app.modal.notifySignalHistoryUpdate === 'function') {
+    app.modal.notifySignalHistoryUpdate();
+  }
   if (detailDock && freshDetail && !detailInteractionActive) {
     const liveDetail = (detailNode && detailNode.isConnected)
       ? detailNode
@@ -1001,6 +1290,7 @@ ChainView.prototype.refreshDecisionBoxGuarded = function(d) {
       const hasNewSignal = Boolean(freshSeq && freshSeq !== prevLatestSignalSeq);
       freshSigList.scrollTop = hasNewSignal ? 0 : prevSigListScrollTop;
     }
+    if (typeof this._bindDecisionDetailGuard === 'function') this._bindDecisionDetailGuard();
   }
 };
 
@@ -1075,6 +1365,42 @@ ChainView.prototype._bindDecisionDetailGuard = function() {
       } else if (e.key === 'Escape') {
         historyWrap.classList.remove('history-open');
         syncHistoryExpanded();
+      }
+    });
+  }
+
+  if (typeof document.addEventListener === 'function' && !ChainView._signalReviewDelegated) {
+    ChainView._signalReviewDelegated = true;
+    document.addEventListener('click', (e) => {
+      const reviewBtn = e.target?.closest?.('#decision-detail-card .dd-sig-review-btn');
+      if (reviewBtn) {
+        e.stopPropagation();
+        if (typeof window.openSignalHistoryModal === 'function') window.openSignalHistoryModal();
+        return;
+      }
+      const row = e.target?.closest?.('#decision-detail-card .dd-sig');
+      if (row) {
+        e.stopPropagation();
+        if (typeof window.openSignalHistoryModal === 'function') {
+          window.openSignalHistoryModal({
+            slotKey: row.dataset?.signalSlot || '',
+            signalId: row.dataset?.signalId || '',
+          });
+        }
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' && e.key !== ' ') return;
+      const row = e.target?.closest?.('#decision-detail-card .dd-sig');
+      if (row) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof window.openSignalHistoryModal === 'function') {
+          window.openSignalHistoryModal({
+            slotKey: row.dataset?.signalSlot || '',
+            signalId: row.dataset?.signalId || '',
+          });
+        }
       }
     });
   }
@@ -1387,8 +1713,10 @@ ChainView.prototype.buildAnalyticsWorkspacesHtml = function(d, options = {}) {
   const visibleWorkspaces = options.visibleWorkspaces instanceof Set
     ? options.visibleWorkspaces
     : new Set(
-      (typeof app !== 'undefined' && app.ui && app.ui.dashboardDestination === 'analytics' && activeAnalyticsSegment !== 'overview')
-        ? [activeAnalyticsSegment]
+      (typeof app !== 'undefined' && app.ui && app.ui.dashboardDestination === 'analytics')
+        ? (activeAnalyticsSegment && activeAnalyticsSegment !== 'overview'
+          ? [activeAnalyticsSegment]
+          : ['flow', 'institutional', 'advanced', 'validation'])
         : []
     );
   const workspaceVisible = id => visibleWorkspaces.has(id);
@@ -1514,7 +1842,7 @@ ChainView.prototype.renderDashboard = function(d) {
   const activeWorkspace = app.ui.dashboardWorkspace || 'positioning';
   const activeDestination = app.ui.dashboardDestination || 'home';
   const activeAnalyticsSegment = app.ui.analyticsSegment || 'overview';
-  const activeMarketSegment = app.ui.marketSegment || 'snapshot';
+  const activeMarketSegment = app.ui.marketSegment || '';
 
   // Primary desktop destinations group the existing analytical workspaces.
   // No analytics are duplicated or recomputed here.
@@ -1522,12 +1850,14 @@ ChainView.prototype.renderDashboard = function(d) {
     activeDestination === 'market'
       ? ['positioning']
       : activeDestination === 'analytics'
-        ? (activeAnalyticsSegment === 'overview' ? [] : [activeAnalyticsSegment])
+        ? (activeAnalyticsSegment === 'overview'
+          ? ['flow', 'institutional', 'advanced', 'validation']
+          : [activeAnalyticsSegment])
         : []
   );
 
   const workspaceVisible = id => visibleWorkspaces.has(id);
-  const marketSegmentVisible = id => activeDestination === 'market' && activeMarketSegment === id;
+  const marketSegmentVisible = id => activeDestination === 'market' && (!activeMarketSegment || activeMarketSegment === id);
 
   // Workspace navigation belongs to the persistent product rail.
   // The old in-content workspace tab strip has been retired.
@@ -1583,6 +1913,14 @@ ChainView.prototype.renderDashboard = function(d) {
   // box. Open Interest changes remain available from the OI Flow research
   // action above and its dedicated native chart modal.
   h += '<div id="chain-anchor"></div>';
+  if ((window.dashboardInstrumentMode || 'equity') === 'equity') {
+    const breadthSlotVisible = activeDestination === 'market'
+      && (!activeMarketSegment || activeMarketSegment === 'overview' || activeMarketSegment === 'breadth' || activeMarketSegment === 'heatmap');
+    const breadthFilterAttr = (activeMarketSegment === 'breadth' || activeMarketSegment === 'heatmap')
+      ? ` data-breadth-filter="${activeMarketSegment}"`
+      : '';
+    h += `<div id="fno-breadth-slot" class="market-segment-content fno-breadth-slot" data-market-segment="breadth"${breadthFilterAttr}${breadthSlotVisible ? '' : ' hidden'}></div>`;
+  }
 
   // NOTE: the old always-visible #sec-iv "IV Surface" alerts section, and
   // the Tier-3 "IV vs HV / Skew" collapsible it later merged into, are

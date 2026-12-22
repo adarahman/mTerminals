@@ -288,6 +288,15 @@ class MarketBreadthApi:
                 for sector, drivers in executor.map(_load_drivers, targets):
                     sector["drivers"] = drivers
 
+        seen_all: set[str] = set()
+        all_indices: list[dict[str, Any]] = []
+        for row in records:
+            key = str(row.get("index") or "").strip().upper()
+            if not key or key in seen_all:
+                continue
+            seen_all.add(key)
+            all_indices.append(_format_index_row(row))
+
         return {
             "source": "NSE",
             "updatedAt": time.time(),
@@ -296,6 +305,7 @@ class MarketBreadthApi:
             "benchmarks": benchmarks,
             "derivativeIndices": derivative_indices,
             "sectors": sectors,
+            "allIndices": all_indices,
             "topRising": top_rising,
             "topDeclining": top_declining,
         }

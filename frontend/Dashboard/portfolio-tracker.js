@@ -38,10 +38,13 @@ function ptMountPortfolioPanel(){
         <div class="pt-portfolio-header">
           <div id="trade-context-actions" class="trade-context-actions"></div>
           <div class="pt-view-tabs" role="tablist" aria-label="Portfolio data source">
-            <button type="button" id="pt-view-tab-live" class="pt-view-tab active" role="tab" aria-selected="true" aria-controls="pt-view-live" tabindex="0" onclick="ptSetPortfolioView('live')">Broker account</button>
-            <button type="button" id="pt-view-tab-paper" class="pt-view-tab" role="tab" aria-selected="false" aria-controls="pt-view-paper" tabindex="-1" onclick="ptSetPortfolioView('paper')">Paper book</button>
+            <button type="button" id="pt-view-tab-live" class="pt-view-tab active" role="tab" aria-selected="true" aria-controls="pt-view-live" tabindex="0" onclick="ptSetPortfolioView('live')">Positions · Orders · Trades</button>
+            <button type="button" id="pt-view-tab-holdings" class="pt-view-tab" role="tab" aria-selected="false" aria-controls="pt-view-holdings" tabindex="-1" onclick="ptSetPortfolioView('holdings')">Demat Holdings</button>
+            <button type="button" id="pt-view-tab-paper" class="pt-view-tab" role="tab" aria-selected="false" aria-controls="pt-view-paper" tabindex="-1" onclick="ptSetPortfolioView('paper')">Paper Book</button>
             <span class="pt-tab-account">
-              <span class="pt-broker-badge" id="pt-live-broker-name">Broker</span>
+              <select id="pt-live-broker-select" class="pt-broker-badge" aria-label="Select broker account to explore" title="Explore account funds, positions, and orders per broker (read-only for non-primary brokers)" onchange="ptSelectAccountBroker(this.value)" style="cursor:pointer;padding-right:6px"></select>
+              <span class="pt-broker-badge" id="pt-live-broker-name" hidden>Broker</span>
+              <span class="pt-account-code" id="pt-live-readonly-badge" hidden title="Viewing a non-primary broker account — Exit, Cancel, and Modify stay locked to your EXECUTION_BROKER." style="color:var(--warn,#f59e0b);font-weight:700">READ-ONLY</span>
               <span class="pt-account-code" id="pt-live-client-code"></span>
             </span>
           </div>
@@ -52,7 +55,7 @@ function ptMountPortfolioPanel(){
         <div class="pt-portfolio-main">
     <div id="pt-view-live" role="tabpanel" aria-labelledby="pt-view-tab-live" tabindex="0">
       <div class="pt-section pt-simulation-note">
-        <strong>BROKER ACCOUNT DATA</strong> — positions, orders and trades come from your connected broker. Charges are estimated statutory rates. Order execution mode is set separately in Order Entry.
+        <strong>LIVE POSITIONS, ORDERS &amp; TRADES</strong> — fetched from the broker selected above. Charges are estimated statutory rates. Order execution mode is set separately in Order Entry.
       </div>
       <details id="pt-live-sec-positions" class="pt-section pt-collapsible" open>
         <summary class="pt-details-summary">
@@ -138,6 +141,30 @@ function ptMountPortfolioPanel(){
         </div>
       </details>
     </div>
+    <div id="pt-view-holdings" role="tabpanel" aria-labelledby="pt-view-tab-holdings" tabindex="0" hidden>
+      <div class="pt-section pt-simulation-note">
+        <strong>DEMAT HOLDINGS</strong> — equity delivery holdings for the broker selected in the header dropdown. Read-only snapshot; switches automatically with your broker selection.
+      </div>
+      <div class="pt-section">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:8px;">
+          <span style="font-size:12px;font-weight:700;color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.05em;">Holdings</span>
+          <span style="display:inline-flex;gap:10px;align-items:center;flex-wrap:wrap;">
+            <span class="pt-section-count">Count <b id="pt-holdings-count-header">—</b></span>
+            <span class="pt-section-count">Invested <b id="pt-holdings-invested-header">—</b></span>
+            <span class="pt-section-count">Current <b id="pt-holdings-current-header">—</b></span>
+            <span class="pt-section-count">P&amp;L <b id="pt-holdings-pnl-header">—</b></span>
+            <span class="pt-section-count">Day <b id="pt-holdings-day-header">—</b></span>
+            <button type="button" onclick="ptRefreshBrokerHoldings()" title="Reload demat holdings"
+              style="font-size:11px;font-weight:700;padding:3px 9px;border:none;border-radius:4px;background:var(--bg-2,#555);color:var(--text-primary,#fff);border:1px solid var(--border,#333);cursor:pointer;">Refresh</button>
+          </span>
+        </div>
+        <div class="pt-table-scroll">
+        <table id="pt-holdings-table" class="pt-table"><thead><tr>
+          <th>Symbol</th><th>ISIN</th><th>Qty</th><th>T1</th><th>Pledged</th><th>Avg price</th><th>LTP</th><th>Invested</th><th>Current</th><th>P&amp;L</th><th>P&amp;L %</th>
+        </tr></thead><tbody><tr><td colspan="11" style="text-align:center;opacity:.5">Open Demat holdings tab to load</td></tr></tbody></table>
+        </div>
+      </div>
+    </div>
     <div id="pt-view-paper" role="tabpanel" aria-labelledby="pt-view-tab-paper" tabindex="0" hidden>
     <div class="pt-section pt-simulation-note" id="pt-portfolio-source-note">
       <strong>PAPER BOOK · SIMULATION ONLY</strong> — fills are not exchange confirmations. MARKET fills use the backend's latest live tick; LIMIT fills use the live tick that crosses the limit. Order execution mode is set separately in Order Entry.
@@ -184,9 +211,10 @@ function ptMountPortfolioPanel(){
             <div id="pt-ctx-live" class="pt-ctx-pane">
               <section class="focus-context-card pt-account-margin-card">
                 <div class="focus-context-head">
-                  <div><span class="focus-context-label">Account &amp; Margin</span></div>
+                  <div><span class="focus-context-label">Account Profile &amp; Margin</span></div>
                   <button type="button" class="pt-ctx-refresh" onclick="ptRefreshLiveView()" title="Reload account, positions, orders and trades">Refresh</button>
                 </div>
+                <div class="pt-account-profile" id="pt-live-profile"></div>
                 <div class="pt-account-funds" id="pt-live-funds"><span style="opacity:.5">Loading account…</span></div>
               </section>
             </div>
@@ -774,22 +802,31 @@ async function ptImportBrokerTrades(){
 window.ptImportBrokerTrades = ptImportBrokerTrades;
 
 function ptSetPortfolioView(mode){
-  _ptPortfolioView = mode === 'paper' ? 'paper' : 'live';
+  _ptPortfolioView = mode === 'paper' ? 'paper' : (mode === 'holdings' ? 'holdings' : 'live');
   const livePane = $i('pt-view-live');
+  const holdingsPane = $i('pt-view-holdings');
   const paperPane = $i('pt-view-paper');
   const liveTab = $i('pt-view-tab-live');
+  const holdingsTab = $i('pt-view-tab-holdings');
   const paperTab = $i('pt-view-tab-paper');
   const liveCtx = $i('pt-ctx-live');
   const paperCtx = $i('pt-ctx-paper');
   if(livePane) livePane.hidden = _ptPortfolioView !== 'live';
+  if(holdingsPane) holdingsPane.hidden = _ptPortfolioView !== 'holdings';
   if(paperPane) paperPane.hidden = _ptPortfolioView !== 'paper';
-  if(liveCtx) liveCtx.hidden = _ptPortfolioView !== 'live';
+  if(liveCtx) liveCtx.hidden = _ptPortfolioView === 'paper';
   if(paperCtx) paperCtx.hidden = _ptPortfolioView !== 'paper';
   if(liveTab) liveTab.classList.toggle('active', _ptPortfolioView === 'live');
+  if(holdingsTab) holdingsTab.classList.toggle('active', _ptPortfolioView === 'holdings');
   if(paperTab) paperTab.classList.toggle('active', _ptPortfolioView === 'paper');
   if(liveTab){ liveTab.setAttribute('aria-selected', String(_ptPortfolioView === 'live')); liveTab.tabIndex = _ptPortfolioView === 'live' ? 0 : -1; }
+  if(holdingsTab){ holdingsTab.setAttribute('aria-selected', String(_ptPortfolioView === 'holdings')); holdingsTab.tabIndex = _ptPortfolioView === 'holdings' ? 0 : -1; }
   if(paperTab){ paperTab.setAttribute('aria-selected', String(_ptPortfolioView === 'paper')); paperTab.tabIndex = _ptPortfolioView === 'paper' ? 0 : -1; }
   if(_ptPortfolioView === 'live') ptRefreshLiveView();
+  if(_ptPortfolioView === 'holdings'){
+    ptRefreshBrokerAccount();
+    ptRefreshBrokerHoldings();
+  }
 }
 window.ptSetPortfolioView = ptSetPortfolioView;
 
@@ -835,12 +872,103 @@ window.ptRefreshLiveView = ptRefreshLiveView;
 // Broker identity + live funds/margin (/api/broker/account) — the strip at
 // the top of the Live tab. Auto-refreshes on the same 30s timer as the
 // rest of the live book.
+let _ptSelectedAccountBroker = (function(){
+  try{ return String(sessionStorage.getItem('pt_selected_account_broker') || '').trim().toUpperCase(); }
+  catch(_){ return ''; }
+})();
+let _ptViewingPrimaryBroker = true;
+
+function _ptBrokerQuery(){
+  return _ptSelectedAccountBroker ? ('?broker=' + encodeURIComponent(_ptSelectedAccountBroker)) : '';
+}
+
+function ptSelectAccountBroker(brokerKey){
+  const next = String(brokerKey || '').trim().toUpperCase();
+  _ptSelectedAccountBroker = next;
+  try{
+    if(next) sessionStorage.setItem('pt_selected_account_broker', next);
+    else sessionStorage.removeItem('pt_selected_account_broker');
+  }catch(_){}
+  if(_ptPortfolioView === 'holdings'){
+    ptRefreshBrokerAccount();
+    ptRefreshBrokerHoldings();
+  } else {
+    ptRefreshLiveView();
+  }
+}
+window.ptSelectAccountBroker = ptSelectAccountBroker;
+
+async function ptRefreshBrokerHoldings(){
+  if(!_ptLivePanelOpen()) return;
+  const tbody = $i('pt-holdings-table') && $i('pt-holdings-table').querySelector('tbody');
+  if(!tbody) return;
+  try{
+    const res = await fetch('/api/broker/holdings' + _ptBrokerQuery(), {cache:'no-store'});
+    const data = await res.json();
+    if(!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+    ptRenderBrokerHoldings(data);
+  }catch(e){
+    ['pt-holdings-count-header','pt-holdings-invested-header','pt-holdings-current-header','pt-holdings-pnl-header','pt-holdings-day-header'].forEach(id => {
+      const el = $i(id); if(el){ el.textContent = '—'; el.className = ''; }
+    });
+    setHtmlIfChanged(tbody, '<tr><td colspan="11" style="text-align:center;color:var(--neg,#e74c3c)">'
+      +ptEscAttr('Holdings unavailable: ' + (e && e.message || e))+'</td></tr>');
+  }
+}
+window.ptRefreshBrokerHoldings = ptRefreshBrokerHoldings;
+
+function ptRenderBrokerHoldings(data){
+  const rows = Array.isArray(data && data.holdings) ? data.holdings : [];
+  const cntEl = $i('pt-holdings-count-header');
+  const invEl = $i('pt-holdings-invested-header');
+  const curEl = $i('pt-holdings-current-header');
+  const pnlEl = $i('pt-holdings-pnl-header');
+  const dayEl = $i('pt-holdings-day-header');
+  if(cntEl) cntEl.textContent = String(rows.length);
+  if(invEl) invEl.textContent = data.invested_total == null ? '—' : ptFmtN(data.invested_total, 2);
+  if(curEl) curEl.textContent = data.current_total == null ? '—' : ptFmtN(data.current_total, 2);
+  if(pnlEl){
+    const pct = data.pnl_pct == null ? '' : (' (' + (data.pnl_pct >= 0 ? '+' : '') + ptFmtN(data.pnl_pct, 2) + '%)');
+    pnlEl.textContent = data.pnl_total == null ? '—' : (ptFmtN(data.pnl_total, 2) + pct);
+    pnlEl.className = data.pnl_total == null ? '' : (data.pnl_total >= 0 ? 'pt-pos' : 'pt-neg');
+  }
+  if(dayEl){
+    dayEl.textContent = data.day_pnl_total == null ? '—' : ptFmtN(data.day_pnl_total, 2);
+    dayEl.className = data.day_pnl_total == null ? '' : (data.day_pnl_total >= 0 ? 'pt-pos' : 'pt-neg');
+  }
+  const tbody = $i('pt-holdings-table') && $i('pt-holdings-table').querySelector('tbody');
+  if(!tbody) return;
+  if(!rows.length){
+    setHtmlIfChanged(tbody, '<tr><td colspan="11" style="text-align:center;opacity:.5">No demat holdings</td></tr>');
+    return;
+  }
+  const html = rows.map(h => {
+    const pCls = h.pnl == null ? '' : (h.pnl >= 0 ? 'pt-pos' : 'pt-neg');
+    const sym = h.symbol + (h.exchange ? ' · ' + h.exchange : '');
+    return '<tr>'
+      + '<td style="font-weight:700">' + ptEscAttr(sym) + '</td>'
+      + '<td style="opacity:.75;font-size:10px">' + ptEscAttr(h.isin || '—') + '</td>'
+      + '<td>' + ptFmtN(h.qty, 0) + '</td>'
+      + '<td>' + (h.t1_qty ? ptFmtN(h.t1_qty, 0) : '—') + '</td>'
+      + '<td>' + (h.pledged_qty ? ptFmtN(h.pledged_qty, 0) : '—') + '</td>'
+      + '<td>' + (h.avg_price == null ? '—' : ptFmtN(h.avg_price, 2)) + '</td>'
+      + '<td>' + (h.ltp == null ? '—' : ptFmtN(h.ltp, 2)) + '</td>'
+      + '<td>' + (h.invested == null ? '—' : ptFmtN(h.invested, 2)) + '</td>'
+      + '<td>' + (h.current_value == null ? '—' : ptFmtN(h.current_value, 2)) + '</td>'
+      + '<td class="' + pCls + '">' + (h.pnl == null ? '—' : ptFmtN(h.pnl, 2)) + '</td>'
+      + '<td class="' + pCls + '">' + (h.pnl_pct == null ? '—' : ((h.pnl_pct >= 0 ? '+' : '') + ptFmtN(h.pnl_pct, 2) + '%')) + '</td>'
+      + '</tr>';
+  }).join('');
+  setHtmlIfChanged(tbody, html);
+}
+window.ptRenderBrokerHoldings = ptRenderBrokerHoldings;
+
 async function ptRefreshBrokerAccount(){
   if(!_ptLivePanelOpen()) return;
   const fundsEl = $i('pt-live-funds');
   if(!fundsEl) return;
   try{
-    const res = await fetch('/api/broker/account', {cache:'no-store'});
+    const res = await fetch('/api/broker/account' + _ptBrokerQuery(), {cache:'no-store'});
     const data = await res.json();
     if(!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
     ptRenderBrokerAccount(data);
@@ -858,12 +986,53 @@ function _ptFundChip(label, value, cls, title){
 
 function ptRenderBrokerAccount(data){
   const resolvedLabel = String(data.broker_label || data.broker || 'Broker');
+  _ptViewingPrimaryBroker = data.is_primary !== false;
   if(typeof ptSetActiveBrokerLabel === 'function') ptSetActiveBrokerLabel(resolvedLabel);
   if(data.charge_rates && typeof ptSyncChargeRates === 'function') ptSyncChargeRates(data.charge_rates);
+  const selectEl = $i('pt-live-broker-select');
   const nameEl = $i('pt-live-broker-name');
-  if(nameEl) nameEl.textContent = resolvedLabel;
+  if(selectEl && Array.isArray(data.available_brokers) && data.available_brokers.length){
+    selectEl.hidden = false;
+    if(nameEl) nameEl.hidden = true;
+    const activeVal = String(data.broker || '').toUpperCase();
+    const sig = data.available_brokers.map(b => `${b.id}:${b.primary ? 1 : 0}:${b.configured ? 1 : 0}`).join('|');
+    if(selectEl.dataset.sig !== sig){
+      selectEl.replaceChildren();
+      data.available_brokers.forEach(b => {
+        const suffix = b.primary ? ' (Orders)' : (b.configured ? '' : ' (No key)');
+        selectEl.appendChild(new Option(`${b.label || b.id}${suffix}`, b.id));
+      });
+      selectEl.dataset.sig = sig;
+    }
+    if(document.activeElement !== selectEl && activeVal) selectEl.value = activeVal;
+  } else {
+    if(selectEl) selectEl.hidden = true;
+    if(nameEl){ nameEl.hidden = false; nameEl.textContent = resolvedLabel; }
+  }
+  const roEl = $i('pt-live-readonly-badge');
+  if(roEl) roEl.hidden = _ptViewingPrimaryBroker;
   const codeEl = $i('pt-live-client-code');
   if(codeEl) codeEl.textContent = data.client_code ? ('A/C ' + data.client_code) : '';
+  const profileEl = $i('pt-live-profile');
+  if(profileEl){
+    const p = data.profile || {};
+    const rows = [];
+    const addRow = (lbl, val) => {
+      if(val != null && String(val).trim() !== ''){
+        rows.push('<div class="pt-profile-row"><span>'+ptEscAttr(lbl)+'</span><b>'+ptEscAttr(String(val))+'</b></div>');
+      }
+    };
+    addRow('Broker', resolvedLabel);
+    addRow('Access', _ptViewingPrimaryBroker ? 'Primary (Orders)' : 'Read-only view');
+    addRow('Client ID', p.client_id || data.client_code);
+    addRow('Name', p.name);
+    addRow('Email', p.email);
+    if(Array.isArray(p.segments) && p.segments.length) addRow('Segments', p.segments.join(', '));
+    if(Array.isArray(p.exchanges) && p.exchanges.length) addRow('Exchanges', p.exchanges.join(', '));
+    if(Array.isArray(p.products) && p.products.length) addRow('Products', p.products.join(', '));
+    if(typeof p.ddpi === 'boolean') addRow('DDPI', p.ddpi ? 'Enabled' : 'Disabled');
+    setHtmlIfChanged(profileEl, rows.join(''));
+  }
   const fundsEl = $i('pt-live-funds');
   if(!fundsEl) return;
   if(data.funds_error){
@@ -898,7 +1067,7 @@ async function ptRefreshBrokerPositions(){
   const tbody = $i('pt-live-positions-table') && $i('pt-live-positions-table').querySelector('tbody');
   if(!tbody) return;
   try{
-    const res = await fetch('/api/broker/positions', {cache:'no-store'});
+    const res = await fetch('/api/broker/positions' + _ptBrokerQuery(), {cache:'no-store'});
     const data = await res.json();
     if(!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
     ptRenderBrokerPositions(data.positions || [], data.realised_total);
@@ -1183,7 +1352,7 @@ function ptRenderBrokerPositions(positions, realisedTotal){
     const sideTxt = closed ? 'CLOSED' : (qty > 0 ? 'LONG' : 'SHORT');
     const c = ptParseContract(p.symbol, p);
     const lotSize = Number(p.lot_size) || ptGetLotSize(c.underlying);
-    const canExit = !closed && !!c.instrumentType && !!c.expiry && Number.isFinite(lotSize)
+    const canExit = _ptViewingPrimaryBroker && !closed && !!c.instrumentType && !!c.expiry && Number.isFinite(lotSize)
       && lotSize > 0 && Math.abs(qty) % lotSize === 0;
     const liveLots = (!closed && Number.isFinite(lotSize) && lotSize > 1 && Math.abs(qty) % lotSize === 0)
       ? Math.abs(qty) / lotSize : null;
@@ -1257,7 +1426,7 @@ async function ptRefreshBrokerOrders(){
   const tbody = $i('pt-live-orders-table') && $i('pt-live-orders-table').querySelector('tbody');
   if(!tbody) return;
   try{
-    const res = await fetch('/api/broker/orders', {cache:'no-store'});
+    const res = await fetch('/api/broker/orders' + _ptBrokerQuery(), {cache:'no-store'});
     const data = await res.json();
     if(!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
     ptRenderBrokerOrders(data.orders || [], !!data.can_manage);
@@ -1480,10 +1649,15 @@ async function ptRefreshBrokerTrades(){
   const tbody = $i('pt-broker-trades-table') && $i('pt-broker-trades-table').querySelector('tbody');
   if(!tbody) return;
   try{
-    const res = await fetch('/api/broker/trades', {cache:'no-store'});
+    const res = await fetch('/api/broker/trades' + _ptBrokerQuery(), {cache:'no-store'});
     const data = await res.json();
     if(!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
     if(data.charge_rates && typeof ptSyncChargeRates === 'function') ptSyncChargeRates(data.charge_rates);
+    if(data.error && !(data.trades || []).length){
+      setHtmlIfChanged(tbody, '<tr><td colspan="7" style="text-align:center;opacity:.6">'
+        +ptEscAttr(data.error)+'</td></tr>');
+      return;
+    }
     ptRenderBrokerTrades(data.trades || []);
   }catch(e){
     setHtmlIfChanged(tbody, '<tr><td colspan="7" style="text-align:center;opacity:.6">'

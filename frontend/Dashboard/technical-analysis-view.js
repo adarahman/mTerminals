@@ -405,8 +405,8 @@
     const showSubContext = options.showSubContext !== undefined
       ? Boolean(options.showSubContext)
       : !Boolean(container.closest?.('#equity-stock-view, .market-header-grid[data-fno-home-tabs="true"]'));
-    let selectedSubCtx = showSubContext
-      ? _taNormalizeSubContext(options.subContext !== undefined ? options.subContext : saved.subContext)
+    let selectedSubCtx = showSubContext && options.subContext !== undefined
+      ? _taNormalizeSubContext(options.subContext)
       : '';
 
     let selectedTf = options.timeframe || savedTf;
@@ -526,7 +526,6 @@
           const key = _taNormalizeSubContext(btn.dataset.taSubctxKey);
           if (!key) return;
           selectedSubCtx = selectedSubCtx === key ? '' : key;
-          _taWritePrefs({ subContext: selectedSubCtx });
           applySubContextToDom(selectedSubCtx);
         });
       });

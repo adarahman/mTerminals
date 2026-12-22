@@ -89,6 +89,17 @@ class LiveOrderTokenResolver:
             # If the shared instrument master is unavailable, retain the
             # existing NFO/BFO resolution path for non-MCX orders.
             pass
+        if instrument_type == "EQ":
+            try:
+                from brokers.smartapi.client import _find_equity_token
+                info = _find_equity_token(symbol)
+                if not info or not info.get("token"):
+                    return None
+                eq_exchange = str(info.get("exchange") or "NSE").upper()
+                tradingsymbol = str(info.get("tradingsymbol") or symbol)
+                return eq_exchange, tradingsymbol, str(info["token"])
+            except Exception:
+                return None
         exchange = "BFO" if symbol in self._bse_symbols else "NFO"
         if instrument_type == "FUT":
             try:

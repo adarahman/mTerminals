@@ -9,11 +9,23 @@ from market.quotes.tick_aggregator import TickAggregator
 from server import runtime_state
 from server.feeds import commodity as commodity_feeds
 from server.feeds import live_updates, resolution
+from server.feeds.groww import (
+    FeedState as GrowwFeedState,
+    start_new_feed as start_groww,
+    stop_feed as stop_groww,
+    switch_existing_feed as switch_groww,
+)
 from server.feeds.kotak import (
     FeedState as KotakFeedState,
     start_new_feed as start_kotak,
     stop_feed as stop_kotak,
     switch_existing_feed as switch_kotak,
+)
+from server.feeds.paytm import (
+    FeedState as PaytmFeedState,
+    start_new_feed as start_paytm,
+    stop_feed as stop_paytm,
+    switch_existing_feed as switch_paytm,
 )
 from server.feeds.shoonya import (
     FeedState as ShoonyaFeedState,
@@ -151,6 +163,68 @@ def _switch_kotak(state, symbol, strikes_around_atm, expiry):
     _subscribe_commodity_async("KOTAK", state, getattr(state, "loop", None))
 
 
+def _start_paytm(state, loop, symbol, strikes_around_atm, expiry):
+    from brokers.paytm.websocket import PaytmTickStream
+
+    start_paytm(
+        state,
+        loop,
+        symbol,
+        strikes_around_atm,
+        expiry,
+        lambda *args: _resolve("PAYTM", *args),
+        TickAggregator,
+        live_updates.paytm,
+        runtime_state.TICK_ACTIVITY_EVENT,
+        PaytmTickStream,
+        threading.Thread,
+        time.sleep,
+        _report,
+    )
+
+
+def _switch_paytm(state, symbol, strikes_around_atm, expiry):
+    switch_paytm(
+        state,
+        symbol,
+        strikes_around_atm,
+        expiry,
+        lambda *args: _resolve("PAYTM", *args),
+        _report,
+    )
+
+
+def _start_groww(state, loop, symbol, strikes_around_atm, expiry):
+    from brokers.groww.websocket import GrowwTickStream
+
+    start_groww(
+        state,
+        loop,
+        symbol,
+        strikes_around_atm,
+        expiry,
+        lambda *args: _resolve("GROWW", *args),
+        TickAggregator,
+        live_updates.groww,
+        runtime_state.TICK_ACTIVITY_EVENT,
+        GrowwTickStream,
+        threading.Thread,
+        time.sleep,
+        _report,
+    )
+
+
+def _switch_groww(state, symbol, strikes_around_atm, expiry):
+    switch_groww(
+        state,
+        symbol,
+        strikes_around_atm,
+        expiry,
+        lambda *args: _resolve("GROWW", *args),
+        _report,
+    )
+
+
 def provider_specs():
     """Return manager specifications for non-SmartAPI providers."""
     def warning(message):
@@ -177,5 +251,19 @@ def provider_specs():
             _start_kotak,
             _switch_kotak,
             lambda state: stop_kotak(state, report=warning),
+        ),
+        (
+            "PAYTM",
+            PaytmFeedState(),
+            _start_paytm,
+            _switch_paytm,
+            lambda state: stop_paytm(state, report=warning),
+        ),
+        (
+            "GROWW",
+            GrowwFeedState(),
+            _start_groww,
+            _switch_groww,
+            lambda state: stop_groww(state, report=warning),
         ),
     )

@@ -21,6 +21,22 @@ def test_index_pairs_extract_tokens_and_group_by_exchange():
     }
 
 
+def test_index_pairs_prefers_provider_indiavix_token():
+    tokens = {
+        "NIFTY": {"exchange": "NSE", "token": "NSE_INDEX|Nifty 50"},
+        "INDIAVIX": {"exchange": "NSE", "token": "NSE_INDEX|India VIX"},
+    }
+
+    pairs = _index_pairs_by_exchange(tokens, include_vix=True)
+
+    assert pairs == {
+        "NSE": [
+            ("NIFTY", "NSE_INDEX|Nifty 50"),
+            ("India VIX", "NSE_INDEX|India VIX"),
+        ],
+    }
+
+
 def test_batch_rows_are_rekeyed_from_tokens_to_consumer_symbols():
     row = {"symbolToken": "99926017", "ltp": 13.5}
 
@@ -50,3 +66,23 @@ def test_sensex_ticker_returns_one_quote_not_a_list():
     quote = fetch_sensex_ticker_smartapi()
 
     assert quote["Symbol"] == "SENSEX"
+
+
+def test_batch_quotes_survives_provider_rate_limit(monkeypatch):
+    from application.market_pipeline import quotes as pipeline_quotes
+
+    pipeline_quotes.reset_batch_quote_cache()
+
+    class FailingMarketData:
+        def index_tokens(self):
+            return {"NIFTY": {"exchange": "NSE", "token": "NSE_INDEX|Nifty 50"}}
+
+        def get_batch_quotes_by_token(self, *_args, **_kwargs):
+            raise RuntimeError("429 UDAPI10005")
+
+    monkeypatch.setattr(pipeline_quotes, "market_data", FailingMarketData())
+    monkeypatch.setattr(pipeline_quotes, "get_active_provider", lambda: "UPSTOX")
+    monkeypatch.setattr(pipeline_quotes, "_WARN_COOLDOWNS", {})
+
+    assert pipeline_quotes._fetch_all_pills_and_vix_batched_locked() == {}
+    pipeline_quotes.reset_batch_quote_cache()

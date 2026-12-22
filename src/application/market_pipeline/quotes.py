@@ -265,7 +265,7 @@ def _fetch_all_pills_and_vix_batched_locked():
     index_tokens = market_data.index_tokens()
     pairs_by_exchange = _index_pairs_by_exchange(
         index_tokens,
-        include_vix=active_provider == "SMARTAPI",
+        include_vix=active_provider == "SMARTAPI" or "INDIAVIX" in index_tokens,
     )
     if not pairs_by_exchange:
         return {}
@@ -280,11 +280,18 @@ def _fetch_all_pills_and_vix_batched_locked():
     )
     quotes = {}
     for exchange, symbol_token_pairs in pairs_by_exchange.items():
-        by_token = market_data.get_batch_quotes_by_token(
-            exchange,
-            symbol_token_pairs,
-            **provider_options,
-        )
+        try:
+            by_token = market_data.get_batch_quotes_by_token(
+                exchange,
+                symbol_token_pairs,
+                **provider_options,
+            )
+        except Exception as exc:
+            _throttled_warning(
+                f"batch-quotes:{active_provider}:{exchange}",
+                f"[{active_provider}] batch index quotes failed on {exchange}: {exc}",
+            )
+            continue
         quotes.update(
             _guard_index_quotes(_quotes_by_symbol(symbol_token_pairs, by_token))
         )
@@ -306,10 +313,17 @@ def _index_pairs_by_exchange(index_tokens, *, include_vix=False):
         pairs_by_exchange.setdefault(exchange, []).append(
             (symbol, str(info["token"]))
         )
-    if include_vix and _VIX_TOKEN:
-        pairs_by_exchange.setdefault("NSE", []).append(
-            (_VIX_TRADINGSYMBOL, str(_VIX_TOKEN))
-        )
+    if include_vix:
+        vix_info = index_tokens.get("INDIAVIX")
+        if isinstance(vix_info, dict) and vix_info.get("token"):
+            vix_exchange = vix_info.get("exchange", "NSE")
+            pairs_by_exchange.setdefault(vix_exchange, []).append(
+                (_VIX_TRADINGSYMBOL, str(vix_info["token"]))
+            )
+        elif _VIX_TOKEN:
+            pairs_by_exchange.setdefault("NSE", []).append(
+                (_VIX_TRADINGSYMBOL, str(_VIX_TOKEN))
+            )
     return pairs_by_exchange
 
 

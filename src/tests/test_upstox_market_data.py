@@ -269,3 +269,35 @@ def test_upstox_uses_native_prev_oi_and_handles_separator_variants(monkeypatch):
     assert float(row["CE_ChgOI"]) == pytest.approx(100.0)
     assert float(row["PE_OI"]) == pytest.approx(2000.0)
     assert float(row["PE_ChgOI"]) == pytest.approx(200.0)
+
+
+def test_upstox_request_sets_shared_cooldown_on_429(monkeypatch):
+    from brokers.upstox import client
+    from core.errors import UpstoxError
+
+    calls = []
+
+    class FakeResp:
+        status_code = 429
+        headers = {}
+
+        def json(self):
+            return {"status": "error", "errors": [{"errorCode": "UDAPI10005"}]}
+
+    def fake_request(*_args, **_kwargs):
+        calls.append(1)
+        return FakeResp()
+
+    sess = client.UpstoxSession()
+    monkeypatch.setattr(sess, "_headers", lambda _ct: {"Authorization": "Bearer x"})
+    monkeypatch.setattr(client.requests, "request", fake_request)
+    monkeypatch.setattr(client, "_upstox_rate_limit_wait", lambda: None)
+    client._upstox_clear_cooldown()
+
+    with pytest.raises(UpstoxError, match="429"):
+        sess.request("GET", "https://api.upstox.com/v2/market-quote/quotes")
+    with pytest.raises(UpstoxError, match="cooldown"):
+        sess.request("GET", "https://api.upstox.com/v2/market-quote/quotes")
+
+    assert len(calls) == 1
+    client._upstox_clear_cooldown()

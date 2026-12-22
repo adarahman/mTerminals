@@ -38,10 +38,9 @@ class UiControls {
   this._modalAndScrollRestored = false;
   this._restoringUiState = false;
   this.dashboardDestination = saved.destination || 'home';
-  this.marketSegment = saved.marketSegment || 'snapshot';
-  this.analyticsSegment = ['overview', 'flow', 'institutional', 'advanced', 'validation'].includes(saved.analyticsSegment)
-    ? saved.analyticsSegment
-    : 'institutional';
+  // Always enter Market and Analytics showing all subcontexts until a pill is clicked.
+  this.marketSegment = '';
+  this.analyticsSegment = 'overview';
   this.dashboardWorkspace = saved.dashboardWorkspace || 'positioning';
   this.marketAction = saved.marketAction || '';
   this._tradeReturnDestination = ['home', 'market', 'analytics'].includes(saved.tradeReturnDestination)
@@ -63,8 +62,6 @@ class UiControls {
   _persistNavState() {
   this._persistUiPatch({
     destination: this.dashboardDestination || 'home',
-    marketSegment: this.marketSegment || 'snapshot',
-    analyticsSegment: this.analyticsSegment || 'overview',
     dashboardWorkspace: this.dashboardWorkspace || 'positioning',
     marketAction: this.marketAction || '',
     tradeReturnDestination: this._tradeReturnDestination || 'home',
@@ -381,11 +378,22 @@ class UiControls {
   document.querySelectorAll('[data-dashboard-workspace]').forEach(section=>{
     section.hidden = !visible.has(section.dataset.dashboardWorkspace);
   });
+  const showFilteredMarketSegment = Boolean(this.marketSegment && this.marketSegment !== 'overview');
   document.querySelectorAll('[data-market-segment]').forEach(segment=>{
-    segment.hidden = next !== 'market' || this.marketSegment !== segment.dataset.marketSegment;
+    const segKey = segment.dataset.marketSegment;
+    const matchesFiltered = this.marketSegment === segKey
+      || (segKey === 'breadth' && this.marketSegment === 'heatmap');
+    segment.hidden = next !== 'market' || (showFilteredMarketSegment && !matchesFiltered);
+    if(segKey === 'breadth' && segment.dataset){
+      if(next === 'market' && (this.marketSegment === 'breadth' || this.marketSegment === 'heatmap')){
+        segment.dataset.breadthFilter = this.marketSegment;
+      }else{
+        delete segment.dataset.breadthFilter;
+      }
+    }
   });
   document.querySelectorAll('.market-segment-nav [data-market-key]').forEach(button=>{
-    const active = button.dataset.marketKey === this.marketSegment
+    const active = Boolean(showFilteredMarketSegment && button.dataset.marketKey === this.marketSegment)
       || button.dataset.marketKey === this.marketAction;
     button.classList.toggle('active', active);
     if(button.dataset.marketAction){
@@ -426,14 +434,14 @@ class UiControls {
 
     if(
       visible.has('positioning') &&
-      this.marketSegment === 'pulse' &&
+      (!this.marketSegment || this.marketSegment === 'overview' || this.marketSegment === 'pulse') &&
       document.getElementById('sec-greeks-moneyness')?.open &&
       window.resizeGreeksMoneynessChart
     ){
       resizeGreeksMoneynessChart('greeksChart');
     }
 
-    if(next === 'analytics' && this.analyticsSegment === 'advanced'){
+    if(next === 'analytics' && (!this.analyticsSegment || this.analyticsSegment === 'overview' || this.analyticsSegment === 'advanced')){
       const simCard = document.getElementById('strategy-simulator-card');
       if(simCard && simCard.open){
         if(window.renderStratPayoff) window.renderStratPayoff();
@@ -493,8 +501,8 @@ class UiControls {
   const next = allowed.has(name) ? name : 'positioning';
   this.dashboardWorkspace = next;
   if(next !== 'positioning') this.analyticsSegment = next;
-  if(next === 'positioning' && (!this.marketSegment || this.marketSegment === 'overview')){
-    this.marketSegment = 'snapshot';
+  if(next === 'positioning' && this.marketSegment === 'overview'){
+    this.marketSegment = '';
   }
 
   const destination =
@@ -506,7 +514,7 @@ class UiControls {
   }
 
   markMarketAction(action){
-  const allowed = new Set(['option-chain','oi-flow']);
+  const allowed = new Set(['option-chain','oi-flow','greeks-gex']);
   if(!allowed.has(action)) return;
   this.marketAction = action;
   this._persistNavState();
@@ -523,6 +531,7 @@ class UiControls {
   const prevDestination = this.dashboardDestination || 'home';
   const prevWorkspace = this.dashboardWorkspace || 'positioning';
   const prevAnalyticsSegment = this.analyticsSegment || 'overview';
+  const prevAnalyticsFocus = (typeof window !== 'undefined' && window.fnoHomeView?.analyticsFocus) || '';
   const prevMarketSegment = this.marketSegment || 'snapshot';
   const prevMarketAction = this.marketAction || '';
   const prevScrollY = typeof window !== 'undefined' ? Math.max(0, Math.round(window.scrollY || 0)) : 0;
@@ -544,6 +553,8 @@ class UiControls {
     'volatility-card':'validation',
     'scenario-analysis-card':'validation'
   };
+  const preSimCard = id === 'strategy-simulator-card' ? document.getElementById('strategy-simulator-card') : null;
+  const preSimOpen = preSimCard && preSimCard.tagName === 'DETAILS' ? Boolean(preSimCard.open) : null;
   this._preservingJumpReturn = true;
   try {
     if(marketSegmentByTarget[id]){
@@ -551,6 +562,7 @@ class UiControls {
       this.marketAction = '';
       this.switchDashboardWorkspace('positioning');
     } else if(workspaceByTarget[id]){
+      if(preSimCard && preSimCard.tagName === 'DETAILS') preSimCard.open = true;
       if(typeof window !== 'undefined' && window.fnoHomeView){
         window.fnoHomeView.analyticsFocus = id === 'strategy-simulator-card'
           ? 'simulator'
@@ -601,14 +613,21 @@ class UiControls {
     'zone-capital-flow',
     'zone-institutional',
     'zone-advanced-analytics',
+    'strategy-simulator-card',
     'zone-confirmation'
   ]);
   const detailsEl = el.tagName==='DETAILS'
     ? el
     : (el.closest('details') || (id === 'zone-advanced-analytics' ? document.getElementById('advanced-analytics-card') : null));
-  const prevDetailsOpen = detailsEl ? Boolean(detailsEl.open) : null;
+  const prevDetailsOpen = detailsEl
+    ? (detailsEl === preSimCard && preSimOpen !== null ? preSimOpen : Boolean(detailsEl.open))
+    : null;
   if(detailsEl) detailsEl.open = true;
-  if(analyticsSegmentTargets.has(id) && !(prevDestination !== 'analytics' && id === 'zone-advanced-analytics')){
+  if(
+    analyticsSegmentTargets.has(id)
+    && id !== 'strategy-simulator-card'
+    && !(prevDestination !== 'analytics' && id === 'zone-advanced-analytics')
+  ){
     this._expandAnalyticsWorkspaceCards(workspaceByTarget[id]);
   }
 
@@ -618,6 +637,13 @@ class UiControls {
   // off-screen under the sticky topbar.
   if(analyticsSegmentTargets.has(id) && prevDestination === 'analytics'){
     this._jumpReturnState = null;
+    if(detailsEl && detailsEl.id === 'strategy-simulator-card' && typeof requestAnimationFrame === 'function'){
+      requestAnimationFrame(()=>{
+        if(window.renderStratPayoff) window.renderStratPayoff();
+        if(window.simInit) window.simInit();
+        else if(window.simUpdate) window.simUpdate();
+      });
+    }
     return;
   }
 
@@ -633,6 +659,7 @@ class UiControls {
       destination: prevDestination,
       dashboardWorkspace: prevWorkspace,
       analyticsSegment: prevAnalyticsSegment,
+      analyticsFocus: prevAnalyticsFocus,
       marketSegment: prevMarketSegment,
       marketAction: prevMarketAction,
       scrollY: prevScrollY,
@@ -698,6 +725,9 @@ class UiControls {
   this.analyticsSegment = ['flow', 'institutional', 'advanced', 'validation'].includes(ret.analyticsSegment)
     ? ret.analyticsSegment
     : 'institutional';
+  if(typeof window !== 'undefined' && window.fnoHomeView){
+    window.fnoHomeView.analyticsFocus = ret.analyticsFocus || '';
+  }
   this.marketSegment = ret.marketSegment || 'snapshot';
   this.marketAction = ret.marketAction || '';
   if(this.dashboardDestination !== (ret.destination || 'home')){
@@ -738,56 +768,340 @@ class UiControls {
 }
 
 (() => {
+  const wsInput = document.getElementById('loader-ws-input');
+  const wsUrlLabel = document.getElementById('ws-url-label');
+  const wsConnectBtn = document.getElementById('loader-ws-connect');
+  const wsResetBtn = document.getElementById('loader-ws-reset');
+  const fileBtn = document.getElementById('loader-file-btn');
+  const fileInput = document.getElementById('file-input');
+
+  const defaultWs = (typeof Config !== 'undefined' && Config.ws && Config.ws.url) ? Config.ws.url : '';
+  if (wsUrlLabel && defaultWs) wsUrlLabel.textContent = defaultWs;
+  if (wsInput && defaultWs) wsInput.value = defaultWs;
+
+  wsConnectBtn?.addEventListener('click', () => {
+    const next = String(wsInput?.value || '').trim();
+    if (!next || typeof connectWebSocket !== 'function') return;
+    if (wsUrlLabel) wsUrlLabel.textContent = next;
+    connectWebSocket(next);
+  });
+  wsInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      wsConnectBtn?.click();
+    }
+  });
+  wsResetBtn?.addEventListener('click', () => {
+    if (!defaultWs) return;
+    if (wsInput) wsInput.value = defaultWs;
+    if (wsUrlLabel) wsUrlLabel.textContent = defaultWs;
+    if (typeof connectWebSocket === 'function') connectWebSocket(defaultWs);
+  });
+  fileBtn?.addEventListener('click', () => fileInput?.click());
+})();
+
+(() => {
   const menu = document.getElementById('backend-control-menu');
   const backendAction = document.getElementById('backend-control-action');
-  const backendReturn = document.getElementById('backend-control-return');
+  const backendOpenBtn = document.getElementById('backend-control-open-btn');
   const backendStatus = document.getElementById('backend-control-status');
   const backendMessage = document.getElementById('backend-control-message');
-  const portValue = new URLSearchParams(window.location.search).get('controlPort');
-  const controlPort = Number(portValue);
+  const modal = document.getElementById('backend-control-modal');
+  const modalClose = document.getElementById('backend-control-modal-close');
+  const modalStatusPill = document.getElementById('backend-modal-status-pill');
+  const modalLogBadge = document.getElementById('backend-modal-log-badge');
+  const modalMsg = document.getElementById('backend-modal-message');
+  const modalStartBtn = document.getElementById('backend-modal-start-btn');
+  const modalStopBtn = document.getElementById('backend-modal-stop-btn');
+  const backendBroker = document.getElementById('backend-control-broker');
+  const backendCredWrap = document.getElementById('backend-control-cred-wrap');
+  const backendCredField = document.getElementById('backend-control-cred-field');
+  const backendCredFields = document.getElementById('backend-control-cred-fields');
+  const backendCredSave = document.getElementById('backend-control-cred-save');
+  const backendLog = document.getElementById('backend-control-log');
+  const mobileMode = document.getElementById('backend-mobile-mode');
+  const mobileStartBtn = document.getElementById('backend-mobile-start-btn');
+  const mobileStopBtn = document.getElementById('backend-mobile-stop-btn');
+  const mobileStatus = document.getElementById('backend-mobile-status');
+  const mobileMsg = document.getElementById('backend-mobile-msg');
+  const loaderBox = document.getElementById('loader-control-box');
+  const loaderStatus = document.getElementById('loader-control-status');
+  const loaderStartBtn = document.getElementById('loader-start-btn');
+  const loaderSettingsBtn = document.getElementById('loader-settings-btn');
+  const loaderBrowseBtn = document.getElementById('loader-browse-btn');
+  const loaderMsg = document.getElementById('loader-control-msg');
+  const loaderDeck = document.getElementById('loader-deck');
+  const engineStateText = document.getElementById('engine-state-text');
 
-  if (!menu || !backendAction || !backendReturn || !backendStatus || !backendMessage ||
-      !/^\d{1,5}$/.test(portValue || '') || controlPort < 1 || controlPort > 65535) return;
+  if (!menu || !backendAction || !backendStatus || !backendMessage) return;
 
-  menu.hidden = false;
-  const apiUrl = `${window.location.protocol}//${window.location.hostname}:${controlPort}/api`;
-  backendReturn.href = `${window.location.protocol}//${window.location.hostname}:${controlPort}/`;
+  const BROKER_LABELS = {
+    SMARTAPI: 'Angel One (SmartAPI)',
+    UPSTOX: 'Upstox',
+    KITE: 'Zerodha (Kite)',
+    SHOONYA: 'Shoonya',
+    BREEZE: 'ICICI Direct (Breeze)',
+    KOTAK: 'Kotak Neo',
+    PAYTM: 'Paytm Money',
+    GROWW: 'Groww',
+    NSE_BSE: 'NSE/BSE public data',
+  };
+
+  let launcherAvailable = null;
   let backendRunning = false;
   let backendBusy = false;
   let backendRefreshing = false;
+  let mobileBusy = false;
+  let wasReady = false;
+  let brokerSchema = null;
+  let configuredMap = {};
+  let activeBroker = '';
+  let userPickedBroker = false;
+  let brokersPopulated = false;
+  let logTimer = null;
+  let logIntervalMs = 0;
 
-  async function refreshBackendStatus() {
-    if (backendRefreshing) return;
-    backendRefreshing = true;
-    try {
-      const response = await fetch(`${apiUrl}/status`, { cache: 'no-store' });
-      if (!response.ok) throw new Error(`Backend status request failed (${response.status}).`);
-      const state = await response.json();
-      backendRunning = Boolean(state.running);
-      backendStatus.textContent = state.ready ? 'Ready' : backendRunning ? 'Starting' : 'Stopped';
-      backendStatus.dataset.state = state.ready ? 'ready' : backendRunning ? 'starting' : 'stopped';
-      backendAction.hidden = false;
-      backendReturn.hidden = backendRunning;
-      backendAction.querySelector('strong').textContent = backendRunning ? 'Stop' : 'Start';
-      backendAction.setAttribute('aria-label', `${backendRunning ? 'Stop' : 'Start'} backend`);
-      backendAction.title = `${backendRunning ? 'Stop' : 'Start'} backend`;
-      backendAction.disabled = backendBusy;
-      if (state.error) backendMessage.textContent = state.error;
-      else if (!backendBusy) backendMessage.textContent = '';
-    } catch (error) {
-      backendStatus.textContent = 'Offline';
-      backendStatus.dataset.state = 'stopped';
-      backendAction.disabled = true;
-      backendAction.hidden = true;
-      backendReturn.hidden = false;
-      backendMessage.textContent = error.message;
-    } finally {
-      backendRefreshing = false;
+  function openBackendModal() {
+    if (!modal) return;
+    modal.hidden = false;
+    modal.classList.add('open');
+    refreshBackendLog();
+    refreshMobileStatus();
+    scheduleLogPoll(backendRunning ? 750 : 2000);
+    modal.querySelector('.backend-modal-panel')?.focus?.();
+  }
+
+  function closeBackendModal() {
+    if (!modal) return;
+    modal.classList.remove('open');
+    modal.hidden = true;
+    backendOpenBtn?.focus?.();
+  }
+
+  backendOpenBtn?.addEventListener('click', openBackendModal);
+  loaderSettingsBtn?.addEventListener('click', openBackendModal);
+  modalClose?.addEventListener('click', closeBackendModal);
+  modal?.addEventListener('click', (e) => {
+    if (e.target === modal) closeBackendModal();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && modal && modal.classList.contains('open')) closeBackendModal();
+  });
+
+  function preferredDailyKey(fields) {
+    const match = (fields || []).find(([k]) => /SESSION|ACCESS_TOKEN/i.test(k));
+    return (match && match[0]) || ((fields && fields[0] && fields[0][0]) || '');
+  }
+
+  function renderCredInputs(broker, selectedKey, disabled) {
+    if (!backendCredFields || !brokerSchema) return;
+    const fields = brokerSchema[broker] || [];
+    const visible = selectedKey === '__ALL__' ? fields : fields.filter(([k]) => k === selectedKey);
+    const cfg = configuredMap[broker] || {};
+    backendCredFields.dataset.single = visible.length === 1 ? 'true' : 'false';
+    backendCredFields.replaceChildren();
+    visible.forEach(([key, label]) => {
+      const group = document.createElement('div');
+      group.className = 'backend-cred-item';
+      const lbl = document.createElement('label');
+      lbl.textContent = label;
+      const pill = document.createElement('span');
+      pill.className = `backend-cred-pill ${cfg[key] ? 'set' : 'missing'}`;
+      pill.textContent = cfg[key] ? 'Saved' : 'Missing';
+      lbl.appendChild(pill);
+      const row = document.createElement('div');
+      row.className = 'backend-modal-cred-row';
+      const input = document.createElement('input');
+      input.type = 'password';
+      input.autocomplete = 'off';
+      input.dataset.credKey = key;
+      input.disabled = Boolean(disabled);
+      input.placeholder = cfg[key] ? 'New value (keeps saved if blank)' : 'Enter value';
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'backend-modal-btn-ghost';
+      toggle.textContent = 'Show';
+      toggle.onclick = () => {
+        const show = input.type === 'password';
+        input.type = show ? 'text' : 'password';
+        toggle.textContent = show ? 'Hide' : 'Show';
+      };
+      row.append(input, toggle);
+      group.append(lbl, row);
+      backendCredFields.appendChild(group);
+    });
+  }
+
+  function collectCredInputs() {
+    if (!backendCredFields) return {};
+    const out = {};
+    backendCredFields.querySelectorAll('input[data-cred-key]').forEach((input) => {
+      const val = String(input.value || '').trim();
+      if (val) out[input.dataset.credKey] = val;
+    });
+    return out;
+  }
+
+  function clearCredInputs() {
+    backendCredFields?.querySelectorAll('input[data-cred-key]').forEach((input) => {
+      input.value = '';
+    });
+  }
+
+  function syncCredFields(broker, locked) {
+    if (!backendCredField || !brokerSchema) return;
+    const fields = brokerSchema[broker] || [];
+    if (backendCredWrap) backendCredWrap.hidden = !fields.length;
+    if (!fields.length) {
+      backendCredField.replaceChildren();
+      backendCredFields?.replaceChildren();
+      return;
+    }
+    const prev = backendCredField.value;
+    const cfg = configuredMap[broker] || {};
+    backendCredField.replaceChildren();
+    fields.forEach(([key, label]) => {
+      backendCredField.appendChild(new Option(`${label}${cfg[key] ? ' (saved)' : ' (missing)'}`, key));
+    });
+    if (fields.length > 1) backendCredField.appendChild(new Option('All fields', '__ALL__'));
+    const nextKey = Array.from(backendCredField.options).some((o) => o.value === prev)
+      ? prev
+      : preferredDailyKey(fields);
+    backendCredField.value = nextKey;
+    const cfgSig = fields.map(([key]) => `${key}:${cfg[key] ? 1 : 0}`).join(',');
+    const changed = backendCredFields?.dataset.broker !== broker
+      || backendCredFields?.dataset.selected !== nextKey;
+    const needsRender = changed || backendCredFields?.dataset.cfgSig !== cfgSig;
+    if (needsRender && (changed || !Object.keys(collectCredInputs()).length)) {
+      renderCredInputs(broker, nextKey, locked);
+      if (backendCredFields) {
+        backendCredFields.dataset.broker = broker;
+        backendCredFields.dataset.selected = nextKey;
+        backendCredFields.dataset.cfgSig = cfgSig;
+      }
+    } else {
+      backendCredFields?.querySelectorAll('input[data-cred-key]').forEach((input) => {
+        input.disabled = Boolean(locked);
+      });
     }
   }
 
+  let brokerHealthMap = {};
+
+  function healthIcon(status) {
+    const st = String(status || '').toUpperCase();
+    if (st === 'AVAILABLE') return '🟢';
+    if (st === 'POLLING') return '🔵';
+    if (st === 'AUTH_FAILED' || st === 'SESSION_EXPIRED') return '🟡';
+    if (st === 'API_UNAVAILABLE') return '🔴';
+    return '⚪';
+  }
+
+  function populateBrokers(state, locked) {
+    if (state.brokers) brokerSchema = state.brokers;
+    if (state.configured) configuredMap = state.configured;
+    if (!brokerSchema || !backendBroker) return;
+    const ids = Object.keys(brokerSchema);
+    if (!brokersPopulated) {
+      backendBroker.replaceChildren();
+      ids.forEach((id) => backendBroker.appendChild(new Option(BROKER_LABELS[id] || id, id)));
+    }
+    if (document.activeElement !== backendBroker) {
+      Array.from(backendBroker.options).forEach((option) => {
+        const id = option.value;
+        const label = BROKER_LABELS[id] || id;
+        const health = brokerHealthMap[id];
+        if (!health) {
+          option.textContent = label;
+          option.title = label;
+          return;
+        }
+        const st = String(health.status || 'unknown').toUpperCase();
+        option.textContent = `${healthIcon(st)} ${label}`;
+        option.title = `${label} · ${st}${health.error ? ` — ${health.error}` : ''}`;
+      });
+    }
+    if (!brokersPopulated || (!userPickedBroker && document.activeElement !== backendBroker)) {
+      if (state.broker && ids.includes(state.broker)) backendBroker.value = state.broker;
+    }
+    if (!brokersPopulated && state.broker) activeBroker = state.broker;
+    brokersPopulated = true;
+    const targetBroker = userPickedBroker ? activeBroker : (backendBroker.value || activeBroker || state.broker || ids[0]);
+    syncCredFields(targetBroker, locked);
+  }
+
+  async function refreshBrokerHealthMap() {
+    try {
+      const response = await fetch('/api/broker-health', { cache: 'no-store' });
+      if (!response.ok) return;
+      const body = await response.json();
+      if (body && body.providers && typeof body.providers === 'object') {
+        brokerHealthMap = body.providers;
+      }
+    } catch (_) {}
+  }
+
+  function classifyLogLine(line) {
+    const s = String(line || '');
+    if (/(?:\b0\s+errors?\b|\berror(?:_count|s)?\s*[:=]\s*(?:0|none|false)\b|\bfailed\s*[:=]\s*0\b)/i.test(s)) {
+      return '';
+    }
+    if (/\b(traceback|exception|error|fatal|critical|failed)\b/i.test(s)) return 'error';
+    if (/\b(warning|warn|retry|retrying|timeout)\b/i.test(s)) return 'warn';
+    if (/\b(ready|started|connected|listening|healthy)\b/i.test(s)) return 'ok';
+    return '';
+  }
+
+  async function refreshBackendLog() {
+    if (!launcherAvailable || !backendLog) return;
+    try {
+      const response = await fetch('/api/log-tail', { cache: 'no-store' });
+      if (!response.ok) return;
+      const result = await response.json();
+      const lines = Array.isArray(result.lines) ? result.lines : [];
+      const text = lines.join('\n') || 'Waiting for backend startup…';
+      let errCount = 0;
+      let warnCount = 0;
+      const levels = lines.map((line) => {
+        const lvl = classifyLogLine(line);
+        if (lvl === 'error') errCount += 1;
+        else if (lvl === 'warn') warnCount += 1;
+        return lvl;
+      });
+      const stick = backendLog.scrollHeight - backendLog.scrollTop - backendLog.clientHeight < 40;
+      if (backendLog.dataset.logSig !== text) {
+        backendLog.dataset.logSig = text;
+        const frag = document.createDocumentFragment();
+        (lines.length ? lines : [text]).forEach((line, idx) => {
+          const span = document.createElement('span');
+          span.className = lines.length && levels[idx] ? `log-line log-line--${levels[idx]}` : 'log-line';
+          span.textContent = line || ' ';
+          frag.appendChild(span);
+        });
+        backendLog.replaceChildren(frag);
+        if (stick) backendLog.scrollTop = backendLog.scrollHeight;
+      }
+      backendLog.classList.toggle('has-error', errCount > 0);
+      if (modalLogBadge) {
+        modalLogBadge.className = `loader-log-badge${errCount > 0 ? ' error' : warnCount > 0 ? ' warn' : lines.length ? ' ok' : ''}`;
+        modalLogBadge.textContent = errCount > 0
+          ? `${errCount} error${errCount === 1 ? '' : 's'}${warnCount > 0 ? ` · ${warnCount} warn` : ''}`
+          : warnCount > 0
+            ? `${warnCount} warn`
+            : lines.length ? `${lines.length} lines` : 'Idle';
+      }
+    } catch (_) {}
+  }
+
+  function scheduleLogPoll(ms) {
+    if (logTimer && logIntervalMs === ms) return;
+    if (logTimer) window.clearInterval(logTimer);
+    logIntervalMs = ms;
+    logTimer = window.setInterval(refreshBackendLog, ms);
+  }
+
   async function sendControlRequest(path, payload) {
-    const response = await fetch(`${apiUrl}${path}`, {
+    const response = await fetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -797,25 +1111,317 @@ class UiControls {
     return result;
   }
 
-  backendAction.addEventListener('click', async () => {
-    if (backendBusy) return;
-    const start = !backendRunning;
-    if (!start && !window.confirm('Stop the mTerminals backend? The dashboard will stay open.')) return;
-    backendBusy = true;
-    backendAction.disabled = true;
-    backendMessage.textContent = start ? 'Starting backend…' : 'Stopping backend…';
+  async function refreshMobileStatus() {
+    if (!launcherAvailable || !mobileStatus) return;
     try {
-      await sendControlRequest(start ? '/start' : '/stop', start ? { symbol: 'NIFTY' } : {});
-      await refreshBackendStatus();
+      const response = await fetch('/api/mobile/status', { cache: 'no-store' });
+      if (!response.ok) return;
+      const s = await response.json();
+      const running = Boolean(s.running);
+      mobileStatus.className = `loader-log-badge${running ? ' ok' : s.error ? ' error' : ''}`;
+      mobileStatus.textContent = running ? `Running (${s.mode})` : 'Stopped';
+      if (mobileStartBtn) mobileStartBtn.disabled = mobileBusy || running;
+      if (mobileStopBtn) mobileStopBtn.disabled = mobileBusy || !running;
+      if (mobileMode) {
+        mobileMode.disabled = mobileBusy || running;
+        if (running && s.mode) mobileMode.value = s.mode;
+      }
+      if (mobileMsg) mobileMsg.textContent = s.error || '';
+    } catch (_) {}
+  }
+
+  async function runMobileAction(action) {
+    if (mobileBusy) return;
+    mobileBusy = true;
+    try {
+      await sendControlRequest(`/api/mobile/${action}`, { mode: mobileMode?.value || 'expo' });
     } catch (error) {
-      backendMessage.textContent = error.message;
+      if (mobileMsg) mobileMsg.textContent = error.message;
     } finally {
-      backendBusy = false;
-      backendAction.disabled = false;
-      await refreshBackendStatus();
+      mobileBusy = false;
+      await refreshMobileStatus();
+    }
+  }
+
+  async function refreshBackendStatus() {
+    if (backendRefreshing || launcherAvailable === false) return;
+    backendRefreshing = true;
+    try {
+      const response = await fetch('/api/status', { cache: 'no-store' });
+      if (response.status === 404) {
+        // Running directly against `python -m main` without the launcher.
+        launcherAvailable = false;
+        menu.hidden = true;
+        if (loaderBox) loaderBox.hidden = true;
+        return;
+      }
+      if (!response.ok) throw new Error(`Backend status request failed (${response.status}).`);
+      const state = await response.json();
+      if (!state || typeof state.running !== 'boolean' || !state.brokers) {
+        launcherAvailable = false;
+        menu.hidden = true;
+        if (loaderBox) loaderBox.hidden = true;
+        return;
+      }
+      launcherAvailable = true;
+      menu.hidden = false;
+      if (loaderBox) loaderBox.hidden = false;
+
+      backendRunning = Boolean(state.running);
+      const isReady = Boolean(state.ready);
+      const isDegraded = Boolean(isReady && state.degraded);
+      const locked = backendRunning || backendBusy;
+      if (backendRunning && isReady) {
+        await refreshBrokerHealthMap();
+      } else {
+        brokerHealthMap = {};
+      }
+      if (!userPickedBroker) activeBroker = state.broker || activeBroker;
+      populateBrokers(state, locked);
+
+      [backendBroker, backendCredField, backendCredSave].forEach((el) => {
+        if (el) el.disabled = locked;
+      });
+      if (modalStartBtn) modalStartBtn.disabled = locked;
+      if (modalStopBtn) modalStopBtn.disabled = !backendRunning || backendBusy;
+      if (loaderStartBtn) {
+        loaderStartBtn.disabled = locked;
+        loaderStartBtn.textContent = backendRunning
+          ? (isReady ? (isDegraded ? 'Live (Slow)' : 'Backend Ready') : 'Starting…')
+          : 'Start Backend';
+      }
+
+      const healthTitle = isDegraded ? (state.healthReason || 'Backend is live but degraded.') : '';
+      const statusText = isDegraded ? 'Degraded' : isReady ? 'Ready' : backendRunning ? 'Starting' : 'Stopped';
+      backendStatus.textContent = statusText;
+      backendStatus.dataset.state = isDegraded ? 'degraded' : isReady ? 'ready' : backendRunning ? 'starting' : 'stopped';
+      backendStatus.title = healthTitle;
+      if (modalStatusPill) {
+        modalStatusPill.className = `loader-log-badge${isDegraded ? ' warn' : isReady ? ' ok' : state.error ? ' error' : ''}`;
+        modalStatusPill.textContent = isDegraded ? 'Live · Degraded' : isReady ? 'Backend Ready' : backendRunning ? 'Starting…' : 'Stopped';
+        modalStatusPill.title = healthTitle;
+      }
+      if (loaderStatus) {
+        loaderStatus.textContent = isDegraded
+          ? `Backend live (degraded) — ${state.healthReason || 'connecting…'}`
+          : isReady
+            ? 'Backend ready — live stream active'
+            : backendRunning
+              ? 'Starting backend…'
+              : 'Backend stopped';
+      }
+      if (loaderDeck) {
+        loaderDeck.dataset.state = isReady ? (isDegraded ? 'starting' : 'ready') : backendRunning ? 'starting' : 'stopped';
+      }
+      if (engineStateText) {
+        engineStateText.textContent = isDegraded ? 'Degraded' : isReady ? 'Ready' : backendRunning ? 'Starting…' : state.error ? 'Error' : 'Stopped';
+      }
+
+      backendAction.hidden = false;
+      backendAction.querySelector('strong').textContent = backendRunning ? 'Stop' : 'Start';
+      backendAction.setAttribute('aria-label', `${backendRunning ? 'Stop' : 'Start'} backend`);
+      backendAction.title = `${backendRunning ? 'Stop' : 'Start'} backend`;
+      backendAction.disabled = backendBusy;
+
+      const modalOpen = Boolean(modal && modal.classList.contains('open'));
+      if (modalOpen || (backendRunning && !isReady) || state.error) {
+        refreshBackendLog();
+        scheduleLogPoll(backendRunning && !isReady ? 750 : 2000);
+      } else if (logTimer) {
+        window.clearInterval(logTimer);
+        logTimer = null;
+        logIntervalMs = 0;
+      }
+
+      if (state.error) {
+        backendMessage.textContent = state.error;
+        if (modalMsg) modalMsg.textContent = state.error;
+        if (loaderMsg) loaderMsg.textContent = state.error;
+      } else if (!backendBusy) {
+        backendMessage.textContent = '';
+        if (modalMsg && !modalMsg.textContent.endsWith('✓')) modalMsg.textContent = '';
+        if (loaderMsg && !loaderMsg.textContent.endsWith('✓')) loaderMsg.textContent = '';
+      }
+
+      // Same-origin connection: avoid tearing down an already open/connecting socket.
+      if (isReady && !wasReady) {
+        const wsState = (typeof app !== 'undefined' && app.dataService?.wsManager?.ws?.readyState);
+        const alreadyActive = wsState === 0 || wsState === 1;
+        if (!alreadyActive) {
+          const connectFn = (typeof app !== 'undefined' && app.dataService && typeof app.dataService.connectWebSocket === 'function')
+            ? () => app.dataService.connectWebSocket()
+            : (typeof connectWebSocket === 'function' ? () => connectWebSocket() : null);
+          if (connectFn) connectFn();
+        }
+      }
+      wasReady = isReady;
+    } catch (error) {
+      if (launcherAvailable) {
+        backendStatus.textContent = 'Offline';
+        backendStatus.dataset.state = 'stopped';
+        backendAction.disabled = true;
+        backendAction.hidden = true;
+        backendMessage.textContent = error.message;
+        if (modalStatusPill) { modalStatusPill.className = 'loader-log-badge error'; modalStatusPill.textContent = 'Offline'; }
+        if (modalMsg) modalMsg.textContent = error.message;
+        if (loaderStatus) loaderStatus.textContent = 'Control server offline';
+        if (loaderMsg) loaderMsg.textContent = error.message;
+        if (loaderDeck) loaderDeck.dataset.state = 'stopped';
+        if (engineStateText) engineStateText.textContent = 'Offline';
+      }
+    } finally {
+      backendRefreshing = false;
+    }
+  }
+
+  backendBroker?.addEventListener('change', () => {
+    activeBroker = backendBroker.value;
+    userPickedBroker = true;
+    syncCredFields(activeBroker, backendRunning || backendBusy);
+  });
+  backendCredField?.addEventListener('change', () => {
+    const broker = backendBroker?.value || activeBroker;
+    renderCredInputs(broker, backendCredField.value, backendRunning || backendBusy);
+    if (backendCredFields) {
+      backendCredFields.dataset.broker = broker;
+      backendCredFields.dataset.selected = backendCredField.value;
+    }
+  });
+  backendCredSave?.addEventListener('click', async () => {
+    const broker = backendBroker?.value || activeBroker;
+    const creds = collectCredInputs();
+    const keys = Object.keys(creds);
+    if (!broker || !keys.length) {
+      if (modalMsg) modalMsg.textContent = 'Enter at least one value to save.';
+      return;
+    }
+    if (modalMsg) modalMsg.textContent = 'Saving credentials…';
+    try {
+      const state = await sendControlRequest('/api/credentials', { broker, credentials: creds });
+      userPickedBroker = false;
+      activeBroker = state.broker || broker;
+      clearCredInputs();
+      if (state.configured) configuredMap = state.configured;
+      populateBrokers(state, backendRunning || backendBusy);
+      if (modalMsg) modalMsg.textContent = `Updated ${keys.join(', ')} ✓`;
+    } catch (error) {
+      if (modalMsg) modalMsg.textContent = error.message;
     }
   });
 
-  refreshBackendStatus();
-  window.setInterval(refreshBackendStatus, 2000);
+  async function triggerStart(showModal) {
+    if (backendBusy) return;
+    backendBusy = true;
+    backendAction.disabled = true;
+    if (modalStartBtn) modalStartBtn.disabled = true;
+    if (loaderStartBtn) loaderStartBtn.disabled = true;
+    const broker = backendBroker?.value || activeBroker || undefined;
+    const credentials = collectCredInputs();
+    if (modalMsg) modalMsg.textContent = 'Starting backend…';
+    if (loaderMsg) loaderMsg.textContent = 'Starting backend…';
+    if (showModal) openBackendModal();
+    try {
+      await sendControlRequest('/api/start', { symbol: 'NIFTY', broker, credentials });
+      if (broker) {
+        try { localStorage.setItem('dashboard.dataSource', String(broker).toUpperCase()); } catch (_) {}
+        if (typeof app !== 'undefined' && app.dataService && app.dataService.wsManager && typeof Config !== 'undefined') {
+          try {
+            const wsUrl = new URL(app.dataService.wsManager.url || Config.ws.url);
+            wsUrl.searchParams.set('dataSource', String(broker).toUpperCase());
+            app.dataService.wsManager.url = wsUrl.toString();
+          } catch (_) {}
+        }
+      }
+      userPickedBroker = false;
+      clearCredInputs();
+      await refreshBackendStatus();
+      await refreshBackendLog();
+    } catch (error) {
+      if (modalMsg) modalMsg.textContent = error.message;
+      if (loaderMsg) loaderMsg.textContent = error.message;
+    } finally {
+      backendBusy = false;
+      backendAction.disabled = false;
+      if (modalStartBtn) modalStartBtn.disabled = false;
+      if (loaderStartBtn) loaderStartBtn.disabled = false;
+      await refreshBackendStatus();
+    }
+  }
+
+  async function triggerStop(msgEl) {
+    if (backendBusy) return;
+    if (!window.confirm('Stop the mTerminals backend? The dashboard will stay open.')) return;
+    backendBusy = true;
+    backendAction.disabled = true;
+    if (modalStopBtn) modalStopBtn.disabled = true;
+    if (msgEl) msgEl.textContent = 'Stopping backend…';
+    try {
+      await sendControlRequest('/api/stop', {});
+      wasReady = false;
+      await refreshBackendStatus();
+    } catch (error) {
+      if (msgEl) msgEl.textContent = error.message;
+    } finally {
+      backendBusy = false;
+      backendAction.disabled = false;
+      if (modalStopBtn) modalStopBtn.disabled = false;
+      await refreshBackendStatus();
+    }
+  }
+
+  backendAction.addEventListener('click', () => {
+    if (!backendRunning) triggerStart(true);
+    else triggerStop(backendMessage);
+  });
+  modalStartBtn?.addEventListener('click', () => triggerStart(false));
+  modalStopBtn?.addEventListener('click', () => triggerStop(modalMsg));
+  loaderStartBtn?.addEventListener('click', () => triggerStart(true));
+  mobileStartBtn?.addEventListener('click', () => runMobileAction('start'));
+  mobileStopBtn?.addEventListener('click', () => runMobileAction('stop'));
+
+  loaderBrowseBtn?.addEventListener('click', () => {
+    const loader = document.getElementById('loader');
+    const dashboard = document.getElementById('dashboard');
+    if (loader) loader.style.display = 'none';
+    if (dashboard) {
+      dashboard.style.display = 'block';
+      if (!dashboard.children.length && typeof app !== 'undefined' && app.chain && typeof app.chain.renderDashboard === 'function') {
+        let savedSym = 'NIFTY';
+        try {
+          const s = String(localStorage.getItem('dashboard.equitySymbol') || '').trim().toUpperCase();
+          if (s) savedSym = s;
+        } catch (_) {}
+        try {
+          app.chain.renderDashboard({
+            symbol: savedSym,
+            expiry: '',
+            spot: null,
+            atm: null,
+            prevClose: null,
+            chain: [],
+            greeks: [],
+            signals: [],
+            strategies: [],
+            futures: null,
+            feedStatus: 'DISCONNECTED',
+          });
+        } catch (err) {
+          console.error('[offline-shell]', err);
+        }
+      }
+      if (!dashboard.children.length) {
+        dashboard.innerHTML = '<section class="load-zone engine-deck" data-state="stopped" style="margin-top:16px;"><div class="engine-deck-head"><div class="engine-deck-titles"><h1 class="load-title">Dashboard offline</h1><p class="load-sub">No live feed connected yet. Use <strong>Broker / Logs</strong> in the left rail to configure credentials and start the backend.</p></div></div></section>';
+      }
+      if (typeof window.updateStickyOffsets === 'function') {
+        requestAnimationFrame(() => window.updateStickyOffsets());
+      }
+    }
+    if (menu && !document.body.classList.contains('rail-collapsed')) {
+      menu.open = true;
+    }
+  });
+
+  refreshBackendStatus().then(() => {
+    if (launcherAvailable) window.setInterval(refreshBackendStatus, 2000);
+  });
 })();

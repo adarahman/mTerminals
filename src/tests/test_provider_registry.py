@@ -16,9 +16,9 @@ def test_market_data_uses_canonical_provider_metadata():
 
 
 def test_streaming_and_execution_capabilities_are_explicit():
-    assert STREAMING_PROVIDER_KEYS == {"SMARTAPI", "UPSTOX", "SHOONYA", "KOTAK"}
+    assert STREAMING_PROVIDER_KEYS == {"SMARTAPI", "UPSTOX", "SHOONYA", "KOTAK", "PAYTM", "GROWW"}
     assert EXECUTION_PROVIDER_KEYS == {
-        "SMARTAPI", "UPSTOX", "SHOONYA", "KITE", "BREEZE"
+        "SMARTAPI", "UPSTOX", "SHOONYA", "KITE", "BREEZE", "PAYTM", "GROWW"
     }
     assert supports_websocket("KOTAK") is True
     assert supports_websocket("NSE_BSE") is False

@@ -13,7 +13,7 @@ from brokers.market_data_registry import get_active_provider, market_data
 logger = logging.getLogger(__name__)
 
 _DIRECT_EXPIRY_PROVIDERS = frozenset(
-    {"UPSTOX", "SHOONYA", "KITE", "BREEZE", "KOTAK"}
+    {"UPSTOX", "SHOONYA", "KITE", "BREEZE", "KOTAK", "PAYTM", "GROWW"}
 )
 _EXPIRY_FORMATS = ("%d%b%Y", "%d-%b-%Y", "%Y-%m-%d")
 

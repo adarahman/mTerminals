@@ -381,6 +381,63 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
   assert.equal(ui.returnFromSecJump(), true);
   assert.equal(ui.dashboardDestination, 'home');
   assert.equal(advCard.open, false);
+
+  // Switching to Strategy & Simulator while already inside Analytics swaps in place without scrolling or saving jump return state
+  ui.switchDashboardWorkspace('advanced');
+  const scrollsBeforeSim = scrollCalls.length;
+  simCard.open = false;
+  uiCtx.document.getElementById = (id) => (
+    id === 'strategy-simulator-card' ? simCard : (id === 'zone-advanced-analytics' ? advZone : (id === 'advanced-analytics-card' ? advCard : null))
+  );
+  ui.secJump('strategy-simulator-card');
+  assert.equal(ui.dashboardDestination, 'analytics');
+  assert.equal(ui.analyticsSegment, 'advanced');
+  assert.equal(simCard.open, true);
+  assert.equal(ui.returnFromSecJump(), false, 'in-Analytics Strategy & Simulator switch must not create jump return state');
+  assert.equal(scrollCalls.length, scrollsBeforeSim, 'in-Analytics Strategy & Simulator switch must not scroll past tabs');
+}
+
+// Regression test: clicking Strategy & Simulator from Signal analysis must not kick back to Analytics Overview
+{
+  const jumps = [];
+  const workspaces = [];
+  const advWorkspace = { dataset: {} };
+  const fnoCtx = vm.createContext({
+    ChainView: function ChainView() {},
+    URLSearchParams,
+    document: {
+      body: { dataset: { dashboardDestination: 'analytics' } },
+      getElementById: (id) => (id === 'workspace-advanced' ? advWorkspace : null),
+      querySelector: () => null,
+    },
+    window: {
+      dashboardInstrumentMode: 'equity',
+      secJump: (target) => {
+        jumps.push(target);
+        if (target === 'strategy-simulator-card') fnoCtx.app.ui.analyticsSegment = 'advanced';
+      },
+    },
+    app: {
+      ui: {
+        analyticsSegment: 'advanced',
+        switchDashboardWorkspace: (w) => {
+          workspaces.push(w);
+          fnoCtx.app.ui.analyticsSegment = w;
+        },
+      },
+    },
+  });
+  vm.runInContext(`${dashboardRenderer}\nthis.FnoHomeView = FnoHomeView;`, fnoCtx);
+  const view = new fnoCtx.FnoHomeView();
+  fnoCtx.window.fnoHomeView = view;
+  view.analyticsFocus = 'advanced';
+  view.selectWorkspaceSubContext('analytics', 'simulator');
+  assert.equal(view.analyticsFocus, 'simulator');
+  assert.deepEqual(jumps, ['strategy-simulator-card'], 'clicking Strategy & Simulator from Signal analysis must call secJump');
+  assert.deepEqual(workspaces, [], 'must not redirect to Analytics overview when switching from Signal analysis to Strategy & Simulator');
+  view.selectWorkspaceSubContext('analytics', 'advanced');
+  assert.equal(view.analyticsFocus, 'advanced');
+  assert.equal(jumps[1], 'zone-advanced-analytics');
 }
 
 // Home tab contracts: Currency omits empty simulator/risk-plan/VIX, mini-chart meta avoids overlap,
@@ -718,12 +775,12 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
   assert.match(currencyChips, /CDS Chain[\s\S]*PCR 1\.50/,
     'Currency mode Home Market Context must display CDS chain OI and PCR summary');
 
-  // activeMarketSegment defaults to 'snapshot' instead of 'overview'
+  // activeMarketSegment defaults to '' (full Market view) until a segment pill is clicked
   const marketOverviewNoSeg = cv.buildMarketOverviewHtml();
-  assert.match(marketOverviewNoSeg, /data-segment-key="snapshot"[^>]*class="workspace-segment-link active"/,
-    'buildMarketOverviewHtml fallback must select snapshot when ui.marketSegment is unset');
-  assert.match(dashboardRenderer, /const activeMarketSegment = app\.ui\.marketSegment \|\| 'snapshot';/,
-    'renderDashboard must fall back activeMarketSegment to snapshot instead of overview');
+  assert.doesNotMatch(marketOverviewNoSeg, /class="workspace-segment-link active"/,
+    'buildMarketOverviewHtml fallback must not pre-select a segment when ui.marketSegment is unset');
+  assert.match(dashboardRenderer, /const activeMarketSegment = app\.ui\.marketSegment \|\| '';/,
+    'renderDashboard must leave activeMarketSegment empty for full Market view until clicked');
   assert.doesNotMatch(dashboardRenderer, /exec-section-wrap|renderExecutiveDashboard/,
     'dashboard renderer must not compute or patch dead #exec-section-wrap');
 
@@ -1233,6 +1290,69 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
       'Analytics overview must reveal all four analytics workspaces');
     assert.equal(wsEls.find((el) => el.dataset.dashboardWorkspace === 'positioning').hidden, true,
       'Market positioning workspace must remain hidden on Analytics overview');
+  }
+
+  // 14. Click-to-review Signal Builder message history & append-only event log
+  {
+    const logFnMatch = source.match(/ChainView\.prototype\.getActiveSignalLog = function[\s\S]*?\n\};/);
+    assert.ok(logFnMatch, 'getActiveSignalLog helper must exist in chain-template.js');
+    const logCtx = vm.createContext({
+      ChainView: function ChainView() {},
+      escapeHtml: formattersMod.escapeHtml,
+    });
+    vm.runInContext(`${mergeFnMatch[0]}\n${logFnMatch[0]}`, logCtx);
+    const logView = new logCtx.ChainView();
+    logView._mergeActiveSignalTimeline(
+      { symbol: 'NIFTY', expiry: '20-JAN-2027', decision: { decisionTimestamp: '2026-12-21T10:00:00+05:30' } },
+      [{ id: 'confirmation:price-action:confirms', text: 'Price action confirms bullish setup', severity: 'ok', observedAt: '2026-12-21T10:00:00+05:30' }],
+    );
+    logView._mergeActiveSignalTimeline(
+      { symbol: 'NIFTY', expiry: '20-JAN-2027', decision: { decisionTimestamp: '2026-12-21T10:01:00+05:30' } },
+      [{ id: 'confirmation:price-action:conflicts', text: 'Price action conflicts with bearish spike', severity: 'warn', observedAt: '2026-12-21T10:01:00+05:30' }],
+    );
+    logView._mergeActiveSignalTimeline(
+      { symbol: 'NIFTY', expiry: '20-JAN-2027', decision: { decisionTimestamp: '2026-12-21T10:02:00+05:30' } },
+      [],
+    );
+    const snap = logView.getActiveSignalLog('NIFTY::20-JAN-2027');
+    assert.equal(snap.symbol, 'NIFTY');
+    assert.equal(snap.expiry, '20-JAN-2027');
+    assert.equal(snap.events.length, 3, 'append-only log must retain NEW, FLIPPED, and CLEARED events');
+    assert.equal(snap.events[0].eventType, 'CLEARED');
+    assert.equal(snap.events[1].eventType, 'FLIPPED');
+    assert.equal(snap.events[1].previousText, 'Price action confirms bullish setup');
+    assert.equal(snap.events[2].eventType, 'NEW');
+    assert.equal(snap.currentSlotIds.size, 0, 'cleared slot must no longer be in currentSlotIds');
+    // Verify snapshot isolation from future mutations
+    snap.events[0].text = 'MUTATED';
+    assert.notEqual(logView.getActiveSignalLog('NIFTY::20-JAN-2027').events[0].text, 'MUTATED',
+      'getActiveSignalLog must return defensive copies so frozen modal stays immutable');
+    // Verify ring-buffer cap at 200 events
+    for (let i = 0; i < 210; i++) {
+      logView._mergeActiveSignalTimeline(
+        { symbol: 'NIFTY', expiry: '20-JAN-2027', decision: { decisionTimestamp: '2026-12-21T10:05:00+05:30' } },
+        [{ id: `burst:${i}`, text: `Burst signal ${i}`, severity: 'info', observedAt: '2026-12-21T10:05:00+05:30' }],
+      );
+    }
+    assert.equal(logView.getActiveSignalLog('NIFTY::20-JAN-2027').events.length, 200,
+      'append-only signal event log must cap at 200 entries');
+
+    assert.match(source, /class="dd-sig-review-btn"/, 'Active Signals header must expose a Review button');
+    assert.match(source, /data-signal-slot="/, 'Active Signals rows must expose data-signal-slot');
+    assert.match(dashboardRenderer, /ChainView\._signalReviewDelegated/, 'click/keydown delegation must be bound at document level so tick replacements never drop listeners');
+    assert.match(dashboardRenderer, /\.dd-sig-review-btn:hover/, 'detailInteractionActive must protect Review button from replacement mid-click');
+    assert.match(dashboardRenderer, /liveDetail\.replaceWith\(freshDetail\)[\s\S]*?_bindDecisionDetailGuard\(\)/, 'refreshDecisionBoxGuarded must re-bind after replacing #decision-detail-card');
+    assert.match(dashboardRenderer, /app\.modal\.notifySignalHistoryUpdate\(\)/, 'refreshDecisionBoxGuarded must notify the frozen modal of incoming events');
+
+    const dashboardHtml = fs.readFileSync(new URL('../Dashboard/DashboardPro.html', import.meta.url), 'utf8');
+    const modalMgr = fs.readFileSync(new URL('../Dashboard/modal-manager.js', import.meta.url), 'utf8');
+    const dashboardJs = fs.readFileSync(new URL('../Dashboard/dashboard.js', import.meta.url), 'utf8');
+    assert.match(dashboardHtml, /id="signal-history-modal"/, 'DashboardPro.html must declare #signal-history-modal');
+    assert.match(modalMgr, /openSignalHistoryModal\(opts = \{\}\)/, 'ModalManager must expose openSignalHistoryModal');
+    assert.match(modalMgr, /st\.frozen = true;/, 'Signal History modal must open frozen by default');
+    assert.match(modalMgr, /\$\{esc\(ev\.text \|\| ''\)\}/, 'modal must escape signal message text');
+    assert.match(modalMgr, /\$\{esc\(ev\.previousText\)\}/, 'modal must escape previous signal text');
+    assert.match(dashboardJs, /window\.openSignalHistoryModal\s*=/, 'dashboard.js must expose window.openSignalHistoryModal');
   }
 }
 

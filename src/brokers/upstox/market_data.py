@@ -293,11 +293,19 @@ class UpstoxMarketData:
         idx = min(idx, len(live) - 1)
         fut, exp = live[idx]
 
-        quotes = self.get_batch_quotes(
-            exchange_scope,
-            [(fut.get("trading_symbol"), fut.get("instrument_key"))],
-            mode="FULL",
-        )
+        try:
+            quotes = self.get_batch_quotes(
+                exchange_scope,
+                [(fut.get("trading_symbol"), fut.get("instrument_key"))],
+                mode="FULL",
+            )
+        except Exception as exc:
+            logger.warning(
+                "[upstox_market_data] FUT batch-quote lookup failed for %s (%s) — "
+                "falling back to public NSE/BSE futures quote",
+                underlying, exc,
+            )
+            return _public_futures_quote(underlying, which=which)
         q = quotes.get(fut.get("trading_symbol")) if quotes else None
         if not q:
             logger.warning(
@@ -308,7 +316,14 @@ class UpstoxMarketData:
             )
             return _public_futures_quote(underlying, which=which)
 
-        spot_quote = self.get_spot_quote(underlying)
+        try:
+            spot_quote = self.get_spot_quote(underlying)
+        except Exception as exc:
+            logger.warning(
+                "[upstox_market_data] spot quote lookup failed for %s (%s)",
+                underlying, exc,
+            )
+            spot_quote = None
         spot = spot_quote["ltp"] if spot_quote else 0.0
         ltp = _safe_float(q.get("last_price"))
         prev_close = _safe_float(q.get("close"))

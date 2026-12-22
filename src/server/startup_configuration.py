@@ -18,6 +18,8 @@ DATA_SOURCE_LABELS = {
     "KITE": "Kite",
     "BREEZE": "Breeze",
     "KOTAK": "Kotak",
+    "PAYTM": "Paytm Money",
+    "GROWW": "Groww",
     "NSE_BSE": "NSE/BSE",
 }
 EXECUTION_BROKER_LABELS = {
@@ -25,6 +27,8 @@ EXECUTION_BROKER_LABELS = {
     "UPSTOX": "Upstox",
     "KITE": "Zerodha",
     "BREEZE": "ICICI Direct",
+    "PAYTM": "Paytm Money",
+    "GROWW": "Groww",
 }
 INDEX_TICKER_SYMBOLS = [
     "NIFTY",
@@ -103,15 +107,12 @@ def configure_startup(
     if data_source == "NSE_BSE":
         chain_source = "NSE/BSE public REST (polling)"
         overlay_state = "no websocket overlay"
-    elif broker_services_enabled:
+    else:
         chain_source = f"{DATA_SOURCE_LABELS.get(data_source, 'SmartAPI')} REST"
         if data_source == live_feed_provider and supports_websocket(data_source):
             overlay_state = f"{live_feed_provider} websocket overlay ENABLED"
         else:
             overlay_state = "no websocket overlay (REST polling)"
-    else:
-        chain_source = "NSE/BSE public REST (public-only mode)"
-        overlay_state = "websocket overlay DISABLED (public-only mode)"
 
     feed_summary = (
         f"[feed] chain source: {chain_source}, analytics recompute "

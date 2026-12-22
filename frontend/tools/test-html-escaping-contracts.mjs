@@ -263,8 +263,10 @@ check('renderIndexTicker escapes symbol markup and avoids inline JS string inter
     ],
   });
   assert.ok(pinnedDaxDxyHtml.includes('data-index-symbol="SENSEX"') && pinnedDaxDxyHtml.includes('data-index-symbol="FINNIFTY"') && !pinnedDaxDxyHtml.includes('data-index-symbol="BANKNIFTY"') && pinnedDaxDxyHtml.includes('data-benchmark="DAX"') && pinnedDaxDxyHtml.includes('data-benchmark="DXY"') && !pinnedDaxDxyHtml.includes('data-benchmark="DOW"') && !pinnedDaxDxyHtml.includes('data-benchmark="USDINR"'), 'selecting FINNIFTY, DAX, and DXY replaces only their respective NSE, world index, and FX slots while keeping SENSEX fixed');
-  const commodityWithDaxHtml = context.renderCommodityBenchmarkTickerInner({ WTI: { price: 87.5 }, DAX: { price: 25973.9, change: 101.5, change_pct: 0.39 } });
-  assert.ok(commodityWithDaxHtml.includes('data-benchmark="WTI"') && commodityWithDaxHtml.includes('data-benchmark="DAX"') && !commodityWithDaxHtml.includes('data-benchmark="DOW"'), 'commodity ticker keeps all commodity benchmarks and shows only the selected world index');
+  context.window._globalBenchmarks = { WTI: { price: 87.5 }, DAX: { price: 25973.9, change: 101.5, change_pct: 0.39 } };
+  const commodityWithDaxHtml = context.renderIndexTicker({ symbol: 'CRUDEOIL', allIndices: [] });
+  assert.ok(commodityWithDaxHtml.includes('data-benchmark="WTI"') && commodityWithDaxHtml.includes('data-benchmark="BRENT"') && commodityWithDaxHtml.includes('data-benchmark="DAX"') && !commodityWithDaxHtml.includes('data-benchmark="DOW"'), 'shared ticker keeps pinned commodity benchmarks and shows only the selected world index');
+  delete context.window._globalBenchmarks;
   context.setNseIndexPin('BANKNIFTY');
   context.setWorldIndexPin('DOW');
   context.setFxBenchmarkPin('USDINR');
@@ -336,15 +338,16 @@ check('Option Snapshot hot headlines patch their text nodes on each tick', () =>
     assert.ok(oiFlow.includes(marker), `${marker} must be present in the Capital Flow markup`);
   }
   assert.ok(renderer.includes('function patchChainSummaryHeadlines'));
-  assert.ok(renderer.includes('patchChainSummaryHeadlines(chainSummaryCard, getFilteredChainForRange(_data, _summaryRange))'));
+  assert.ok(renderer.includes('const summaryChain = chainSummaryVisible ? getFilteredChainForRange(_data, _summaryRange) : null;'));
+  assert.ok(renderer.includes('patchChainSummaryHeadlines(chainSummaryCard, summaryChain)'));
   assert.ok(renderer.includes('getCapitalFlowSnapshotSummary(chain, _data)'));
 });
 
 check('opening Option Snapshot details refreshes their bodies immediately', () => {
   const renderer = read('Dashboard/chain/chain-analytics-renderer.js');
-  assert.ok(renderer.includes('function _refreshOpenedSnapshotCard(card)'));
+  assert.ok(renderer.includes('function _syncOpenSnapshotCardBodies(container, d, chainInput = null)'));
   assert.ok(renderer.includes("document.addEventListener('toggle'"));
-  assert.ok(renderer.includes("document.querySelectorAll('#chain-summary-card .oi-snap-card[open]')"));
+  assert.ok(renderer.includes('_syncOpenSnapshotCardBodies(summaryCard, _data)'));
 });
 
 check('gen_html.mjs replaces every bundled CSS and JS tag from DashboardPro.html', () => {

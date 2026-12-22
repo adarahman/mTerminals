@@ -148,6 +148,7 @@ def build_server_application(
         commodity_benchmarks=handlers.commodity_benchmarks,
         commodity_symbols=handlers.commodity_symbols,
         broker_trades=handlers.broker_trades,
+        broker_holdings=handlers.broker_holdings,
         broker_account=handlers.broker_account,
         broker_positions=handlers.broker_positions,
         broker_orders=handlers.broker_orders,

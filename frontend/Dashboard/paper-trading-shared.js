@@ -185,10 +185,11 @@ function ptRenderMarketDepthHtml(depth, options = {}){
   const totalBook = Math.max(totBid + totAsk, 1);
   const bidPct = Math.round((totBid / totalBook) * 100);
   const askPct = 100 - bidPct;
-  const renderPx = (px, cls) => {
+  const renderPx = (px, cls, orderSide) => {
     const label = safe(fmtPx(px));
     if(!clickablePrices || px == null) return '<span class="'+cls+'">'+label+'</span>';
-    return '<button type="button" class="mt-depth-px-btn '+cls+'" data-depth-price="'+safe(px.toFixed(2))+'" title="Use '+label+' as limit price">'+label+'</button>';
+    const actionLabel = orderSide === 'SELL' ? 'Sell' : 'Buy';
+    return '<button type="button" class="mt-depth-px-btn '+cls+'" data-depth-price="'+safe(px.toFixed(2))+'" data-depth-side="'+orderSide+'" title="'+actionLabel+' at '+label+' (limit)">'+label+'</button>';
   };
   let rowsHtml = '';
   for(let i = 0; i < rowCount; i++){
@@ -197,8 +198,8 @@ function ptRenderMarketDepthHtml(depth, options = {}){
     rowsHtml += '<tr>'
       + '<td class="mt-depth-qty buy">' + (b ? safe(fmtQty(b.qty)) : '—') + '</td>'
       + (compact ? '' : '<td class="mt-depth-ord">' + (b && b.orders != null ? safe(b.orders) : '—') + '</td>')
-      + '<td class="mt-depth-px">' + renderPx(b ? b.price : null, 'buy') + '</td>'
-      + '<td class="mt-depth-px">' + renderPx(s ? s.price : null, 'sell') + '</td>'
+      + '<td class="mt-depth-px">' + renderPx(b ? b.price : null, 'buy', 'SELL') + '</td>'
+      + '<td class="mt-depth-px">' + renderPx(s ? s.price : null, 'sell', 'BUY') + '</td>'
       + (compact ? '' : '<td class="mt-depth-ord">' + (s && s.orders != null ? safe(s.orders) : '—') + '</td>')
       + '<td class="mt-depth-qty sell">' + (s ? safe(fmtQty(s.qty)) : '—') + '</td>'
       + '</tr>';
@@ -218,6 +219,28 @@ function ptRenderMarketDepthHtml(depth, options = {}){
     + '</div>';
 }
 window.ptRenderMarketDepthHtml = ptRenderMarketDepthHtml;
+
+function ptBindDepthOrderClicks(root, resolveSpec){
+  if(!root || typeof root.querySelectorAll !== 'function') return;
+  root.querySelectorAll('[data-depth-price]').forEach(btn => {
+    btn.addEventListener('click', (evt) => {
+      evt.stopPropagation();
+      const px = Number(btn.dataset.depthPrice);
+      if(!Number.isFinite(px) || px <= 0) return;
+      const side = btn.dataset.depthSide === 'SELL' ? 'SELL' : 'BUY';
+      const base = typeof resolveSpec === 'function' ? resolveSpec(btn, side, px) : resolveSpec;
+      if(!base || typeof window.ptOpenOrderFormForSpec !== 'function') return;
+      window.ptOpenOrderFormForSpec({
+        ...base,
+        side,
+        order_type: 'LIMIT',
+        limit_price: px.toFixed(2),
+        notice: `${side} limit prefilled at ₹${px.toFixed(2)} — review qty & price, then click Place Order.`,
+      });
+    });
+  });
+}
+window.ptBindDepthOrderClicks = ptBindDepthOrderClicks;
 
 // Every call site below used to do `ptGetLotSize(x) || 1`, which silently
 // re-introduced the exact bug the null-return above was meant to prevent:
@@ -463,7 +486,7 @@ function ptLiveReprice(pf, d){
     const chainExpiryNorm = ptNormalizeExpiry(snap && snap.expiry);
     let liveLtp = null;
     if(snap){
-      if(p.instrument_type === 'INDEX'){
+      if(p.instrument_type === 'INDEX' || p.instrument_type === 'EQ'){
         liveLtp = parseFloat(snap.spot) || null;
       } else if(p.instrument_type === 'FUT'){
         const posExpiryNorm = ptNormalizeExpiry(p.expiry);

@@ -135,7 +135,12 @@ class OiFlowView {
   this.nativeChartMode = mode || this.nativeChartMode || 'oi';
   const target = document.getElementById('oi-flow-native-content');
   if(!target) return;
-  const d = _data || (app.data && app.data.store && app.data.store.state);
+  const isCommodity = window.dashboardInstrumentMode === 'commodity';
+  const d = (isCommodity && window.commodityPrices && typeof window.commodityPrices._toSharedDashboardData === 'function')
+    ? (typeof window.commodityPrices._projectSharedData === 'function'
+      ? window.commodityPrices._projectSharedData(window.commodityPrices._toSharedDashboardData())
+      : window.commodityPrices._toSharedDashboardData())
+    : (_data || (app.data && app.data.store && app.data.store.state));
   const chain = d && typeof getFilteredChain === 'function' ? getFilteredChain(d) : [];
   if(!chain.length){
     target.innerHTML = '<div class="oic-empty">Awaiting option-chain data…</div>';
@@ -180,6 +185,15 @@ class OiFlowView {
     btn.classList.toggle('active-oif',active);
     btn.setAttribute('aria-pressed',String(active));
   });
+  const oiRangeGroup = document.getElementById('range-tabs-oi');
+  if(oiRangeGroup && typeof _chainRange !== 'undefined'){
+    const label = _chainRange === 9999 ? 'All' : '±' + _chainRange;
+    oiRangeGroup.querySelectorAll('.tab-btn').forEach(btn=>{
+      const active = btn.textContent.trim() === label;
+      btn.classList.toggle('active-range', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
+  }
   if(this.nativeChartView==='bar') requestAnimationFrame(()=>this.renderNativeBarChart(chain,atm,renderMode,velByStrike,velMax));
 }
 

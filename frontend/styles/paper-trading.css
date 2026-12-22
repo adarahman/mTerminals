@@ -392,15 +392,16 @@ body.trade-flow-scroll[data-dashboard-destination="trade"] #pt-portfolio-panel .
 .mt-depth-table .mt-depth-qty.sell, .mt-depth-table .sell{color:var(--neg);}
 .mt-depth-table .mt-depth-ord{text-align:center; color:var(--text-tertiary);}
 .mt-depth-table .mt-depth-px{text-align:right;}
-.mt-depth-px-btn{background:none; border:0; padding:1px 3px; font:inherit; font-weight:700; cursor:pointer; border-radius:3px;}
+.mt-depth-px-btn{background:none; border:0; padding:1px 4px; font:inherit; font-weight:700; cursor:pointer; border-radius:3px; text-decoration:underline; text-decoration-color:transparent; text-underline-offset:2px; transition:background .12s,text-decoration-color .12s;}
 .mt-depth-px-btn.buy{color:var(--pos);}
 .mt-depth-px-btn.sell{color:var(--neg);}
-.mt-depth-px-btn:hover{background:rgba(255,255,255,.08);}
+.mt-depth-px-btn:hover,.mt-depth-px-btn:focus-visible{background:rgba(255,255,255,.10); text-decoration-color:currentColor; outline:none;}
 .mt-depth-empty{margin-top:4px; font-size:10px; color:var(--text-tertiary); line-height:1.4;}
 #pt-quick-popover .pt-qp-btns{display:flex; gap:var(--space-2);}
 #pt-quick-popover .pt-qp-btns button{flex:1; border:none; border-radius:5px; padding:8px 12px; min-height:34px; font-size:var(--fs-base, 12px); font-weight:700; cursor:pointer; color:#fff;}
 #pt-quick-popover button.pt-qp-buy{background:var(--pos);}
 #pt-quick-popover button.pt-qp-sell{background:var(--neg);}
+#pt-quick-popover button.is-depth-selected{box-shadow:0 0 0 2px var(--text-primary); filter:brightness(1.08);}
 
 /* #pt-toast-wrap's shared stack mechanics (position/z-index/display/
    flex-direction/gap/align-items/pointer-events) moved to components.css
@@ -509,6 +510,16 @@ body.trade-flow-scroll[data-dashboard-destination="trade"] #pt-portfolio-panel .
   padding:2px 8px;background:rgba(91,192,174,.12);
 }
 .pt-account-code{font-size:10px;color:var(--text-muted,#888);letter-spacing:.04em;}
+.pt-account-profile{
+  display:grid;gap:3px;padding:2px 0 8px;margin-bottom:6px;
+  border-bottom:1px solid var(--border,#2a303c);
+}
+.pt-profile-row{
+  display:flex;justify-content:space-between;align-items:baseline;gap:8px;
+  font-size:10px;line-height:1.35;
+}
+.pt-profile-row>span{color:var(--text-muted,#888);text-transform:uppercase;letter-spacing:.04em;font-size:9px;flex-shrink:0;}
+.pt-profile-row>b{color:#e8f3f1;text-align:right;font-weight:600;overflow-wrap:anywhere;}
 .pt-account-funds{
   display:flex;flex-wrap:wrap;gap:6px;padding:4px 0 2px;
 }

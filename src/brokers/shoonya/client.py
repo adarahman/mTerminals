@@ -149,9 +149,9 @@ def _login_url(api) -> str:
     the well-known production endpoint only if the SDK layout ever changes.
     """
     config = getattr(api, "_NorenApi__service_config", None) or {}
-    host = config.get("host") or "https://api.shoonya.com/NorenWClientTP/"
-    route = (config.get("routes") or {}).get("authorize") or "/QuickAuth"
-    return f"{host}{route}"
+    host = (config.get("host") or "https://api.shoonya.com/NorenWClientTP/").rstrip("/")
+    route = ((config.get("routes") or {}).get("authorize") or "/QuickAuth").lstrip("/")
+    return f"{host}/{route}"
 
 
 def _authorize_login(api, userid, password, two_fa, vendor_code, api_secret, imei):
@@ -269,6 +269,26 @@ class ShoonyaSession:
 
             self._last_login_attempt = now
             try:
+                oauth_token = (
+                    getattr(settings, "shoonya_access_token", None)
+                    or os.getenv("SHOONYA_ACCESS_TOKEN")
+                    or ""
+                ).strip()
+                if oauth_token:
+                    if not settings.shoonya_user_id:
+                        raise BrokerError("Missing SHOONYA_USER_ID for Shoonya OAuth session.")
+                    api = self._api_factory()
+                    # Route OAuth sessions through NorenWClientAPI instead of legacy NorenWClientTP.
+                    svc_cfg = getattr(api, "_NorenApi__service_config", None)
+                    if isinstance(svc_cfg, dict):
+                        svc_cfg["host"] = "https://api.shoonya.com/NorenWClientAPI/"
+                        svc_cfg["websocket"] = "wss://api.shoonya.com/NorenWSAPI/"
+                    api.set_session(settings.shoonya_user_id, settings.shoonya_password or "", oauth_token)
+                    self._api = api
+                    self._last_login_error = None
+                    logger.info("[shoonya_client] Using SHOONYA_ACCESS_TOKEN via OAuth/NorenWClientAPI")
+                    return api
+
                 required = {
                     "SHOONYA_USER_ID": settings.shoonya_user_id,
                     "SHOONYA_PASSWORD": settings.shoonya_password,

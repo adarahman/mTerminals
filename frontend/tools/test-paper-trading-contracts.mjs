@@ -172,9 +172,10 @@ assert.match(strikeDetail, /Market Depth[\s\S]*_depthLeg\('CALL', row, 'ce'\)/,
   assert.equal(depth.buy.length, 2);
   assert.equal(ctx.ptFormatDepthSummary(depth), 'Bid 100.50 ×65 / Ask 101.00 ×130');
   const html = ctx.ptRenderMarketDepthHtml(depth, { compact: true, clickablePrices: true });
-  assert.match(html, /data-depth-price="100\.50"/);
-  assert.match(html, /data-depth-price="101\.00"/);
+  assert.match(html, /data-depth-price="100\.50" data-depth-side="SELL" title="Sell at 100\.50 \(limit\)"/);
+  assert.match(html, /data-depth-price="101\.00" data-depth-side="BUY" title="Buy at 101\.00 \(limit\)"/);
   assert.match(ctx.ptRenderMarketDepthHtml(null), /No live bid\/ask depth/);
+  assert.equal(typeof ctx.ptBindDepthOrderClicks, 'function', 'shared helper must expose ptBindDepthOrderClicks');
 
   // Authoritative lot-size contract: no hardcoded FINNIFTY=65 fallback; fail closed until backend responds
   assert.doesNotMatch(shared, /PT_LOT_SIZE_HARDCODED_FALLBACK/,

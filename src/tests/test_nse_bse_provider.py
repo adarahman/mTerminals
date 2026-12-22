@@ -67,7 +67,7 @@ def _restore_runtime_state():
 # ── 1. Seven selectable providers ────────────────────────────────────────
 def test_seven_providers_selectable_including_nse_bse():
     keys = set(md.PROVIDER_KEYS)
-    assert keys == {"SMARTAPI", "UPSTOX", "KITE", "SHOONYA", "BREEZE", "KOTAK", "NSE_BSE"}
+    assert keys == {"SMARTAPI", "UPSTOX", "KITE", "SHOONYA", "BREEZE", "KOTAK", "PAYTM", "GROWW", "NSE_BSE"}
     assert md.PROVIDER_CAPABILITIES["NSE_BSE"] == {
         "snapshot": True,
         "websocket": False,

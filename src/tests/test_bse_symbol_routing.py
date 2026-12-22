@@ -40,3 +40,25 @@ def test_public_futures_routes_all_bse_indices_by_verified_code(monkeypatch):
     assert not market_api.fetch_public_futures("BANKEX").empty
     assert not market_api.fetch_public_futures("SENSEX50").empty
     assert seen == ["12", "47"]
+
+
+def test_bse_request_pauses_after_http_403(monkeypatch):
+    calls = []
+
+    class FakeResp:
+        status_code = 403
+
+        def json(self):
+            return {}
+
+    def fake_get(url, headers=None, params=None, timeout=None):
+        calls.append(url)
+        return FakeResp()
+
+    monkeypatch.setattr(market_api.requests, "get", fake_get)
+    monkeypatch.setattr(market_api, "_bse_403_until", 0.0)
+
+    assert market_api.bse_request("https://api.bseindia.com/BseIndiaAPI/api/getScripHeaderData/w") is None
+    assert market_api.bse_request("https://api.bseindia.com/BseIndiaAPI/api/getScripHeaderData/w") is None
+    assert len(calls) == 1
+    monkeypatch.setattr(market_api, "_bse_403_until", 0.0)

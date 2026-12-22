@@ -132,14 +132,65 @@
   }
 }
 .eqs-chart-meta {
+  position: static;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  height: auto;
   margin-bottom: 0;
   min-height: 0;
 }
 .eqs-chart-meta-left {
-  flex-direction: row;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  flex: 0 0 auto;
+  gap: 4px;
+}
+.eqs-chart-meta .verdict-mini-chart-ranges {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: right;
+  font-size: 9.5px;
+  white-space: normal;
+}
+.eqs-chart-meta .eqs-card-title {
+  margin: 0;
+  line-height: 1.2;
+}
+.fno-equity-metrics-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.eqs-header-search {
+  display: inline-flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 6px 10px;
+  margin: 0 0 0 4px;
+}
+.eqs-header-search-input {
+  width: 155px;
+  min-width: 120px;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-0);
+  color: var(--text-primary);
+  font-size: 11px;
+  line-height: 1.3;
+  text-transform: none;
+}
+.eqs-header-search-input::placeholder {
+  color: var(--text-tertiary);
+}
+.eqs-header-search-input:focus {
+  outline: none;
+  border-color: var(--info);
+}
+@media (max-width: 720px) {
+  .fno-equity-metrics-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .eqs-chart-tf-group {
   display: inline-flex;
@@ -474,9 +525,9 @@
   align-items: flex-start;
 }
 .equity-topbar .instrument-picker-stack {
-  flex: 0 1 196px;
-  min-width: 168px;
-  max-width: 224px;
+  flex: 0 1 250px;
+  min-width: 180px;
+  max-width: 300px;
   gap: 5px;
 }
 .equity-topbar .spot-block {
@@ -512,49 +563,22 @@
   overflow: hidden;
 }
 .fno-symbol-tags {
-  display: none;
-  position: absolute;
-  top: calc(100% + 5px);
-  left: 0;
-  z-index: 30;
+  display: flex;
+  flex: 1 0 100%;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px;
-  width: max-content;
-  max-width: min(460px, calc(100vw - 32px));
-  padding: 6px 8px;
-  background: var(--bg-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm, 6px);
-  box-shadow: 0 12px 30px rgba(0, 0, 0, .38);
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transform: translateY(-4px);
-  transition: opacity .12s ease, transform .12s ease, visibility .12s ease;
-}
-.fno-symbol-tags::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: -6px;
-  height: 6px;
-}
-.equity-topbar .instrument-picker-stack:hover .fno-symbol-tags:not([hidden]),
-.equity-topbar .instrument-picker-stack:focus-within .fno-symbol-tags:not([hidden]) {
-  display: flex;
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  transform: translateY(0);
+  gap: 5px 6px;
+  width: 100%;
+  padding: 6px 0 0;
+  margin-top: 2px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
 }
 .fno-symbol-tags[hidden] {
   display: none !important;
 }
 .fno-symbol-tags .eqs-tag {
-  font-size: 9.5px;
-  padding: 1px 6px;
+  font-size: 10px;
+  padding: 2px 8px;
 }
 
 /* F&O Home Overview / Market / Technical / Analytics / Financials context bar & sub-context filtering */
@@ -573,8 +597,8 @@ body[data-dashboard-destination="analytics"] .market-header-grid[data-fno-home-t
 body[data-dashboard-destination="analytics"] .market-header-grid[data-fno-home-tabs="true"] #decision-short-horizon-dock,
 body[data-dashboard-destination="analytics"] .market-header-grid[data-fno-home-tabs="true"] > .commodity-news,
 body[data-dashboard-destination="analytics"] .market-header-grid[data-fno-home-tabs="true"] > #home-technical-analysis,
-body.stock-mode .fno-home-tabs-row,
-body.stock-mode #fno-financials-slot,
+body.stock-mode .market-header-grid:not([data-fno-cash-only="true"]) .fno-home-tabs-row,
+body.stock-mode .market-header-grid:not([data-fno-cash-only="true"]) #fno-financials-slot,
 body.commodity-mode #fno-financials-slot,
 body.commodity-mode .fno-home-tabs-row .eqs-tabs button[data-fno-tab="financials"],
 body.currency-mode .fno-home-tabs-row,
@@ -1020,3 +1044,16 @@ body:not(.stock-mode):not(.currency-mode)[data-dashboard-destination="home"] .ma
 .market-header-grid[data-fno-home-tabs="true"][data-fno-tab="technical"][data-fno-subctx="matrix"] #home-technical-analysis .ta-summary-strip,
 .market-header-grid[data-fno-home-tabs="true"][data-fno-tab="technical"][data-fno-subctx="matrix"] #home-technical-analysis .ta-detail-grid,
 .market-header-grid[data-fno-home-tabs="true"][data-fno-tab="technical"][data-fno-subctx="matrix"] #home-technical-analysis .ta-card--full:not(.ta-matrix-details) { display: none !important; }
+
+/* Unified Equity stock metrics grid inside Overview; Market Breadth & Heatmap inside Market after Option Chain Snapshot */
+.fno-equity-metrics-slot { grid-column: 1 / -1; margin-top: 8px; }
+.fno-equity-metrics-slot[hidden] { display: none !important; }
+.fno-breadth-slot { grid-column: 1 / -1; margin-top: 12px; }
+.fno-breadth-slot[hidden] { display: none !important; }
+.market-header-grid[data-fno-home-tabs="true"]:not([data-fno-tab="overview"]) #fno-equity-metrics-slot,
+.market-header-grid[data-fno-home-tabs="true"][data-fno-tab="overview"][data-fno-subctx="chart"] #fno-equity-metrics-slot,
+.market-header-grid[data-fno-home-tabs="true"][data-fno-tab="overview"][data-fno-subctx="levels"] #fno-equity-metrics-slot,
+.market-header-grid[data-fno-home-tabs="true"][data-fno-tab="overview"][data-fno-subctx="confirmation"] #fno-equity-metrics-slot,
+.market-header-grid[data-fno-home-tabs="true"][data-fno-tab="overview"][data-fno-subctx="news"] #fno-equity-metrics-slot { display: none !important; }
+#fno-breadth-slot[data-breadth-filter="breadth"] .mb-heatmap-details,
+#fno-breadth-slot[data-breadth-filter="heatmap"] .mb-card:not(.mb-heatmap-details) { display: none !important; }

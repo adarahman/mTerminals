@@ -109,9 +109,16 @@ function getThetaDecayMetric(greeks, atm, d) {
   // datasets (previously two separate cards each repeating the strike
   // column). The Δ/Γ/Θ/Vega tabs only swap which Greek fills the CE/PE
   // columns — the Net GEX / Regime columns are always shown alongside.
-ChainView.prototype.renderGreeksGex = function(view) {
-  const el=$i('grkgex-content');if(!el||!_data)return;
-  const filteredChain=getFilteredChain(_data);
+ChainView.prototype.renderGreeksGex = function(view, dataOverride) {
+  const isCommodity = window.dashboardInstrumentMode === 'commodity';
+  const srcData = dataOverride
+    || (isCommodity && window.commodityPrices && typeof window.commodityPrices._toSharedDashboardData === 'function'
+      ? (typeof window.commodityPrices._projectSharedData === 'function'
+        ? window.commodityPrices._projectSharedData(window.commodityPrices._toSharedDashboardData())
+        : window.commodityPrices._toSharedDashboardData())
+      : (typeof _data !== 'undefined' ? _data : null));
+  const el=$i('grkgex-content');if(!el||!srcData)return;
+  const filteredChain=getFilteredChain(srcData);
   // IV lookup by strike, off the CHAIN row data (ceIV/peIV) rather than
   // the greeks payload — the greeks array here only ever carried
   // cDelta/pDelta/cGamma/... /netGEX, never a per-leg IV field, which is
@@ -125,9 +132,9 @@ ChainView.prototype.renderGreeksGex = function(view) {
   // visible-range filter as the Greeks/Net GEX Alerts card and Advanced
   // Analytics' Smart Money Ranking; this modal shows the identical
   // scope, just as a full per-strike table instead of a summary.
-  const greeks=getVisibleRangeGreeks(_data, filteredChain);
+  const greeks=getVisibleRangeGreeks(srcData, filteredChain);
   if(!greeks.length){el.innerHTML='<div style="font-size:12px;color:var(--txt3);padding:8px 0;">No Greeks/GEX data.</div>';return;}
-  const atm=activeAtm(_data);
+  const atm=activeAtm(srcData);
   const fieldMap={
     delta:{ceKey:'cDelta',peKey:'pDelta',label:'Delta',ceClr:'var(--red)',peClr:'var(--green)',fmt:v=>fmtN(v,4)},
     gamma:{ceKey:'cGamma',peKey:'pGamma',label:'Gamma×10⁴',ceClr:'var(--amber)',peClr:'var(--amber)',fmt:v=>fmtN(v,4)},
@@ -201,10 +208,10 @@ if(footEl){
 
   let institutionalView = 'Neutral';
 
-  if(totalGEX > 10 && flipStrike && _data.spot >= flipStrike.strike){
+  if(totalGEX > 10 && flipStrike && srcData.spot >= flipStrike.strike){
     institutionalView = '🟢 Bullish — Dealer long gamma support';
   }
-  else if(totalGEX < -10 && flipStrike && _data.spot < flipStrike.strike){
+  else if(totalGEX < -10 && flipStrike && srcData.spot < flipStrike.strike){
     institutionalView = '🔴 Bearish — Dealer short gamma pressure';
   }
   else if(totalGEX > 2){

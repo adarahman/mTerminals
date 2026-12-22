@@ -11,8 +11,12 @@ const template = fs.readFileSync(
   'utf8',
 );
 
-assert.ok(template.includes("setDashboardInstrumentMode('equity')\">F&amp;O</button>"), 'existing equity mode button must be labeled F&O');
-assert.ok(template.includes("setDashboardInstrumentMode('stock')\">Equity</button>"), 'new stock mode button must be labeled Equity');
+assert.ok(template.includes("setDashboardInstrumentMode('equity')\">Equity</button>"), 'unified top-level mode button must be labeled Equity');
+assert.ok(!template.includes("setDashboardInstrumentMode('stock')\">Equity</button>"), 'separate top-level stock mode button must be removed');
+assert.ok(template.includes("setFnoSubFilter('indices')\">F&amp;O Index</button>"), 'Equity must expose F&O Index sub-filter');
+assert.ok(template.includes("setFnoSubFilter('stocks')\">F&amp;O Stocks</button>"), 'Equity must expose F&O Stocks sub-filter');
+assert.ok(template.includes('placeholder="Search any scrip…"'), 'Equity header must expose inline Search any scrip box');
+assert.ok(!template.includes("setFnoSubFilter('others')"), 'Confusing Others pill must be removed');
 
 const viewEl = {
   id: 'equity-stock-view',
@@ -78,7 +82,9 @@ ctx.eqs.render({
   lastUpdated: '18-Dec-2026 16:00:00',
 });
 
-assert.ok(viewEl.innerHTML.includes('F&amp;O'));
+assert.ok(viewEl.innerHTML.includes('F&amp;O Index'));
+assert.ok(viewEl.innerHTML.includes('F&amp;O Stocks'));
+assert.ok(viewEl.innerHTML.includes('Search any scrip…'));
 assert.ok(viewEl.innerHTML.includes('Equity'));
 assert.ok(viewEl.innerHTML.includes('Reliance Industries Limited'));
 assert.ok(viewEl.innerHTML.includes('₹1,246.00'));
@@ -136,6 +142,7 @@ assert.ok(viewEl.innerHTML.includes('<optgroup label="Indices">'));
 assert.ok(viewEl.innerHTML.includes('<optgroup label="Stocks">'));
 
 // Sub-filter sync: Equity -> F&O (fallback path without market-context helper)
+ctx.window.dashboardInstrumentMode = 'equity';
 ctx.eqs.setSubFilter('indices');
 assert.equal(ctx.eqs.subFilter, 'indices');
 assert.equal(ctx.window.fnoSubFilter, 'indices');
@@ -153,6 +160,7 @@ assert.ok(!viewEl.innerHTML.includes('data-subfilter="indices" class="active"'))
 assert.ok(viewEl.innerHTML.includes('<optgroup label="Stocks">'));
 assert.ok(!viewEl.innerHTML.includes('<optgroup label="Indices">'));
 assert.ok(viewEl.innerHTML.includes('value="" placeholder="Search stock…"'));
+ctx.window.dashboardInstrumentMode = 'stock';
 
 // derivativeIndices (e.g. NIFTY MIDCAP SELECT with indexSymbol NIFTY MID SELECT) appears in Indices dropdown & resolves snapshot
 ctx.window.marketBreadth = {
@@ -379,7 +387,7 @@ assert.ok(fnoTaHost.innerHTML.includes('Pivot Points'));
 assert.ok(fnoTaHost.innerHTML.includes('All Timeframes'));
 fnoTaHost.listeners.get('pivots:click')();
 assert.equal(fnoTaHost.shellEl.dataset.taSubctx, 'pivots');
-assert.equal(JSON.parse(taStorage.get('technicalAnalysisView.v2')).subContext, 'pivots');
+assert.equal(JSON.parse(taStorage.get('technicalAnalysisView.v2') || '{}').subContext, undefined);
 fnoTaHost.listeners.get('pivots:click')();
 assert.equal(fnoTaHost.shellEl.dataset.taSubctx, '');
 fnoTaHost.listeners.get('matrix:click')();
@@ -619,8 +627,10 @@ const fnoRendererSrc = fs.readFileSync(
   new URL('../Dashboard/chain/chain-dashboard-renderer.js', import.meta.url),
   'utf8',
 );
-const fnoTabOrder = ['overview', 'market', 'technical', 'analytics', 'financials'].map((t) => fnoRendererSrc.indexOf(`data-fno-tab="${t}"`));
+const fnoTabsRowSrc = fnoRendererSrc.slice(fnoRendererSrc.indexOf('renderTabsRowHtml('));
+const fnoTabOrder = ['overview', 'market', 'technical', 'analytics', 'financials'].map((t) => fnoTabsRowSrc.indexOf(`data-fno-tab="${t}"`));
 assert.ok(fnoTabOrder.every((idx, i) => idx >= 0 && (i === 0 || idx > fnoTabOrder[i - 1])), 'F&O tabs must follow Overview | Market | Technical | Analytics | Financials');
+assert.ok(fnoRendererSrc.includes('data-fno-cash-only="true"'), 'Unified cash mode must render inside #dashboard > .market-header-grid');
 
 // Commodity mode context bar contract: Overview | Market | Technical | Analytics (no Financials), MCX Market targets, Technical sync.
 fnoCtx.window.dashboardInstrumentMode = 'commodity';

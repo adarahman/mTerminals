@@ -491,6 +491,44 @@ def normalize_nse_equity_quote(symbol: str, payload: dict[str, Any] | None) -> d
 
 
 _BSE_SCRIP_MAP_CACHE: dict[str, Any] = {"mtime": None, "map": None}
+_NSE_EQUITY_SET_CACHE: dict[str, Any] = {"mtime": None, "symbols": None}
+
+
+def _is_nse_listed_equity(symbol: str) -> bool | None:
+    """Return True if listed in NSE EQ master, False if absent, None if master unavailable."""
+    sym = _clean_text(symbol).upper()
+    if not sym:
+        return None
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[2]
+    nse_file = root / "NSE_symbols.txt"
+    try:
+        if not nse_file.exists():
+            return None
+        mtime = nse_file.stat().st_mtime
+        if _NSE_EQUITY_SET_CACHE["symbols"] is None or _NSE_EQUITY_SET_CACHE["mtime"] != mtime:
+            symbols: set[str] = set()
+            with nse_file.open(encoding="utf-8", errors="ignore") as fh:
+                next(fh, None)  # header
+                for line in fh:
+                    parts = line.strip().split(",")
+                    if len(parts) < 6:
+                        continue
+                    exch, _token, _lot, sym_col, ts_col, instr = parts[:6]
+                    if exch.strip().upper() != "NSE" or instr.strip().upper() != "EQ":
+                        continue
+                    s_up = sym_col.strip().upper()
+                    if s_up:
+                        symbols.add(s_up)
+                    ts_up = ts_col.strip().upper()
+                    if ts_up:
+                        symbols.add(ts_up[:-3] if ts_up.endswith("-EQ") else ts_up)
+            _NSE_EQUITY_SET_CACHE["mtime"] = mtime
+            _NSE_EQUITY_SET_CACHE["symbols"] = symbols
+        return sym in (_NSE_EQUITY_SET_CACHE["symbols"] or set())
+    except OSError:
+        return None
 
 
 def _clean_bse_num(value: Any) -> float | None:
@@ -811,6 +849,8 @@ def fetch_equity_quote(symbol: str) -> dict[str, Any] | None:
     """Fetch cash equity quote from NSE first, falling back to BSE (direct API or Yahoo .BO)."""
     sym = _clean_text(symbol).upper()
     if sym.endswith(".BO") or re.fullmatch(r"5\d{5}", sym):
+        return fetch_bse_equity_quote(sym)
+    if _is_nse_listed_equity(sym) is False and _lookup_bse_scrip_code(sym):
         return fetch_bse_equity_quote(sym)
     nse = fetch_nse_equity_quote(sym)
     if nse is not None:
