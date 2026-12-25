@@ -33,8 +33,9 @@ from __future__ import annotations
 
 import logging
 
-from core.domain import DecisionResult
+from core.domain import ActiveSignal, DecisionResult
 from decision.types import T
+from oi.chain_metrics import assess_chain_quality, detect_unusual_vol_oi
 from decision.signal_builder import (
     score_pcr, score_capital_flow, score_engine_bias, score_futures,
     score_vix, score_iv_crush, score_max_pain, score_oi_velocity,
@@ -123,7 +124,20 @@ class DecisionEngine:
         capital_metrics = getattr(er, "capital_metrics", None)
         futures_oi = float(getattr(er, "fut_oi", 0.0) or 0.0)
         symbol = str(getattr(er, "symbol", "") or "")
-        spot_rsi = update_spot_rsi(symbol, spot, out.decision_timestamp)
+        df_clean = getattr(er, "df_clean", None)
+        chain_provider = str(
+            getattr(df_clean, "attrs", {}).get("data_provider", "")
+            or getattr(getattr(er, "master", None), "attrs", {}).get("data_provider", "")
+            or ""
+        )
+        chain_quality = assess_chain_quality(df_clean, spot)
+        # Never feed a parity-broken spot print into minute-close history; it
+        # would poison RSI, momentum, and intraday reversal clamps.
+        spot_rsi = (
+            update_spot_rsi(symbol, spot, out.decision_timestamp, provider=chain_provider)
+            if chain_quality["parity_ok"]
+            else None
+        )
         oversold_support = evaluate_oversold_oi_support(
             rsi=spot_rsi,
             spot=spot,
@@ -339,6 +353,18 @@ class DecisionEngine:
         )
         out.missing_inputs = evidence["missingInputs"]
         critical_missing = any(key in required for key in out.missing_inputs)
+        if not chain_quality["healthy"]:
+            if "chain_quality" not in out.missing_inputs:
+                out.missing_inputs = [*out.missing_inputs, "chain_quality"]
+            critical_missing = True
+            out.active_signals.append(
+                ActiveSignal(
+                    chain_quality["summary"],
+                    "warn",
+                    15,
+                    "data:chain-quality",
+                )
+            )
         out.degraded = critical_missing
         out.evidence_coverage = evidence["evidenceCoverage"]
         out.contributors = evidence["contributors"]
@@ -480,6 +506,7 @@ class DecisionEngine:
             "sm_score":   round(sm_score,   3),
             "oversold_oi_support": oversold_support,
             "vol_oi_available": bool(vol_oi_ratios),
+            "chain_quality": chain_quality,
             "composite":  round(composite,  3),
             "conflict":   conflict,
             "vix_tag":    vix_tag,
@@ -559,6 +586,33 @@ class DecisionEngine:
             ce_premium, pe_premium, lot_size, expiry, dte, vix_tag, iv_rank,
             wing_ltp=wing_ltp)
 
+        unusual_activity = detect_unusual_vol_oi(vol_oi_ratios)
+        out._debug["unusual_activity"] = unusual_activity
+        if unusual_activity:
+            top = unusual_activity[0]
+            out.active_signals.append(
+                ActiveSignal(
+                    f"Unusual {top['type']} Vol/OI at {top['strike']:g} ({top['ratio']:.1f}×, vol {top['volume']:,})",
+                    "info",
+                    10,
+                    "flow:unusual-vol-oi",
+                )
+            )
+
+        auto_legs = (out.auto_strategy or {}).get("legs") or []
+        illiquid_legs = [
+            f"{lg.get('strike')}{lg.get('type')}"
+            for lg in auto_legs
+            if isinstance(lg, dict) and float(lg.get("ltp") or 0.0) <= 0.15
+        ]
+        if illiquid_legs:
+            leg_note = f"Low-premium/illiquid leg(s): {', '.join(illiquid_legs)} — verify bid/ask before trading"
+            out.active_signals.append(
+                ActiveSignal(leg_note, "warn", 11, "strategy:illiquid-leg")
+            )
+        else:
+            leg_note = ""
+
         # ── Reconcile the strategy card against the same WAIT/conflict/
         # confidence read the headline block already computed above. Without
         # this, the Strategy panel's Execute button carries no signal that
@@ -574,6 +628,8 @@ class DecisionEngine:
                 f"Confidence {out.confidence}% below {T.CONFIDENCE_EXECUTE_MIN}% execution threshold")
         if out.degraded:
             caution_reasons.append("Required decision evidence is missing")
+        if leg_note:
+            caution_reasons.append(leg_note)
         out.execute_recommended = not caution_reasons
         out.strategy_caution = " · ".join(caution_reasons)
 

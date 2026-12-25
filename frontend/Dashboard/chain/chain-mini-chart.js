@@ -90,6 +90,66 @@ function resolveUnzoomedChartPoints(pts, chartPrefs, historyInstrument) {
   return pts.filter(p => p.t >= windowStart && p.t <= windowEnd);
 }
 
+function resolveExpectedMove(d) {
+  if (!d || typeof d !== 'object') return null;
+  const provided = d.expectedMove;
+  if (provided && typeof provided === 'object') {
+    const upper = Number(provided.upper);
+    const lower = Number(provided.lower);
+    const move = Number(provided.move);
+    if (Number.isFinite(upper) && upper > 0 && Number.isFinite(lower) && lower >= 0 && Number.isFinite(move) && move > 0) {
+      return {
+        basis: String(provided.basis || 'straddle'),
+        move,
+        movePct: Number.isFinite(Number(provided.movePct)) ? Number(provided.movePct) : null,
+        lower,
+        upper,
+        straddle: Number.isFinite(Number(provided.straddle)) ? Number(provided.straddle) : null,
+        iv1sd: Number.isFinite(Number(provided.iv1sd)) ? Number(provided.iv1sd) : null,
+        iv1sdPct: Number.isFinite(Number(provided.iv1sdPct)) ? Number(provided.iv1sdPct) : null,
+      };
+    }
+  }
+  const spot = Number(d.spot);
+  if (!Number.isFinite(spot) || spot <= 0) return null;
+  const atm = Number(d.atm) > 0 ? Number(d.atm) : spot;
+  const ce = Number(d.callPremium);
+  const pe = Number(d.putPremium);
+  const rawStraddle = (Number.isFinite(ce) && ce > 0 && Number.isFinite(pe) && pe > 0)
+    ? (ce + pe)
+    : (Number(d.straddle) > 0 ? Number(d.straddle) : NaN);
+  const ivRaw = Number(d.atmIV);
+  const ivDec = Number.isFinite(ivRaw) && ivRaw > 0 ? (ivRaw > 2 ? ivRaw / 100 : ivRaw) : NaN;
+  const dte = Math.max(Number.isFinite(Number(d.dte)) ? Number(d.dte) : 0, 0.25);
+  const iv1sd = Number.isFinite(ivDec) ? spot * ivDec * Math.sqrt(dte / 365) : null;
+  if (Number.isFinite(rawStraddle) && rawStraddle > 0) {
+    return {
+      basis: 'straddle',
+      move: rawStraddle,
+      movePct: (rawStraddle / spot) * 100,
+      lower: Math.max(0, atm - rawStraddle),
+      upper: atm + rawStraddle,
+      straddle: rawStraddle,
+      iv1sd,
+      iv1sdPct: iv1sd != null ? (iv1sd / spot) * 100 : null,
+    };
+  }
+  if (iv1sd != null && iv1sd > 0) {
+    return {
+      basis: 'iv_1sd',
+      move: iv1sd,
+      movePct: (iv1sd / spot) * 100,
+      lower: Math.max(0, spot - iv1sd),
+      upper: spot + iv1sd,
+      straddle: null,
+      iv1sd,
+      iv1sdPct: (iv1sd / spot) * 100,
+    };
+  }
+  return null;
+}
+if (typeof window !== 'undefined') window.resolveExpectedMove = resolveExpectedMove;
+
 function buildChartMarketMeta(d, historyPts, spotNum) {
   const safeD = d && typeof d === 'object' ? d : {};
   const isCurrency = (typeof window !== 'undefined' && window.dashboardInstrumentMode === 'currency')
@@ -501,12 +561,17 @@ ChainView.prototype._buildMiniChartHtml = function(d, options = {}) {
     };
     const windowStart = series.length ? series[0].t : Date.now() - rangeConfig.bucketMs;
     const windowEnd = series.length ? Math.max(windowStart + rangeConfig.bucketMs, series[series.length - 1].t) : Date.now();
+    const expectedMove = !isCurrency && typeof resolveExpectedMove === 'function'
+      ? resolveExpectedMove(d)
+      : null;
     const oiLevels = !isCurrency ? {
       symbol: d.symbol || 'NIFTY',
       ceWall: d.ceWall != null ? Number(d.ceWall) : null,
       peWall: d.peWall != null ? Number(d.peWall) : null,
       maxPain: d.maxPain != null ? Number(d.maxPain) : null,
       gammaFlip: gammaFlipStrike,
+      emUpper: expectedMove ? expectedMove.upper : null,
+      emLower: expectedMove ? expectedMove.lower : null,
     } : null;
     this._miniChartRenderState = {
       contextKey: miniChartContextKey,

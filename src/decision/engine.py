@@ -66,6 +66,7 @@ from oi.chain_metrics import (
     _build_smart_money_top,
     _build_vol_oi_ratios,
     _compute_iv_rank_hv30,
+    compute_iv_percentile,
     _summarize_gex,
     compute_max_pain,
     compute_max_pain_details,
@@ -294,6 +295,7 @@ class EngineResult:
     trap_warn: str
 
     # derived structures
+    iv_percentile: "float | None" = None
     india_vix_chg_pct: float = 0.0  # VIX's own % change vs prev close
     strategies: list = field(default_factory=list)
     strategy_scores: list = field(default_factory=list)
@@ -385,6 +387,7 @@ class EngineResult:
             "trap_str": self.trap_str, "skew_warn": self.skew_warn,
             "atm_skew": self.atm_skew, "ce_premium": self.ce_premium,
             "pe_premium": self.pe_premium, "iv_rank": self.iv_rank,
+            "iv_percentile": self.iv_percentile,
             "hv30": self.hv30, "trap_warn": self.trap_warn,
             "n_str": 10,
             # Derived structures (computed once in engine.py; render files
@@ -483,7 +486,7 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
 
     # ── Greeks table (full chain — window is kept as a compatibility alias) ──
     greeks_table = _build_greeks_table(master, spot, base_iv, dte, lot_size, q=q)
-    gex_summary = _summarize_gex(greeks_table)
+    gex_summary = _summarize_gex(greeks_table, dte=dte)
     iv_skew_metrics = compute_iv_skew_metrics(
         df_clean, greeks_table=greeks_table, spot=spot, atm_strike=atm
     )
@@ -666,6 +669,7 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
     # ── strategies / scenario P&L / risk meters / smart money ──────────────
     # AFTER:
     iv_rank, hv30 = _compute_iv_rank_hv30(df_full_history, base_iv, atm)
+    iv_percentile = compute_iv_percentile(df_full_history, atm)
 
     # Trap detection now runs BEFORE scoring (previously it only ran at the
     # very end, inline in the return statement below, which meant the score
@@ -737,7 +741,7 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
         ce_wall=ce_wall, pe_wall=pe_wall,
         atm_delta=atm_delta, atm_theta=atm_theta, atm_gamma=atm_gamma, atm_vega=atm_vega,
         ce_premium=ce_premium, pe_premium=pe_premium,
-        iv_rank=iv_rank, hv30=hv30, india_vix=india_vix, vix_regime=vix_regime,
+        iv_rank=iv_rank, iv_percentile=iv_percentile, hv30=hv30, india_vix=india_vix, vix_regime=vix_regime,
         india_vix_chg_pct=india_vix_chg_pct,
         basis=basis, fut_signal=fut_signal, pcr_sentiment=pcr_sentiment, bias=bias,
         is_up=day_change >= 0, spot_change=day_change, spot_chg_pct=day_chg_pct,

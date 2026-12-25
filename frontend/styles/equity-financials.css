@@ -775,6 +775,12 @@ body.commodity-mode[data-dashboard-destination="market"] .commodity-prices-conte
   color: var(--text-secondary);
   margin-right: 2px;
 }
+.mc-range-em {
+  color: #38bdf8;
+}
+.mc-range-em .mc-range-tag {
+  color: #38bdf8;
+}
 .verdict-mini-chart-ranges .ohlc-o { color: var(--info); font-weight: 600; }
 .verdict-mini-chart-ranges .ohlc-h { color: var(--pos); font-weight: 600; }
 .verdict-mini-chart-ranges .ohlc-l { color: var(--neg); font-weight: 600; }

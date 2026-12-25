@@ -190,12 +190,28 @@ class FnoHomeView {
   }
 
   renderChartRangesHtml(data = null, fallbackDayRange = null) {
+    const d = data || this._lastRangeSnapshot || window.AppState?.wsState || {};
     const { isIndex, open, high, low, yearHigh, yearLow } = this._resolveRangeValues(data, fallbackDayRange);
-    if (open == null && high == null && low == null && yearHigh == null && yearLow == null) return '';
+    const em = typeof resolveExpectedMove === 'function' ? resolveExpectedMove(d) : null;
+    if (open == null && high == null && low == null && yearHigh == null && yearLow == null && !em) return '';
     const prefix = isIndex ? '' : '₹';
     const fmt = (v) => (v != null ? `${prefix}${this._fmtRangeNum(v)}` : '—');
-    return `<div class="mc-range-line mc-range-52w"><span class="mc-range-tag">52W</span> H <span class="ohlc-h">${_fnoHomeEscape(fmt(yearHigh))}</span> · L <span class="ohlc-l">${_fnoHomeEscape(fmt(yearLow))}</span></div>
+    const emLine = em
+      ? (() => {
+          const basisLabel = em.basis === 'straddle' ? 'ATM straddle breakeven' : '1σ IV expected move';
+          const ivNote = em.basis === 'straddle' && em.iv1sd != null
+            ? ` · 1σ IV ±${prefix}${this._fmtRangeNum(em.iv1sd)}${em.iv1sdPct != null ? ` (${em.iv1sdPct.toFixed(2)}%)` : ''}`
+            : '';
+          const title = `${basisLabel}: ${fmt(em.lower)} – ${fmt(em.upper)}${ivNote}`;
+          const pctStr = em.movePct != null ? ` (${em.movePct.toFixed(2)}%)` : '';
+          return `<div class="mc-range-line mc-range-em" title="${_fnoHomeEscape(title)}"><span class="mc-range-tag">EM</span> ±${_fnoHomeEscape(fmt(em.move))}${_fnoHomeEscape(pctStr)} · ${_fnoHomeEscape(fmt(em.lower))}–${_fnoHomeEscape(fmt(em.upper))}</div>`;
+        })()
+      : '';
+    const coreLines = (open == null && high == null && low == null && yearHigh == null && yearLow == null)
+      ? ''
+      : `<div class="mc-range-line mc-range-52w"><span class="mc-range-tag">52W</span> H <span class="ohlc-h">${_fnoHomeEscape(fmt(yearHigh))}</span> · L <span class="ohlc-l">${_fnoHomeEscape(fmt(yearLow))}</span></div>
       <div class="mc-range-line mc-range-day">O <span class="ohlc-o">${_fnoHomeEscape(fmt(open))}</span> · L <span class="ohlc-l">${_fnoHomeEscape(fmt(low))}</span> · H <span class="ohlc-h">${_fnoHomeEscape(fmt(high))}</span></div>`;
+    return `${coreLines}${emLine ? `\n      ${emLine}` : ''}`;
   }
 
   _cacheBreadthIndexRanges(payload) {

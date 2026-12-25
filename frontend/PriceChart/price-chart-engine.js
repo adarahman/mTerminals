@@ -351,6 +351,8 @@ class PriceChartEngine {
       peWall: normalizeLevel(levels.peWall),
       maxPain: normalizeLevel(levels.maxPain),
       gammaFlip: normalizeLevel(levels.gammaFlip),
+      emUpper: normalizeLevel(levels.emUpper),
+      emLower: normalizeLevel(levels.emLower),
     } : null;
     const prev = this._oiLevels;
     const changed = JSON.stringify(prev) !== JSON.stringify(next);

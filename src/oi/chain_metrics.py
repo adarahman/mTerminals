@@ -40,6 +40,10 @@ __all__ = [
     "_build_smart_money_top",
     "_build_vol_oi_ratios",
     "_compute_iv_rank_hv30",
+    "assess_chain_quality",
+    "compute_expected_move",
+    "compute_iv_percentile",
+    "detect_unusual_vol_oi",
 ]
 
 
@@ -476,7 +480,8 @@ def _build_greeks_table(df: pd.DataFrame, spot: float, base_iv: float,
     if df is None or df.empty:
         return pd.DataFrame(columns=[
             'Strike', 'cDelta', 'cGamma', 'cTheta', 'cVega',
-            'pDelta', 'pGamma', 'pTheta', 'pVega', 'netGEX',
+            'pDelta', 'pGamma', 'pTheta', 'pVega',
+            'netGEX', 'netVEX', 'netCEX',
             'iv', 'ce_iv', 'pe_iv',
         ])
 
@@ -506,30 +511,48 @@ def _build_greeks_table(df: pd.DataFrame, spot: float, base_iv: float,
     t_arr = np.full(strikes_arr.shape, max(dte / 365.0, _MIN_T_YEARS), dtype=np.float64)
     r_param = ANNUAL_RISK_FREE_RATE
 
-    c_d, c_g, c_t, c_v, *_ = bs_greeks_vectorized(spot, strikes_arr, t_arr, r_param, q, ce_iv_arr, "CE")
-    p_d, p_g, p_t, p_v, *_ = bs_greeks_vectorized(spot, strikes_arr, t_arr, r_param, q, pe_iv_arr, "PE")
-    gex_arr = (ce_oi_arr * c_g - pe_oi_arr * p_g) * lot_size * spot / 1_000_000_000
+    c_d, c_g, c_t, c_v, _c_r, c_ch, c_vn = bs_greeks_vectorized(spot, strikes_arr, t_arr, r_param, q, ce_iv_arr, "CE")
+    p_d, p_g, p_t, p_v, _p_r, p_ch, p_vn = bs_greeks_vectorized(spot, strikes_arr, t_arr, r_param, q, pe_iv_arr, "PE")
+    scale = lot_size * spot / 1_000_000_000
+    gex_arr = (ce_oi_arr * c_g - pe_oi_arr * p_g) * scale
+    vex_arr = (ce_oi_arr * c_vn - pe_oi_arr * p_vn) * scale
+    cex_arr = (ce_oi_arr * c_ch - pe_oi_arr * p_ch) * scale
 
     return pd.DataFrame({
         'Strike': df[strike_col].to_numpy(),
         'cDelta': c_d, 'cGamma': c_g, 'cTheta': c_t, 'cVega': c_v,
         'pDelta': p_d, 'pGamma': p_g, 'pTheta': p_t, 'pVega': p_v,
         'netGEX': gex_arr,
+        'netVEX': vex_arr,
+        'netCEX': cex_arr,
         'iv': ce_iv_arr,
         'ce_iv': ce_iv_arr, 'pe_iv': pe_iv_arr,
     })
 
 
-def _summarize_gex(greeks_table: pd.DataFrame) -> dict:
-    """Roll per-strike netGEX (from _build_greeks_table) up into a single
-    regime summary: total exposure, sign, and the strike where cumulative
-    GEX crosses zero (approximate gamma flip point). Pure aggregation over
-    an already-computed column — no new pricing math, no new data fetch."""
+def _summarize_gex(greeks_table: pd.DataFrame, dte: int | None = None) -> dict:
+    """Roll per-strike netGEX/netVEX/netCEX up into a single dealer-exposure summary.
+
+    Includes total GEX, Vanna Exposure (VEX), Charm Exposure (CEX), the
+    cumulative-GEX flip strike, and the dominant gamma-pin strike (flagged
+    ``pin_active`` inside the final two days to expiry). Pure aggregation over
+    columns already produced by ``_build_greeks_table``.
+    """
     if greeks_table is None or greeks_table.empty or "netGEX" not in greeks_table.columns:
-        return {"total_gex": 0.0, "gex_regime": "unknown", "gamma_flip_strike": None}
+        return {
+            "total_gex": 0.0,
+            "gex_regime": "unknown",
+            "gamma_flip_strike": None,
+            "total_vex": 0.0,
+            "total_cex": 0.0,
+            "pin_strike": None,
+            "pin_active": False,
+        }
 
     sorted_tbl = greeks_table.sort_values("Strike")
     total_gex = float(sorted_tbl["netGEX"].sum())
+    total_vex = float(sorted_tbl["netVEX"].sum()) if "netVEX" in sorted_tbl.columns else 0.0
+    total_cex = float(sorted_tbl["netCEX"].sum()) if "netCEX" in sorted_tbl.columns else 0.0
 
     flip_strike = None
     cumulative_gex = sorted_tbl["netGEX"].cumsum()
@@ -540,10 +563,20 @@ def _summarize_gex(greeks_table: pd.DataFrame) -> dict:
         if not crossing_rows.empty:
             flip_strike = float(crossing_rows.iloc[0]["Strike"])
 
+    pin_strike = None
+    abs_gex = sorted_tbl["netGEX"].abs()
+    if not abs_gex.empty and float(abs_gex.max()) > 0:
+        pin_strike = float(sorted_tbl.loc[abs_gex.idxmax(), "Strike"])
+    pin_active = bool(pin_strike is not None and dte is not None and int(dte) <= 2)
+
     return {
         "total_gex": round(total_gex, 4),   # ₹ billions, same convention as netGEX
         "gex_regime": "positive" if total_gex > 0 else "negative",
         "gamma_flip_strike": flip_strike,
+        "total_vex": round(total_vex, 4),   # ₹ billions, dealer vanna exposure
+        "total_cex": round(total_cex, 4),   # ₹ billions, dealer charm exposure
+        "pin_strike": pin_strike,
+        "pin_active": pin_active,
     }
 
 
@@ -656,3 +689,286 @@ def _compute_iv_rank_hv30(
         pass
 
     return iv_rank, hv30
+
+
+def compute_iv_percentile(
+    df_history: "pd.DataFrame | None",
+    atm_strike: float,
+    iv_col: str = "CE_IV",
+    strike_col: str = "StrikePrice",
+    window: int = 252,
+    min_samples: int = 5,
+) -> float | None:
+    """Compute true IV Percentile (% of prior samples below current ATM IV).
+
+    Returns ``None`` when fewer than ``min_samples`` valid ATM observations are
+    available instead of returning a fabricated stub.
+    """
+    if df_history is None or not isinstance(df_history, pd.DataFrame) or df_history.empty:
+        return None
+    if strike_col not in df_history.columns or iv_col not in df_history.columns:
+        return None
+    try:
+        atm_rows = df_history[df_history[strike_col] == atm_strike]
+        if atm_rows.empty:
+            return None
+        iv_series = pd.to_numeric(atm_rows[iv_col], errors="coerce").dropna().tail(window)
+        iv_series = iv_series[iv_series > 0]
+        if len(iv_series) < min_samples:
+            return None
+        if float(iv_series.max()) < 2.0:
+            iv_series = iv_series * 100.0
+        current_iv = float(iv_series.iloc[-1])
+        prior = iv_series.iloc[:-1]
+        if prior.empty:
+            return None
+        below = int((prior < current_iv).sum())
+        return round((below / len(prior)) * 100.0, 1)
+    except Exception:
+        return None
+
+
+def detect_unusual_vol_oi(
+    vol_oi_ratios: dict | None,
+    *,
+    min_ratio: float = 2.0,
+    min_volume: int = 1000,
+    top_n: int = 4,
+) -> list[dict]:
+    """Identify strikes where intraday volume heavily exceeds resting OI.
+
+    Reuses the existing ``_build_vol_oi_ratios()`` output so no extra chain
+    scan is needed. Filters tiny-volume strikes to avoid noisy illiquid alerts.
+    """
+    if not isinstance(vol_oi_ratios, dict) or not vol_oi_ratios:
+        return []
+    hits: list[dict] = []
+    for strike_key, entry in vol_oi_ratios.items():
+        if not isinstance(entry, dict):
+            continue
+        strike_num = _safe_num(strike_key, 0.0)
+        if strike_num <= 0:
+            continue
+        for side, ratio_key, vol_key in (("CE", "ce", "ce_vol"), ("PE", "pe", "pe_vol")):
+            ratio = _safe_num(entry.get(ratio_key), 0.0)
+            vol = int(_safe_num(entry.get(vol_key), 0.0))
+            if ratio >= min_ratio and vol >= min_volume:
+                hits.append({
+                    "strike": int(strike_num) if strike_num.is_integer() else round(strike_num, 2),
+                    "type": side,
+                    "ratio": round(ratio, 2),
+                    "volume": vol,
+                })
+    hits.sort(key=lambda item: (item["ratio"], item["volume"]), reverse=True)
+    return hits[:top_n]
+
+
+def _median_float(values: list[float]) -> float:
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    if len(ordered) % 2 == 1:
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) / 2.0
+
+
+def _first_col(df: pd.DataFrame, *names: str) -> str | None:
+    for name in names:
+        if name in df.columns:
+            return name
+    return None
+
+
+def assess_chain_quality(
+    df_clean: pd.DataFrame | None,
+    spot: float,
+    *,
+    min_strikes: int = 5,
+    parity_min_pairs: int = 3,
+    parity_consensus_ratio: float = 0.6,
+    parity_cluster_tol: float = 0.05,
+    parity_mismatch_tol: float = 0.05,
+) -> dict:
+    """Validate option-chain completeness and spot vs put-call parity across all brokers.
+
+    Returns a non-blocking healthy result when ``df_clean`` is absent/empty so
+    callers and unit tests that construct synthetic EngineResults without a
+    chain DataFrame are unaffected.
+    """
+    base = {
+        "checked": False,
+        "healthy": True,
+        "strike_count": 0,
+        "paired_strikes": 0,
+        "parity_spot": None,
+        "spot_parity_mismatch_pct": None,
+        "min_strikes_ok": True,
+        "parity_ok": True,
+        "issues": [],
+        "summary": "",
+    }
+    if df_clean is None or not isinstance(df_clean, pd.DataFrame) or df_clean.empty:
+        return base
+
+    strike_col = _first_col(df_clean, "StrikePrice", "strike", "Strike")
+    if strike_col is None:
+        return base
+    ce_ltp_col = _first_col(df_clean, "CE_LTP", "ce_ltp")
+    pe_ltp_col = _first_col(df_clean, "PE_LTP", "pe_ltp")
+    ce_oi_col = _first_col(df_clean, "CE_OI", "ce_oi")
+    pe_oi_col = _first_col(df_clean, "PE_OI", "pe_oi")
+    ce_vol_col = _first_col(df_clean, "CE_Volume", "ce_volume")
+    pe_vol_col = _first_col(df_clean, "PE_Volume", "pe_volume")
+
+    seen_strikes: set[float] = set()
+    liquid_implied: list[float] = []
+    all_implied: list[float] = []
+    paired_strikes = 0
+
+    for row in df_clean.to_dict("records"):
+        strike = _safe_num(row.get(strike_col), 0.0)
+        if strike <= 0:
+            continue
+        seen_strikes.add(strike)
+        if ce_ltp_col is None or pe_ltp_col is None:
+            continue
+        ce_ltp = _safe_num(row.get(ce_ltp_col), 0.0)
+        pe_ltp = _safe_num(row.get(pe_ltp_col), 0.0)
+        if ce_ltp <= 0 or pe_ltp <= 0:
+            continue
+        paired_strikes += 1
+        implied = strike + ce_ltp - pe_ltp
+        if implied <= 0:
+            continue
+        all_implied.append(implied)
+        ce_act = (
+            (_safe_num(row.get(ce_oi_col), 0.0) if ce_oi_col else 0.0)
+            + (_safe_num(row.get(ce_vol_col), 0.0) if ce_vol_col else 0.0)
+        )
+        pe_act = (
+            (_safe_num(row.get(pe_oi_col), 0.0) if pe_oi_col else 0.0)
+            + (_safe_num(row.get(pe_vol_col), 0.0) if pe_vol_col else 0.0)
+        )
+        if ce_act > 0 and pe_act > 0:
+            liquid_implied.append(implied)
+
+    strike_count = len(seen_strikes)
+    min_strikes_ok = strike_count >= int(min_strikes)
+
+    parity_spot = None
+    candidates = liquid_implied if len(liquid_implied) >= parity_min_pairs else all_implied
+    if len(candidates) >= parity_min_pairs:
+        med = _median_float(candidates)
+        if med > 0:
+            agreeing = [v for v in candidates if abs(v - med) / med <= parity_cluster_tol]
+            if (
+                len(agreeing) >= parity_min_pairs
+                and len(agreeing) >= len(candidates) * parity_consensus_ratio
+            ):
+                parity_spot = round(_median_float(agreeing), 2)
+
+    spot_num = _safe_num(spot, 0.0)
+    mismatch_pct = None
+    parity_ok = True
+    if parity_spot is not None and parity_spot > 0 and spot_num > 0:
+        mismatch_pct = round(abs(parity_spot - spot_num) / parity_spot * 100.0, 2)
+        parity_ok = (mismatch_pct / 100.0) < parity_mismatch_tol
+
+    issues: list[str] = []
+    messages: list[str] = []
+    if not min_strikes_ok:
+        issues.append(f"sparse_chain:{strike_count}_strikes")
+        messages.append(f"Sparse option chain ({strike_count} strike{'s' if strike_count != 1 else ''})")
+    if not parity_ok and parity_spot is not None and mismatch_pct is not None:
+        issues.append(f"spot_parity_mismatch:{mismatch_pct:.1f}%")
+        messages.append(
+            f"Spot ₹{spot_num:,.2f} disagrees with option parity ₹{parity_spot:,.2f} ({mismatch_pct:.1f}%)"
+        )
+
+    return {
+        "checked": True,
+        "healthy": min_strikes_ok and parity_ok,
+        "strike_count": strike_count,
+        "paired_strikes": paired_strikes,
+        "parity_spot": parity_spot,
+        "spot_parity_mismatch_pct": mismatch_pct,
+        "min_strikes_ok": min_strikes_ok,
+        "parity_ok": parity_ok,
+        "issues": issues,
+        "summary": (
+            f"{' · '.join(messages)} — directional decision degraded"
+            if messages else ""
+        ),
+    }
+
+
+def compute_expected_move(
+    spot: float,
+    atm: float,
+    ce_premium: float,
+    pe_premium: float,
+    atm_iv: float,
+    dte: float,
+) -> dict | None:
+    """Compute expiry Expected Move from ATM straddle pricing and 1σ IV.
+
+    Prefers the market-priced ATM straddle (``CE + PE``) as the primary band
+    and falls back to Black-Scholes 1σ (``spot * iv * sqrt(T)``) when either
+    straddle leg is unavailable.
+    """
+    spot_val = _safe_num(spot, 0.0)
+    if spot_val <= 0:
+        return None
+    atm_val = _safe_num(atm, spot_val)
+    if atm_val <= 0:
+        atm_val = spot_val
+    ce_val = _safe_num(ce_premium, 0.0)
+    pe_val = _safe_num(pe_premium, 0.0)
+    iv_val = _safe_num(atm_iv, 0.0)
+    if iv_val > 2.0:
+        iv_val /= 100.0
+    dte_val = max(_safe_num(dte, 0.0), 0.25)
+
+    straddle = None
+    straddle_pct = None
+    straddle_lower = None
+    straddle_upper = None
+    if ce_val > 0 and pe_val > 0:
+        straddle = round(ce_val + pe_val, 2)
+        straddle_pct = round(straddle / spot_val * 100.0, 2)
+        straddle_lower = round(max(0.0, atm_val - straddle), 2)
+        straddle_upper = round(atm_val + straddle, 2)
+
+    iv_1sd = None
+    iv_1sd_pct = None
+    iv_1sd_lower = None
+    iv_1sd_upper = None
+    if iv_val > 0:
+        iv_1sd = round(spot_val * iv_val * math.sqrt(dte_val / 365.0), 2)
+        iv_1sd_pct = round(iv_1sd / spot_val * 100.0, 2)
+        iv_1sd_lower = round(max(0.0, spot_val - iv_1sd), 2)
+        iv_1sd_upper = round(spot_val + iv_1sd, 2)
+
+    if straddle is not None:
+        basis = "straddle"
+        move, move_pct, lower, upper = straddle, straddle_pct, straddle_lower, straddle_upper
+    elif iv_1sd is not None:
+        basis = "iv_1sd"
+        move, move_pct, lower, upper = iv_1sd, iv_1sd_pct, iv_1sd_lower, iv_1sd_upper
+    else:
+        return None
+
+    return {
+        "basis": basis,
+        "move": move,
+        "movePct": move_pct,
+        "lower": lower,
+        "upper": upper,
+        "straddle": straddle,
+        "straddlePct": straddle_pct,
+        "straddleLower": straddle_lower,
+        "straddleUpper": straddle_upper,
+        "iv1sd": iv_1sd,
+        "iv1sdPct": iv_1sd_pct,
+        "iv1sdLower": iv_1sd_lower,
+        "iv1sdUpper": iv_1sd_upper,
+    }

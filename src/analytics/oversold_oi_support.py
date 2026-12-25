@@ -17,7 +17,9 @@ _IST = ZoneInfo("Asia/Kolkata")
 # Retain a full trading session so multi-hour range analysis can reuse this
 # canonical minute series without creating a second spot-history store.
 _minute_closes: dict[str, deque[tuple[int, float]]] = defaultdict(lambda: deque(maxlen=480))
+_last_provider: dict[str, str] = {}
 _hydrated_symbols: set[str] = set()
+_PROVIDER_SWITCH_RESET_PCT = 2.5
 
 
 def _minute(timestamp: str) -> int | None:
@@ -27,14 +29,33 @@ def _minute(timestamp: str) -> int | None:
         return None
 
 
-def update_spot_rsi(symbol: str, spot: float, timestamp: str) -> float | None:
-    """Update one close per minute and return a 14-period RSI when ready."""
+def update_spot_rsi(symbol: str, spot: float, timestamp: str, provider: str = "") -> float | None:
+    """Update one close per minute and return a 14-period RSI when ready.
+
+    If ``provider`` changes and the incoming spot jumps more than
+    ``_PROVIDER_SWITCH_RESET_PCT`` from the prior broker's last close, reset
+    the minute series so a broker mismatch cannot poison momentum or create a
+    fake intraday reversal clamp.
+    """
     if not symbol or not isfinite(spot) or spot <= 0:
         return None
     bucket = _minute(timestamp)
     if bucket is None:
         return None
     series = _minute_closes[symbol]
+    norm_provider = str(provider or "").strip().upper()
+    prev_provider = _last_provider.get(symbol, "")
+    if (
+        norm_provider
+        and prev_provider
+        and norm_provider != prev_provider
+        and series
+    ):
+        prev_spot = series[-1][1]
+        if prev_spot > 0 and abs(spot - prev_spot) / prev_spot * 100.0 > _PROVIDER_SWITCH_RESET_PCT:
+            series.clear()
+    if norm_provider:
+        _last_provider[symbol] = norm_provider
     if series and bucket < series[-1][0]:
         series.clear()
     if series and bucket == series[-1][0]:
@@ -171,6 +192,7 @@ def hydrate_spot_history_from_db(
 def reset_spot_rsi_history() -> None:
     """Test/session reset hook."""
     _minute_closes.clear()
+    _last_provider.clear()
     _hydrated_symbols.clear()
 
 

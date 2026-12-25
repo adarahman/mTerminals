@@ -26,6 +26,7 @@
 // Net GEX card).
 function _volIvRankHtml(d) {
   const hasRank = d.ivRank != null && Number.isFinite(Number(d.ivRank));
+  const hasIvp = d.ivPercentile != null && Number.isFinite(Number(d.ivPercentile));
   const hasIv = d.atmIV != null && Number.isFinite(Number(d.atmIV));
   const hasHv = d.hv30 != null && Number.isFinite(Number(d.hv30));
   const hasSkew = d.atmSkew != null && Number.isFinite(Number(d.atmSkew));
@@ -58,6 +59,7 @@ function _volIvRankHtml(d) {
   }
   return `<div class="metric-strip">
       <div class="metric-cell"><div class="k">IV Rank</div><div class="v">${hasRank ? `${Math.round(Number(d.ivRank))}/100` : '—'}</div></div>
+      <div class="metric-cell" title="True IV Percentile: % of prior ATM observations with lower IV"><div class="k">IV Percentile</div><div class="v">${hasIvp ? `${Math.round(Number(d.ivPercentile))}%` : '—'}</div></div>
       <div class="metric-cell"><div class="k">ATM IV</div><div class="v">${hasIv ? `${fmtN(d.atmIV, 2)}%` : '—'}</div></div>
       <div class="metric-cell"><div class="k">HV (30d)</div><div class="v">${hasHv ? `${fmtN(d.hv30, 2)}%` : '—'}</div></div>
       <div class="metric-cell"><div class="k">IV vs HV</div><div class="v ${ivVsHv == null ? '' : ivVsHv >= 0 ? 'bear' : 'bull'}">${ivVsHv == null ? '—' : `${fmtN(ivVsHv, 2)}% ${richCheap}`}</div></div>

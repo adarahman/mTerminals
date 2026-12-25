@@ -6,6 +6,7 @@ import pandas as pd
 import numpy as np
 from oi.pricing import DEFAULT_BASE_IV
 from oi.capital_metrics import compute_chain_metrics
+from oi.chain_metrics import compute_expected_move, detect_unusual_vol_oi
 from infrastructure.json_writer import encode_json, write_encoded_json, write_json
 from application.payload_builders.signals import build_signals
 from application.payload_builders.common import (
@@ -416,6 +417,16 @@ def export_dashboard_json(
         # strikes and can differ from ceWall/peWall above (highest raw OI) —
         # frontend should label the two distinctly, not overwrite one with
         # the other.
+        "totalGEX":      _r((ctx_dict.get("gex_summary") or {}).get("total_gex", 0.0), 4),
+        "gexSummary":    (lambda _gs: {
+            "totalGex": _r(_gs.get("total_gex", 0.0), 4),
+            "gexRegime": str(_gs.get("gex_regime", "unknown")),
+            "gammaFlipStrike": _to_int(_gs.get("gamma_flip_strike")) if _gs.get("gamma_flip_strike") is not None else None,
+            "totalVex": _r(_gs.get("total_vex", 0.0), 4),
+            "totalCex": _r(_gs.get("total_cex", 0.0), 4),
+            "pinStrike": _to_int(_gs.get("pin_strike")) if _gs.get("pin_strike") is not None else None,
+            "pinActive": bool(_gs.get("pin_active", False)),
+        })(ctx_dict.get("gex_summary") or {}),
         "capitalPCR":            _r(capital_summary.get("capital_pcr", 0.0), 2),
         "netPremiumLocked":      _r(capital_summary.get("net_premium_locked", 0.0), 2),
         "netCapitalFlow":        _r(capital_summary.get("net_capital_flow", 0.0), 2),
@@ -444,6 +455,8 @@ def export_dashboard_json(
         "atmSkew":       _r(ctx_dict.get("atm_skew", 0.0), 2),
         "ivSkewMetrics": format_iv_skew_metrics(ctx_dict.get("iv_skew_metrics")),
         "ivRank":        _r(ctx_dict.get("iv_rank",  35.0), 2),
+        "ivPercentile":  _nullable_r(ctx_dict.get("iv_percentile"), 1),
+        "unusualActivity": detect_unusual_vol_oi(ctx_dict.get("vol_oi_ratios")),
         "hv30":          _r(ctx_dict.get("hv30",     15.0), 1),
         "indiaVix":      _r(ctx_dict.get("india_vix",14.0), 1),
         "indiaVixChgPct": _r(ctx_dict.get("india_vix_chg_pct", 0.0), 2),
@@ -456,6 +469,14 @@ def export_dashboard_json(
         "callPremium":   _r(ctx_dict.get("ce_premium",  0.0), 2),
         "putPremium":    _r(ctx_dict.get("pe_premium",  0.0), 2),
         "straddle":      _r(ctx_dict.get("ce_premium",  0.0) + ctx_dict.get("pe_premium", 0.0), 2),
+        "expectedMove":  compute_expected_move(
+            ctx_dict.get("spot", 0.0),
+            ctx_dict.get("atm", 0.0),
+            ctx_dict.get("ce_premium", 0.0),
+            ctx_dict.get("pe_premium", 0.0),
+            ctx_dict.get("base_iv", DEFAULT_BASE_IV),
+            ctx_dict.get("dte", 0.0),
+        ),
         "atmDelta":      _r(ctx_dict.get("atm_delta",   0.5),  4),
         "atmGamma":      _r(ctx_dict.get("atm_gamma",   0.0),  4),
         "atmTheta":      _r(ctx_dict.get("atm_theta",   0.0),  4),

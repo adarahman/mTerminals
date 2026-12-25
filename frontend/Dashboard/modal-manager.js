@@ -938,6 +938,7 @@ class ModalManager {
   const flip = typeof computeGammaFlip==='function' && Array.isArray(d.greeks) && d.greeks.length
     ? computeGammaFlip(d.greeks, d.atm)
     : null;
+  const em = typeof resolveExpectedMove==='function' ? resolveExpectedMove(d) : null;
   return {
     symbol: d.symbol||'',
     expiry: d.expiry||'',
@@ -945,6 +946,8 @@ class ModalManager {
     peWall: d.peWall,
     maxPain: d.maxPain,
     gammaFlip: flip && flip.strike!=null ? flip.strike : null,
+    emUpper: em ? em.upper : null,
+    emLower: em ? em.lower : null,
   };
 }
 

@@ -221,6 +221,11 @@ if(footEl){
     institutionalView = '🟠 Mild Bearish — Negative gamma zone';
   }
 
+  const gexSummary = srcData.gexSummary && typeof srcData.gexSummary === 'object' ? srcData.gexSummary : null;
+  const totalVEX = gexSummary && gexSummary.totalVex != null && Number.isFinite(Number(gexSummary.totalVex)) ? Number(gexSummary.totalVex) : null;
+  const totalCEX = gexSummary && gexSummary.totalCex != null && Number.isFinite(Number(gexSummary.totalCex)) ? Number(gexSummary.totalCex) : null;
+  const pinStrike = gexSummary && gexSummary.pinStrike != null && Number.isFinite(Number(gexSummary.pinStrike)) ? Number(gexSummary.pinStrike) : null;
+  const pinActive = Boolean(gexSummary && gexSummary.pinActive && pinStrike != null);
   footEl.innerHTML=`
     <span>
       Total:
@@ -239,6 +244,27 @@ if(footEl){
       ? `<span>
           Flip:
           <strong>${fmtI(flipStrike.strike)}</strong>
+        </span>`
+      : ''}
+
+    ${totalVEX!=null
+      ? `<span title="Aggregate Vanna Exposure (OI × Vanna × Lot × Spot)">
+          VEX:
+          <strong style="color:${sClr(totalVEX)};">${fmtN(totalVEX,3)}B</strong>
+        </span>`
+      : ''}
+
+    ${totalCEX!=null
+      ? `<span title="Aggregate Charm Exposure (OI × Charm × Lot × Spot)">
+          CEX:
+          <strong style="color:${sClr(totalCEX)};">${fmtN(totalCEX,3)}B</strong>
+        </span>`
+      : ''}
+
+    ${pinActive
+      ? `<span title="Dominant |GEX| gamma-pin strike (active within 2 DTE)">
+          Pin:
+          <strong style="color:var(--warn);">${fmtI(pinStrike)}</strong>
         </span>`
       : ''}
 

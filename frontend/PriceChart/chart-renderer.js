@@ -306,6 +306,8 @@ class ChartRenderer {
       { key: 'peWall', label: 'PE Wall', shortLabel: 'PE', color: '#26A69A', dash: [6, 4] },
       { key: 'maxPain', label: 'Max Pain', shortLabel: 'MP', color: '#A855F7', dash: [4, 4] },
       { key: 'gammaFlip', label: 'γ Flip', shortLabel: 'γ', color: '#F59E0B', dash: [2, 3] },
+      { key: 'emUpper', label: 'EM+', shortLabel: 'EM+', color: '#38BDF8', dash: [3, 4], alpha: 0.62 },
+      { key: 'emLower', label: 'EM−', shortLabel: 'EM−', color: '#38BDF8', dash: [3, 4], alpha: 0.62 },
     ];
     const fmtP = (v) => this._formatAxisPrice(v, y0, y1);
     const levels = specs
@@ -346,7 +348,7 @@ class ChartRenderer {
         ctx.clip();
         ctx.strokeStyle = item.color;
         ctx.lineWidth = isCompact ? 1 : 1.15;
-        ctx.globalAlpha = 0.82;
+        ctx.globalAlpha = item.alpha != null ? item.alpha : 0.82;
         ctx.setLineDash(isCompact ? [3, 3] : item.dash);
         ctx.beginPath();
         ctx.moveTo(PAD.l, item.y);
