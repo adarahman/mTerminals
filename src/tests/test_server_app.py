@@ -623,6 +623,33 @@ def test_broker_holdings_normalizes_and_serves_per_broker(monkeypatch):
     )
     kdata = holdings.get_holdings("KITE")
     assert kdata["count"] == 1 and kdata["holdings"][0]["symbol"] == "RELIANCE"
+
+    # Kotak Neo falls back to cached CM scrip master pISIN when holdings omit isin.
+    from brokers.kotak import client as kotak_client
+    from brokers.kotak._md import scrip_master as kotak_sm
+    import tempfile, os
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        csv_path = os.path.join(tmpdir, "nse_cm.csv")
+        with open(csv_path, "w", encoding="utf-8") as fh:
+            fh.write("pSymbol,pSymbolName,pTrdSymbol,pISIN\n")
+            fh.write("12018,SUZLON,SUZLON-EQ,INE040H01021\n")
+            fh.write("10666,PNB,PNB-EQ,INE160A01022\n")
+        monkeypatch.setattr(kotak_sm, "_FO_CACHE_DIR", tmpdir)
+        monkeypatch.setattr(holdings, "_KOTAK_ISIN_CACHE", {"sig": None, "by_token": {}, "by_symbol": {}})
+        monkeypatch.setattr(
+            kotak_client._session,
+            "_client",
+            SimpleNamespace(holdings=lambda: {
+                "data": [
+                    {"displaySymbol": "SUZLON", "exchangeSegment": "nse_cm", "quantity": 100, "averagePrice": 50.0, "closingPrice": 60.0},
+                    {"displaySymbol": "PNB-EQ", "exchangeSegment": "nse_cm", "exchangeIdentifier": "10666", "quantity": 10, "averagePrice": 100.0, "closingPrice": 142.0},
+                ]
+            }),
+        )
+        kn_data = holdings.get_holdings("KOTAK")
+        assert kn_data["holdings"][0]["isin"] == "INE040H01021"
+        assert kn_data["holdings"][1]["isin"] == "INE160A01022"
     assert account_profile.get_account_profile("KITE")["client_id"] == "ZR123"
 
     monkeypatch.setattr(

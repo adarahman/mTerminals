@@ -142,8 +142,8 @@ function ptMountPortfolioPanel(){
       </details>
     </div>
     <div id="pt-view-holdings" role="tabpanel" aria-labelledby="pt-view-tab-holdings" tabindex="0" hidden>
-      <div class="pt-section pt-simulation-note">
-        <strong>DEMAT HOLDINGS</strong> — equity delivery holdings for the broker selected in the header dropdown. Read-only snapshot; switches automatically with your broker selection.
+      <div class="pt-section pt-holdings-note">
+        Demat holdings — equity delivery holdings for the broker selected in the header dropdown. Read-only snapshot; switches automatically with your broker selection.
       </div>
       <div class="pt-section">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:8px;">
@@ -945,9 +945,10 @@ function ptRenderBrokerHoldings(data){
   const html = rows.map(h => {
     const pCls = h.pnl == null ? '' : (h.pnl >= 0 ? 'pt-pos' : 'pt-neg');
     const sym = h.symbol + (h.exchange ? ' · ' + h.exchange : '');
+    const isin = h.isin || '';
     return '<tr>'
-      + '<td style="font-weight:700">' + ptEscAttr(sym) + '</td>'
-      + '<td style="opacity:.75;font-size:10px">' + ptEscAttr(h.isin || '—') + '</td>'
+      + '<td class="pt-holdings-symbol" title="' + ptEscAttr(sym) + '">' + ptEscAttr(sym) + '</td>'
+      + '<td class="pt-holdings-isin" title="' + ptEscAttr(isin || 'ISIN unavailable') + '">' + ptEscAttr(isin || '—') + '</td>'
       + '<td>' + ptFmtN(h.qty, 0) + '</td>'
       + '<td>' + (h.t1_qty ? ptFmtN(h.t1_qty, 0) : '—') + '</td>'
       + '<td>' + (h.pledged_qty ? ptFmtN(h.pledged_qty, 0) : '—') + '</td>'

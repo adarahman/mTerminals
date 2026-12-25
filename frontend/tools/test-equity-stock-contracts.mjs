@@ -805,6 +805,15 @@ assert.ok(!equityFinCss.includes('body.commodity-mode .fno-home-tabs-row,'),
   'Commodity mode must display .fno-home-tabs-row');
 assert.ok(equityFinCss.includes('body[data-dashboard-destination]:not([data-dashboard-destination="home"]) #fno-equity-metrics-slot'),
   'Equity metrics grid must stay hidden outside Home (e.g. Trade, Chain, Market, Analytics)');
+assert.ok(
+  equityFinCss.includes('body[data-dashboard-destination="trade"] .market-header-grid > .commodity-news')
+  && equityFinCss.includes('body[data-dashboard-destination="trade"] .market-header-grid > #home-technical-analysis')
+  && equityFinCss.includes('body[data-dashboard-destination="trade"] .market-header-grid #eqs-overview-hero-slot')
+  && equityFinCss.includes('body[data-dashboard-destination="trade"] .market-header-grid #eqs-news-slot')
+  && equityFinCss.includes('body[data-dashboard-destination="trade"] .market-header-grid #fno-breadth-slot')
+  && equityFinCss.includes('body[data-dashboard-destination="trade"] .market-header-grid #fno-symbol-tags')
+  && equityFinCss.includes('body[data-dashboard-destination="trade"] .market-header-grid #fno-symbol-intro'),
+  'Trade context must hide non-trade analysis, news, breadth, tags, and intro panels');
 
 // Brief instrument introduction contracts: indices, commodities, currencies, and stocks (fallback + profile + expand toggle + escaping).
 assert.ok(fnoHome.renderSymbolIntroHtml('NIFTY', 'equity').includes('50 large-cap Indian companies'), 'Index must render a brief introduction');

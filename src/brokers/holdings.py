@@ -5,14 +5,32 @@ and normalizes every row into a shared schema with invested/current/P&L totals.
 """
 from __future__ import annotations
 
+import csv
 import logging
 import math
+import os
 from typing import Any, Optional
 
 from brokers.provider_registry import normalize_provider
 from core.errors import BrokerError
 
 logger = logging.getLogger(__name__)
+
+
+def _extract_isin(row: dict[str, Any], *extra: Any) -> str:
+    for val in (
+        *extra,
+        row.get("isin"),
+        row.get("ISIN"),
+        row.get("isin_code"),
+        row.get("isinCode"),
+        row.get("stock_ISIN"),
+        row.get("stock_isin"),
+    ):
+        text = str(val or "").strip().upper()
+        if text:
+            return text
+    return ""
 
 
 def _num(value) -> Optional[float]:
@@ -163,7 +181,7 @@ def _fetch_shoonya() -> list[dict[str, Any]]:
         out.append(_row(
             symbol=ts.get("tsym") or r.get("tsym"),
             exchange=ts.get("exch") or r.get("exch"),
-            isin=ts.get("isin") or r.get("isin"),
+            isin=_extract_isin(r, ts.get("isin"), ts.get("ISIN")),
             qty=r.get("holdqty") or r.get("npoadqty"),
             t1_qty=r.get("btstqty"),
             avg_price=r.get("upldprc"),
@@ -221,7 +239,7 @@ def _fetch_breeze() -> list[dict[str, Any]]:
         _row(
             symbol=r.get("stock_code") or r.get("symbol"),
             exchange=r.get("exchange_code") or "NSE",
-            isin=r.get("stock_ISIN") or r.get("isin"),
+            isin=_extract_isin(r),
             qty=r.get("quantity") if r.get("quantity") is not None else r.get("available_quantity"),
             avg_price=r.get("average_cost_price") if r.get("average_cost_price") is not None else (r.get("average_price") or r.get("purchase_price")),
             ltp=r.get("current_price") if r.get("current_price") is not None else (r.get("current_market_price") or r.get("ltp")),
@@ -243,7 +261,7 @@ def _fetch_groww() -> list[dict[str, Any]]:
         _row(
             symbol=r.get("trading_symbol") or r.get("symbol"),
             exchange=r.get("exchange") or "NSE",
-            isin=r.get("isin"),
+            isin=_extract_isin(r),
             qty=r.get("quantity"),
             t1_qty=r.get("t1_quantity"),
             avg_price=r.get("average_price"),
@@ -269,7 +287,7 @@ def _fetch_paytm() -> list[dict[str, Any]]:
         _row(
             symbol=r.get("display_name") or r.get("nse_symbol") or r.get("bse_symbol") or r.get("symbol"),
             exchange=r.get("exchange") or "NSE",
-            isin=r.get("isin"),
+            isin=_extract_isin(r),
             qty=r.get("quantity") or r.get("demat_qty"),
             t1_qty=r.get("t1_quantity") or r.get("t1_qty"),
             avg_price=r.get("cost_price") or r.get("avg_price"),
@@ -279,6 +297,82 @@ def _fetch_paytm() -> list[dict[str, Any]]:
         )
         for r in rows if isinstance(r, dict)
     ]
+
+
+_KOTAK_ISIN_CACHE: dict[str, Any] = {"sig": None, "by_token": {}, "by_symbol": {}}
+
+
+def _kotak_isin_maps() -> tuple[dict[str, str], dict[str, str]]:
+    """Build cached (by_token, by_symbol) ISIN lookups from Kotak's cached CM CSVs."""
+    try:
+        from brokers.kotak._md.scrip_master import _FO_CACHE_DIR
+        cache_dir = _FO_CACHE_DIR
+    except Exception:
+        return {}, {}
+    paths = [
+        os.path.join(cache_dir, name)
+        for name in ("nse_cm.csv", "bse_cm.csv")
+        if os.path.exists(os.path.join(cache_dir, name))
+    ]
+    if not paths:
+        return {}, {}
+    sig = tuple((p, os.path.getmtime(p)) for p in paths)
+    if _KOTAK_ISIN_CACHE["sig"] == sig:
+        return _KOTAK_ISIN_CACHE["by_token"], _KOTAK_ISIN_CACHE["by_symbol"]
+
+    by_token: dict[str, str] = {}
+    by_symbol: dict[str, str] = {}
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as fh:
+                reader = csv.DictReader(fh)
+                for row in reader:
+                    isin = str(row.get("pISIN") or "").strip().upper()
+                    if not isin:
+                        continue
+                    tok = str(row.get("pSymbol") or "").strip()
+                    if tok:
+                        by_token.setdefault(tok, isin)
+                    for key_col in ("pTrdSymbol", "pSymbolName"):
+                        sym_val = str(row.get(key_col) or "").strip().upper()
+                        if not sym_val:
+                            continue
+                        by_symbol.setdefault(sym_val, isin)
+                        if "-" in sym_val:
+                            base = sym_val.rsplit("-", 1)[0].strip()
+                            if base:
+                                by_symbol.setdefault(base, isin)
+        except OSError:
+            continue
+
+    _KOTAK_ISIN_CACHE["sig"] = sig
+    _KOTAK_ISIN_CACHE["by_token"] = by_token
+    _KOTAK_ISIN_CACHE["by_symbol"] = by_symbol
+    return by_token, by_symbol
+
+
+def _resolve_kotak_isin(row: dict[str, Any]) -> str:
+    direct = _extract_isin(row, row.get("pISIN"))
+    if direct:
+        return direct
+    by_token, by_symbol = _kotak_isin_maps()
+    if not by_token and not by_symbol:
+        return ""
+    for tok_key in ("exchangeIdentifier", "instrumentToken", "token", "pSymbol", "securityId"):
+        tok = str(row.get(tok_key) or "").strip()
+        if tok and tok in by_token:
+            return by_token[tok]
+    for sym_key in ("trdSym", "symbol", "displaySymbol", "pTrdSymbol", "pSymbolName"):
+        sym = str(row.get(sym_key) or "").strip().upper()
+        if not sym:
+            continue
+        if sym in by_symbol:
+            return by_symbol[sym]
+        if "-" in sym:
+            base = sym.rsplit("-", 1)[0].strip()
+            if base in by_symbol:
+                return by_symbol[base]
+    return ""
 
 
 def _fetch_kotak() -> list[dict[str, Any]]:
@@ -292,7 +386,7 @@ def _fetch_kotak() -> list[dict[str, Any]]:
         _row(
             symbol=r.get("displaySymbol") or r.get("symbol") or r.get("trdSym"),
             exchange=r.get("exchangeSegment") or r.get("exchange") or "NSE",
-            isin=r.get("isin"),
+            isin=_resolve_kotak_isin(r),
             qty=r.get("quantity") or r.get("holdQty"),
             avg_price=r.get("averagePrice") or r.get("avgPrc"),
             ltp=r.get("closingPrice") or r.get("ltp"),
