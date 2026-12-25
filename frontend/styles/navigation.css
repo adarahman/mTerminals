@@ -1468,6 +1468,7 @@ body[data-dashboard-destination="market"] .zone-divider-subtitle{color:var(--tex
 }
 
 .home-technical-analysis { display: none; }
+.home-technical-analysis[hidden] { display: none !important; }
 body.stock-mode #eqs-tech-slot > .home-technical-analysis:not(:empty),
 body[data-dashboard-destination="home"] .market-header-grid > .home-technical-analysis:not(:empty),
 body:not([data-dashboard-destination]) .market-header-grid > .home-technical-analysis:not(:empty) {

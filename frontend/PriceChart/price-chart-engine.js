@@ -1086,7 +1086,10 @@ class PriceChartEngine {
       periodBar.replaceChildren();
       if(typeof window.renderFullTechnicalAnalysis === 'function'){
         analysisBar.hidden = true;
-        window.renderFullTechnicalAnalysis(content, data);
+        // The dashboard's tab row owns Technical subcontexts for an inline
+        // analysis panel. Keep the renderer's local strip for standalone
+        // timeframe dialogs only, otherwise two independent controls compete.
+        window.renderFullTechnicalAnalysis(content, data, {showSubContext: !mount});
         return;
       }
       analysisBar.hidden = false;

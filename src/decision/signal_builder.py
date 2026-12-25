@@ -372,12 +372,16 @@ def score_oi_velocity(vel_df, spot: float, step: int,
                     vol_tag = f" · low vol {vol_abs:,} (weak conviction)"
                 action_slug = action.lower().replace(" ", "-")
                 velocity_signal_candidates.append((
-                    strength * proximity_wt,
+                    # Rank the visible signal grid by the same
+                    # volume-adjusted contribution that drives the score.
+                    # Raw strength alone could promote a low-volume strike
+                    # above a more reliable observation.
+                    abs(contrib),
                     otype,
                     ActiveSignal(
                         f"{otype} {action} at {strike}{atm_tag} ({pct:+.0%})"
                         f" — {impl}{vol_tag}",
-                        sev, 15 + len(velocity_signal_candidates),
+                        sev, 99,
                         f"oi-velocity:{otype.lower()}:{strike}:{action_slug}"),
                 ))
 
@@ -406,6 +410,8 @@ def score_oi_velocity(vel_df, spot: float, step: int,
                     selected_ids.add(sig.signal_id)
                 if len(selected) >= 4:
                     break
+        for priority, signal in enumerate(selected, start=15):
+            signal.priority = priority
         out.active_signals.extend(selected)
 
     out.oi_annotations = annotations
@@ -704,7 +710,11 @@ def _expiry_short_covering_alert(
         except (TypeError, ValueError):
             continue
         if (
-            row.get("window") == 3
+            # The live decision path supplies the precomputed 5-minute OI
+            # slice. Keep accepting a 3-minute slice for direct callers, but
+            # do not make the expiry alert depend on a window the engine
+            # never builds.
+            row.get("window") in {3, 5}
             and abs(strike - spot_value) <= step * 3
             and 1.5 <= actual_age <= 5
         ):

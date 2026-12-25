@@ -277,6 +277,8 @@ class EquityStockView {
       const el = container.querySelector?.('#home-technical-analysis .ta-matrix-details, #eqs-tech-slot .ta-matrix-details');
       if (el && el.tagName === 'DETAILS') el.open = true;
     }
+    if (tab === 'technical') this._applyTechnicalSubContext(container, active);
+    if (tab === 'financials') this._applyFinancialsSubContext(container, active);
     if (tab === 'overview' && active !== 'news' && active !== 'breadth' && active !== 'heatmap') {
       const redraw = () => {
         this._renderEquityChartCanvas();
@@ -284,6 +286,63 @@ class EquityStockView {
       };
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(redraw);
       else redraw();
+    }
+  }
+
+  _applyTechnicalSubContext(container, active = '') {
+    const host = container?.querySelector?.('#home-technical-analysis');
+    if (!host) return;
+    const shell = host.querySelector('.ta-shell');
+    if (shell) {
+      if (active) shell.dataset.taSubctx = active;
+      else delete shell.dataset.taSubctx;
+    }
+    // CSS filters cover the initial layout; this explicit pass also handles
+    // the technical panel when its content is re-mounted asynchronously.
+    host.querySelectorAll('[data-eqs-ta-subctx-hidden="true"]').forEach((el) => {
+      el.style.removeProperty('display');
+      el.hidden = false;
+      delete el.dataset.eqsTaSubctxHidden;
+    });
+    const hide = (selector) => host.querySelectorAll(selector).forEach((el) => {
+      el.hidden = true;
+      el.style.setProperty('display', 'none', 'important');
+      el.dataset.eqsTaSubctxHidden = 'true';
+    });
+    if (active === 'summary') {
+      hide('.ta-detail-grid, .ta-card--full');
+    } else if (active === 'indicators') {
+      hide('.ta-gauges-grid, .ta-summary-strip, .ta-detail-grid > :last-child, .ta-card--full');
+    } else if (active === 'ma') {
+      hide('.ta-gauges-grid, .ta-summary-strip, .ta-detail-grid > :first-child, .ta-card--full');
+    } else if (active === 'pivots') {
+      hide('.ta-gauges-grid, .ta-summary-strip, .ta-detail-grid, .ta-matrix-details');
+    } else if (active === 'matrix') {
+      hide('.ta-gauges-grid, .ta-summary-strip, .ta-detail-grid, .ta-card--full:not(.ta-matrix-details)');
+    }
+  }
+
+  _applyFinancialsSubContext(container, active = '') {
+    const slot = container?.querySelector?.('#fno-financials-slot, #eqs-financials-slot') || container;
+    if (!slot) return;
+    slot.querySelectorAll('[data-eqs-fin-subctx-hidden="true"]').forEach((el) => {
+      el.style.removeProperty('display');
+      el.hidden = false;
+      delete el.dataset.eqsFinSubctxHidden;
+    });
+    const hide = (selector) => slot.querySelectorAll(selector).forEach((el) => {
+      el.hidden = true;
+      el.style.setProperty('display', 'none', 'important');
+      el.dataset.eqsFinSubctxHidden = 'true';
+    });
+    if (active === 'ratios') {
+      hide('.eqf-shell > section.eqf-card:nth-of-type(2), .eqf-bottom-grid');
+    } else if (active === 'statements') {
+      hide('.eqf-shell > section.eqf-card:nth-of-type(1), .eqf-bottom-grid');
+    } else if (active === 'dividends') {
+      hide('.eqf-shell > section.eqf-card, .eqf-bottom-grid > section.eqf-card:last-child');
+    } else if (active === 'earnings') {
+      hide('.eqf-shell > section.eqf-card, .eqf-bottom-grid > section.eqf-card:first-child');
     }
   }
 
@@ -385,7 +444,11 @@ class EquityStockView {
       const metricsSlot = container.querySelector('#fno-equity-metrics-slot');
       const newsSlot = container.querySelector('#eqs-news-slot');
       const finSlot = container.querySelector('#fno-financials-slot, #eqs-financials-slot');
-      const techSlot = container.querySelector('#home-technical-analysis, #eqs-tech-slot');
+      // In the standalone cash-stock layout the technical host is nested
+      // inside a slot whose [hidden] state controls the section. Toggling
+      // only the inner host lets stock-mode CSS display it over Financials.
+      const techSlot = container.querySelector('#eqs-tech-slot');
+      const techHost = container.querySelector('#home-technical-analysis');
       const breadthSlot = container.querySelector('#fno-breadth-slot, #eqs-breadth-slot');
       if (overviewHeroSlot) overviewHeroSlot.hidden = next !== 'overview';
       if (metricsSlot) metricsSlot.hidden = next !== 'overview' || !metricsSlot.innerHTML.trim();
@@ -393,6 +456,7 @@ class EquityStockView {
       if (breadthSlot) breadthSlot.hidden = next !== 'overview';
       if (finSlot) finSlot.hidden = next !== 'financials';
       if (techSlot) techSlot.hidden = next !== 'technical';
+      if (techHost) techHost.hidden = next !== 'technical';
     }
     if (next === 'financials') {
       const finSlot = document.getElementById('fno-financials-slot') || document.getElementById('eqs-financials-slot');

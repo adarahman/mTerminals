@@ -2690,7 +2690,7 @@ ChainView.prototype.buildOptionChainTableHtml = function(d, tableOpen = this.cha
   const ledgerView = this.chainLedgerView || 'positioning';
   const greeksByStrike = new Map((d.greeks || []).map(g => [Number(g.strike), g]));
   const structureOi = {};
-  chain.forEach(r => {
+  ledgerChain.forEach(r => {
     structureOi[Number(r.strike)] = {
       ce: Number(r.ceOI) || 0,
       pe: Number(r.peOI) || 0,
@@ -2699,7 +2699,7 @@ ChainView.prototype.buildOptionChainTableHtml = function(d, tableOpen = this.cha
     };
   });
   const structureByStrike = typeof marketStructureLabels === 'function'
-    ? marketStructureLabels(chain, activeAtm(d), structureOi, Number(d.maxPain))
+    ? marketStructureLabels(ledgerChain, activeAtm(d), structureOi, Number(d.maxPain))
     : {};
 
   // Unit-aware K/L/Cr formatting comes from shared/utils/formatters.js.
@@ -2738,7 +2738,7 @@ ChainView.prototype.buildOptionChainTableHtml = function(d, tableOpen = this.cha
     if (Number.isFinite(chg) && Number.isFinite(ltp)) return chg * ltp;
     return fallback;
   };
-  const hasOiChangeData = chain.some(r=>r.ceChgOI!=null||r.peChgOI!=null);
+  const hasOiChangeData = ledgerChain.some(r=>r.ceChgOI!=null||r.peChgOI!=null);
   const fmtDepthCell = (row, side) => {
     const p = side === 'pe' ? 'pe' : 'ce';
     const totB = row[p + 'TotalBidQty'], totA = row[p + 'TotalAskQty'];

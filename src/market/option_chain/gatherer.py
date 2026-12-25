@@ -74,12 +74,13 @@ class ConcurrentMarketDataGatherer:
         own_executor = executor is None
         if own_executor:
             executor = ThreadPoolExecutor(max_workers=self._max_workers)
+        operation_deadlines = {}
 
         def submit(key: str, operation, *args):
+            submitted_at = time.monotonic()
             future = executor.submit(operation, *args)
+            operation_deadlines[future] = submitted_at + self._operation_timeout_seconds
             if timings is not None:
-                submitted_at = time.monotonic()
-
                 def _record(_f, key=key, submitted_at=submitted_at):
                     timings[key] = round(time.monotonic() - submitted_at, 4)
 
@@ -87,12 +88,19 @@ class ConcurrentMarketDataGatherer:
             return future
 
         try:
-            deadline = time.monotonic() + self._operation_timeout_seconds
             stale_operations = []
 
             def result(future, operation: str):
                 if future.done():
                     return future.result()
+                # Each independent provider operation gets its own budget
+                # from submission. A slow option-chain request must not
+                # consume the time available to already-running futures or
+                # index reads; those results can still complete and enrich a
+                # stale-chain fallback.
+                deadline = operation_deadlines.get(
+                    future, time.monotonic() + self._operation_timeout_seconds
+                )
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     future.cancel()
@@ -140,9 +148,8 @@ class ConcurrentMarketDataGatherer:
                 # Warming only refreshes a shared cache. A slow broker REST
                 # request must not consume the whole market-data deadline;
                 # consumers can safely use the previous successful snapshot.
-                remaining = max(0.0, deadline - time.monotonic())
                 try:
-                    warm.result(timeout=min(self._warm_timeout_seconds, remaining))
+                    warm.result(timeout=self._warm_timeout_seconds)
                 except FutureTimeoutError:
                     warm.cancel()
                 except Exception as exc:

@@ -392,6 +392,21 @@ class FnoHomeView {
       existingGrid.dataset.fnoTab = tab;
       existingGrid.dataset.fnoSubctx = subctx;
       existingGrid.dataset.eqsChartLayout = chartLayout;
+      // This fast path can run when a cash-only symbol reuses the dashboard
+      // grid from the prior instrument/context. Keep panel visibility in
+      // sync with the tab even though the grid itself is not rebuilt.
+      const overviewSlot = existingGrid.querySelector('#eqs-overview-hero-slot');
+      const newsSlot = existingGrid.querySelector('#eqs-news-slot');
+      const metricsSlot = existingGrid.querySelector('#fno-equity-metrics-slot');
+      const financialsSlot = existingGrid.querySelector('#fno-financials-slot');
+      const technicalHost = existingGrid.querySelector('#home-technical-analysis');
+      const breadthSlot = existingGrid.querySelector('#fno-breadth-slot');
+      if (overviewSlot) overviewSlot.hidden = tab !== 'overview';
+      if (newsSlot) newsSlot.hidden = tab !== 'overview';
+      if (metricsSlot) metricsSlot.hidden = tab !== 'overview' || !metricsHtml;
+      if (financialsSlot) financialsSlot.hidden = tab !== 'financials';
+      if (technicalHost) technicalHost.hidden = tab !== 'technical';
+      if (breadthSlot) breadthSlot.hidden = tab !== 'overview';
       return true;
     }
 
