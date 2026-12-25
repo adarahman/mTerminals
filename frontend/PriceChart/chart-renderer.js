@@ -149,33 +149,51 @@ class ChartRenderer {
     const yMax = visiblePrices.length ? Math.max(...visiblePrices) : 1;
     const baseSpan = (yMax - yMin) || Math.max(Math.abs(yMax) * 0.01, 0.1);
     const yZoom = Number(zoomState && zoomState.yZoomFactor) > 0 ? Number(zoomState.yZoomFactor) : 1;
-    const yCenter = (yMin + yMax) / 2;
-    const halfY = (baseSpan * 0.6) / yZoom;
+    const framePct = Number(options && options.priceFramePct);
+    const hasPctFrame = Number.isFinite(framePct) && framePct > 0;
+    const frameAnchorRaw = Number(options && options.priceFrameAnchor);
+    const frameAnchor = Number.isFinite(frameAnchorRaw) && frameAnchorRaw > 0
+      ? frameAnchorRaw
+      : (Number.isFinite(livePrice) && livePrice > 0 ? livePrice : (yMin + yMax) / 2);
+    const yCenter = hasPctFrame ? frameAnchor : (yMin + yMax) / 2;
+    const reqHalfForData = hasPctFrame
+      ? Math.max(Math.abs(yMax - frameAnchor), Math.abs(frameAnchor - yMin)) * 1.08
+      : baseSpan * 0.6;
+    const minHalfForPct = hasPctFrame ? Math.max(frameAnchor * (framePct / 100), 0.05) : 0;
+    const halfY = Math.max(minHalfForPct, reqHalfForData) / yZoom;
     const y0 = yCenter - halfY, y1 = yCenter + halfY;
 
     // Build time map with gap compression (1 candle slot across session breaks).
     const tmap = this.buildSeriesTimeMap(
       series, zoomState.windowStart, zoomState.windowEnd, rangeConfig.bucketMs
     );
-    const vWindowStart = tmap.toVirtual(zoomState.windowStart);
+    const vDataStart = tmap.toVirtual(zoomState.windowStart);
     const vDataEnd = tmap.toVirtual(zoomState.windowEnd);
-    const vDataSpan = Math.max(1, vDataEnd - vWindowStart);
+    const vDataSpan = Math.max(1, vDataEnd - vDataStart);
+    const atLeftEdge = zoomState.windowStart <= (dataBounds.minT + Math.max(1, rangeConfig.bucketMs));
+    const vLeftPad = atLeftEdge
+      ? Math.min(vDataSpan * 0.08, Math.max(vDataSpan * 0.02, rangeConfig.bucketMs * 0.6))
+      : 0;
     const atRightEdge = zoomState.windowEnd >= (dataBounds.maxT - Math.max(1, rangeConfig.bucketMs));
     const vRightPad = atRightEdge
       ? Math.min(vDataSpan * 0.25, Math.max(vDataSpan * 0.06, rangeConfig.bucketMs * 1.5))
       : 0;
+    const vWindowStart = vDataStart - vLeftPad;
     const vWindowEnd = vDataEnd + vRightPad;
     const vSpan = Math.max(1, vWindowEnd - vWindowStart);
 
+    const hasVisibleVol = settings.showVolume !== false
+      && series.some((c) => Number.isFinite(Number(c && c.v)) && Number(c.v) > 0);
+    const priceH = hasVisibleVol ? Math.max(40, Math.round(PH * 0.80)) : PH;
     const xScale = t => PAD.l + ((tmap.toVirtual(t) - vWindowStart) / vSpan) * PW;
-    const yScale = v => PAD.t + PH - ((v - y0) / (y1 - y0)) * PH;
+    const yScale = v => PAD.t + priceH - ((v - y0) / (y1 - y0)) * priceH;
 
     // Store render context for interaction handlers
     this._lastRenderCtx = {
       windowStart: zoomState.windowStart,
       windowEnd: zoomState.windowEnd,
       span: zoomState.windowEnd - zoomState.windowStart,
-      PAD, PW, PH, W, H,
+      PAD, PW, PH, priceH, W, H,
       y0, y1, C, compact: isCompact,
       dataMinT: dataBounds.minT,
       dataMaxT: dataBounds.maxT,
@@ -188,7 +206,7 @@ class ChartRenderer {
     // Draw grid and axis dividers
     const gridCount = options.gridCount != null ? Number(options.gridCount) : (isCompact ? 3 : 5);
     if (settings.showGrid !== false) {
-      this._drawGrid(ctx, PAD, PW, PH, W, y0, y1, C, gridCount, isCompact);
+      this._drawGrid(ctx, PAD, PW, priceH, W, y0, y1, C, gridCount, isCompact);
     }
 
     // Draw time labels (and vertical time gridlines when grid enabled)
@@ -205,33 +223,44 @@ class ChartRenderer {
     ctx.lineTo(PAD.l + PW + 0.5, PAD.t + PH);
     ctx.moveTo(PAD.l, PAD.t + PH + 0.5);
     ctx.lineTo(PAD.l + PW, PAD.t + PH + 0.5);
+    if (hasVisibleVol) {
+      ctx.moveTo(PAD.l, PAD.t + priceH + 0.5);
+      ctx.lineTo(PAD.l + PW, PAD.t + priceH + 0.5);
+    }
     ctx.stroke();
     ctx.restore();
 
-    // Draw main chart (candles or line) clipped to the plot rect so wide
-    // bars or thick strokes cannot bleed into the right price axis gutter.
+    // Draw volume strictly inside its dedicated bottom pane below priceH.
+    if (hasVisibleVol) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(PAD.l, PAD.t + priceH + 1, PW, Math.max(0, PH - priceH - 1));
+      ctx.clip();
+      this._drawVolume(ctx, series, xScale, PAD, PW, PH, priceH, rangeConfig, vSpan);
+      ctx.restore();
+    }
+
+    // Draw main chart (candles or line) clipped to the price pane so wide
+    // bars, thick strokes, or wicks never overlap volume or the right axis.
     ctx.save();
     ctx.beginPath();
-    ctx.rect(PAD.l, PAD.t, PW, PH);
+    ctx.rect(PAD.l, PAD.t, PW, priceH);
     ctx.clip();
-    if (settings.showVolume !== false) {
-      this._drawVolume(ctx, series, xScale, PAD, PW, PH, rangeConfig, vSpan);
-    }
     if (settings.type === 'candle') {
       this._drawCandles(ctx, series, xScale, yScale, C, rangeConfig, vSpan, PW);
     } else {
-      this._drawLine(ctx, series, xScale, yScale, C, settings.glow, PAD, PH);
+      this._drawLine(ctx, series, xScale, yScale, C, settings.glow, PAD, priceH);
     }
     ctx.restore();
 
     return {
-      ctx, PAD, PW, PH, W, H, xScale, yScale, tmap,
+      ctx, PAD, PW, PH, priceH, W, H, xScale, yScale, tmap,
       vWindowStart, vSpan, span: zoomState.windowEnd - zoomState.windowStart,
       y0, y1, C, compact: isCompact,
     };
   }
 
-  _drawVolume(ctx, series, xScale, PAD, PW, PH, rangeConfig, vSpan) {
+  _drawVolume(ctx, series, xScale, PAD, PW, PH, priceH, rangeConfig, vSpan) {
     const vols = series.map((c) => Number(c && c.v)).filter((v) => Number.isFinite(v) && v > 0);
     if (!vols.length) return;
     const maxV = Math.max(...vols);
@@ -239,7 +268,7 @@ class ChartRenderer {
     const bucketPx = rangeConfig.bucketMs / vSpan * PW;
     const maxVolW = Math.max(26, Math.min(96, PW * 0.12));
     const bw = Math.max(2, Math.min(maxVolW, bucketPx * 0.68));
-    const volAreaH = Math.max(12, PH * 0.18);
+    const volAreaH = Math.max(8, (PH - priceH) - 4);
     const baseY = PAD.t + PH;
     ctx.save();
     series.forEach((c) => {
@@ -248,7 +277,7 @@ class ChartRenderer {
       const x = xScale(c.t);
       const barH = Math.max(1, (vol / maxV) * volAreaH);
       const up = (c.c ?? c.p ?? 0) >= (c.o ?? c.c ?? c.p ?? 0);
-      ctx.fillStyle = up ? 'rgba(38, 166, 154, 0.30)' : 'rgba(239, 83, 80, 0.30)';
+      ctx.fillStyle = up ? 'rgba(38, 166, 154, 0.42)' : 'rgba(239, 83, 80, 0.42)';
       ctx.fillRect(x - bw / 2, baseY - barH, bw, barH);
     });
     ctx.restore();
@@ -259,6 +288,7 @@ class ChartRenderer {
     if (!renderResult || !Number.isFinite(value) || value <= 0
         || value < renderResult.y0 || value > renderResult.y1) return false;
     const {ctx, PAD, PW, PH, yScale} = renderResult;
+    const effPH = renderResult.priceH != null ? renderResult.priceH : PH;
     const y = yScale(value);
     const axisX = PAD.l + PW;
     const markerColor = directionColor || '#2962FF';
@@ -274,7 +304,7 @@ class ChartRenderer {
     const isCompact = Boolean(renderResult.compact);
     const hasTimer = !isCompact && Boolean(countdownText);
     const pillH = hasTimer ? 28 : (isCompact ? 15 : 17);
-    const pillTop = Math.max(PAD.t, Math.min(PAD.t + PH - pillH, y - pillH / 2));
+    const pillTop = Math.max(PAD.t, Math.min(PAD.t + effPH - pillH, y - pillH / 2));
     ctx.fillStyle = markerColor;
     ctx.fillRect(axisX + 1, pillTop, PAD.r - 3, pillH);
     ctx.fillStyle = '#FFFFFF';
@@ -300,6 +330,7 @@ class ChartRenderer {
     this._lastOiLevels = [];
     if (!renderResult || !oiLevels || typeof oiLevels !== 'object') return 0;
     const { ctx, PAD, PW, PH, yScale, y0, y1 } = renderResult;
+    const effPH = renderResult.priceH != null ? renderResult.priceH : PH;
     const isCompact = Boolean((options && options.compact) || renderResult.compact);
     const specs = [
       { key: 'ceWall', label: 'CE Wall', shortLabel: 'CE', color: '#EF5350', dash: [6, 4] },
@@ -316,35 +347,126 @@ class ChartRenderer {
       .map((item) => ({ ...item, rawY: yScale(item.price) }))
       .map((item) => ({
         ...item,
-        isOffscreen: item.rawY < PAD.t || item.rawY > PAD.t + PH,
-        y: Math.max(PAD.t, Math.min(PAD.t + PH, item.rawY)),
+        isOffscreen: item.rawY < PAD.t || item.rawY > PAD.t + effPH,
+        y: Math.max(PAD.t, Math.min(PAD.t + effPH, item.rawY)),
       }));
     if (!levels.length) return 0;
 
-    // Sort top-to-bottom so nearby tag pills nudge apart without obscuring each other.
-    levels.sort((a, b) => a.y - b.y);
-    const usedLabelYs = [];
-    const labelStep = isCompact ? 12 : 15;
-    const minLy = PAD.t + (isCompact ? 7 : 10);
-    const maxLy = PAD.t + PH - (isCompact ? 7 : 10);
-    const pickLabelY = (rawY) => {
-      let ly = Math.max(minLy, Math.min(maxLy, rawY - (isCompact ? 7 : 10)));
-      for (let tries = 0; tries < 6; tries++) {
-        if (!usedLabelYs.some((prev) => Math.abs(prev - ly) < labelStep)) break;
-        ly = Math.min(maxLy, ly + labelStep);
+    const resolveVerticalSlots = (items, getDesiredY, minY, maxY, step) => {
+      const n = items.length;
+      if (!n) return [];
+      const ys = items.map((item) => Math.max(minY, Math.min(maxY, getDesiredY(item))));
+      // Forward pass: push colliding lower pills down.
+      for (let i = 1; i < n; i++) {
+        if (ys[i] - ys[i - 1] < step) ys[i] = ys[i - 1] + step;
       }
-      usedLabelYs.push(ly);
-      return ly;
+      // Clamp last pill and run backward pass so bottom-edge pile-ups fan upward cleanly.
+      if (ys[n - 1] > maxY) {
+        ys[n - 1] = maxY;
+        for (let i = n - 2; i >= 0; i--) {
+          if (ys[i + 1] - ys[i] < step) ys[i] = ys[i + 1] - step;
+        }
+      }
+      for (let i = 0; i < n; i++) {
+        ys[i] = Math.max(minY, Math.min(maxY, ys[i]));
+      }
+      return ys;
+    };
+
+    const th = isCompact ? 12 : 15;
+    const axisPillH = isCompact ? 12 : 15;
+    // Merge levels that are literally equal OR visually about to coincide
+    // (within 75% of one pill height on screen) so nearby lines never collide
+    // or squeeze/truncate each other.
+    levels.sort((a, b) => a.y - b.y || a.rawY - b.rawY);
+    const samePriceTol = Math.max(0.01, Math.abs(y1 - y0) * 0.002);
+    const nearPxTol = th * 0.75;
+    const groups = [];
+    for (const item of levels) {
+      const prev = groups[groups.length - 1];
+      const sameEdge = prev && prev.isOffscreen === item.isOffscreen
+        && (!item.isOffscreen || (prev.rawY < PAD.t) === (item.rawY < PAD.t));
+      const aboutToCoincide = sameEdge && (
+        Math.abs(prev.price - item.price) <= samePriceTol
+        || (!item.isOffscreen && Math.abs(prev.y - item.y) <= nearPxTol)
+      );
+      if (aboutToCoincide) {
+        prev.members.push(item);
+        const shown = prev.members.slice(0, 2).map((m) => m.shortLabel).join(' · ');
+        const extra = prev.members.length - 2;
+        prev.label = extra > 0 ? `${shown} +${extra}` : shown;
+      } else {
+        groups.push({ ...item, members: [item] });
+      }
+    }
+
+    const labelStep = th + (isCompact ? 2 : 3);
+    const axisStep = axisPillH + 1;
+    const minLy = PAD.t + th / 2 + 1;
+    const maxLy = PAD.t + effPH - th / 2 - 1;
+    const minAy = PAD.t + axisPillH / 2;
+    const maxAy = PAD.t + effPH - axisPillH / 2;
+
+    const labelYs = resolveVerticalSlots(
+      groups,
+      (g) => (g.isOffscreen ? g.y : g.y - th / 2 - 1),
+      minLy,
+      maxLy,
+      labelStep,
+    );
+    const axisYs = resolveVerticalSlots(
+      groups,
+      (g) => g.y,
+      minAy,
+      maxAy,
+      axisStep,
+    );
+    // Keep right-axis key-level pills clear of the live last-price marker pill.
+    const livePx = Number(options && options.livePrice);
+    if (Number.isFinite(livePx) && livePx > 0 && livePx >= y0 && livePx <= y1) {
+      const liveY = yScale(livePx);
+      const liveClear = (isCompact ? 15 : 17) / 2 + axisPillH / 2 + 1;
+      for (let i = 0; i < axisYs.length; i++) {
+        if (Math.abs(axisYs[i] - liveY) < liveClear) {
+          const pushUp = liveY - liveClear;
+          const pushDown = liveY + liveClear;
+          axisYs[i] = axisYs[i] <= liveY
+            ? (pushUp >= minAy ? pushUp : Math.min(maxAy, pushDown))
+            : (pushDown <= maxAy ? pushDown : Math.max(minAy, pushUp));
+        }
+      }
+      // Re-run slot pass in case avoiding liveY introduced a new neighbor collision.
+      const reordered = resolveVerticalSlots(
+        groups.map((g, i) => ({ y: axisYs[i] })),
+        (g) => g.y,
+        minAy,
+        maxAy,
+        axisStep,
+      );
+      for (let i = 0; i < axisYs.length; i++) axisYs[i] = reordered[i];
+    }
+
+    const fitText = (text, maxWidth) => {
+      if (ctx.measureText(text).width <= maxWidth) return text;
+      const ellipsis = '…';
+      let cut = text;
+      while (cut.length > 1 && ctx.measureText(cut + ellipsis).width > maxWidth) {
+        cut = cut.slice(0, -1).trimEnd();
+      }
+      return cut + ellipsis;
     };
 
     const recorded = [];
     ctx.save();
-    levels.forEach((item) => {
+    groups.forEach((item, idx) => {
+      const ly = labelYs[idx];
+      const ay = axisYs[idx];
+
       // Plot line clipped inside plot rect.
       if (!item.isOffscreen) {
         ctx.save();
         ctx.beginPath();
-        ctx.rect(PAD.l, PAD.t, PW, PH);
+        ctx.rect(PAD.l, PAD.t, PW, effPH);
         ctx.clip();
         ctx.strokeStyle = item.color;
         ctx.lineWidth = isCompact ? 1 : 1.15;
@@ -358,14 +480,20 @@ class ChartRenderer {
         ctx.restore();
       }
 
-      const tagText = item.label;
+      // Measure the full rendered string (including offscreen arrow) and cap
+      // pill width cleanly with ellipsis so it never spills across candles.
+      const arrow = item.isOffscreen ? (item.rawY < PAD.t ? ' ↑' : ' ↓') : '';
+      const padX = isCompact ? 3.5 : 5;
+      const maxPillW = Math.max(48, PW * 0.55);
+      ctx.save();
       ctx.font = `600 ${isCompact ? 8.5 : 10}px Inter,sans-serif`;
-      const tw = ctx.measureText(tagText).width + (isCompact ? 7 : 10);
-      const th = isCompact ? 12 : 15;
-      const ly = pickLabelY(item.y);
+      const arrowW = arrow ? ctx.measureText(arrow).width : 0;
+      const coreLabel = fitText(item.label, Math.max(24, maxPillW - padX * 2 - arrowW));
+      const displayText = `${coreLabel}${arrow}`;
+      const tw = Math.min(maxPillW, ctx.measureText(displayText).width + padX * 2);
       const bx = PAD.l + (isCompact ? 4 : 8);
-      ctx.globalAlpha = 0.9;
-      ctx.fillStyle = 'rgba(19, 23, 34, 0.84)';
+      ctx.globalAlpha = 0.92;
+      ctx.fillStyle = 'rgba(19, 23, 34, 0.88)';
       ctx.fillRect(bx, ly - th / 2, tw, th);
       ctx.strokeStyle = item.color;
       ctx.lineWidth = 1;
@@ -373,13 +501,25 @@ class ChartRenderer {
       ctx.fillStyle = item.color;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`${tagText}${item.isOffscreen ? (item.rawY < PAD.t ? ' ↑' : ' ↓') : ''}`, bx + (isCompact ? 3.5 : 5), ly);
+      ctx.fillText(displayText, bx + padX, ly);
       ctx.restore();
 
-      // Right-axis price pill.
-      const axisPillH = isCompact ? 12 : 15;
+      // Thin connector when a pill nudged noticeably away from its true price line.
+      if (!item.isOffscreen && Math.abs(ly - item.y) > th * 0.9) {
+        ctx.save();
+        ctx.strokeStyle = item.color;
+        ctx.globalAlpha = 0.35;
+        ctx.lineWidth = 0.8;
+        ctx.beginPath();
+        ctx.moveTo(bx + tw / 2, ly < item.y ? ly + th / 2 : ly - th / 2);
+        ctx.lineTo(bx + tw / 2, item.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Right-axis price pill (collision-resolved too).
       const axisX = PAD.l + PW + 1;
-      const axisY = item.y - axisPillH / 2;
+      const axisY = ay - axisPillH / 2;
       const axisW = PAD.r - 3;
       ctx.save();
       ctx.fillStyle = item.color;
@@ -388,27 +528,30 @@ class ChartRenderer {
       ctx.font = `600 ${isCompact ? 8.5 : 9.5}px Inter,sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(fmtP(item.price), PAD.l + PW + PAD.r / 2, item.y, PAD.r - 4);
+      ctx.fillText(fmtP(item.price), PAD.l + PW + PAD.r / 2, ay, PAD.r - 4);
       ctx.restore();
 
-      recorded.push({
-        key: item.key,
-        label: item.label,
-        shortLabel: item.shortLabel,
-        price: item.price,
-        y: item.y,
-        isOffscreen: item.isOffscreen,
-        ly,
-        color: item.color,
-        bx,
-        by: ly - th / 2,
-        bw: tw,
-        bh: th,
-        ax: axisX,
-        ay: axisY,
-        aw: axisW,
-        ah: axisPillH,
-      });
+      // Record every constituent member so hover/click popovers keep working even when merged.
+      for (const m of item.members) {
+        recorded.push({
+          key: m.key,
+          label: item.members.length > 1 ? item.label : m.label,
+          shortLabel: m.shortLabel,
+          price: m.price,
+          y: m.y,
+          isOffscreen: m.isOffscreen,
+          ly,
+          color: m.color,
+          bx,
+          by: ly - th / 2,
+          bw: tw,
+          bh: th,
+          ax: axisX,
+          ay: axisY,
+          aw: axisW,
+          ah: axisPillH,
+        });
+      }
     });
     ctx.restore();
     this._lastOiLevels = recorded;

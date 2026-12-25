@@ -125,7 +125,7 @@ assert.match(rendererSrc, /axisBorder[\s\S]*_drawTimeLabels\([^\n]*showGrid[\s\S
 }
 assert.match(rendererSrc, /maxCandleW\s*=\s*Math\.max\(26,\s*Math\.min\(96,\s*PW \* 0\.12\)\)/,
   'chart renderer must scale wide-slot candles such as 1h proportionally instead of capping at 26px');
-assert.match(rendererSrc, /isOffscreen:[\s\S]*rawY < PAD\.t[\s\S]*rawY > PAD\.t \+ PH/,
+assert.match(rendererSrc, /isOffscreen:[\s\S]*rawY < PAD\.t[\s\S]*rawY > PAD\.t \+ (?:effPH|PH)/,
   'OI levels outside the visible price frame must be retained and classified as offscreen');
 assert.match(rendererSrc, /item\.isOffscreen \? \(item\.rawY < PAD\.t \? ' ↑' : ' ↓'\)/,
   'offscreen OI levels must be labeled at the top or bottom edge according to their price');

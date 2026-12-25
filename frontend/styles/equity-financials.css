@@ -746,6 +746,45 @@ body.commodity-mode[data-dashboard-destination="market"] .commodity-prices-conte
   flex: 0 0 auto;
   flex-wrap: nowrap;
 }
+.verdict-mini-chart-frame-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 4px;
+  margin-top: 2px;
+  border-top: 1px solid rgba(148, 163, 184, 0.12);
+}
+.verdict-mini-chart-frame-label {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.verdict-mini-chart-frame-group {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  gap: 2px;
+}
+.verdict-mini-chart-frame-group .eqs-chart-tf-btn {
+  padding: 1px 6px;
+  font-size: 9px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-tertiary);
+}
+.verdict-mini-chart-frame-group .eqs-chart-tf-btn:hover {
+  border-color: var(--border);
+  background: var(--bg-1);
+  color: var(--text-primary);
+}
+.verdict-mini-chart-frame-group .eqs-chart-tf-btn.active {
+  border-color: color-mix(in srgb, var(--info) 55%, var(--border));
+  background: var(--bg-2);
+  color: var(--info);
+}
 .verdict-mini-chart-meta-left .verdict-mini-chart-indications {
   flex: 0 1 auto;
 }
@@ -780,6 +819,103 @@ body.commodity-mode[data-dashboard-destination="market"] .commodity-prices-conte
 }
 .mc-range-em .mc-range-tag {
   color: #38bdf8;
+}
+
+/* Unified Greeks & Volatility Hub inside #volatility-card */
+#volatility-card summary .gv-summary-link {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+#volatility-card summary .chev {
+  margin-left: 0;
+}
+.gv-hub {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.gv-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+}
+.gv-group:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.gv-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.gv-regime-badge {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: none;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-2);
+  color: var(--text-secondary);
+}
+.gv-regime-badge.bull {
+  color: var(--pos);
+  border-color: color-mix(in srgb, var(--pos) 40%, var(--border));
+}
+.gv-regime-badge.bear {
+  color: var(--neg);
+  border-color: color-mix(in srgb, var(--neg) 40%, var(--border));
+}
+.gv-action-link {
+  border: 0;
+  background: transparent;
+  color: var(--info);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: pointer;
+  padding: 0;
+}
+.gv-action-link:hover,
+.gv-action-link:focus-visible {
+  text-decoration: underline;
+  outline: none;
+}
+.gv-em-val {
+  color: #38bdf8;
+}
+.gv-pin-active {
+  color: var(--warn);
+}
+.gv-term-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+}
+.gv-term-chips {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.gv-term-sep {
+  color: var(--border);
 }
 .verdict-mini-chart-ranges .ohlc-o { color: var(--info); font-weight: 600; }
 .verdict-mini-chart-ranges .ohlc-h { color: var(--pos); font-weight: 600; }

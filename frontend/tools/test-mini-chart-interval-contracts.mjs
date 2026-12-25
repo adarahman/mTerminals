@@ -14,6 +14,7 @@ const checks = [
   ['mini chart renders 5M/15M/1H/1D timeframe switch pills matching non-F&O', miniChart.includes("['5m', '15m', '1h', '1d']") && miniChart.includes('eqs-chart-tf-group') && miniChart.includes('data-mini-range=') && miniChart.includes('setMiniChartRange(')],
   ['mini chart timeframe switch clears windowKey and stays out of modal click trigger', miniChart.includes('windowKey = null') && miniChart.includes('.eqs-chart-tf-group')],
   ['mini chart exposes Expected Move (straddle / 1σ IV) overlay levels', miniChart.includes('function resolveExpectedMove(') && miniChart.includes('emUpper:') && miniChart.includes('emLower:')],
+  ['mini chart provides symmetric ±% price frame toggle (Auto, ±1%, ±2%, ±5%)', miniChart.includes('setMiniChartPriceFrame') && !miniChart.includes('±0.5%') && miniChart.includes('±1%') && miniChart.includes('±2%') && miniChart.includes('±5%')],
 ];
 
 let failed = 0;

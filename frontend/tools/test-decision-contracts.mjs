@@ -756,8 +756,30 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
     .map(m => m[1] || m[2]);
   assert.deepEqual(chipLabels, ['Chart', 'Greeks', 'Participation'],
     'Glance chips must place Chart header first, merge Theta+GEX into Greeks, and fold PCR into Participation');
-  assert.match(orderedChips, /<span>Greeks<\/span><strong>Long gamma · 1\.25B<small class="glance-chip-sub glance-chip-subline">Theta 0\.8%\/day<\/small><\/strong>/,
-    'Greeks badge must show GEX headline with theta on the sub-line');
+  assert.match(orderedChips, /<span>Greeks<\/span><strong>Long gamma · 1\.25B<small class="glance-chip-sub glance-chip-subline">Straddle θ 0\.8%\/day<\/small><\/strong>/,
+    'Greeks badge must show GEX headline with straddle theta on the sub-line');
+
+  // Whole-chain gexSummary takes precedence over visible-range helpers on Home Overview
+  const savedNetGex2 = tmplCtx.computeNetGEX;
+  const savedFlip2 = tmplCtx.computeGammaFlip;
+  const savedGreeks2 = tmplCtx.getVisibleRangeGreeks;
+  tmplCtx.computeNetGEX = () => 9.99;
+  tmplCtx.computeGammaFlip = () => ({ strike: 24500 });
+  tmplCtx.getVisibleRangeGreeks = () => [{ strike: 24800, netGEX: 9.99 }];
+  const summaryChips = cv._buildGlanceChipsHtml({
+    symbol: 'NIFTY',
+    spot: 24800,
+    atm: 24800,
+    chain: [{ strike: 24800, ceOI: 100, peOI: 115 }],
+    gexSummary: { totalGex: -2.5, gammaFlipStrike: 24900 },
+  });
+  tmplCtx.computeNetGEX = savedNetGex2;
+  tmplCtx.computeGammaFlip = savedFlip2;
+  tmplCtx.getVisibleRangeGreeks = savedGreeks2;
+  assert.match(summaryChips, /Short gamma · -2\.50B · Flip 24,?900/,
+    'Home Greeks chip must prefer whole-chain gexSummary totalGex and gammaFlipStrike');
+  assert.match(summaryChips, /whole chain/,
+    'Home Greeks chip tooltip must state whole-chain scope when gexSummary is used');
   assert.match(orderedChips, /glance-chip-subline[^>]*>PCR 1\.15 <em class="glance-pcr-shift up">▲0\.15<\/em> · ΔOI 1\.32/,
     'Participation badge must carry PCR shift alongside PCR and ΔOI on its second line');
   const navCss = fs.readFileSync(new URL('../styles/navigation.css', import.meta.url), 'utf8');

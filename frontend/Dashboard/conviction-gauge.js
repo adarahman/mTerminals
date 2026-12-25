@@ -37,7 +37,7 @@
 // script order and build.mjs's page.js list.
 // ============================================================
 
-const GAMMA_FLIP_MIN_DISTANCE = 15;   // points spot must clear the flip by to vote
+const GAMMA_FLIP_MIN_PCT = 0.25;     // % of spot price must clear flip to vote (scale-independent)
 const OI_CHG_PCR_EXPANSION_MIN = 0.05; // minimum oiChgPCR-vs-totalPCR gap to count as "expansion"
 
 // IA redesign step 2: label carries an explicit "(Regime Vote)" scope
@@ -53,26 +53,31 @@ const OI_CHG_PCR_EXPANSION_MIN = 0.05; // minimum oiChgPCR-vs-totalPCR gap to co
 // visible-range (see computeConvictionGauge above), same scope as
 // Greeks Alerts itself since its own step-6 fix, not whole-chain.
 function _convictionPillarGammaFlip(d, greeks, atm) {
-  const LABEL = 'Gamma Flip (Regime Vote)';
-  // computeGammaFlip (metrics.js, IA redesign step 6)
-  const flip = computeGammaFlip(greeks, atm);
-  const spot = d.spot;
-  if (!flip || spot == null) {
-    return { vote: 0, label: LABEL, detail: 'No flip in visible range' };
+  const LABEL = 'Gamma Flip (Regime)';
+  // Prefer whole-chain gamma flip from backend gexSummary when present; fall
+  // back to the visible-range helper for older payloads.
+  const summaryFlip = Number(d?.gexSummary?.gammaFlipStrike);
+  const flipStrike = Number.isFinite(summaryFlip) && summaryFlip > 0
+    ? summaryFlip
+    : Number(computeGammaFlip(greeks, atm)?.strike);
+  const spot = Number(d?.spot);
+  if (!Number.isFinite(flipStrike) || flipStrike <= 0 || !Number.isFinite(spot) || spot <= 0) {
+    return { vote: 0, label: LABEL, detail: 'No flip available' };
   }
-  const dist = spot - flip.strike;
-  if (Math.abs(dist) < GAMMA_FLIP_MIN_DISTANCE) {
+  const dist = spot - flipStrike;
+  const distPct = (dist / spot) * 100;
+  if (Math.abs(distPct) < GAMMA_FLIP_MIN_PCT) {
     return {
       vote: 0,
       label: LABEL,
-      detail: `Spot within ${GAMMA_FLIP_MIN_DISTANCE}pt of flip (${Math.round(flip.strike)})`,
+      detail: `Spot within ±${GAMMA_FLIP_MIN_PCT}% of flip (${Math.round(flipStrike)})`,
     };
   }
-  const vote = dist > 0 ? 1 : -1;
+  const vote = distPct > 0 ? 1 : -1;
   return {
     vote,
     label: LABEL,
-    detail: `Spot ${dist > 0 ? '+' : ''}${Math.round(dist)}pt vs flip ${Math.round(flip.strike)}`,
+    detail: `Spot ${distPct > 0 ? '+' : ''}${distPct.toFixed(2)}% vs flip ${Math.round(flipStrike)}`,
   };
 }
 
@@ -120,13 +125,17 @@ function _convictionPillarPcrExpansion(d) {
 // distinguishable only by which file each lives in (dashboard-redesign-
 // proposal.md §1's fragmentation table).
 function _convictionPillarSmartMoneyLean(chain, greeks) {
-  const LABEL = 'Smart Money Lean (Aggregate Vote)';
+  const LABEL = 'Smart Money Lean';
   if (!chain.length) {
     return { vote: 0, label: LABEL, detail: 'No data' };
   }
+  const greeksByStrike = new Map();
+  (Array.isArray(greeks) ? greeks : []).forEach((g) => {
+    if (g && g.strike != null) greeksByStrike.set(Number(g.strike), g);
+  });
   let totalScore = 0;
   chain.forEach(r => {
-    const g = greeks.find(x => x.strike === r.strike) || {};
+    const g = greeksByStrike.get(Number(r.strike)) || {};
     const rowModel = (r && r.ce && r.pe)
       ? r
       : {
@@ -167,49 +176,40 @@ function computeConvictionGauge(d) {
 
   const bullish = pillars.filter(p => p.vote > 0).length;
   const bearish = pillars.filter(p => p.vote < 0).length;
+  const degraded = Boolean(d && d.decision && d.decision.degraded);
 
   let verdict, verdictColor, verdictCls, direction;
-  if (bullish === 3) {
-    verdict = 'GO LONG'; verdictColor = 'var(--pos)'; verdictCls = 'go-long'; direction = 1;
+  if (degraded) {
+    verdict = 'DEGRADED'; verdictColor = 'var(--warn)'; verdictCls = 'wait'; direction = 0;
+  } else if (bullish === 3) {
+    verdict = '3/3 Bullish'; verdictColor = 'var(--pos)'; verdictCls = 'go-long'; direction = 1;
   } else if (bearish === 3) {
-    verdict = 'GO SHORT'; verdictColor = 'var(--neg)'; verdictCls = 'go-short'; direction = -1;
+    verdict = '3/3 Bearish'; verdictColor = 'var(--neg)'; verdictCls = 'go-short'; direction = -1;
   } else if (bullish === 2 && bearish === 0) {
-    verdict = 'LEAN LONG'; verdictColor = 'var(--info)'; verdictCls = 'lean-long'; direction = 1;
+    verdict = '2/3 Bullish'; verdictColor = 'var(--info)'; verdictCls = 'lean-long'; direction = 1;
   } else if (bearish === 2 && bullish === 0) {
-    verdict = 'LEAN SHORT'; verdictColor = 'var(--warn)'; verdictCls = 'lean-short'; direction = -1;
+    verdict = '2/3 Bearish'; verdictColor = 'var(--warn)'; verdictCls = 'lean-short'; direction = -1;
+  } else if (bullish > 0 && bearish > 0) {
+    verdict = `Mixed (${bullish}B / ${bearish}S)`; verdictColor = 'var(--text-tertiary)'; verdictCls = 'wait'; direction = 0;
   } else {
-    verdict = 'WAIT'; verdictColor = 'var(--text-tertiary)'; verdictCls = 'wait'; direction = 0;
+    const active = bullish + bearish;
+    verdict = active ? `${active}/3 ${bullish > 0 ? 'Bullish' : 'Bearish'}` : 'Flat';
+    verdictColor = 'var(--text-tertiary)'; verdictCls = 'wait'; direction = 0;
   }
 
-  // NOTE: this gauge deliberately does NOT compute its own "confidence"
-  // percentage. It used to (dominant pillar's share of all 4 votes,
-  // rendered next to the Reasons header) — but that was just a second
-  // percentage sitting directly under the Decision Engine's own
-  // Confidence figure (renderDecisionBoxHtml, dec.confidence), and the
-  // two numbers measure different things (vote alignment here vs. the
-  // Decision Engine's own model), so showing both as bare "%" invited
-  // reading them as the same fact restated. Confidence has exactly one
-  // home — the Decision Engine panel above this one. This gauge's own
-  // job is the bullish/bearish/abstain breakdown, which the cg-footer
-  // line already states in plain words ("2 bullish · 1 abstain — needs
-  // all 3 aligned to fire").
-
-  // Reasons — the subset of pillars agreeing with the verdict's direction,
-  // rendered as a checklist so the verdict is traceable to specific,
-  // named signals (Explainability Panel). WAIT has no direction, so all
-  // non-abstaining pillars are listed as the (conflicting) reasons for
-  // not firing.
   const reasons = direction === 0
     ? pillars.filter(p => p.vote !== 0)
     : pillars.filter(p => p.vote === direction);
 
-  return { pillars, bullish, bearish, verdict, verdictColor, verdictCls, direction, reasons };
+  return { pillars, bullish, bearish, degraded, verdict, verdictColor, verdictCls, direction, reasons };
 }
 
-// Builds the always-visible gauge card. Follows the same self-contained-
-// render-function convention as buildChainSummaryHtml/buildFiiDiiSummaryCard
-// (panels-views.js) — own #conviction-gauge-card wrapper, safe to diff/swap
-// via outerHTML on every tick (see _rerenderChainPanels in chain-renderer.js).
+function _cgEsc(value) {
+  return typeof escapeHtml === 'function'
+    ? escapeHtml(String(value ?? ''))
+    : String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
 function buildConvictionGaugeHtml(d) {
   const gauge = computeConvictionGauge(d);
 
@@ -220,37 +220,24 @@ function buildConvictionGaugeHtml(d) {
       <div class="cg-pillar ${cls}">
         <div class="cg-pillar-icon">${icon}</div>
         <div class="cg-pillar-body">
-          <div class="cg-pillar-label">${p.label}</div>
-          <div class="cg-pillar-detail">${p.detail}</div>
+          <div class="cg-pillar-label">${_cgEsc(p.label)}</div>
+          <div class="cg-pillar-detail">${_cgEsc(p.detail)}</div>
         </div>
       </div>`;
   }).join('');
 
   const abstain = gauge.pillars.length - gauge.bullish - gauge.bearish;
-
-  const reasonRows = gauge.reasons.map(p => `
-      <div class="cg-reason">
-        <span class="cg-reason-check">✓</span>
-        <span class="cg-reason-label">${p.label}</span>
-        <span class="cg-reason-detail">${p.detail}</span>
-      </div>`).join('');
-
-  const reasonsBlock = gauge.reasons.length ? `
-    <div class="cg-explain">
-      <div class="cg-explain-header">
-        <span class="cg-explain-title">${gauge.direction === 0 ? 'Conflicting reads' : 'Reasons'}</span>
-      </div>
-      ${reasonRows}
-    </div>` : '';
+  const footerText = gauge.degraded
+    ? 'Chain quality degraded — verify Decision Engine before acting'
+    : `${gauge.bullish} bullish · ${gauge.bearish} bearish · ${abstain} flat — secondary check (Decision Engine governs action)`;
 
   return `
   <div class="section-card sc-neutral" id="conviction-gauge-card">
     <div class="section-header">
-      <span class="section-title"><span class="section-icon">🎯</span>Conviction Multiplier</span>
-      <span class="cg-verdict ${gauge.verdictCls}" style="color:${gauge.verdictColor};">${gauge.verdict}</span>
+      <span class="section-title"><span class="section-icon">🎯</span>Alignment Check</span>
+      <span class="cg-verdict ${gauge.verdictCls}" style="color:${gauge.verdictColor};">${_cgEsc(gauge.verdict)}</span>
     </div>
     <div class="cg-pillars-grid">${pillarChips}</div>
-    ${reasonsBlock}
-    <div class="cg-footer">${gauge.bullish} bullish · ${gauge.bearish} bearish · ${abstain} abstain — needs all 3 aligned to fire</div>
+    <div class="cg-footer">${_cgEsc(footerText)}</div>
   </div>`;
 }

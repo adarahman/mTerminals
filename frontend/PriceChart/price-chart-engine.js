@@ -193,10 +193,11 @@ class PriceChartEngine {
   _canvasPointToData(x, y, rc){
     if(!rc || !rc.PW || !rc.PH) return null;
     const clampedX = Math.max(rc.PAD.l, Math.min(rc.PAD.l + rc.PW, x));
-    const clampedY = Math.max(rc.PAD.t, Math.min(rc.PAD.t + rc.PH, y));
+    const effPH = rc.priceH || rc.PH;
+    const clampedY = Math.max(rc.PAD.t, Math.min(rc.PAD.t + effPH, y));
     const vAtX = rc.vWindowStart + ((clampedX - rc.PAD.l) / rc.PW) * rc.vSpan;
     const t = rc.tmap.toReal(vAtX);
-    const p = rc.y0 + ((rc.PAD.t + rc.PH - clampedY) / rc.PH) * (rc.y1 - rc.y0);
+    const p = rc.y0 + ((rc.PAD.t + effPH - clampedY) / effPH) * (rc.y1 - rc.y0);
     return Number.isFinite(t) && Number.isFinite(p) ? { t, p } : null;
   }
 
@@ -2186,7 +2187,7 @@ class PriceChartEngine {
       const rCtx = renderResult.ctx;
       rCtx.save();
       rCtx.beginPath();
-      rCtx.rect(renderResult.PAD.l, renderResult.PAD.t, renderResult.PW, renderResult.PH);
+      rCtx.rect(renderResult.PAD.l, renderResult.PAD.t, renderResult.PW, renderResult.priceH || renderResult.PH);
       rCtx.clip();
       if(this.settings.smaPeriods.length){
         this.chartRenderer.drawOverlay(rCtx, series, values, this.settings.smaPeriods, C.sma, renderResult.xScale, renderResult.yScale, this.indicatorEngine.sma.bind(this.indicatorEngine));
@@ -2199,7 +2200,7 @@ class PriceChartEngine {
       }
       rCtx.restore();
       if(activeOiLevels && typeof this.chartRenderer.drawOiLevels === 'function'){
-        this.chartRenderer.drawOiLevels(renderResult, activeOiLevels);
+        this.chartRenderer.drawOiLevels(renderResult, activeOiLevels, { livePrice: chartLivePrice });
       }
       const lastBar = series[series.length - 1];
       const barOpen = lastBar && (lastBar.o != null ? lastBar.o : lastBar.p);

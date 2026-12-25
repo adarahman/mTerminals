@@ -548,10 +548,16 @@ ChainView.prototype._buildMiniChartHtml = function(d, options = {}) {
       };
     }).filter((p) => Number.isFinite(p.t) && Number.isFinite(p.p));
     const values = series.map((p) => p.p);
-    const gammaFlipRes = (!isCurrency && typeof computeGammaFlip === 'function' && Array.isArray(d.greeks) && d.greeks.length)
+    const summaryFlip = Number(d?.gexSummary?.gammaFlipStrike);
+    const gammaFlipRes = (!isCurrency && !(Number.isFinite(summaryFlip) && summaryFlip > 0)
+      && typeof computeGammaFlip === 'function' && Array.isArray(d.greeks) && d.greeks.length)
       ? computeGammaFlip(d.greeks, d.atm)
       : null;
-    const gammaFlipStrike = gammaFlipRes && gammaFlipRes.strike != null ? Number(gammaFlipRes.strike) : null;
+    const gammaFlipStrike = !isCurrency
+      ? (Number.isFinite(summaryFlip) && summaryFlip > 0
+        ? summaryFlip
+        : (gammaFlipRes && gammaFlipRes.strike != null ? Number(gammaFlipRes.strike) : null))
+      : null;
     const computedMeta = buildChartMarketMeta(d, rawPtsForMeta, spotNum);
     if (!this._miniChartMetaCache) this._miniChartMetaCache = { key: '', volOiHtml: '', dayRange: null, indications: [] };
     const chartMeta = mergeChartMarketMeta(this._miniChartMetaCache, miniChartContextKey, computedMeta, d);
@@ -598,7 +604,13 @@ ChainView.prototype._buildMiniChartHtml = function(d, options = {}) {
       const active = chartPrefs.range === tf;
       return `<button type="button" class="eqs-chart-tf-btn${active ? ' active' : ''}" data-mini-range="${tf}" aria-pressed="${active}" onclick="event.stopPropagation();app.chain?.setMiniChartRange('${tf}')">${label}</button>`;
     }).join('');
+    const activeFrame = typeof this.getMiniChartPriceFrame === 'function' ? this.getMiniChartPriceFrame() : 'auto';
+    const frameButtonsHtml = [['auto', 'Auto'], ['1', '±1%'], ['2', '±2%'], ['5', '±5%']].map(([val, label]) => {
+      const active = activeFrame === val;
+      return `<button type="button" class="eqs-chart-tf-btn${active ? ' active' : ''}" data-mini-frame="${val}" aria-pressed="${active}" onclick="event.stopPropagation();app.chain?.setMiniChartPriceFrame('${val}')">${label}</button>`;
+    }).join('');
     const tfGroupHtml = `<div class="eqs-chart-tf-group verdict-mini-chart-tf-group" role="group" aria-label="Chart interval">${tfButtonsHtml}</div>`;
+    const frameBarHtml = `<div class="verdict-mini-chart-frame-bar" role="group" aria-label="Price frame"><span class="verdict-mini-chart-frame-label">Scale</span><div class="eqs-chart-tf-group verdict-mini-chart-frame-group">${frameButtonsHtml}</div></div>`;
     const chartRangesInner = (!isCommodity && !isCurrency && window.fnoHomeView?.renderChartRangesHtml)
       ? window.fnoHomeView.renderChartRangesHtml(d, chartMeta.dayRange)
       : '';
@@ -618,6 +630,7 @@ ChainView.prototype._buildMiniChartHtml = function(d, options = {}) {
         <div class="verdict-mini-chart-stage" data-mini-chart-stage>
           <canvas id="verdict-mini-chart-canvas" class="verdict-mini-chart-canvas" aria-label="Price chart preview with CE Wall, PE Wall, and Max Pain"></canvas>
         </div>
+        ${frameBarHtml}
         ${keyLevelsHtml}
       </div>`;
 };
@@ -674,6 +687,21 @@ ChainView.prototype.renderMiniChartCanvas = function() {
       && gridEl.dataset?.fnoTab === 'overview'
       && gridEl.dataset?.fnoSubctx === 'chart',
     );
+    const activeFrame = typeof this.getMiniChartPriceFrame === 'function' ? this.getMiniChartPriceFrame() : 'auto';
+    const priceFramePct = activeFrame === 'auto' ? null : Number(activeFrame);
+    const frameAnchor = (() => {
+      const lastD = this._lastMiniChartPayload || {};
+      const explicitPrev = Number(lastD.prevClose ?? lastD.previousClose);
+      if (Number.isFinite(explicitPrev) && explicitPrev > 0) return explicitPrev;
+      const spotNow = Number(lastD.spot);
+      const chgNow = Number(lastD.spotChange);
+      if (Number.isFinite(spotNow) && spotNow > 0 && Number.isFinite(chgNow) && Math.abs(chgNow) < spotNow) {
+        return spotNow - chgNow;
+      }
+      if (Number.isFinite(liveFallback) && liveFallback > 0) return liveFallback;
+      return renderSeries.length ? renderSeries[0].o : null;
+    })();
+    const effectiveIncludeLevels = priceFramePct ? null : explicitLevels;
     const renderOpts = isExpandedChart
       ? {
           compact: true,
@@ -685,7 +713,9 @@ ChainView.prototype.renderMiniChartCanvas = function() {
           pad: { l: 8, r: 54, t: 10, b: 22 },
           showTimeLabels: true,
           gridCount: 4,
-          includeLevels: explicitLevels,
+          includeLevels: effectiveIncludeLevels,
+          priceFramePct,
+          priceFrameAnchor: frameAnchor,
         }
       : {
           compact: true,
@@ -697,7 +727,9 @@ ChainView.prototype.renderMiniChartCanvas = function() {
           pad: { l: 6, r: 46, t: 8, b: 8 },
           showTimeLabels: false,
           gridCount: 3,
-          includeLevels: explicitLevels,
+          includeLevels: effectiveIncludeLevels,
+          priceFramePct,
+          priceFrameAnchor: frameAnchor,
         };
     const renderResult = renderer.render(
       canvas,
@@ -728,7 +760,7 @@ ChainView.prototype.renderMiniChartCanvas = function() {
     const s = state.settings || {};
     rCtx.save();
     rCtx.beginPath();
-    rCtx.rect(renderResult.PAD.l, renderResult.PAD.t, renderResult.PW, renderResult.PH);
+    rCtx.rect(renderResult.PAD.l, renderResult.PAD.t, renderResult.PW, renderResult.priceH || renderResult.PH);
     rCtx.clip();
     if (ind && Array.isArray(s.smaPeriods) && s.smaPeriods.length) {
       renderer.drawOverlay(rCtx, renderSeries, renderValues, s.smaPeriods, renderResult.C.sma, renderResult.xScale, renderResult.yScale, ind.sma.bind(ind));
@@ -739,10 +771,24 @@ ChainView.prototype.renderMiniChartCanvas = function() {
     if (s.showVwap) {
       renderer.drawVwap(rCtx, renderSeries, renderResult.xScale, renderResult.yScale, renderResult.C.vwap);
     }
+    if (priceFramePct && Number.isFinite(frameAnchor) && frameAnchor >= renderResult.y0 && frameAnchor <= renderResult.y1) {
+      const ay = renderResult.yScale(frameAnchor);
+      rCtx.strokeStyle = 'rgba(148, 163, 184, 0.32)';
+      rCtx.lineWidth = 1;
+      rCtx.setLineDash([2, 3]);
+      rCtx.beginPath();
+      rCtx.moveTo(renderResult.PAD.l, ay);
+      rCtx.lineTo(renderResult.PAD.l + renderResult.PW, ay);
+      rCtx.stroke();
+      rCtx.setLineDash([]);
+    }
     rCtx.restore();
 
     if (s.showOiLevels !== false && state.oiLevels && typeof renderer.drawOiLevels === 'function') {
-      renderer.drawOiLevels(renderResult, state.oiLevels, { compact: true });
+      renderer.drawOiLevels(renderResult, state.oiLevels, {
+        compact: true,
+        livePrice: renderBounds && renderBounds.livePrice,
+      });
     }
     const lastBar = renderSeries[renderSeries.length - 1];
     const barOpen = lastBar && (lastBar.o != null ? lastBar.o : lastBar.p);
@@ -786,6 +832,18 @@ ChainView.prototype._patchMiniChartDom = function(dockEl, nextHtml) {
     if (currentMeta.innerHTML !== nextMeta.innerHTML) {
       currentMeta.innerHTML = nextMeta.innerHTML;
     }
+    const currentFrameBar = currentChart.querySelector('.verdict-mini-chart-frame-bar');
+    const nextFrameBar = nextChart.querySelector('.verdict-mini-chart-frame-bar');
+    if (nextFrameBar) {
+      if (currentFrameBar) {
+        if (currentFrameBar.innerHTML !== nextFrameBar.innerHTML) {
+          currentFrameBar.innerHTML = nextFrameBar.innerHTML;
+        }
+      } else {
+        const stageEl = currentChart.querySelector('.verdict-mini-chart-stage');
+        if (stageEl) stageEl.after(nextFrameBar);
+      }
+    }
     const currentPopovers = currentChart.querySelector('.verdict-mini-chart-popovers');
     const nextPopovers = nextChart.querySelector('.verdict-mini-chart-popovers');
     if (nextPopovers) {
@@ -799,6 +857,33 @@ ChainView.prototype._patchMiniChartDom = function(dockEl, nextHtml) {
       }
     }
     return true;
+};
+
+ChainView.prototype.getMiniChartPriceFrame = function() {
+    if (this._miniChartPriceFrame) return this._miniChartPriceFrame;
+    const allowed = ['auto', '1', '2', '5'];
+    let stored = 'auto';
+    try {
+      const val = String(localStorage.getItem('dashboard.miniChartPriceFrame') || 'auto').trim().toLowerCase();
+      if (allowed.includes(val)) stored = val;
+    } catch (_) {}
+    this._miniChartPriceFrame = stored;
+    return stored;
+};
+
+ChainView.prototype.setMiniChartPriceFrame = function(frame) {
+    const allowed = ['auto', '1', '2', '5'];
+    const next = allowed.includes(String(frame)) ? String(frame) : 'auto';
+    this._miniChartPriceFrame = next;
+    try { localStorage.setItem('dashboard.miniChartPriceFrame', next); } catch (_) {}
+    if (typeof document !== 'undefined') {
+      document.querySelectorAll('#verdict-mini-chart .eqs-chart-tf-btn[data-mini-frame]').forEach((btn) => {
+        const active = btn.dataset.miniFrame === next;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+    }
+    this.renderMiniChartCanvas();
 };
 
 ChainView.prototype.setMiniChartRange = function(range) {

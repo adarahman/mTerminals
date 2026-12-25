@@ -1465,6 +1465,8 @@ function applyExpirySelection(d, selectedExpiry){
     if(d._primarySyntheticFuture !== undefined) d.syntheticFuture = d._primarySyntheticFuture;
     if(d._primarySyntheticBasis  !== undefined) d.syntheticBasis  = d._primarySyntheticBasis;
     if(d._primaryIvSkewMetrics   !== undefined) d.ivSkewMetrics   = d._primaryIvSkewMetrics;
+    if(d._primaryGexSummary      !== undefined) d.gexSummary      = d._primaryGexSummary;
+    if(d._primaryTotalGEX        !== undefined) d.totalGEX        = d._primaryTotalGEX;
     if(d._primaryOiVelocity  !== undefined) d.oiVelocity  = d._primaryOiVelocity;
     // CAVEAT: greeks is ALSO a strike-keyed array, same exposure as chain
     // above — but unlike chain, the backend has no chains[expiry]-style
@@ -1526,6 +1528,8 @@ function applyExpirySelection(d, selectedExpiry){
   d._primarySyntheticFuture = d.syntheticFuture;
   d._primarySyntheticBasis  = d.syntheticBasis;
   d._primaryIvSkewMetrics   = d.ivSkewMetrics;
+  d._primaryGexSummary      = d.gexSummary;
+  d._primaryTotalGEX        = d.totalGEX;
   d._primaryOiVelocity  = d.oiVelocity;
 
   d.chain = selectedChain;
@@ -1555,6 +1559,12 @@ function applyExpirySelection(d, selectedExpiry){
       atmIvSkew: meta.atmIvSkew ?? null,
     };
   }
+  // Backend gexSummary is primary-expiry whole-chain; never leak it into a
+  // non-primary expiry view unless chainMeta supplies one for that expiry.
+  d.gexSummary = meta.gexSummary != null ? meta.gexSummary : null;
+  d.totalGEX = meta.totalGEX != null
+    ? meta.totalGEX
+    : (Array.isArray(meta.greeks) && typeof computeNetGEX === 'function' ? computeNetGEX(meta.greeks) : null);
   // ── OI VELOCITY ──
   // d.oiVelocity was never swapped per expiry before this fix, so every
   // OI-Vel view (butterfly "OI Vel" tab, Greeks/GEX panel, right-panel

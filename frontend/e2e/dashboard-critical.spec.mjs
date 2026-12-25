@@ -910,7 +910,7 @@ test('Simulator GEX switches between live baseline and scenario-adjusted modes',
   // exercise the same public action used by its Reset to Live button.
   await page.evaluate(() => window.resetScenario());
   await expect(scope).toHaveText('(Live Baseline)');
-  await expect(page.locator('#sim-gex-title')).toHaveText('Live Net GEX Profile ($B)');
+  await expect(page.locator('#sim-gex-title')).toHaveText('Live Net GEX Profile (₹B)');
 });
 
 test('compact dashboard keeps primary navigation within the viewport', async ({ page }) => {

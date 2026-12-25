@@ -227,8 +227,8 @@ if(footEl){
   const pinStrike = gexSummary && gexSummary.pinStrike != null && Number.isFinite(Number(gexSummary.pinStrike)) ? Number(gexSummary.pinStrike) : null;
   const pinActive = Boolean(gexSummary && gexSummary.pinActive && pinStrike != null);
   footEl.innerHTML=`
-    <span>
-      Total:
+    <span title="Sum of netGEX across the visible strikes in this table">
+      Total (visible):
       <strong style="color:${sClr(totalGEX)};">
         ${fmtN(totalGEX,3)}B
       </strong>

@@ -25,22 +25,36 @@
 // numbers, not alerts (those live inline on the always-visible Greeks /
 // Net GEX card).
 function _volIvRankHtml(d) {
-  const hasRank = d.ivRank != null && Number.isFinite(Number(d.ivRank));
-  const hasIvp = d.ivPercentile != null && Number.isFinite(Number(d.ivPercentile));
-  const hasIv = d.atmIV != null && Number.isFinite(Number(d.atmIV));
-  const hasHv = d.hv30 != null && Number.isFinite(Number(d.hv30));
-  const hasSkew = d.atmSkew != null && Number.isFinite(Number(d.atmSkew));
-  const skewMetrics = d.ivSkewMetrics && typeof d.ivSkewMetrics === 'object' ? d.ivSkewMetrics : null;
-  const wingSkew = skewMetrics && skewMetrics.wingSkew25d != null && Number.isFinite(Number(skewMetrics.wingSkew25d))
-    ? Number(skewMetrics.wingSkew25d)
-    : null;
-  const smileSlope = skewMetrics && skewMetrics.smileSlope != null && Number.isFinite(Number(skewMetrics.smileSlope))
-    ? Number(skewMetrics.smileSlope)
-    : null;
-  const ivVsHv = hasIv && hasHv ? Number(d.atmIV) - Number(d.hv30) : null;
+  const safeD = d && typeof d === 'object' ? d : {};
+  const hasNum = (v) => v != null && v !== '' && Number.isFinite(Number(v));
+  const hasRank = hasNum(safeD.ivRank);
+  const hasIvp = hasNum(safeD.ivPercentile);
+  const hasIv = hasNum(safeD.atmIV);
+  const hasHv = hasNum(safeD.hv30);
+  const hasVix = hasNum(safeD.indiaVix) && Number(safeD.indiaVix) > 0;
+  const hasVixPct = hasVix && hasNum(safeD.indiaVixChgPct);
+  const hasSkew = hasNum(safeD.atmSkew);
+  const skewMetrics = safeD.ivSkewMetrics && typeof safeD.ivSkewMetrics === 'object' ? safeD.ivSkewMetrics : null;
+  const wingSkew = skewMetrics && hasNum(skewMetrics.wingSkew25d) ? Number(skewMetrics.wingSkew25d) : null;
+  const smileSlope = skewMetrics && hasNum(skewMetrics.smileSlope) ? Number(skewMetrics.smileSlope) : null;
+  const skewRegime = skewMetrics && skewMetrics.skewRegime ? String(skewMetrics.skewRegime) : '';
+  const ivVsHv = hasIv && hasHv ? Number(safeD.atmIV) - Number(safeD.hv30) : null;
   const richCheap = ivVsHv == null ? '' : ivVsHv >= 0 ? 'rich' : 'cheap';
-  const termPts = Array.isArray(d.ivTermStructure)
-    ? d.ivTermStructure.filter((pt) => pt && pt.atmIV != null && Number.isFinite(Number(pt.atmIV)))
+  const em = typeof resolveExpectedMove === 'function' ? resolveExpectedMove(safeD) : (safeD.expectedMove || null);
+  const gs = safeD.gexSummary && typeof safeD.gexSummary === 'object' ? safeD.gexSummary : null;
+  const totalGex = gs && hasNum(gs.totalGex) ? Number(gs.totalGex) : (hasNum(safeD.totalGEX) ? Number(safeD.totalGEX) : null);
+  const flipStrike = gs && hasNum(gs.gammaFlipStrike) ? Number(gs.gammaFlipStrike) : null;
+  const totalVex = gs && hasNum(gs.totalVex) ? Number(gs.totalVex) : null;
+  const totalCex = gs && hasNum(gs.totalCex) ? Number(gs.totalCex) : null;
+  const pinStrike = gs && hasNum(gs.pinStrike) ? Number(gs.pinStrike) : null;
+  const pinActive = Boolean(gs && gs.pinActive && pinStrike != null);
+  const vixRegimeRaw = String(safeD.vixRegime || '').trim();
+  const vixNum = hasVix ? Number(safeD.indiaVix) : null;
+  const regimeLabel = vixRegimeRaw || (vixNum == null ? '' : vixNum < 13 ? 'Low · Sell-premium' : vixNum < 18 ? 'Normal' : vixNum < 22 ? 'Elevated' : 'High');
+  const regimeCls = /low|complacency/i.test(regimeLabel) ? 'bull' : /high|elevated|panic/i.test(regimeLabel) ? 'bear' : '';
+
+  const termPts = Array.isArray(safeD.ivTermStructure)
+    ? safeD.ivTermStructure.filter((pt) => pt && hasNum(pt.atmIV))
     : [];
   let termHtml = '';
   if (termPts.length >= 2) {
@@ -51,42 +65,86 @@ function _volIvRankHtml(d) {
     const shapeCls = slope >= 0.35 ? 'bull' : slope <= -0.35 ? 'bear' : '';
     const chips = termPts
       .map((pt) => `<span>${escapeHtml(String(pt.expiry || ''))} (${Number(pt.dte || 0)}d) <strong>${fmtN(pt.atmIV, 1)}%</strong></span>`)
-      .join('<span style="color:var(--border);">→</span>');
-    termHtml = `<div class="vol-term-strip" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:8px;padding-top:6px;border-top:1px solid var(--border);font-size:11px;color:var(--txt3);">
+      .join('<span class="gv-term-sep">→</span>');
+    termHtml = `<div class="gv-term-strip">
       <span>Term: <strong class="${shapeCls}">${shape}</strong></span>
-      <span style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">${chips}</span>
+      <span class="gv-term-chips">${chips}</span>
     </div>`;
   }
-  return `<div class="metric-strip">
-      <div class="metric-cell"><div class="k">IV Rank</div><div class="v">${hasRank ? `${Math.round(Number(d.ivRank))}/100` : '—'}</div></div>
-      <div class="metric-cell" title="True IV Percentile: % of prior ATM observations with lower IV"><div class="k">IV Percentile</div><div class="v">${hasIvp ? `${Math.round(Number(d.ivPercentile))}%` : '—'}</div></div>
-      <div class="metric-cell"><div class="k">ATM IV</div><div class="v">${hasIv ? `${fmtN(d.atmIV, 2)}%` : '—'}</div></div>
-      <div class="metric-cell"><div class="k">HV (30d)</div><div class="v">${hasHv ? `${fmtN(d.hv30, 2)}%` : '—'}</div></div>
-      <div class="metric-cell"><div class="k">IV vs HV</div><div class="v ${ivVsHv == null ? '' : ivVsHv >= 0 ? 'bear' : 'bull'}">${ivVsHv == null ? '—' : `${fmtN(ivVsHv, 2)}% ${richCheap}`}</div></div>
-      <div class="metric-cell"><div class="k">25Δ Wing Skew</div><div class="v ${wingSkew == null ? '' : wingSkew >= 1 ? 'bear' : wingSkew <= -1 ? 'bull' : ''}" title="OTM 25-delta Put IV minus OTM 25-delta Call IV">${wingSkew == null ? (hasSkew ? `${fmtN(d.atmSkew, 2)}%` : '—') : `${wingSkew > 0 ? '+' : ''}${fmtN(wingSkew, 2)}%`}</div></div>
-      ${smileSlope != null ? `<div class="metric-cell"><div class="k">Smile Slope</div><div class="v" title="Average 25-delta wing IV minus ATM IV">${smileSlope > 0 ? '+' : ''}${fmtN(smileSlope, 2)}%</div></div>` : ''}
-    </div>${termHtml}`;
+
+  const fmtSigned = (v, digits = 2, suffix = '') => `${Number(v) > 0 ? '+' : ''}${fmtN(v, digits)}${suffix}`;
+  const exposureCls = (v) => (v == null ? '' : v >= 0 ? 'bull' : 'bear');
+  const hasAnyGreek = [safeD.atmDelta, safeD.atmGamma, safeD.atmTheta, safeD.atmVega].some(hasNum);
+  const atmLabel = hasNum(safeD.atm) ? ` · ATM ${fmtI(safeD.atm)}` : '';
+
+  return `<div class="gv-hub">
+    <div class="gv-group">
+      <div class="gv-group-head">
+        <span>Volatility Regime</span>
+        ${regimeLabel ? `<span class="gv-regime-badge ${regimeCls}">${escapeHtml(regimeLabel)}</span>` : ''}
+      </div>
+      <div class="metric-strip">
+        <div class="metric-cell"><div class="k">India VIX</div><div class="v">${hasVix ? `${fmtN(vixNum, 2)}${hasVixPct ? ` <small class="${Number(safeD.indiaVixChgPct) >= 0 ? 'bull' : 'bear'}">${Number(safeD.indiaVixChgPct) >= 0 ? '▲' : '▼'}${Math.abs(Number(safeD.indiaVixChgPct)).toFixed(2)}%</small>` : ''}` : '—'}</div></div>
+        <div class="metric-cell"><div class="k">ATM IV</div><div class="v">${hasIv ? `${fmtN(safeD.atmIV, 2)}%` : '—'}</div></div>
+        <div class="metric-cell"><div class="k">HV (30d)</div><div class="v">${hasHv ? `${fmtN(safeD.hv30, 2)}%` : '—'}</div></div>
+        <div class="metric-cell"><div class="k">IV vs HV</div><div class="v ${ivVsHv == null ? '' : ivVsHv >= 0 ? 'bear' : 'bull'}">${ivVsHv == null ? '—' : `${fmtSigned(ivVsHv, 2, '%')} ${richCheap}`}</div></div>
+        <div class="metric-cell"><div class="k">IV Rank</div><div class="v">${hasRank ? `${Math.round(Number(safeD.ivRank))}/100` : '—'}</div></div>
+        <div class="metric-cell" title="True IV Percentile: % of prior ATM observations with lower IV"><div class="k">IV Percentile</div><div class="v">${hasIvp ? `${Math.round(Number(safeD.ivPercentile))}%` : '—'}</div></div>
+        ${em ? `<div class="metric-cell" title="${escapeHtml(`${em.basis === 'straddle' ? 'ATM straddle' : '1σ IV'} expected move: ${fmtN(em.lower, 2)} – ${fmtN(em.upper, 2)}`)}"><div class="k">Expected Move</div><div class="v gv-em-val">±${fmtN(em.move, 2)}${em.movePct != null ? ` (${em.movePct.toFixed(2)}%)` : ''}</div></div>` : ''}
+      </div>
+    </div>
+
+    <div class="gv-group">
+      <div class="gv-group-head">
+        <span>Skew &amp; Term Structure</span>
+        ${skewRegime ? `<span class="gv-regime-badge">${escapeHtml(skewRegime)}</span>` : ''}
+      </div>
+      <div class="metric-strip">
+        <div class="metric-cell"><div class="k">25Δ Wing Skew</div><div class="v ${wingSkew == null ? '' : wingSkew >= 1 ? 'bear' : wingSkew <= -1 ? 'bull' : ''}" title="OTM 25-delta Put IV minus OTM 25-delta Call IV">${wingSkew == null ? (hasSkew ? `${fmtN(safeD.atmSkew, 2)}%` : '—') : fmtSigned(wingSkew, 2, '%')}</div></div>
+        <div class="metric-cell"><div class="k">ATM Skew</div><div class="v">${hasSkew ? fmtSigned(safeD.atmSkew, 2, '%') : '—'}</div></div>
+        ${smileSlope != null ? `<div class="metric-cell"><div class="k">Smile Slope</div><div class="v" title="Average 25-delta wing IV minus ATM IV">${fmtSigned(smileSlope, 2, '%')}</div></div>` : ''}
+      </div>
+      ${termHtml}
+    </div>
+
+    <div class="gv-group">
+      <div class="gv-group-head"><span>ATM Greeks (1st-order)${escapeHtml(atmLabel)}</span></div>
+      <div class="metric-strip">
+        <div class="metric-cell"><div class="k">Delta</div><div class="v">${hasNum(safeD.atmDelta) ? fmtN(safeD.atmDelta, 4) : '—'}</div></div>
+        <div class="metric-cell" title="Per-lot gamma for a 1% spot move (bs_gamma × lot × spot / 100)"><div class="k">Gamma (1% spot/lot)</div><div class="v">${hasNum(safeD.atmGamma) ? fmtN(safeD.atmGamma, 4) : '—'}</div></div>
+        <div class="metric-cell" title="Daily ATM call time decay per unit (₹/day). Home chip shows combined CE+PE straddle %/day."><div class="k">Theta / day (CE)</div><div class="v bear">${hasAnyGreek && hasNum(safeD.atmTheta) ? fmtN(safeD.atmTheta, 2) : '—'}</div></div>
+        <div class="metric-cell"><div class="k">Vega</div><div class="v">${hasNum(safeD.atmVega) ? fmtN(safeD.atmVega, 2) : '—'}</div></div>
+      </div>
+    </div>
+
+    <div class="gv-group">
+      <div class="gv-group-head">
+        <span>Dealer Exposure (2nd-order &amp; Pin)</span>
+        <button type="button" class="gv-action-link" onclick="typeof openGreeksModal==='function'&&openGreeksModal()">Full Strike Table ↗</button>
+      </div>
+      <div class="metric-strip">
+        <div class="metric-cell" title="Net Gamma Exposure (₹B)"><div class="k">Total GEX</div><div class="v ${exposureCls(totalGex)}">${totalGex != null ? `${fmtSigned(totalGex, 3, 'B')}` : '—'}</div></div>
+        <div class="metric-cell" title="Cumulative GEX zero-crossing strike"><div class="k">γ Flip</div><div class="v">${flipStrike != null ? fmtI(flipStrike) : '—'}</div></div>
+        <div class="metric-cell" title="Aggregate Vanna Exposure (OI × Vanna × Lot × Spot, ₹B)"><div class="k">VEX (Vanna)</div><div class="v ${exposureCls(totalVex)}">${totalVex != null ? fmtSigned(totalVex, 3, 'B') : '—'}</div></div>
+        <div class="metric-cell" title="Aggregate Charm Exposure (OI × Charm × Lot × Spot, ₹B)"><div class="k">CEX (Charm)</div><div class="v ${exposureCls(totalCex)}">${totalCex != null ? fmtSigned(totalCex, 3, 'B') : '—'}</div></div>
+        <div class="metric-cell" title="Dominant |GEX| strike (highlighted within 2 DTE)"><div class="k">Gamma Pin</div><div class="v${pinActive ? ' gv-pin-active' : ''}">${pinStrike != null ? `${fmtI(pinStrike)}${pinActive ? ' · active' : ''}` : '—'}</div></div>
+      </div>
+    </div>
+  </div>`;
 }
 
 // ── top-level wrapper ──
-// Collapsed by default, matching every other <details class="card">
-// in the Risk & Validation zone — one question, one card, opened after
-// the Tier-1 verdict rather than competing with it for always-visible
-// space (§3 of the IA redesign proposal).
 ChainView.prototype.buildVolatilityHtml = function(d) {
   return `
   <details class="card" id="volatility-card" open>
-    <summary onclick="if(!this.parentElement.open)requestAnimationFrame(()=>app.ui.scrollExpandedCardIntoView(this.parentElement))">
-      <div class="card-head"><span class="ic">📉</span>Volatility<span class="fill"></span></div>
+    <summary onclick="if(event.target.closest('.gv-summary-link'))return;if(!this.parentElement.open)requestAnimationFrame(()=>app.ui.scrollExpandedCardIntoView(this.parentElement))">
+      <div class="card-head"><span class="ic">📉</span>Greeks, Skew &amp; Volatility Hub<span class="fill"></span></div>
+      <button type="button" class="gv-action-link gv-summary-link" onclick="event.preventDefault();event.stopPropagation();openIvSurfaceModal()"
+         aria-label="Open IV Surface Details — view full surface" title="Open full IV surface">IV Surface ↗</button>
       <span class="chev">▶</span>
     </summary>
     <div class="detail-body">
       <div class="section-card sc-neutral" style="min-width:0;">
-        <button type="button" class="section-header nav-card-header" onclick="openIvSurfaceModal()"
-           aria-label="Open IV Rank Details — view full surface" title="Open full IV surface">
-          <span class="section-title nav-card-header-label"><span class="section-icon">📉</span>IV Rank Details</span>
-          <span class="nav-card-header-arrow" aria-hidden="true">↗</span>
-        </button>
         <div style="padding:2px 0;">${_volIvRankHtml(d)}</div>
       </div>
     </div>

@@ -1784,8 +1784,8 @@ ChainView.prototype.buildGreeksMoneynessHtml = function(d) {
         <div class="atm-greeks-summary" aria-label="ATM Greeks at ${fmtI(d.atm)}">
           <div class="atm-greeks-heading" id="atm-greeks-heading">ATM ${fmtI(d.atm)}</div>
           <div><span>Delta</span><strong id="atm-greek-delta">${fmtN(d.atmDelta,4)}</strong></div>
-          <div title="Gamma scaled ×10,000 for readability"><span>Gamma ×10⁴</span><strong id="atm-greek-gamma">${fmtN(d.atmGamma,4)}</strong></div>
-          <div><span>Theta/day</span><strong id="atm-greek-theta" class="bear">${fmtN(d.atmTheta,2)}</strong></div>
+          <div title="Per-lot gamma for a 1% spot move (bs_gamma × lot × spot / 100)"><span>Gamma (1% spot/lot)</span><strong id="atm-greek-gamma">${fmtN(d.atmGamma,4)}</strong></div>
+          <div title="Daily ATM call time decay per unit (₹/day). Home chip shows combined CE+PE straddle %/day."><span>Theta/day (CE)</span><strong id="atm-greek-theta" class="bear">${fmtN(d.atmTheta,2)}</strong></div>
           <div><span>Vega</span><strong id="atm-greek-vega">${fmtN(d.atmVega,2)}</strong></div>
         </div>
         <span class="greeks-moneyness-details-link">Chart details <span aria-hidden="true">⌄</span></span>
@@ -1842,8 +1842,15 @@ ChainView.prototype.buildStratSimulatorHtml = function(d) {
   const step = greeksData.length > 1
     ? (Math.abs(greeksData[1].strike - greeksData[0].strike) || defaultStep)
     : defaultStep;
-  const totalGEX = computeNetGEX(greeksData);
-  const flipRow = computeGammaFlip(greeksData, atmStrike);
+  const simGs = d.gexSummary && typeof d.gexSummary === 'object' ? d.gexSummary : null;
+  const simSummaryGex = simGs && simGs.totalGex != null && simGs.totalGex !== '' && Number.isFinite(Number(simGs.totalGex))
+    ? Number(simGs.totalGex)
+    : null;
+  const simSummaryFlip = simGs && simGs.gammaFlipStrike != null && simGs.gammaFlipStrike !== '' && Number.isFinite(Number(simGs.gammaFlipStrike)) && Number(simGs.gammaFlipStrike) > 0
+    ? Number(simGs.gammaFlipStrike)
+    : null;
+  const totalGEX = simSummaryGex != null ? simSummaryGex : computeNetGEX(greeksData);
+  const flipRow = simSummaryFlip != null ? { strike: simSummaryFlip } : computeGammaFlip(greeksData, atmStrike);
   const flipStrike = flipRow ? flipRow.strike : 0;
   const vannaMultiplier = 1.0 + Math.abs(totalGEX) / 30;
 
@@ -1929,7 +1936,7 @@ ChainView.prototype.buildStratSimulatorHtml = function(d) {
 
         <div class="sim-chart-area chart-expand-wrap" role="button" tabindex="0" aria-label="Expand simulated Net GEX chart" onclick="openSimGexModal()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openSimGexModal();}" title="Click to expand" style="cursor:zoom-in;padding-bottom:12px;position:relative;" id="sim-chart-container">
           <span class="chart-expand-icon" title="Expand">⤢</span>
-          <div class="sim-chart-label"><span id="sim-gex-title">Live Net GEX Profile ($B)</span> &#8593; <span id="sim-gex-scope" style="text-transform:none;font-weight:500;color:var(--text-tertiary);letter-spacing:0;font-size:10px;">(Live Baseline)</span></div>
+          <div class="sim-chart-label"><span id="sim-gex-title">Live Net GEX Profile (₹B)</span> &#8593; <span id="sim-gex-scope" style="text-transform:none;font-weight:500;color:var(--text-tertiary);letter-spacing:0;font-size:10px;">(Live Baseline)</span></div>
           <canvas id="sim-gex-canvas" role="img" aria-label="Scenario-adjusted net gamma exposure by strike" height="180">Scenario gamma values are available in the surrounding scenario analysis.</canvas>
           <div class="sim-annot" id="sim-annot"></div>
         </div>
@@ -1949,9 +1956,9 @@ ChainView.prototype.buildStratSimulatorHtml = function(d) {
 
         <div class="sim-stats-row">
           <div class="sim-stat">
-            <div class="sim-stat-label" id="sim-stat-gex-label">Live Net GEX ($B)</div>
+            <div class="sim-stat-label" id="sim-stat-gex-label">Live Net GEX (₹B)</div>
             <div class="sim-stat-val" id="sim-stat-gex" style="color:${totalGEX >= 0 ? 'var(--blue)' : 'var(--red)'};">${fmtN(totalGEX, 2)}</div>
-            <div class="sim-stat-sub">${totalGEX >= 0 ? 'Scenario: long gamma (dampens)' : 'Scenario: short gamma (amplifies)'}</div>
+            <div class="sim-stat-sub">${totalGEX >= 0 ? 'Live: long gamma (dampens)' : 'Live: short gamma (amplifies)'}</div>
           </div>
           <div class="sim-stat">
             <div class="sim-stat-label">Scenario Vanna Multiplier</div>
@@ -2093,9 +2100,14 @@ ChainView.prototype.renderDashboard = function(d) {
   const combinedMode=true;
   
   const maxOI=Math.max(...chain.map(r=>Math.max(r.ceOI||0,r.peOI||0)),1);
-  const totalGEX=computeNetGEX(greeks);
-  // Derive an immutable snapshot carrying visible-range totalGEX instead of
-  // mutating the incoming store snapshot in place.
+  // Keep d.totalGEX aligned with backend whole-chain gexSummary when present
+  // so Home Overview, Alignment Check, and the Volatility Hub agree; fall back
+  // to visible-range computeNetGEX only when gexSummary is unavailable.
+  const summaryGexRaw = d.gexSummary && d.gexSummary.totalGex;
+  const totalGEX = (summaryGexRaw != null && summaryGexRaw !== '' && Number.isFinite(Number(summaryGexRaw)))
+    ? Number(summaryGexRaw)
+    : computeNetGEX(greeks);
+  // Derive an immutable snapshot instead of mutating the incoming store snapshot in place.
   if (d.totalGEX !== totalGEX) {
     d = typeof freezeMarketSnapshot === 'function'
       ? freezeMarketSnapshot({ ...d, totalGEX }, {

@@ -2646,21 +2646,32 @@ ChainView.prototype._buildGlanceChipsHtml = function(d) {
 
   // Net GEX regime and theta decay share one "Greeks" chip — GEX is the
   // headline line, theta rides as the sub-line (same pattern as the PCR
-  // line inside the Participation badge).
-  const netGex = greeks.length && !d.optionsUnavailable && typeof computeNetGEX === 'function'
-    ? computeNetGEX(greeks)
+  // line inside the Participation badge). Prefer backend whole-chain
+  // gexSummary so Home Overview matches the Greeks, Skew & Volatility Hub
+  // and Alignment Check; fall back to visible-range helpers when gexSummary
+  // is absent (e.g. non-primary expiry or older payloads).
+  const gs = d && d.gexSummary && typeof d.gexSummary === 'object' ? d.gexSummary : null;
+  const netGex = !d.optionsUnavailable
+    ? (gs && finite(gs.totalGex)
+      ? Number(gs.totalGex)
+      : (greeks.length && typeof computeNetGEX === 'function' ? computeNetGEX(greeks) : NaN))
     : NaN;
+  const summaryFlip = gs && finite(gs.gammaFlipStrike) && Number(gs.gammaFlipStrike) > 0
+    ? Number(gs.gammaFlipStrike)
+    : null;
   const theta = typeof getThetaDecayMetric === 'function' ? getThetaDecayMetric(greeks, atm, d) : null;
   const thetaFast = !!(theta && theta.available
     && theta.thetaPct > (typeof THETA_DECAY_ALERT_THRESHOLD_PCT === 'number' ? THETA_DECAY_ALERT_THRESHOLD_PCT : Infinity));
   const gexLine = Number.isFinite(netGex)
     ? (() => {
-        const flip = typeof computeGammaFlip === 'function' ? computeGammaFlip(greeks, atm) : null;
-        return `${netGex < 0 ? 'Short gamma' : 'Long gamma'} · ${fmtN(netGex, 2)}B${flip ? ` · Flip ${fmtI(flip.strike)}` : ''}`;
+        const flipStrike = summaryFlip != null
+          ? summaryFlip
+          : (typeof computeGammaFlip === 'function' ? computeGammaFlip(greeks, atm)?.strike : null);
+        return `${netGex < 0 ? 'Short gamma' : 'Long gamma'} · ${fmtN(netGex, 2)}B${flipStrike != null && Number.isFinite(Number(flipStrike)) ? ` · Flip ${fmtI(flipStrike)}` : ''}`;
       })()
     : '';
   const thetaLine = theta && theta.available
-    ? `Theta ${fmtN(theta.thetaPct, 1)}%/day${thetaFast ? ' · fast decay' : ''}`
+    ? `Straddle θ ${fmtN(theta.thetaPct, 1)}%/day${thetaFast ? ' · fast decay' : ''}`
     : '';
   if (gexLine || thetaLine) {
     const valueHtml = gexLine && thetaLine
@@ -2669,7 +2680,8 @@ ChainView.prototype._buildGlanceChipsHtml = function(d) {
     const tone = (Number.isFinite(netGex) && netGex < 0) || thetaFast
       ? 'caution'
       : (Number.isFinite(netGex) && netGex > 0 ? 'positive' : '');
-    chip('Greeks', valueHtml, tone, 'Net gamma exposure and theta decay across visible strikes');
+    const gexScope = gs && finite(gs.totalGex) ? 'whole chain' : 'visible strikes';
+    chip('Greeks', valueHtml, tone, `Net gamma exposure (${gexScope}) and ATM straddle theta burn (CE+PE %/day)`);
   }
 
   const pcrChain = typeof getFilteredChain === 'function' ? getFilteredChain(d) : (Array.isArray(d.chain) ? d.chain : []);

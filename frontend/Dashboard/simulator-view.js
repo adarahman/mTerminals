@@ -27,6 +27,7 @@ class SimulatorView {
   // falling back to it (instead of preferring it) is what let the whole
   // Institutional Simulator + Scenario Controls freeze on expiry switch.
   this.simState.greeks = d.greeks || [];
+  this.simState.gexSummary = d.gexSummary && typeof d.gexSummary === 'object' ? d.gexSummary : null;
   this.simState.atm = d.atm || ctx.atm || 0;
   this.simState.spot = d.spot || ctx.spot || 0;
   this.simState.iv = parseFloat(d.atmIV || ctx.baseIv || 15);
@@ -119,12 +120,17 @@ class SimulatorView {
   // slider step, but that must not turn the untouched live chart into a
   // scenario. Only a user edit marks GEX as scenario-adjusted.
   var isLiveBaseline = !this.gexScenarioDirty;
+  if (isLiveBaseline) {
+    simSpot = this.simState.spot || simSpot;
+    simIV = this.simState.iv || simIV;
+    simBias = this.simState.dealerBias || 0;
+  }
 
   var velValEl = document.getElementById('sim-vel-val');
   if (velValEl) velValEl.textContent = fmtN(simVel, 1);
 
-  var ivRatio  = simIV / (this.simState.iv || simIV);
-  var vannaAdj = 1.0 + Math.abs(simBias) * 0.15 * ivRatio;
+  var ivRatio  = isLiveBaseline ? 1.0 : (simIV / (this.simState.iv || simIV));
+  var vannaAdj = isLiveBaseline ? 1.0 : (1.0 + Math.abs(simBias) * 0.15 * ivRatio);
 
   var simGEX = this.simState.greeks.map(function(g) {
     var adjGex = (g.netGEX || 0) * ivRatio * vannaAdj;
@@ -141,10 +147,10 @@ class SimulatorView {
       var node = document.getElementById(id);
       if (node) node.textContent = value;
     };
-    setText('sim-gex-title', isLiveBaseline ? 'Live Net GEX Profile ($B)' : 'Scenario-Adjusted Net GEX Profile ($B)');
+    setText('sim-gex-title', isLiveBaseline ? 'Live Net GEX Profile (₹B)' : 'Scenario-Adjusted Net GEX Profile (₹B)');
     setText('sim-gex-scope', isLiveBaseline ? '(Live Baseline)' : '(Scenario-Adjusted)');
     setText('sim-regime-label', isLiveBaseline ? 'Live Dealer Regime' : 'Scenario Dealer Regime');
-    setText('sim-stat-gex-label', isLiveBaseline ? 'Live Net GEX ($B)' : 'Scenario Net GEX ($B)');
+    setText('sim-stat-gex-label', isLiveBaseline ? 'Live Net GEX (₹B)' : 'Scenario Net GEX (₹B)');
     setText('sim-stat-flip-label', isLiveBaseline ? 'Live Gamma Flip' : 'Scenario-Adjusted Gamma Flip');
 
     var spotValEl = document.getElementById('sim-spot-val');
@@ -152,13 +158,20 @@ class SimulatorView {
     var ivValEl = document.getElementById('sim-iv-val');
     if (ivValEl) ivValEl.textContent = fmtN(simIV, 1);
 
-    // computeNetGEX/computeGammaFlip (metrics.js, IA redesign step 6) —
-    // simGEX is the slider-adjusted array (Scenario-Adjusted scope, see
-    // metrics.js's own doc comment), a legitimately different input from
-    // the live-figure call sites elsewhere, not a duplicate of them.
-    var totalGEX = computeNetGEX(simGEX);
+    // In Live Baseline mode prefer backend whole-chain gexSummary so the
+    // simulator matches Home Overview, Alignment Check, and the Volatility
+    // Hub exactly. Once the user moves a slider/override, recompute from the
+    // scenario-adjusted simGEX array.
+    var gs = isLiveBaseline ? this.simState.gexSummary : null;
+    var summaryGex = gs && gs.totalGex != null && gs.totalGex !== '' && Number.isFinite(Number(gs.totalGex))
+      ? Number(gs.totalGex)
+      : null;
+    var summaryFlip = gs && gs.gammaFlipStrike != null && gs.gammaFlipStrike !== '' && Number.isFinite(Number(gs.gammaFlipStrike)) && Number(gs.gammaFlipStrike) > 0
+      ? Number(gs.gammaFlipStrike)
+      : null;
+    var totalGEX = summaryGex != null ? summaryGex : computeNetGEX(simGEX);
     var vannaMultiplier = 1.0 + Math.abs(totalGEX) / (30 * ivRatio);
-    var flipRow = computeGammaFlip(simGEX, simSpot);
+    var flipRow = summaryFlip != null ? { strike: summaryFlip } : computeGammaFlip(simGEX, simSpot);
 
     var gexEl = document.getElementById('sim-stat-gex');
     if (gexEl) {
@@ -406,7 +419,7 @@ class SimulatorView {
     if (annot && idx >= 0 && idx < gexData.length) {
       var gp = gexData[idx];
       annot.style.display = 'block';
-      annot.innerHTML = '<strong>Net GEX Profile ($B) \u2191 ' + fmtN(gp.netGEX, 2) + '</strong><br>Strike \u2192 ' + fmtI(gp.strike);
+      annot.innerHTML = '<strong>Net GEX Profile (₹B) \u2191 ' + fmtN(gp.netGEX, 2) + '</strong><br>Strike \u2192 ' + fmtI(gp.strike);
       annot.style.left = Math.min(mx + 10, W - 180) + 'px';
     }
   };
