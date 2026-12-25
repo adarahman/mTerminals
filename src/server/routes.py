@@ -37,6 +37,7 @@ class ServerRoutes:
     market_breadth: Callable[..., Any] | None = None
     equity_quote: Callable[..., Any] | None = None
     equity_financials: Callable[..., Any] | None = None
+    equity_profile: Callable[..., Any] | None = None
     short_horizon_calibration: Callable[..., Any] | None = None
     chain_replay: Callable[..., Any] | None = None
     broker_external_sync: Callable[..., Any] | None = None
@@ -113,6 +114,12 @@ class HttpRouteHandlers:
         if self._equity_quote is None:
             return web.json_response({"error": "Equity financials API is not configured."}, status=501)
         return await self._equity_quote.financials(request)
+
+    async def equity_profile(self, request):
+        from aiohttp import web
+        if self._equity_quote is None:
+            return web.json_response({"error": "Equity profile API is not configured."}, status=501)
+        return await self._equity_quote.profile(request)
 
 
     async def spot_history(self, request):

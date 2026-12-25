@@ -265,6 +265,9 @@
 .topbar-marketline{display:flex;align-items:center;gap:8px;min-width:0;}
 .topbar-marketline .instrument-mode-switch{flex:0 0 auto;}
 .topbar-marketline .index-ticker{flex:1 1 auto;min-width:0;max-width:none;padding-left:8px;border-left:1px solid var(--border);}
+.topbar-marketline>.ticker-vix-pill{flex:0 0 auto;display:inline-flex;align-items:baseline;gap:6px;cursor:default;white-space:nowrap;}
+.topbar-marketline>.ticker-vix-pill:hover{transform:none;}
+.topbar-marketline>.ticker-vix-pill .decision-vix-value{font-size:var(--fs-sm);font-weight:600;color:#fff;font-family:var(--font-mono);font-variant-numeric:tabular-nums;}
 .topbar-marketline>.topbar-feed-update{flex:0 0 auto;min-height:42px;height:auto;margin-left:auto;padding:2px 6px;gap:5px;border-radius:14px;}
 .topbar-marketline>.topbar-feed-update .expiry-pill{padding:2px 5px;}
 

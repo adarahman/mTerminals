@@ -431,6 +431,20 @@ def _clean_text(value: Any) -> str:
     return re.sub(r"\s+", " ", str(value or "")).strip()
 
 
+def _clean_intro_text(value: Any, max_len: int = 1200) -> str:
+    text = _clean_text(value)
+    if not text or len(text) <= max_len:
+        return text
+    clipped = text[:max_len]
+    last_end = max(clipped.rfind(". "), clipped.rfind("! "), clipped.rfind("? "))
+    if last_end >= max_len // 2:
+        return clipped[: last_end + 1].strip()
+    last_space = clipped.rfind(" ")
+    if last_space > 0:
+        return clipped[:last_space].rstrip(" ,;:") + "…"
+    return clipped.rstrip() + "…"
+
+
 def normalize_nse_equity_quote(symbol: str, payload: dict[str, Any] | None) -> dict[str, Any] | None:
     """Normalize NSE GetQuoteApi getSymbolData response into a flat JSON shape."""
     rows = payload.get("equityResponse") if isinstance(payload, dict) else None
@@ -745,6 +759,7 @@ def normalize_yahoo_bse_equity_quote(
         "sector": _clean_text(ap.get("sector")),
         "industry": _clean_text(ap.get("industry")),
         "basicIndustry": "",
+        "description": _clean_intro_text(ap.get("longBusinessSummary")),
         "index": f"BSE {scrip_code}" if scrip_code else "BSE",
         "ltp": round(ltp, 2),
         "change": round(chg, 2) if chg is not None else None,
@@ -858,6 +873,39 @@ def fetch_equity_quote(symbol: str) -> dict[str, Any] | None:
     return fetch_bse_equity_quote(sym)
 
 
+def fetch_equity_profile(symbol: str) -> dict[str, Any] | None:
+    """Fetch brief company business summary from Yahoo Finance assetProfile (.NS, falling back to .BO)."""
+    sym = _clean_text(symbol).upper()
+    if sym.endswith((".NS", ".BO")):
+        candidates = [sym]
+    elif re.fullmatch(r"5\d{5}", sym):
+        mapped = _lookup_bse_symbol_for_code(sym)
+        if not mapped:
+            return None
+        candidates = [f"{mapped}.BO"]
+    else:
+        candidates = [f"{sym}.NS", f"{sym}.BO"]
+
+    session, crumb = _get_yahoo_session_and_crumb()
+    for cand in candidates:
+        result, session, crumb = _fetch_yahoo_quote_summary(session, crumb, cand, "assetProfile")
+        if not isinstance(result, dict):
+            continue
+        ap = result.get("assetProfile") if isinstance(result.get("assetProfile"), dict) else {}
+        desc = _clean_intro_text(ap.get("longBusinessSummary"))
+        if desc:
+            return {
+                "symbol": sym,
+                "description": desc,
+                "sector": _clean_text(ap.get("sector")),
+                "industry": _clean_text(ap.get("industry")),
+                "website": _clean_text(ap.get("website")),
+                "source": "Yahoo",
+                "stale": False,
+            }
+    return None
+
+
 class EquityStockApi:
     """Serve cached cash-equity stock quotes and fundamentals."""
 
@@ -866,15 +914,52 @@ class EquityStockApi:
         *,
         fetcher: Callable[[str], dict[str, Any] | None] | None = None,
         financials_fetcher: Callable[[str], dict[str, Any] | None] | None = None,
+        profile_fetcher: Callable[[str], dict[str, Any] | None] | None = None,
         cache_ttl_seconds: float = CACHE_TTL_SECONDS,
         financials_cache_ttl_seconds: float = FINANCIALS_CACHE_TTL_SECONDS,
+        profile_cache_ttl_seconds: float = 86400.0,
+        profile_miss_ttl_seconds: float = 900.0,
     ) -> None:
         self._fetcher = fetcher or fetch_equity_quote
         self._financials_fetcher = financials_fetcher or fetch_equity_financials
+        self._profile_fetcher = profile_fetcher or fetch_equity_profile
         self._cache_ttl = float(cache_ttl_seconds)
         self._financials_cache_ttl = float(financials_cache_ttl_seconds)
+        self._profile_cache_ttl = float(profile_cache_ttl_seconds)
+        self._profile_miss_ttl = float(profile_miss_ttl_seconds)
         self._cache: dict[str, tuple[float, dict[str, Any]]] = {}
         self._financials_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+        self._profile_cache: dict[str, tuple[float, dict[str, Any] | None]] = {}
+
+    async def profile(self, request) -> web.Response:
+        symbol = _resolve_equity_symbol(request.query.get("symbol") or "")
+        if not symbol or not _EQUITY_SYMBOL_RE.match(symbol):
+            return web.json_response({"error": "Invalid equity symbol."}, status=400)
+
+        now = time.monotonic()
+        cached = self._profile_cache.get(symbol)
+        if cached is not None:
+            cached_ts, cached_payload = cached
+            ttl = self._profile_cache_ttl if cached_payload is not None else self._profile_miss_ttl
+            if now - cached_ts < ttl:
+                if cached_payload is not None:
+                    return web.json_response(cached_payload)
+                return web.json_response({"error": f"Profile unavailable for {symbol}."}, status=404)
+
+        try:
+            payload = await asyncio.to_thread(self._profile_fetcher, symbol)
+        except Exception as exc:
+            logger.warning("Equity profile fetch failed for %s: %s", symbol, exc)
+            payload = None
+
+        if payload is None:
+            if cached is not None and cached[1] is not None:
+                return web.json_response({**cached[1], "stale": True})
+            self._profile_cache[symbol] = (time.monotonic(), None)
+            return web.json_response({"error": f"Profile unavailable for {symbol}."}, status=404)
+
+        self._profile_cache[symbol] = (time.monotonic(), payload)
+        return web.json_response(payload)
 
     async def financials(self, request) -> web.Response:
         symbol = _resolve_equity_symbol(request.query.get("symbol") or "RELIANCE")

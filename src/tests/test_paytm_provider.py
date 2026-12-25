@@ -254,3 +254,83 @@ def test_paytm_has_credentials_check(monkeypatch):
     assert market_data_registry.provider_has_credentials("PAYTM") is True
     monkeypatch.setattr(market_data_registry, "_md_settings", SimpleNamespace(paytm_access_token=""))
     assert market_data_registry.provider_has_credentials("PAYTM") is False
+
+
+def test_paytm_atm_chain_overrides_stale_spot_using_put_call_parity(monkeypatch):
+    # Reproduces the live PNB anomaly where Paytm reported spot_price=119.74
+    # while paired option LTPs imply ~142.68.
+    strikes_data = [
+        (115, 27.30, 0.01, 6, 56),
+        (120, 22.70, 0.02, 19, 200),
+        (125, 18.80, 0.02, 33, 186),
+        (130, 12.69, 0.11, 81, 500),
+        (140, 2.80, 0.67, 265, 378),
+        (142, 1.60, 1.47, 167, 141),
+        (145, 0.64, 3.42, 826, 407),
+    ]
+
+    def fake_request(_method, _url, params=None, **_kwargs):
+        is_call = params["type"] == "CALL"
+        rows = []
+        for idx, (strike, ce_ltp, pe_ltp, ce_oi, pe_oi) in enumerate(strikes_data):
+            rows.append({
+                "stk_price": str(strike),
+                "option_type": "CALL" if is_call else "PUT",
+                "spot_price": "119.74",
+                "security_id": str((1000 if is_call else 2000) + idx),
+                "exchange": "NSE",
+                "price": str(ce_ltp if is_call else pe_ltp),
+                "oi": str(ce_oi if is_call else pe_oi),
+                "traded_vol": "100",
+                "lot_size": "8000",
+            })
+        return {"data": rows}
+
+    monkeypatch.setattr(client._session, "request", fake_request)
+    monkeypatch.setattr(client, "get_spot_quote", lambda _sym: None)
+
+    chain = client.get_atm_chain("PNB", "29DEC2026", strikes_around_atm=1)
+    assert chain["spot"] == pytest.approx(142.13, abs=0.6)
+    assert chain["atm_strike"] == 142
+    assert {r["strike"] for r in chain["rows"]} == {140, 142, 145}
+
+
+def test_paytm_atm_chain_keeps_healthy_spot_and_prefers_matching_quote(monkeypatch):
+    # Healthy reported spot within 5% of parity must stay untouched.
+    healthy_rows = [
+        (140, 3.40, 0.60),
+        (142, 2.00, 1.30),
+        (145, 0.80, 3.10),
+    ]
+
+    def make_request(reported_spot):
+        def _req(_method, _url, params=None, **_kwargs):
+            is_call = params["type"] == "CALL"
+            return {
+                "data": [
+                    {
+                        "stk_price": str(s),
+                        "option_type": "CALL" if is_call else "PUT",
+                        "spot_price": str(reported_spot),
+                        "security_id": str((1000 if is_call else 2000) + i),
+                        "exchange": "NSE",
+                        "price": str(ce if is_call else pe),
+                        "oi": "500",
+                        "traded_vol": "100",
+                    }
+                    for i, (s, ce, pe) in enumerate(healthy_rows)
+                ]
+            }
+        return _req
+
+    monkeypatch.setattr(client._session, "request", make_request("142.49"))
+    monkeypatch.setattr(client, "get_spot_quote", lambda _sym: (_ for _ in ()).throw(AssertionError("should not probe spot quote when healthy")))
+    chain = client.get_atm_chain("PNB", "29DEC2026", strikes_around_atm=1)
+    assert chain["spot"] == 142.49
+
+    # When reported spot disagrees and live quote agrees with parity, prefer live quote.
+    monkeypatch.setattr(client._session, "request", make_request("119.74"))
+    monkeypatch.setattr(client, "get_spot_quote", lambda _sym: {"ltp": 142.49})
+    chain2 = client.get_atm_chain("PNB", "29DEC2026", strikes_around_atm=1)
+    assert chain2["spot"] == 142.49
+    assert chain2["atm_strike"] == 142

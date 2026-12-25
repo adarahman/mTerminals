@@ -30,6 +30,7 @@ const viewEl = {
   attrs: {},
   setAttribute(k, v) { this.attrs[k] = v; },
   querySelector() { return null; },
+  querySelectorAll() { return []; },
 };
 const dashboardEl = {
   style: { display: 'none' },
@@ -142,6 +143,103 @@ assert.equal(viewEl.dataset.eqsSubctx, 'statements');
 ctx.eqs.activeTab = 'overview';
 assert.equal(ctx.eqs._getActiveSubContext('overview'), '');
 assert.equal(ctx.eqs._getActiveSubContext('financials'), 'statements');
+const rerenderedHost = {
+  dataset: { fnoTab: 'overview', eqsSubctx: 'ma', fnoSubctx: 'ma' },
+  querySelector() { return null; },
+  querySelectorAll() { return []; },
+};
+ctx.eqs.activeTab = 'financials';
+ctx.eqs._syncRenderedSubContext(rerenderedHost);
+assert.equal(rerenderedHost.dataset.fnoTab, 'financials', 'Rerendered panels must use the active tab from EquityStockView');
+assert.equal(rerenderedHost.dataset.eqsSubctx, 'statements', 'Rerendered panels must use the active financial sub-context');
+assert.equal(rerenderedHost.dataset.fnoSubctx, 'statements', 'Cash and F&O selectors must stay synchronized');
+ctx.eqs.subContextByTab.technical = 'pivots';
+ctx.eqs.activeTab = 'technical';
+ctx.eqs._syncRenderedSubContext(rerenderedHost);
+assert.equal(rerenderedHost.dataset.fnoTab, 'technical', 'Technical rerenders must use the active tab from EquityStockView');
+assert.equal(rerenderedHost.dataset.eqsSubctx, 'pivots', 'Rerendered panels must use the active technical sub-context');
+assert.ok(
+  fs.readFileSync(new URL('../Dashboard/equity-financials-view.js', import.meta.url), 'utf8').includes('_syncRenderedPanelContext?.(contextHost)'),
+  'Financial panel rerenders must resync through the active Home context owner',
+);
+assert.ok(
+  fs.readFileSync(new URL('../Dashboard/technical-analysis-view.js', import.meta.url), 'utf8').includes('_syncRenderedPanelContext?.(grid)'),
+  'Technical panel rerenders must resync through the active Home context owner',
+);
+const makeSlot = (hidden = true) => ({
+  hidden,
+  innerHTML: 'panel content',
+  querySelector() { return null; },
+  querySelectorAll() { return []; },
+});
+const transitionSlots = {
+  overview: makeSlot(),
+  metrics: makeSlot(false),
+  news: makeSlot(),
+  financials: makeSlot(),
+  technicalSlot: makeSlot(),
+  technical: makeSlot(),
+  breadth: makeSlot(),
+};
+const transitionSubcontext = { innerHTML: '' };
+const transitionButtons = ['overview', 'financials', 'technical'].map((key) => ({
+  dataset: { eqsTab: key },
+  selected: false,
+  classList: { toggle(_name, active) { this.button.selected = active; }, button: null },
+  setAttribute(name, value) { this[name] = value; },
+}));
+transitionButtons.forEach((button) => { button.classList.button = button; });
+const transitionHost = {
+  dataset: {},
+  querySelector(selector) {
+    if (selector.includes('#fno-tab-subcontext') || selector.includes('#eqs-tab-subcontext')) return transitionSubcontext;
+    if (selector === '#eqs-overview-hero-slot') return transitionSlots.overview;
+    if (selector === '#fno-equity-metrics-slot') return transitionSlots.metrics;
+    if (selector === '#eqs-news-slot') return transitionSlots.news;
+    if (selector.includes('#fno-financials-slot') || selector.includes('#eqs-financials-slot')) return transitionSlots.financials;
+    if (selector === '#eqs-tech-slot') return transitionSlots.technicalSlot;
+    if (selector === '#home-technical-analysis') return transitionSlots.technical;
+    if (selector.includes('#fno-breadth-slot') || selector.includes('#eqs-breadth-slot')) return transitionSlots.breadth;
+    return null;
+  },
+  querySelectorAll(selector) {
+    return selector.startsWith('.eqs-tabs button') ? transitionButtons : [];
+  },
+};
+const originalGetElementById = ctx.document.getElementById;
+ctx.document.getElementById = (id) => id === 'equity-stock-view' ? transitionHost : originalGetElementById(id);
+ctx.eqs.setTab('technical');
+assert.equal(transitionHost.dataset.fnoTab, 'technical');
+assert.equal(transitionSlots.technical.hidden, false, 'Technical tab must show the Technical panel');
+assert.equal(transitionSlots.financials.hidden, true, 'Technical tab must hide the Financials panel');
+ctx.eqs.toggleSubContext('indicators');
+assert.equal(transitionHost.dataset.eqsSubctx, 'indicators', 'Technical sub-context click must update the visible host');
+transitionHost.dataset.fnoTab = 'overview';
+transitionHost.dataset.eqsSubctx = 'news';
+transitionHost.dataset.fnoSubctx = 'news';
+ctx.eqs._syncRenderedSubContext(transitionHost);
+assert.deepEqual(
+  [transitionHost.dataset.fnoTab, transitionHost.dataset.eqsSubctx, transitionHost.dataset.fnoSubctx],
+  ['technical', 'indicators', 'indicators'],
+  'Delayed Technical rerender must restore the selected Technical sub-context',
+);
+ctx.eqs.setTab('financials');
+assert.equal(transitionSlots.technical.hidden, true, 'Financials tab must hide the Technical panel');
+assert.equal(transitionSlots.financials.hidden, false, 'Financials tab must show the Financials panel');
+ctx.eqs.toggleSubContext('statements');
+transitionHost.dataset.fnoTab = 'technical';
+transitionHost.dataset.eqsSubctx = 'pivots';
+transitionHost.dataset.fnoSubctx = 'pivots';
+ctx.eqs._syncRenderedSubContext(transitionHost);
+assert.deepEqual(
+  [transitionHost.dataset.fnoTab, transitionHost.dataset.eqsSubctx, transitionHost.dataset.fnoSubctx],
+  ['financials', 'statements', 'statements'],
+  'Delayed Financials rerender must restore the selected Financials sub-context',
+);
+ctx.eqs.setTab('overview');
+assert.equal(transitionSlots.overview.hidden, false, 'Overview tab must show the Overview panel');
+assert.equal(transitionSlots.financials.hidden, true, 'Overview tab must hide the Financials panel');
+ctx.document.getElementById = originalGetElementById;
 assert.ok(viewEl.innerHTML.includes('id="eqs-symbol-select"'));
 assert.ok(viewEl.innerHTML.includes('<optgroup label="Indices">'));
 assert.ok(viewEl.innerHTML.includes('<optgroup label="Stocks">'));
@@ -418,6 +516,7 @@ const rendererSource = fs.readFileSync(
 const fnoStorage = new Map();
 const fnoSubctxEl = { innerHTML: '' };
 const fnoFinSlot = { hidden: true, innerHTML: '' };
+const fnoBreadthSlot = { hidden: true, dataset: {} };
 const fnoChartRangesEl = { innerHTML: '', attrs: {}, setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; } };
 const fnoGrid = {
   dataset: {},
@@ -452,6 +551,7 @@ const fnoCtx = {
   document: {
     getElementById(id) {
       if (id === 'fno-financials-slot') return fnoFinSlot;
+      if (id === 'fno-breadth-slot') return fnoBreadthSlot;
       return null;
     },
     querySelector(sel) {
@@ -510,6 +610,27 @@ fnoHome.toggleSubContext('chart');
 assert.equal(fnoGrid.dataset.fnoSubctx, 'chart');
 assert.ok(!fnoSubctxEl.innerHTML.includes('2-Col Grid'), 'F&O Chart & Horizon must not render extra 2-Col Grid pill');
 fnoHome.toggleSubContext('chart');
+fnoHome.setTab('financials');
+fnoHome.toggleSubContext('statements');
+fnoGrid.dataset.fnoTab = 'overview';
+fnoGrid.dataset.fnoSubctx = 'chart';
+fnoHome._syncRenderedPanelContext(fnoGrid);
+assert.equal(fnoGrid.dataset.fnoTab, 'financials', 'Financials rerender must preserve the F&O Home tab owner');
+assert.equal(fnoGrid.dataset.fnoSubctx, 'statements', 'Financials rerender must restore the active F&O Home sub-context');
+assert.ok(fnoSubctxEl.innerHTML.includes('Statements'), 'Financials rerender must keep Financials context pills visible');
+fnoGrid.dataset.fnoCashOnly = 'true';
+fnoCtx.document.body = { dataset: { dashboardDestination: 'market' } };
+fnoCtx.app = { ui: { marketSegment: 'heatmap', analyticsSegment: 'overview' } };
+let equityOwnerSyncCalls = 0;
+fnoCtx.window.equityStockView = {
+  _syncRenderedSubContext() { equityOwnerSyncCalls += 1; },
+};
+fnoHome._syncRenderedPanelContext(fnoGrid);
+assert.equal(equityOwnerSyncCalls, 0, 'Market workspace must keep F&O Home as the context owner for cash-only grids');
+assert.equal(fnoGrid.dataset.fnoSubctx, 'heatmap', 'Market workspace must preserve the selected Heatmap context');
+assert.equal(fnoBreadthSlot.hidden, false, 'Market workspace must show Breadth and Heatmap content in cash-only grids');
+assert.equal(fnoBreadthSlot.dataset.breadthFilter, 'heatmap', 'Market Heatmap selection must filter the shared Breadth panel');
+assert.ok(fnoSubctxEl.innerHTML.includes('Market Breadth') && fnoSubctxEl.innerHTML.includes('Sectoral Heatmap'), 'Market context must expose both Breadth and Heatmap pills');
 assert.ok(!rendererSource.includes('id="fno-ranges-slot"'), 'F&O must integrate ranges inside chart instead of a separate #fno-ranges-slot bar');
 fnoHome.patchRanges({ symbol: 'NIFTY', spot: 25000, dayOpen: 24960, dayHigh: 25120, dayLow: 24890 });
 assert.ok(fnoChartRangesEl.innerHTML.includes('52W'), 'Line 1 must show 52W High/Low');
@@ -528,7 +649,12 @@ fnoHome._rangeCache.set('RELIANCE', {
   isin: 'INE002A01018',
 });
 const stockTagsHtml = fnoHome.renderSymbolTagsHtml('RELIANCE');
-assert.ok(stockTagsHtml.includes('Energy') && stockTagsHtml.includes('Oil Gas &amp; Consumable Fuels') && stockTagsHtml.includes('INE002A01018'), 'F&O stock must render Equity-style sector/ISIN tags');
+assert.ok(stockTagsHtml.includes('Energy') && stockTagsHtml.includes('Oil Gas &amp; Consumable Fuels'), 'F&O stock must render Equity-style sector tags');
+assert.ok(!stockTagsHtml.includes('INE002A01018'), 'ISIN must not be duplicated in tag pills once shown below symbol name');
+assert.equal(fnoHome.renderSymbolIsinText('RELIANCE'), 'INE002A01018', 'Stock ISIN must resolve for display directly below symbol name');
+assert.equal(fnoHome.renderSymbolIsinText('NIFTY'), '', 'Index must not render an ISIN');
+assert.ok(rendererSource.includes('id="fno-symbol-isin"'), 'Unified cash dashboard must render #fno-symbol-isin below symbol name');
+assert.ok(template.includes('id="fno-symbol-isin"'), 'F&O topbar must render #fno-symbol-isin below symbol name');
 fnoHome._rangeCache.set('TCS', {
   macro: 'Information Technology',
   sector: 'Information Technology',
@@ -677,5 +803,33 @@ assert.ok(fnoSubctxEl.innerHTML.includes('Market Pulse'));
 assert.ok(fnoSubctxEl.innerHTML.includes('Option Snapshot'));
 assert.ok(!equityFinCss.includes('body.commodity-mode .fno-home-tabs-row,'),
   'Commodity mode must display .fno-home-tabs-row');
+assert.ok(equityFinCss.includes('body[data-dashboard-destination]:not([data-dashboard-destination="home"]) #fno-equity-metrics-slot'),
+  'Equity metrics grid must stay hidden outside Home (e.g. Trade, Chain, Market, Analytics)');
+
+// Brief instrument introduction contracts: indices, commodities, currencies, and stocks (fallback + profile + expand toggle + escaping).
+assert.ok(fnoHome.renderSymbolIntroHtml('NIFTY', 'equity').includes('50 large-cap Indian companies'), 'Index must render a brief introduction');
+assert.ok(fnoHome.renderSymbolIntroHtml('CRUDEOIL', 'commodity').includes('100 barrels'), 'MCX commodity must render a brief introduction');
+assert.ok(fnoHome.renderSymbolIntroHtml('UNKNOWNCOMM', 'commodity').includes('MCX-listed commodity futures contract'), 'Unknown commodity must fall back to a generic MCX introduction');
+assert.ok(fnoHome.renderSymbolIntroHtml('USDINR', 'currency').includes('USD 1,000'), 'CDS currency pair must render a brief introduction');
+assert.ok(fnoHome.renderSymbolIntroHtml('CHFINR', 'currency').includes('Swiss Franc'), 'Secondary currency pair must render a brief introduction');
+assert.ok(fnoHome.renderSymbolIntroHtml('CADJPY', 'currency').includes('NSE CDS'), 'Unknown currency must fall back to a generic CDS introduction');
+const relFallbackIntro = fnoHome.renderSymbolIntroHtml('RELIANCE', 'equity', {
+  companyName: 'Reliance Industries Limited',
+  source: 'NSE',
+  sector: 'Oil Gas & Consumable Fuels',
+  basicIndustry: 'Refineries & Marketing',
+  index: 'NIFTY 50',
+  marketCap: 16861543247612,
+});
+assert.ok(relFallbackIntro.includes('Reliance Industries Limited') && relFallbackIntro.includes('large-cap NSE-listed company') && relFallbackIntro.includes('Refineries &amp; Marketing'), 'Stock without profile summary must synthesize a crisp fallback introduction');
+const longDesc = 'Reliance <Industries> Limited operates integrated energy, refining, petrochemicals, digital services, and organized retail businesses across India and global markets, serving millions of consumers and enterprise customers every single day.';
+fnoHome._profileCache.set('RELIANCE', { description: longDesc });
+const relProfileHtml = fnoHome.renderSymbolIntroHtml('RELIANCE', 'equity');
+assert.ok(relProfileHtml.includes('Reliance &lt;Industries&gt; Limited'), 'Profile introduction must HTML-escape untrusted text');
+assert.ok(relProfileHtml.includes('fno-intro-toggle') && relProfileHtml.includes('data-intro-symbol="RELIANCE"') && relProfileHtml.includes('More'), 'Long profile introduction must show a More toggle');
+fnoHome._expandedIntroSymbol = 'RELIANCE';
+assert.ok(fnoHome.renderSymbolIntroHtml('RELIANCE', 'equity').includes('is-expanded') && fnoHome.renderSymbolIntroHtml('RELIANCE', 'equity').includes('Less'), 'Expanded introduction must render is-expanded class and Less toggle');
+fnoHome._expandedIntroSymbol = '';
+fnoHome._profileCache.delete('RELIANCE');
 
 console.log('Equity stock view contracts: passed');

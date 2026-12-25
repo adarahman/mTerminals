@@ -306,8 +306,7 @@ class EquityFinancialsView {
       </div>
     </div>`;
     const contextHost = container.closest?.('#equity-stock-view, .market-header-grid[data-fno-home-tabs="true"]');
-    const activeSubContext = contextHost?.dataset?.eqsSubctx || contextHost?.dataset?.fnoSubctx || '';
-    window.equityStockView?._applyFinancialsSubContext?.(contextHost, activeSubContext);
+    window.fnoHomeView?._syncRenderedPanelContext?.(contextHost);
   }
 }
 

@@ -37,6 +37,77 @@ const FNO_HOME_INDEX_ALIAS = {
   MIDCPNIFTY: 'NIFTY MIDCAP SELECT',
   NIFTYNXT50: 'NIFTY NEXT 50',
 };
+const INSTRUMENT_INTROS = Object.freeze({
+  // NSE & BSE Indices
+  'NIFTY': 'Flagship NSE equity index tracking 50 large-cap Indian companies across major sectors by free-float market capitalization.',
+  'NIFTY 50': 'Flagship NSE equity index tracking 50 large-cap Indian companies across major sectors by free-float market capitalization.',
+  'BANKNIFTY': 'NSE sectoral index tracking the most liquid and large-capitalized Indian banking stocks listed on the exchange.',
+  'NIFTY BANK': 'NSE sectoral index tracking the most liquid and large-capitalized Indian banking stocks listed on the exchange.',
+  'FINNIFTY': 'NSE sectoral index covering 20 Indian financial services companies including banks, NBFCs, insurers, and capital-market firms.',
+  'NIFTY FINANCIAL SERVICES': 'NSE sectoral index covering 20 Indian financial services companies including banks, NBFCs, insurers, and capital-market firms.',
+  'NIFTY FIN SERVICE': 'NSE sectoral index covering 20 Indian financial services companies including banks, NBFCs, insurers, and capital-market firms.',
+  'MIDCPNIFTY': 'NSE index tracking the 25 largest and most liquid mid-cap stocks within the Nifty Midcap 150 universe.',
+  'NIFTY MIDCAP SELECT': 'NSE index tracking the 25 largest and most liquid mid-cap stocks within the Nifty Midcap 150 universe.',
+  'NIFTY MID SELECT': 'NSE index tracking the 25 largest and most liquid mid-cap stocks within the Nifty Midcap 150 universe.',
+  'NIFTYNXT50': 'NSE index of the 50 companies immediately following the Nifty 50 in free-float market cap within the Nifty 100.',
+  'NIFTY NEXT 50': 'NSE index of the 50 companies immediately following the Nifty 50 in free-float market cap within the Nifty 100.',
+  'NIFTY 100': 'Broad NSE index representing the top 100 large-cap Indian stocks combining the Nifty 50 and Nifty Next 50.',
+  'NIFTY 200': 'Broad NSE index capturing large- and mid-cap Indian equities across the Nifty 100 and Nifty Midcap 100.',
+  'NIFTY 500': 'Broad NSE benchmark tracking the top 500 listed Indian companies, covering most of the exchange’s free-float market cap.',
+  'NIFTY MIDCAP 100': 'NSE benchmark tracking the performance of 100 mid-capitalized Indian companies across diverse industries.',
+  'NIFTY SMALLCAP 100': 'NSE benchmark tracking the performance of 100 small-capitalized Indian companies across diverse industries.',
+  'NIFTY IT': 'NSE sectoral index tracking leading Indian information technology, software services, and consulting companies.',
+  'NIFTY PHARMA': 'NSE sectoral index tracking major Indian pharmaceutical, API, and healthcare drug-manufacturing companies.',
+  'NIFTY AUTO': 'NSE sectoral index representing Indian passenger, commercial, two-wheeler, and auto-component manufacturers.',
+  'NIFTY FMCG': 'NSE sectoral index tracking Indian fast-moving consumer goods, food, beverage, and household-product leaders.',
+  'NIFTY METAL': 'NSE sectoral index tracking major Indian ferrous and non-ferrous metal producers and mining companies.',
+  'NIFTY ENERGY': 'NSE thematic index covering Indian power, oil & gas, coal, and renewable-energy companies.',
+  'NIFTY REALTY': 'NSE sectoral index tracking major Indian residential and commercial real-estate developers.',
+  'NIFTY PSU BANK': 'NSE sectoral index tracking public-sector banks controlled by the Government of India.',
+  'NIFTY PVT BANK': 'NSE sectoral index tracking major Indian private-sector commercial banks.',
+  'NIFTY MEDIA': 'NSE sectoral index tracking Indian broadcasting, publishing, entertainment, and digital media firms.',
+  'NIFTY OIL & GAS': 'NSE sectoral index covering upstream, refining, marketing, and gas-distribution companies in India.',
+  'NIFTY HEALTHCARE': 'NSE sectoral index tracking Indian hospitals, diagnostics, and pharmaceutical companies.',
+  'NIFTY CONSUMER DURABLES': 'NSE sectoral index covering Indian appliances, electronics, footwear, and lifestyle durables makers.',
+  'SENSEX': 'Benchmark BSE equity index tracking 30 of the largest, most actively traded Indian companies on the Bombay Stock Exchange.',
+  'SENSEX50': 'BSE equity index tracking the 50 largest and most liquid companies listed on the Bombay Stock Exchange.',
+  'BANKEX': 'BSE sectoral index tracking leading Indian banking stocks listed on the Bombay Stock Exchange.',
+  'INDIA VIX': 'Implied-volatility index derived from Nifty 50 option prices, reflecting expected near-term (30-day) annualized market volatility.',
+
+  // MCX Commodities
+  'CRUDEOIL': 'MCX crude oil futures contract (100 barrels) quoted in INR per barrel; tracks global WTI/Brent benchmarks, OPEC+ supply, and EIA inventory cycles.',
+  'CRUDEOILM': 'MCX mini crude oil futures contract (10 barrels) quoted in INR per barrel, offering smaller lot exposure to global crude oil price moves.',
+  'GOLD': 'MCX standard gold futures (1 kg, quoted per 10 g in INR), driven by COMEX gold, US real yields, USD/INR, and safe-haven demand.',
+  'GOLDM': 'MCX mini gold futures (100 g, quoted per 10 g in INR), tracking domestic bullion prices, COMEX gold, and USD/INR movements.',
+  'GOLDGUINEA': 'MCX gold guinea futures (8 g coin contract in INR), tracking retail Indian bullion demand and global gold prices.',
+  'GOLDPETAL': 'MCX gold petal futures (1 g contract in INR), providing small-ticket exposure to Indian spot gold trends.',
+  'SILVER': 'MCX standard silver futures (30 kg, quoted per kg in INR), driven by precious-metal flows, industrial demand, COMEX silver, and USD/INR.',
+  'SILVERM': 'MCX mini silver futures (5 kg, quoted per kg in INR), tracking COMEX silver, industrial demand, and domestic bullion premiums.',
+  'SILVERMIC': 'MCX micro silver futures (1 kg, quoted per kg in INR), offering lower-margin exposure to silver price fluctuations.',
+  'NATURALGAS': 'MCX natural gas futures (1,250 mmBtu) quoted in INR per mmBtu; tracks NYMEX Henry Hub, US weather forecasts, and weekly EIA storage reports.',
+  'NATGASMINI': 'MCX mini natural gas futures (250 mmBtu) quoted in INR per mmBtu, tracking Henry Hub prices, weather, and storage data.',
+  'COPPER': 'MCX copper futures (2.5 MT, quoted per kg in INR), a bellwether industrial metal sensitive to global manufacturing, China demand, and LME stocks.',
+  'ALUMINIUM': 'MCX aluminium futures (5 MT, quoted per kg in INR), driven by LME prices, energy/smelting costs, auto, and construction demand.',
+  'ALUMINI': 'MCX mini aluminium futures (1 MT, quoted per kg in INR), tracking LME aluminium prices and industrial demand.',
+  'ZINC': 'MCX zinc futures (5 MT, quoted per kg in INR), used primarily for steel galvanizing and driven by infrastructure demand and LME inventories.',
+  'ZINCMINI': 'MCX mini zinc futures (1 MT, quoted per kg in INR), offering smaller lot exposure to global zinc price trends.',
+  'LEAD': 'MCX lead futures (5 MT, quoted per kg in INR), primarily driven by automotive/industrial battery demand and LME warehouse inventories.',
+  'LEADMINI': 'MCX mini lead futures (1 MT, quoted per kg in INR), tracking LME lead prices and battery-sector demand.',
+  'NICKEL': 'MCX nickel futures quoted in INR per kg, driven by stainless-steel and EV-battery demand plus LME supply conditions.',
+  'COTTON': 'MCX cotton futures tracking domestic Indian cotton crop outlook, textile demand, exports, and global ICE cotton benchmarks.',
+  'MENTHAOIL': 'MCX mentha oil futures (INR per kg), driven by Indian seasonal harvest arrivals, export orders, and pharma/flavor demand.',
+
+  // NSE CDS Currency Pairs
+  'USDINR': 'NSE CDS US Dollar / Indian Rupee futures (contract size: USD 1,000), shaped by RBI policy, Fed-RBI rate differentials, FII flows, and crude oil imports.',
+  'EURINR': 'NSE CDS Euro / Indian Rupee futures (contract size: EUR 1,000), reflecting ECB vs RBI monetary policy, EUR/USD moves, and trade flows.',
+  'GBPINR': 'NSE CDS British Pound / Indian Rupee futures (contract size: GBP 1,000), driven by BoE vs RBI policy, UK growth data, and GBP/USD trends.',
+  'JPYINR': 'NSE CDS Japanese Yen / Indian Rupee futures (contract size: JPY 100,000, quoted per 100 JPY), sensitive to BoJ yield policy, carry trades, and risk sentiment.',
+  'AUDINR': 'Currency pair measuring the Australian Dollar against the Indian Rupee, influenced by commodity prices, RBA policy, and risk appetite.',
+  'CADINR': 'Currency pair measuring the Canadian Dollar against the Indian Rupee, sensitive to crude oil prices and Bank of Canada policy.',
+  'CHFINR': 'Currency pair measuring the Swiss Franc against the Indian Rupee, driven by safe-haven flows and SNB monetary policy.',
+  'SGDINR': 'Currency pair measuring the Singapore Dollar against the Indian Rupee, shaped by MAS exchange-rate policy and Asian trade flows.',
+});
+const INTRO_COLLAPSE_THRESHOLD = 220;
 
 function _fnoHomeEscape(value) {
   return typeof escapeHtml === 'function'
@@ -61,6 +132,9 @@ class FnoHomeView {
     this.symbol = '';
     this._rangeCache = new Map();
     this._rangePending = new Set();
+    this._profileCache = new Map();
+    this._profilePending = new Set();
+    this._expandedIntroSymbol = '';
     this._breadthRangePromise = null;
     this._lastRangeSnapshot = null;
   }
@@ -197,7 +271,7 @@ class FnoHomeView {
     const rawTags = isIndex
       ? ['NSE Index', idxSnap?.label]
       : cached
-        ? [cached.macro, cached.sector, cached.basicIndustry || cached.industry, cached.index, cached.isin]
+        ? [cached.macro, cached.sector, cached.basicIndustry || cached.industry, cached.index]
         : [];
     const seen = new Set();
     const tags = rawTags.filter((t) => {
@@ -210,14 +284,161 @@ class FnoHomeView {
     return tags.map((t) => `<span class="eqs-tag">${_fnoHomeEscape(t)}</span>`).join('');
   }
 
+  renderSymbolIsinText(symbol = this.symbol, quote = null) {
+    const mode = window.dashboardInstrumentMode || 'equity';
+    if (mode === 'commodity' || mode === 'currency') return '';
+    const sym = String(symbol || this.symbol || this._activeSymbolFallback() || '').trim().toUpperCase();
+    if (!sym || this._isIndexSymbol(sym)) return '';
+    const q = (quote && typeof quote === 'object') ? quote : (this._rangeCache.get(sym) || null);
+    return String(q?.isin || '').trim().toUpperCase();
+  }
+
+  patchSymbolIsin(symbol = this.symbol, quote = null) {
+    const isinEl = typeof document !== 'undefined' ? document.getElementById('fno-symbol-isin') : null;
+    if (!isinEl) return;
+    const isin = this.renderSymbolIsinText(symbol, quote);
+    if (isinEl.textContent !== isin) isinEl.textContent = isin;
+    isinEl.hidden = !isin;
+  }
+
   patchSymbolTags(symbol = this.symbol) {
-    if ((window.dashboardInstrumentMode || 'equity') !== 'equity') return;
-    const tagsEl = typeof document !== 'undefined' ? document.getElementById('fno-symbol-tags') : null;
-    if (!tagsEl) return;
-    const sym = String(symbol || this.symbol || window.AppState?.wsState?.symbol || '').trim().toUpperCase();
-    const html = this.renderSymbolTagsHtml(sym);
-    if (tagsEl.innerHTML !== html) tagsEl.innerHTML = html;
-    tagsEl.hidden = !html;
+    const mode = window.dashboardInstrumentMode || 'equity';
+    const sym = String(symbol || this.symbol || this._activeSymbolFallback() || '').trim().toUpperCase();
+    if (mode === 'equity') {
+      const tagsEl = typeof document !== 'undefined' ? document.getElementById('fno-symbol-tags') : null;
+      if (tagsEl) {
+        const html = this.renderSymbolTagsHtml(sym);
+        if (tagsEl.innerHTML !== html) tagsEl.innerHTML = html;
+        tagsEl.hidden = !html;
+      }
+    }
+    this.patchSymbolIsin(sym);
+    this.patchSymbolIntro(sym, mode);
+  }
+
+  _introCacheKey(symbol = this.symbol) {
+    return String(symbol || this.symbol || this._activeSymbolFallback() || '').trim().toUpperCase();
+  }
+
+  _marketCapTier(marketCapInr) {
+    const cr = Number(marketCapInr) / 1e7;
+    if (!Number.isFinite(cr) || cr <= 0) return '';
+    if (cr >= 50000) return 'large-cap';
+    if (cr >= 10000) return 'mid-cap';
+    return 'small-cap';
+  }
+
+  _buildStockFallbackIntro(sym, quote = null) {
+    const q = (quote && typeof quote === 'object') ? quote : (this._rangeCache.get(sym) || null);
+    if (!q || typeof q !== 'object') {
+      return `${sym} is an Indian listed equity. Loading company profile details…`;
+    }
+    const name = String(q.companyName || sym).trim();
+    const exchange = String(q.source || 'NSE').trim().toUpperCase();
+    const tier = this._marketCapTier(q.marketCap);
+    const descPart = tier ? `${tier} ${exchange}-listed company` : `${exchange}-listed company`;
+    const industry = String(q.basicIndustry || q.industry || '').trim();
+    const sector = String(q.sector || q.macro || '').trim();
+    let businessClause = '';
+    if (industry && sector && industry.toLowerCase() !== sector.toLowerCase()) {
+      businessClause = ` operating in ${industry} (${sector})`;
+    } else if (industry || sector) {
+      businessClause = ` operating in ${industry || sector}`;
+    }
+    const index = String(q.index || '').trim();
+    const indexClause = index && !/^BSE(?:\s+\d+)?$/i.test(index) ? ` and a constituent of ${index}` : '';
+    return `${name} is a ${descPart}${businessClause}${indexClause}.`;
+  }
+
+  getInstrumentIntroText(symbol = this.symbol, mode = (window.dashboardInstrumentMode || 'equity'), quote = null) {
+    const sym = this._introCacheKey(symbol);
+    if (!sym) return '';
+    const activeMode = String(mode || 'equity').toLowerCase();
+    if (INSTRUMENT_INTROS[sym]) return INSTRUMENT_INTROS[sym];
+    const alias = FNO_HOME_INDEX_ALIAS[sym];
+    if (alias && INSTRUMENT_INTROS[alias]) return INSTRUMENT_INTROS[alias];
+
+    if (activeMode === 'commodity') {
+      return `${sym} is an MCX-listed commodity futures contract quoted in INR, tracking domestic supply-demand and corresponding global benchmark prices.`;
+    }
+    if (activeMode === 'currency') {
+      if (sym.length === 6 && sym.endsWith('INR')) {
+        return `${sym.slice(0, 3)}/${sym.slice(3)} currency futures contract on NSE CDS, tracking exchange-rate moves driven by central-bank policy, inflation, and capital flows.`;
+      }
+      return `${sym} is an NSE CDS currency derivative tracking foreign-exchange movements against the Indian Rupee.`;
+    }
+    if (this._isIndexSymbol(sym)) {
+      const idxSnap = this._lookupIndexRange(sym);
+      const label = String(idxSnap?.index || sym).trim();
+      const exch = sym.startsWith('BSE ') || sym.startsWith('S&P BSE ') ? 'BSE' : 'NSE';
+      return `${label} is an ${exch} equity index tracking the performance of its constituent Indian listed stocks.`;
+    }
+
+    const q = (quote && typeof quote === 'object') ? quote : (this._rangeCache.get(sym) || null);
+    const cachedProfile = this._profileCache.get(sym);
+    const directDesc = String(q?.description || cachedProfile?.description || '').trim();
+    if (directDesc) return directDesc;
+    return this._buildStockFallbackIntro(sym, q);
+  }
+
+  async _ensureProfileData(symbol, mode = (window.dashboardInstrumentMode || 'equity')) {
+    const sym = this._introCacheKey(symbol);
+    const activeMode = String(mode || 'equity').toLowerCase();
+    if (!sym || activeMode === 'commodity' || activeMode === 'currency' || this._isIndexSymbol(sym)) return;
+    if (this._profileCache.has(sym) || this._profilePending.has(sym)) return;
+    const cachedQuote = this._rangeCache.get(sym);
+    if (cachedQuote?.description) {
+      this._profileCache.set(sym, { description: String(cachedQuote.description).trim() });
+      return;
+    }
+    if (typeof fetch !== 'function') return;
+    this._profilePending.add(sym);
+    try {
+      const resp = await fetch(`/api/equity/profile?symbol=${encodeURIComponent(sym)}`, { cache: 'no-store' });
+      if (!resp.ok) {
+        this._profileCache.set(sym, null);
+        return;
+      }
+      const payload = await resp.json();
+      const desc = String(payload?.description || '').trim();
+      this._profileCache.set(sym, desc ? payload : null);
+      if (sym === this._introCacheKey(this.symbol)) {
+        this.patchSymbolIntro(sym, window.dashboardInstrumentMode || activeMode);
+      }
+    } catch (_) {
+      // Do not permanently cache transient network failures inside a session.
+    } finally {
+      this._profilePending.delete(sym);
+    }
+  }
+
+  renderSymbolIntroHtml(symbol = this.symbol, mode = (window.dashboardInstrumentMode || 'equity'), quote = null) {
+    const sym = this._introCacheKey(symbol);
+    const text = this.getInstrumentIntroText(sym, mode, quote);
+    if (!text) return '';
+    const isLong = text.length > INTRO_COLLAPSE_THRESHOLD;
+    const isExpanded = Boolean(isLong && this._expandedIntroSymbol === sym);
+    const toggleHtml = isLong
+      ? ` <button type="button" class="fno-intro-toggle" data-intro-symbol="${_fnoHomeEscape(sym)}" aria-expanded="${isExpanded}" onclick="window.fnoHomeView?.toggleIntroExpanded(this.dataset.introSymbol)">${isExpanded ? 'Less' : 'More'}</button>`
+      : '';
+    return `<p class="fno-symbol-intro-text${isExpanded ? ' is-expanded' : ''}" data-intro-symbol="${_fnoHomeEscape(sym)}">${_fnoHomeEscape(text)}</p>${toggleHtml}`;
+  }
+
+  toggleIntroExpanded(symbol = this.symbol) {
+    const sym = this._introCacheKey(symbol);
+    this._expandedIntroSymbol = this._expandedIntroSymbol === sym ? '' : sym;
+    this.patchSymbolIntro(sym, window.dashboardInstrumentMode || 'equity');
+  }
+
+  patchSymbolIntro(symbol = this.symbol, mode = (window.dashboardInstrumentMode || 'equity'), quote = null) {
+    const sym = this._introCacheKey(symbol);
+    const el = typeof document !== 'undefined' ? document.getElementById('fno-symbol-intro') : null;
+    if (el) {
+      const html = this.renderSymbolIntroHtml(sym, mode, quote);
+      if (el.innerHTML !== html) el.innerHTML = html;
+      el.hidden = !html;
+    }
+    this._ensureProfileData(sym, mode);
   }
 
   _fmtMetricNum(v, digits = 2) {
@@ -321,7 +542,7 @@ class FnoHomeView {
 
     const rawTags = isIndex
       ? ['NSE Index', idxSnap?.label]
-      : [q.macro, q.sector, q.basicIndustry || q.industry, q.index, q.isin];
+      : [q.macro, q.sector, q.basicIndustry || q.industry, q.index];
     const seenTags = new Set();
     const tags = rawTags.filter((t) => {
       const clean = String(t || '').trim();
@@ -360,6 +581,9 @@ class FnoHomeView {
       ? (idxSnap?.index || sym)
       : (q.companyName || (hasLtp ? sym : 'Cash Equity'));
     const tagsHtml = tags.map((t) => `<span class="eqs-tag">${_fnoHomeEscape(t)}</span>`).join('');
+    const isinText = isIndex ? '' : String(q.isin || '').trim().toUpperCase();
+    const introHtml = this.renderSymbolIntroHtml(sym, 'stock', q);
+    if (!isIndex && sym) this._ensureProfileData(sym, 'stock');
 
     // Fast path: patch quote/name/tags/metrics in place without detaching live
     // News, Market Breadth, or Technical Analysis DOM subtrees.
@@ -373,12 +597,22 @@ class FnoHomeView {
       if (sb) sb.innerHTML = spotBlockInner;
       const sn = existingGrid.querySelector('.active-symbol-pill .symbol-name');
       if (sn && sn.textContent !== companyLabel) sn.textContent = companyLabel;
+      const isinEl = existingGrid.querySelector('#fno-symbol-isin');
+      if (isinEl) {
+        if (isinEl.textContent !== isinText) isinEl.textContent = isinText;
+        isinEl.hidden = !isinText;
+      }
       const pill = existingGrid.querySelector('.active-symbol-pill');
       if (pill && pill.title !== companyLabel) pill.title = companyLabel;
       const tagsEl = existingGrid.querySelector('#fno-symbol-tags');
       if (tagsEl) {
         if (tagsEl.innerHTML !== tagsHtml) tagsEl.innerHTML = tagsHtml;
         tagsEl.hidden = !tagsHtml;
+      }
+      const introEl = existingGrid.querySelector('#fno-symbol-intro');
+      if (introEl) {
+        if (introEl.innerHTML !== introHtml) introEl.innerHTML = introHtml;
+        introEl.hidden = !introHtml;
       }
       const upd = existingGrid.querySelector('.topbar-feed-update .time-val');
       if (upd && upd.textContent !== updatedLabel) upd.textContent = updatedLabel;
@@ -449,10 +683,12 @@ class FnoHomeView {
                 <div class="active-symbol-pill" title="${_fnoHomeEscape(companyLabel)}">
                   <select id="eqs-symbol-select" class="symbol symbol-select" aria-label="Select equity stock or index" onchange="window.equityStockView?.select(this.value)">${symbolSelectOptions}</select>
                   <span class="symbol-name">${_fnoHomeEscape(companyLabel)}</span>
+                  <span id="fno-symbol-isin" class="symbol-isin"${isinText ? '' : ' hidden'}>${_fnoHomeEscape(isinText)}</span>
                 </div>
               </div>
               <span class="spot-block">${spotBlockInner}</span>
               <div id="fno-symbol-tags" class="eqs-tags fno-symbol-tags"${tagsHtml ? '' : ' hidden'}>${tagsHtml}</div>
+              <div id="fno-symbol-intro" class="fno-symbol-intro"${introHtml ? '' : ' hidden'}>${introHtml}</div>
               <div class="commodity-inventory-slot"></div>
             </div>
           </div>
@@ -722,7 +958,7 @@ class FnoHomeView {
     if (sym) this.symbol = sym;
     const tab = this._effectiveTab(this.activeTab);
     const activeCtx = this._getActiveContextTab(tab);
-    const activeSub = this._getActiveSubContext(tab, sym);
+    const activeSub = this._getActiveSubContext(activeCtx, sym);
     if (grid.dataset) {
       grid.dataset.fnoHomeTabs = 'true';
       grid.dataset.fnoTab = tab;
@@ -743,7 +979,7 @@ class FnoHomeView {
     const finSlot = grid.querySelector?.('#fno-financials-slot');
     if (finSlot) finSlot.hidden = isCommodity || tab !== 'financials';
     const breadthSlot = typeof document !== 'undefined' ? document.getElementById('fno-breadth-slot') : null;
-    if (breadthSlot && grid.dataset?.fnoCashOnly !== 'true') {
+    if (breadthSlot && (grid.dataset?.fnoCashOnly !== 'true' || activeCtx === 'market')) {
       const marketSub = activeCtx === 'market' ? activeSub : '';
       const showBreadth = !isCommodity
         && activeCtx === 'market'
@@ -815,6 +1051,22 @@ class FnoHomeView {
     }
   }
 
+  _syncRenderedPanelContext(container) {
+    if (!container) return;
+    const destination = typeof document !== 'undefined'
+      ? (document.body?.dataset?.dashboardDestination || 'home')
+      : 'home';
+    const workspaceOwnsCashGrid = container.dataset?.fnoCashOnly === 'true'
+      && (destination === 'market' || destination === 'analytics');
+    if (container.id === 'equity-stock-view'
+        || (container.dataset?.fnoCashOnly === 'true' && !workspaceOwnsCashGrid)) {
+      window.equityStockView?._syncRenderedSubContext?.(container);
+      return;
+    }
+    const grid = container.closest?.('.market-header-grid[data-fno-home-tabs="true"]') || container;
+    if (grid.dataset?.fnoHomeTabs === 'true') this._applyState(grid, this.symbol);
+  }
+
   sync(data = null) {
     if (data && typeof data === 'object' && !this._isCommodityMode()) this._lastRangeSnapshot = data;
     const grid = document.querySelector?.('#dashboard > .market-header-grid');
@@ -823,9 +1075,12 @@ class FnoHomeView {
     if (sym) this.symbol = sym;
     this._applyState(grid, sym);
     if (this._isTabbedHomeMode()) {
-      if ((window.dashboardInstrumentMode || 'equity') === 'equity') {
+      const activeMode = window.dashboardInstrumentMode || 'equity';
+      if (activeMode === 'equity') {
         if (sym) this._ensureRangeData(sym);
         this.patchSymbolTags(sym);
+      } else {
+        this.patchSymbolIntro(sym, activeMode);
       }
       this._loadTabContent(data);
     }

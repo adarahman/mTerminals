@@ -3,7 +3,9 @@ import fs from 'node:fs';
 import vm from 'node:vm';
 import * as formattersMod from '../shared/modules/formatters.mjs';
 
-const source = fs.readFileSync(new URL('../Dashboard/chain/chain-template.js', import.meta.url), 'utf8');
+const templateSource = fs.readFileSync(new URL('../Dashboard/chain/chain-template.js', import.meta.url), 'utf8');
+const miniChartSource = fs.readFileSync(new URL('../Dashboard/chain/chain-mini-chart.js', import.meta.url), 'utf8');
+const source = `${templateSource}\n${miniChartSource}`;
 const panelsCss = fs.readFileSync(new URL('../styles/panels.css', import.meta.url), 'utf8');
 const dashboardRenderer = fs.readFileSync(new URL('../Dashboard/chain/chain-dashboard-renderer.js', import.meta.url), 'utf8');
 const strategyView = fs.readFileSync(new URL('../Dashboard/strategy-view.js', import.meta.url), 'utf8');
@@ -29,8 +31,8 @@ assert.match(source, /dec\.missingInputs/, 'decision view must expose missing in
 assert.match(source, /dec\.tradeability/, 'decision view must consume backend tradeability');
 assert.match(source, /dec\.tradeabilityReason/, 'decision view must consume backend tradeability reason');
 assert.match(source, /dec\.confirmationLevels/, 'decision view must consume backend confirmation levels');
-assert.match(source, /id="topbar-vix"[^>]*>India VIX <b class="decision-vix-value">/,
-  'top bar must display India VIX below the symbol price position');
+assert.match(source, /id="topbar-vix"[^>]*><span class="idx-pill-sym">India VIX<\/span><b class="decision-vix-value">/,
+  'top market ticker bar must display India VIX');
 assert.match(source, /d\.indiaVixChgPct/, 'top-bar India VIX display must read indiaVixChgPct');
 assert.match(source, /decision-engine-evidence-columns">\s*<section class="decision-engine-evidence-factors"[\s\S]*<section class="decision-engine-evidence-context"/,
   'decision evidence popup must render factor elements on the left and context on the right');
@@ -537,8 +539,10 @@ assert.ok(validationSectionMatch && !validationSectionMatch[0].includes('strateg
     indiaVixChgPct: -2.1,
     decision: { verdicts: { vix: '14.25 — Calm volatility' } },
   });
-  assert.match(eqTopBarHtml, /<span class="spot-block">[\s\S]*id="topbar-spot"[\s\S]*<span class="spot-meta-row">[\s\S]*id="topbar-vix"[^>]*>India VIX <b class="decision-vix-value">14\.25 <em class="decision-vix-chg down">▼2\.10%<\/em><\/b>/,
-    'Equity top bar must display India VIX inside .spot-meta-row below #topbar-spot');
+  assert.match(eqTopBarHtml, /class="topbar-marketline"[\s\S]*id="topbar-vix"[^>]*><span class="idx-pill-sym">India VIX<\/span><b class="decision-vix-value">14\.25 <em class="decision-vix-chg down">▼2\.10%<\/em><\/b>/,
+    'Equity top market ticker bar must display India VIX alongside market indices');
+  assert.doesNotMatch(eqTopBarHtml, /<span class="spot-meta-row">[\s\S]*id="topbar-vix"/,
+    'Equity spot meta row must keep only symbol/contract facts without India VIX');
   const eqHtml = cv.renderDecisionBoxHtml({
     symbol: 'NIFTY',
     spot: 24800,

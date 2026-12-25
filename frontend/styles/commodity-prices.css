@@ -13,7 +13,9 @@
 .commodity-dashboard-slot{display:none;width:100%;}
 body.commodity-mode[data-dashboard-destination="market"] .commodity-dashboard-slot{display:block;}
 body.commodity-mode #dashboard{display:block!important;}
-.symbol-switch-banner{display:flex;align-items:center;gap:9px;margin:0 0 10px;padding:9px 12px;border:1px solid color-mix(in srgb,var(--warn) 32%,var(--border));border-radius:var(--radius-sm,6px);background:color-mix(in srgb,var(--warn) 8%,var(--bg-1));color:var(--text-secondary);font-size:var(--fs-xs);line-height:1.4;}
+.symbol-switch-banner{position:fixed;top:5px;right:192px;z-index:1001;display:flex;align-items:center;gap:8px;height:28px;max-width:min(560px,calc(100vw - 260px));margin:0;padding:0 12px;border:1px solid color-mix(in srgb,var(--warn) 38%,var(--border));border-radius:999px;background:color-mix(in srgb,var(--warn) 10%,var(--bg-1));box-shadow:0 2px 10px rgba(0,0,0,.28);color:var(--text-secondary);font-size:var(--fs-xs);line-height:1;white-space:nowrap;overflow:hidden;pointer-events:none;box-sizing:border-box;}
+.symbol-switch-banner #symbol-switch-message{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+body.focus-workspace-open .symbol-switch-banner{right:24px;}
 .symbol-switch-indicator{width:7px;height:7px;flex:0 0 7px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 3px color-mix(in srgb,var(--warn) 14%,transparent);animation:symbol-switch-pulse 1.5s ease-in-out infinite;}
 @keyframes symbol-switch-pulse{50%{opacity:.4;}}
 body.commodity-mode #dashboard>*:not(#symbol-switch-banner):not(.market-header-grid):not(#sec-topbar):not(#sec-decision):not(#decision-detail-dock):not(#decision-risk-plan-dock):not(#commodity-dashboard-slot):not(.commodity-price-card):not(.dashboard-workspace):not(.analytics-overview):not(.commodity-news){display:none!important;}

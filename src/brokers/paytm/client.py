@@ -403,6 +403,103 @@ def _fetch_option_side(symbol: str, expiry_ddmmyyyy: str, opt_side: str) -> list
     return _extract_chain_rows(payload)
 
 
+_PARITY_MIN_PAIRS = 3
+_PARITY_CONSENSUS_RATIO = 0.6
+_PARITY_CLUSTER_TOL = 0.05
+_PARITY_MISMATCH_TOL = 0.05
+
+
+def _median(values: list[float]) -> float:
+    ordered = sorted(values)
+    mid = len(ordered) // 2
+    if len(ordered) % 2 == 1:
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) / 2.0
+
+
+def _estimate_parity_spot(parsed_rows: list[dict]) -> Optional[float]:
+    """Estimate underlying price from paired CE/PE put-call parity (K + CE - PE).
+
+    Prefers liquid paired strikes (positive OI or volume) and requires at least
+    ``_PARITY_MIN_PAIRS`` agreeing strikes within ``±5%`` of their median so a
+    single stale print cannot trigger a false override.
+    """
+    by_strike: dict[float, dict[str, dict]] = {}
+    for row in parsed_rows:
+        strike = _safe_float(row.get("strike"))
+        opt_type = row.get("type")
+        ltp = _safe_float(row.get("ltp"))
+        if strike is None or strike <= 0 or opt_type not in {"CE", "PE"}:
+            continue
+        if ltp is None or ltp <= 0:
+            continue
+        by_strike.setdefault(float(strike), {})[opt_type] = row
+
+    liquid_implied: list[float] = []
+    all_implied: list[float] = []
+    for strike, pair in by_strike.items():
+        ce = pair.get("CE")
+        pe = pair.get("PE")
+        if not ce or not pe:
+            continue
+        implied = strike + float(ce["ltp"]) - float(pe["ltp"])
+        if implied <= 0:
+            continue
+        all_implied.append(implied)
+        ce_activity = (_safe_float(ce.get("oi")) or 0.0) + (_safe_float(ce.get("volume")) or 0.0)
+        pe_activity = (_safe_float(pe.get("oi")) or 0.0) + (_safe_float(pe.get("volume")) or 0.0)
+        if ce_activity > 0 and pe_activity > 0:
+            liquid_implied.append(implied)
+
+    candidates = liquid_implied if len(liquid_implied) >= _PARITY_MIN_PAIRS else all_implied
+    if len(candidates) < _PARITY_MIN_PAIRS:
+        return None
+    med = _median(candidates)
+    if med <= 0:
+        return None
+    agreeing = [val for val in candidates if abs(val - med) / med <= _PARITY_CLUSTER_TOL]
+    if len(agreeing) < _PARITY_MIN_PAIRS or len(agreeing) < len(candidates) * _PARITY_CONSENSUS_RATIO:
+        return None
+    return round(_median(agreeing), 2)
+
+
+def _resolve_chain_spot(symbol: str, reported_spots: list[float], parsed_rows: list[dict]) -> float:
+    """Validate Paytm's reported chain spot_price against put-call parity and quote."""
+    reported = _median(reported_spots) if reported_spots else None
+    implied = _estimate_parity_spot(parsed_rows)
+
+    if reported is None or reported <= 0:
+        sq = get_spot_quote(symbol)
+        quoted = _safe_float((sq or {}).get("ltp"))
+        if quoted is not None and quoted > 0:
+            return quoted
+        return implied if implied is not None else 0.0
+
+    if implied is None or implied <= 0:
+        return reported
+
+    mismatch = abs(implied - reported) / implied
+    if mismatch < _PARITY_MISMATCH_TOL:
+        return reported
+
+    sq = get_spot_quote(symbol)
+    quoted = _safe_float((sq or {}).get("ltp"))
+    if quoted is not None and quoted > 0 and abs(implied - quoted) / implied < _PARITY_MISMATCH_TOL:
+        logger.warning(
+            "[paytm] %s option-chain spot_price=%.2f disagrees with live quote=%.2f "
+            "(parity=%.2f, diff=%.1f%%); using live quote",
+            symbol, reported, quoted, implied, mismatch * 100.0,
+        )
+        return quoted
+
+    logger.warning(
+        "[paytm] %s option-chain spot_price=%.2f disagrees with put-call parity implied=%.2f "
+        "(diff=%.1f%%); using parity implied price",
+        symbol, reported, implied, mismatch * 100.0,
+    )
+    return implied
+
+
 def get_atm_chain(
     underlying: str,
     expiry_ddmmmyyyy: str,
@@ -418,7 +515,7 @@ def get_atm_chain(
     if not combined:
         return None
 
-    spot: Optional[float] = None
+    reported_spots: list[float] = []
     parsed_rows: list[dict] = []
     strikes: set[float] = set()
 
@@ -433,8 +530,9 @@ def get_atm_chain(
             opt_type = "PE"
         if opt_type not in {"CE", "PE"}:
             continue
-        if spot is None:
-            spot = _safe_float(rec.get("spot_price"))
+        row_spot = _safe_float(rec.get("spot_price"))
+        if row_spot is not None and row_spot > 0:
+            reported_spots.append(row_spot)
         sec_id = str(rec.get("security_id") or "").strip()
         rec_exch = str(rec.get("exchange") or ("BSE" if exchange.upper() == "BFO" else "NSE")).upper()
         pref = format_pref(rec_exch, sec_id, "OPTION") if sec_id else ""
@@ -465,9 +563,7 @@ def get_atm_chain(
 
     if not parsed_rows:
         return None
-    if spot is None:
-        sq = get_spot_quote(symbol)
-        spot = _safe_float((sq or {}).get("ltp")) or 0.0
+    spot = _resolve_chain_spot(symbol, reported_spots, parsed_rows)
 
     sorted_strikes = sorted(strikes)
     atm = min(sorted_strikes, key=lambda s: abs(s - spot)) if spot else sorted_strikes[len(sorted_strikes) // 2]

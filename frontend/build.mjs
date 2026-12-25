@@ -81,6 +81,7 @@ const pages = [
         "Dashboard/currency-rates.js",
         "Dashboard/chain/chain-view.js",
         "Dashboard/chain/chain-template.js",
+        "Dashboard/chain/chain-mini-chart.js",
         "Dashboard/chain/chain-view-models.js",
 
         "Dashboard/conviction-gauge.js",

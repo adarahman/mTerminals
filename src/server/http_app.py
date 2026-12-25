@@ -156,6 +156,8 @@ def create_app(routes: ServerRoutes, config: ServerConfig) -> web.Application:
         app.router.add_get("/api/equity/quote", routes.equity_quote)
     if routes.equity_financials is not None:
         app.router.add_get("/api/equity/financials", routes.equity_financials)
+    if routes.equity_profile is not None:
+        app.router.add_get("/api/equity/profile", routes.equity_profile)
     app.router.add_get("/api/broker-health", routes.broker_health)
     if routes.short_horizon_calibration is not None:
         app.router.add_get(

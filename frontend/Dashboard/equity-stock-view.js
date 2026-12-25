@@ -262,10 +262,19 @@ class EquityStockView {
     return document.getElementById('equity-stock-view');
   }
 
+  // Child panels can finish rendering after a tab or sub-context switch.
+  // Reapply the current selection from this view's state instead of trusting
+  // duplicated data attributes that may have been left by an older render.
+  _syncRenderedSubContext(container = this._activeHost()) {
+    if (!container) return;
+    this._applySubContext(container, this.activeTab);
+  }
+
   _applySubContext(container = this._activeHost(), tab = this.activeTab) {
     if (!container) return;
     const active = this._getActiveSubContext(tab);
     if (container.dataset) {
+      container.dataset.fnoTab = tab;
       container.dataset.eqsSubctx = active;
       container.dataset.fnoSubctx = active;
       container.dataset.eqsChartLayout = this.chartTwoCol ? '2col' : '1col';
@@ -1166,7 +1175,8 @@ class EquityStockView {
     const idxSnap = isIndex ? this._getIndexSnapshot(sym) : null;
     const rawTags = isIndex
       ? ['NSE Index', idxSnap?.label]
-      : [q.macro, q.sector, q.basicIndustry || q.industry, q.index, q.isin];
+      : [q.macro, q.sector, q.basicIndustry || q.industry, q.index];
+    const isinText = isIndex ? '' : String(q.isin || '').trim().toUpperCase();
     const seenTags = new Set();
     const tags = rawTags.filter((t) => {
       const clean = String(t || '').trim();
@@ -1240,6 +1250,13 @@ class EquityStockView {
             <span class="eqs-company">${this._escape(isIndex ? (idxSnap?.index || sym) : (q.companyName || (hasLtp ? sym : 'Loading stock details…')))}</span>
             ${tags.length ? `<span class="eqs-tags-hover" tabindex="0" aria-label="Sector and industry details"><span class="eqs-tags-trigger" aria-hidden="true">i</span><span class="eqs-tags eqs-tags-popover" role="tooltip">${tags.map((t) => `<span class="eqs-tag">${this._escape(t)}</span>`).join('')}</span></span>` : ''}
           </div>
+          ${isinText ? `<div class="symbol-isin">${this._escape(isinText)}</div>` : ''}
+          ${(() => {
+            const introHtml = window.fnoHomeView?.renderSymbolIntroHtml
+              ? window.fnoHomeView.renderSymbolIntroHtml(sym, 'stock', q)
+              : '';
+            return `<div id="fno-symbol-intro" class="fno-symbol-intro"${introHtml ? '' : ' hidden'}>${introHtml}</div>`;
+          })()}
         </div>
         <div class="eqs-hero-right">
           ${!isIndex

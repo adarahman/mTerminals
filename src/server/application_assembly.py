@@ -159,6 +159,7 @@ def build_server_application(
         market_breadth=handlers.market_breadth,
         equity_quote=handlers.equity_quote,
         equity_financials=handlers.equity_financials,
+        equity_profile=handlers.equity_profile,
         short_horizon_calibration=handlers.short_horizon_calibration,
         chain_replay=handlers.chain_replay,
         broker_external_sync=handlers.broker_external_sync,

@@ -509,8 +509,7 @@
         applySubContextToDom(selectedSubCtx);
       } else {
         const grid = container.closest?.('.market-header-grid[data-fno-home-tabs="true"]');
-        const activeSubContext = grid?.dataset?.eqsSubctx || grid?.dataset?.fnoSubctx || '';
-        window.equityStockView?._applyTechnicalSubContext?.(grid, activeSubContext);
+        window.fnoHomeView?._syncRenderedPanelContext?.(grid);
       }
 
       container.querySelectorAll('[data-ta-select-tf]').forEach((btn) => {

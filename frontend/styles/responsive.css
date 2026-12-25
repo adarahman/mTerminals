@@ -71,6 +71,7 @@
 /* was inline after: .db  —  @media (max-width:900px) */
 @media (max-width:900px){
   .brand-logo{display:none;}
+  .symbol-switch-banner{top:6px;left:50%;right:auto;transform:translateX(-50%);max-width:calc(100vw - 24px);}
   .db{padding:12px 12px 24px;} /* vertical rail collapses/overlays on narrow screens, see .sec-nav */
   #dashboard{padding:0;}
   .market-header-grid{width:100%;}

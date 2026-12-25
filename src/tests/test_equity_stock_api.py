@@ -192,6 +192,7 @@ def test_normalize_yahoo_bse_equity_quote():
         "assetProfile": {
             "sector": "Financial Services",
             "industry": "Financial Data & Stock Exchanges",
+            "longBusinessSummary": "National Stock Exchange of India operates electronic equities and derivatives markets.",
         },
     }
     q = normalize_yahoo_bse_equity_quote("NSE", result, scrip_code="544937")
@@ -204,6 +205,7 @@ def test_normalize_yahoo_bse_equity_quote():
     assert q["yearLow"] == 1640.25
     assert q["pe"] == 58.96
     assert q["sector"] == "Financial Services"
+    assert "electronic equities" in q["description"]
 
 
 def test_equity_stock_api_resolves_nse_company_name_alias():
@@ -242,3 +244,53 @@ def test_fetch_equity_quote_skips_nse_for_bse_only_symbol(monkeypatch):
 
     assert result == {"symbol": "ARAVALIS", "source": "BSE"}
     assert calls == [("bse", "ARAVALIS")]
+
+
+def test_equity_profile_api_validates_caches_and_negative_caches():
+    calls = {"n": 0, "mode": "ok"}
+
+    def fake_profile(symbol):
+        calls["n"] += 1
+        if calls["mode"] == "miss":
+            return None
+        return {
+            "symbol": symbol,
+            "description": f"{symbol} develops enterprise software and services.",
+            "source": "Yahoo",
+            "stale": False,
+        }
+
+    api = EquityStockApi(
+        profile_fetcher=fake_profile,
+        profile_cache_ttl_seconds=60.0,
+        profile_miss_ttl_seconds=60.0,
+    )
+    bad = asyncio.run(api.profile(SimpleNamespace(query={"symbol": "../BAD"})))
+    assert bad.status == 400
+
+    first = asyncio.run(api.profile(SimpleNamespace(query={"symbol": "infy"})))
+    assert first.status == 200
+    assert "enterprise software" in json.loads(first.text)["description"]
+    second = asyncio.run(api.profile(SimpleNamespace(query={"symbol": "INFY"})))
+    assert second.status == 200
+    assert calls["n"] == 1
+
+    calls["mode"] = "miss"
+    miss1 = asyncio.run(api.profile(SimpleNamespace(query={"symbol": "UNKNOWNCO"})))
+    assert miss1.status == 404
+    miss2 = asyncio.run(api.profile(SimpleNamespace(query={"symbol": "UNKNOWNCO"})))
+    assert miss2.status == 404
+    assert calls["n"] == 2
+
+    api_stale = EquityStockApi(
+        profile_fetcher=fake_profile,
+        profile_cache_ttl_seconds=0.0,
+        profile_miss_ttl_seconds=0.0,
+    )
+    calls["mode"] = "ok"
+    ok = asyncio.run(api_stale.profile(SimpleNamespace(query={"symbol": "INFY"})))
+    assert ok.status == 200
+    calls["mode"] = "miss"
+    stale = asyncio.run(api_stale.profile(SimpleNamespace(query={"symbol": "INFY"})))
+    assert stale.status == 200
+    assert json.loads(stale.text)["stale"] is True
