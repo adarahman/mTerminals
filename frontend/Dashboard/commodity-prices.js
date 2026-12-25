@@ -647,11 +647,11 @@ class CommodityPricesView {
   //     level (real gap) — foreign ticks vary or get replaced, and an
   //     instantly-accepted bad first tick can no longer poison the
   //     baseline so the whole wrong instrument's range stays accepted.
-  _quoteGuardKey() {
-    return `${this.symbol}|${this._normalizeExpiry(this.futureExpiry) || 'default'}`;
+  _quoteGuardKey(provider = this.latestProvider) {
+    return `${String(provider || 'unknown').toUpperCase()}|${this.symbol}|${this._normalizeExpiry(this.futureExpiry) || 'default'}`;
   }
 
-  _acceptQuoteTick(quote) {
+  _acceptQuoteTick(quote, provider = this.latestProvider) {
     const ltp = Number(quote && quote.LTP);
     if (!Number.isFinite(ltp) || ltp <= 0) return false;
     const underlying = String(quote.Underlying || '').trim().toUpperCase();
@@ -668,7 +668,7 @@ class CommodityPricesView {
         && (ltp > prevClose * 10 || ltp < prevClose / 10)) {
       return false;
     }
-    const key = this._quoteGuardKey();
+    const key = this._quoteGuardKey(provider);
     const guard = this._quoteGuard = this._quoteGuard || { last: {}, cand: {} };
     const prev = Number(guard.last[key]);
     const deviates = Number.isFinite(prev) && prev > 0
@@ -707,11 +707,11 @@ class CommodityPricesView {
     // cross-validate against the last REST-accepted LTP regardless of provider.
     if (String(quote.FutSource || '').endsWith('_WS')) {
       const wsLtp = Number(quote.LTP);
-      const restLtp = Number(((this._restLtpByKey) || {})[this._quoteGuardKey()]);
+      const restLtp = Number(((this._restLtpByKey) || {})[this._quoteGuardKey(payload.provider)]);
       if (Number.isFinite(wsLtp) && wsLtp > 0 && Number.isFinite(restLtp) && restLtp > 0
           && Math.abs(wsLtp - restLtp) / restLtp * 100 > 5) return;
     }
-    if (!this._acceptQuoteTick(quote)) return;
+    if (!this._acceptQuoteTick(quote, payload.provider)) return;
     const cachedEntry = this._storeCachedQuote(symbol, quote, payload.provider || this.latestProvider || '');
     const mergedQuote = cachedEntry.quote;
     this._markSelectedCommodityFeedFresh(this.symbol);
@@ -763,7 +763,13 @@ class CommodityPricesView {
     const activeChartCtx = window.priceChart?._getContext?.();
     const viewingBenchmark = activeChartCtx?.instrument === 'BENCHMARK';
     const viewingOption = activeChartCtx?.instrument === 'OPT';
-    if (window.priceChart && priceChartOpen && !viewingBenchmark && !viewingOption) {
+    // Commodity polling can continue while a ticker chart is open. Only let
+    // it update a chart that is actually showing this commodity contract;
+    // an equity ticker chart (for example BANKNIFTY) has its own quote path.
+    const viewingCommodity = activeChartCtx?.instrument === 'MCX_FUT'
+      && String(activeChartCtx.symbol || '').toUpperCase() === chartContext.symbol
+      && normalizeExpiry(activeChartCtx.expiry) === normalizeExpiry(chartContext.expiry);
+    if (window.priceChart && priceChartOpen && viewingCommodity) {
       // Keep the chart keyed to the selected futures contract. Otherwise a
       // quote for a newly selected expiry is rejected as belonging to the
       // previously plotted contract.
@@ -785,11 +791,11 @@ class CommodityPricesView {
       if (window.priceChart && Number.isFinite(chartPrice) && chartPrice > 0) {
         window.priceChart.addTick(chartPrice, Date.now(), null, chartContext);
       }
-      if (priceChartOpen && !viewingBenchmark && modalManager
+      if (priceChartOpen && viewingCommodity && modalManager
           && typeof modalManager.updatePriceChartLiveContext === 'function') {
         modalManager.updatePriceChartLiveContext(sharedData);
       }
-      if (priceChartOpen && !viewingBenchmark && window.priceChart && typeof window.priceChart._syncOrderPanel === 'function' && Number.isFinite(chartPrice) && chartPrice > 0) {
+      if (priceChartOpen && viewingCommodity && window.priceChart && typeof window.priceChart._syncOrderPanel === 'function' && Number.isFinite(chartPrice) && chartPrice > 0) {
         window.priceChart._syncOrderPanel({ p: chartPrice });
       }
     }
@@ -1424,7 +1430,7 @@ class CommodityPricesView {
       if (!this._quoteMatchesSelectedSymbol(quote)) return;
       if (this.futureExpiry
           && this._normalizeExpiry(quote.Expiry) !== this._normalizeExpiry(this.futureExpiry)) return;
-      if (!this._acceptQuoteTick(quote)) return;
+      if (!this._acceptQuoteTick(quote, payload.provider)) return;
       this.lastRestQuoteAt = Date.now();
       this._markSelectedCommodityFeedFresh(symbol);
       // The REST quote carries minute-bucketed price/OI/volume history even
@@ -1435,7 +1441,7 @@ class CommodityPricesView {
       // identity-checked — record this LTP as the trusted reference the
       // SMARTAPI_WS tick stream is validated against in applyLiveQuote,
       // even when the fresh-WS early return below keeps it off latestQuote.
-      (this._restLtpByKey = this._restLtpByKey || {})[this._quoteGuardKey()] = Number(quote.LTP);
+      (this._restLtpByKey = this._restLtpByKey || {})[this._quoteGuardKey(payload.provider)] = Number(quote.LTP);
       this._ensureFutureExpiriesFromQuote(symbol, quote);
       const liveQuoteIsFresh = this.lastLiveQuoteAt
         && Date.now() - this.lastLiveQuoteAt < this.wsStaleThresholdMs;

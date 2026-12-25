@@ -101,6 +101,10 @@ class UpstoxMarketData:
     note) has that same raw-shape assumption baked in.
     """
 
+    # Upstox MCX quotes and daily candles report OI in underlying units;
+    # the shared commodity chain displays OI in lots, like Angel One.
+    commodity_previous_close_oi_unit = "units"
+
     @staticmethod
     def _to_iso(expiry_ddmmmyyyy: Optional[str]) -> Optional[str]:
         """'31JUL2026' or '31-Jul-2026' -> '2026-07-31'. None/empty passes
@@ -516,12 +520,17 @@ class UpstoxMarketData:
             change = _safe_float(quote.get("net_change", quote.get("change")))
             pct = _safe_float(quote.get("percent_change", quote.get("net_change_percentage")))
             _prev_close, change, pct = _derive_quote_change_and_pct(ltp, close, change, pct)
+            oi = _safe_float(quote.get("oi", quote.get("open_interest")))
+            lot_size = _safe_float(row.get("lot_size")) or _safe_float(future.get("LotSize"))
+            if oi is not None and lot_size is not None and lot_size > 1:
+                oi /= lot_size
             out.append({
                 "strike": float(row.get("strike_price")),
                 "type": row.get("instrument_type"),
                 "token": key,
+                "lot_size": lot_size,
                 "ltp": ltp,
-                "oi": _safe_float(quote.get("oi", quote.get("open_interest"))),
+                "oi": oi,
                 "volume": _safe_float(quote.get("volume", quote.get("volume_trade_for_the_day"))),
                 "net_change": change,
                 "pct_change": pct,

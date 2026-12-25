@@ -850,6 +850,9 @@ class FnoHomeView {
       this._ensureRangeData(this.symbol);
     }
     this._loadTabContent();
+    if (document.body?.dataset?.dashboardDestination === 'home') {
+      if (typeof app !== 'undefined') app.ui?._syncRailContext?.('home');
+    }
   }
 
   toggleSubContext(key) {
@@ -862,6 +865,9 @@ class FnoHomeView {
     this._persist();
     const grid = document.querySelector?.('#dashboard > .market-header-grid');
     this._applyState(grid, this.symbol);
+    if (document.body?.dataset?.dashboardDestination === 'home') {
+      if (typeof app !== 'undefined') app.ui?._syncRailContext?.('home');
+    }
   }
 }
 

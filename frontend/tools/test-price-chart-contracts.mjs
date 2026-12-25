@@ -125,6 +125,10 @@ assert.match(rendererSrc, /axisBorder[\s\S]*_drawTimeLabels\([^\n]*showGrid[\s\S
 }
 assert.match(rendererSrc, /maxCandleW\s*=\s*Math\.max\(26,\s*Math\.min\(96,\s*PW \* 0\.12\)\)/,
   'chart renderer must scale wide-slot candles such as 1h proportionally instead of capping at 26px');
+assert.match(rendererSrc, /isOffscreen:[\s\S]*rawY < PAD\.t[\s\S]*rawY > PAD\.t \+ PH/,
+  'OI levels outside the visible price frame must be retained and classified as offscreen');
+assert.match(rendererSrc, /item\.isOffscreen \? \(item\.rawY < PAD\.t \? ' ↑' : ' ↓'\)/,
+  'offscreen OI levels must be labeled at the top or bottom edge according to their price');
 
 const orderEntrySrc = fs.readFileSync(
   new URL('../Dashboard/order-entry.js', import.meta.url),
@@ -182,7 +186,11 @@ assert.match(chart, /id="pc-oi-quick"[\s\S]*id="pc-oi-toggle"/,
 assert.match(chart, /id="pc-zoom-out"[\s\S]*id="pc-zoom-in"[\s\S]*id="pc-reset-zoom"/,
   'price chart engine must expose explicit Zoom Out, Zoom In, and Reset buttons');
 assert.match(chart, /includeLevels[\s\S]*chartRenderer\.render\(/,
-  'price chart engine must fit OI levels on initial first-sight render');
+  'price chart engine must pass OI overlays to the renderer');
+assert.match(rendererSrc, /visiblePrices = \[\.\.\.priceValues, \.\.\.highValues\]/,
+  'price scale must be based on candle prices and live quote rather than OI overlays');
+assert.doesNotMatch(rendererSrc, /options\.includeLevels\.forEach/,
+  'OI overlays must not expand the chart price frame');
 assert.match(chart, /setOiLevels\(/,
   'price chart engine must expose setOiLevels API');
 assert.match(rendererSrc, /drawOiLevels\(/,
@@ -214,14 +222,17 @@ assert.match(modal, /_extractPriceChartOiLevels\([\s\S]*setOiLevels\(/,
     ceWall: 24700,
     peWall: 24300,
     maxPain: 24500,
-    gammaFlip: 25100, // outside [y0, y1], must not render
+    gammaFlip: 25100, // above the visible range, should be indicated at the top
   });
-  assert.equal(drawnCount, 3, 'only in-range OI levels should be drawn on canvas');
+  assert.equal(drawnCount, 4, 'offscreen OI levels should remain visible as edge indicators');
   assert.ok(drawnTexts.some((t) => t.txt === 'CE Wall'));
   assert.ok(drawnTexts.some((t) => t.txt === 'PE Wall'));
   assert.ok(drawnTexts.some((t) => t.txt === 'Max Pain'));
-  assert.ok(!drawnTexts.some((t) => t.txt.includes('γ Flip')));
-  assert.equal(renderer.findOiLevelAtPoint(renderer._lastOiLevels[0].bx + 5, renderer._lastOiLevels[0].by + 5)?.key, 'ceWall');
+  assert.ok(drawnTexts.some((t) => t.txt === 'γ Flip ↑'));
+  assert.equal(renderer._lastOiLevels.find((level) => level.key === 'gammaFlip')?.y, PAD.t,
+    'a level above the visible range should be pinned to the chart top');
+  const ceLevel = renderer._lastOiLevels.find((level) => level.key === 'ceWall');
+  assert.equal(renderer.findOiLevelAtPoint(ceLevel.bx + 5, ceLevel.by + 5)?.key, 'ceWall');
 }
 
 assert.match(chart, /setMarketMeta\([\s\S]*_renderMarketMeta\([\s\S]*id="pc-market-meta"/,

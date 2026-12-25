@@ -669,12 +669,19 @@ def classify_oi_velocity_signal(ce_doi: float, pe_doi: float) -> str:
 
 
 def select_velocity_baseline(ages_and_items, target_age_seconds: float):
-    """Pick the snapshot closest to target_age_seconds that is at least half-window old."""
+    """Pick a nearby baseline, rejecting snapshots too stale for this window.
+
+    A 5-minute velocity computed from a 25-minute-old baseline can be scaled
+    mathematically, but it no longer describes the intended short interval.
+    Keep the accepted interval between half and twice the target age; callers
+    can report the window unavailable when the feed has a larger gap.
+    """
     best_item, best_age, best_diff = None, 0.0, float("inf")
     min_age = target_age_seconds * 0.5
+    max_age = target_age_seconds * 2.0
     for age, item in ages_and_items:
         diff = abs(age - target_age_seconds)
-        if diff < best_diff and age >= min_age:
+        if diff < best_diff and min_age <= age <= max_age:
             best_diff = diff
             best_age = age
             best_item = item

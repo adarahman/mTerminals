@@ -247,6 +247,9 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
   if (marketSession === 'HOLIDAY') {
     feedLabel = rawFeedStatus === 'DISCONNECTED' ? 'HOLIDAY · OFFLINE' : 'HOLIDAY';
     feedStatus = 'holiday';
+  } else if (marketSession === 'PRE_OPEN') {
+    feedLabel = rawFeedStatus === 'DISCONNECTED' ? 'PRE-OPEN · OFFLINE' : 'PRE-OPEN';
+    feedStatus = 'pre-open';
   } else if (marketSession === 'MARKET_CLOSED') {
     feedLabel = rawFeedStatus === 'DISCONNECTED' ? 'MARKET CLOSED · OFFLINE' : 'MARKET CLOSED';
     feedStatus = 'market-closed';

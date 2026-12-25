@@ -372,6 +372,9 @@ class DataService {
     if (session === 'HOLIDAY') {
       visualStatus = 'HOLIDAY';
       label = status === 'DISCONNECTED' ? 'HOLIDAY · OFFLINE' : 'HOLIDAY';
+    } else if (session === 'PRE_OPEN') {
+      visualStatus = 'PRE_OPEN';
+      label = status === 'DISCONNECTED' ? 'PRE-OPEN · OFFLINE' : 'PRE-OPEN';
     } else if (session === 'MARKET_CLOSED') {
       visualStatus = 'MARKET_CLOSED';
       label = status === 'DISCONNECTED' ? 'MARKET CLOSED · OFFLINE' : 'MARKET CLOSED';

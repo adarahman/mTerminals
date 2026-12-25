@@ -13,6 +13,7 @@ from server import runtime_state
 
 MARKET_OPEN_TIME = dtime(9, 15)
 MARKET_CLOSE_TIME = dtime(15, 30)
+MARKET_PREOPEN_TIME = dtime(9, 0)
 COMMODITY_MARKET_OPEN_TIME = dtime(9, 0)
 COMMODITY_MARKET_CLOSE_TIME_SUMMER = dtime(23, 30)
 COMMODITY_MARKET_CLOSE_TIME_WINTER = dtime(23, 55)
@@ -65,6 +66,8 @@ def _market_session_status(now) -> str:
         return "HOLIDAY"
     if not is_trading_day(now):
         return "MARKET_CLOSED"
+    if MARKET_PREOPEN_TIME <= now.time() < MARKET_OPEN_TIME:
+        return "PRE_OPEN"
     if MARKET_OPEN_TIME <= now.time() <= MARKET_CLOSE_TIME:
         return "OPEN"
     return "MARKET_CLOSED"

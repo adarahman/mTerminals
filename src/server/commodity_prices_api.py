@@ -1172,10 +1172,9 @@ class CommodityPricesApi:
             token = row.pop("token", None)
             try:
                 oi = float(row["oi"])
-                ltp = float(row["ltp"])
             except (KeyError, TypeError, ValueError):
                 continue
-            if not math.isfinite(oi) or oi < 0 or not math.isfinite(ltp) or ltp <= 0:
+            if not math.isfinite(oi) or oi < 0:
                 continue
             current_count += 1
             baseline_key = (symbol, expiry, str(token), today)
@@ -1184,8 +1183,13 @@ class CommodityPricesApi:
                 continue
             oi_change = oi - previous_oi
             row["oi_change"] = oi_change
-            row["capital_flow"] = oi_change * ltp
             matched_count += 1
+            try:
+                ltp = float(row.get("ltp"))
+            except (TypeError, ValueError):
+                ltp = None
+            if ltp is not None and math.isfinite(ltp) and ltp > 0:
+                row["capital_flow"] = oi_change * ltp
 
         chain["flow_baseline"] = "previous_close"
         chain["flow_baseline_status"] = (
@@ -1228,6 +1232,7 @@ class CommodityPricesApi:
         key = (
             symbol,
             which,
+            str(quote.get("FutSource") or self._active_provider()).upper(),
             str(quote.get("Contract") or ""),
         )
         last = self._last_good_quotes.get(key)

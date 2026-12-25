@@ -183,26 +183,51 @@ class DecisionEngine:
         # querying the 5-minute window for 5-15m momentum confirmation.
         # Prefer oi_history_snapshot (df_clean with StrikePrice/CE_OI/PE_OI)
         # before falling back to master (lowercase schema).
-        oi_chain = getattr(er, "oi_history_snapshot", None)
-        if oi_chain is None or getattr(oi_chain, "empty", True):
-            oi_chain = getattr(er, "master", None)
-        try:
-            short_oi_df = get_oi_velocity(
-                oi_chain, symbol, expiry, windows=(5,), lot_size=lot_size,
-                provider=str(getattr(oi_chain, "attrs", {}).get("data_provider", "")),
-            ) if oi_chain is not None else None
-        except Exception as exc:
-            # Short-horizon OI is optional evidence. A history-store/schema
-            # issue must not degrade the entire DecisionResult or drop the
-            # visible short-horizon panel.
-            logger.warning("Short-horizon OI history unavailable (%s)", exc)
-            short_oi_df = None
+        short_oi_df = None
+        if vel_df is not None and not getattr(vel_df, "empty", True):
+            # build_engine_result() already queried the provider/expiry-scoped
+            # OI history for 5/15/30-minute windows. Reuse its 5-minute slice
+            # for the horizon verdict so it shares the same provider boundary
+            # and does not scan/build the same history DataFrame a second time.
+            if "window" in getattr(vel_df, "columns", ()):
+                short_oi_df = vel_df[vel_df["window"] == 5]
+            else:
+                short_oi_df = vel_df
+        else:
+            # Compatibility path for callers that construct EngineResult
+            # without the precomputed velocity frame.
+            oi_chain = getattr(er, "oi_history_snapshot", None)
+            if oi_chain is None or getattr(oi_chain, "empty", True):
+                oi_chain = getattr(er, "master", None)
+            oi_provider = str(
+                getattr(getattr(er, "df_clean", None), "attrs", {}).get("data_provider", "")
+                or getattr(oi_chain, "attrs", {}).get("data_provider", "")
+            )
+            if not oi_provider and oi_chain is not None and "Provider" in getattr(oi_chain, "columns", ()):
+                provider_rows = oi_chain["Provider"].dropna()
+                if not provider_rows.empty:
+                    oi_provider = str(provider_rows.iloc[-1])
+            try:
+                short_oi_df = get_oi_velocity(
+                    oi_chain, symbol, expiry, windows=(5,), lot_size=lot_size,
+                    provider=oi_provider,
+                ) if oi_chain is not None else None
+            except Exception as exc:
+                # Short-horizon OI is optional evidence. A history-store/schema
+                # issue must not degrade the entire DecisionResult or drop the
+                # visible short-horizon panel.
+                logger.warning("Short-horizon OI history unavailable (%s)", exc)
+                short_oi_df = None
         short_oi_score = 0.0
         short_oi_available = short_oi_df is not None and not short_oi_df.empty
         short_oi_age = None
         short_oi_legs = 0
         if short_oi_available:
-            short_oi_age = round(float(short_oi_df["actual_age_min"].median()) * 60)
+            # EngineResult callers and tests may supply a precomputed velocity
+            # frame without history metadata. Keep the evidence usable while
+            # leaving its age unknown instead of raising on an optional column.
+            if "actual_age_min" in short_oi_df.columns:
+                short_oi_age = round(float(short_oi_df["actual_age_min"].median()) * 60)
             matched = short_oi_df[
                 (short_oi_df["strike"] - spot).abs() <= max(strike_step * 3, spot * 0.01)
             ]
@@ -220,6 +245,7 @@ class DecisionEngine:
             else:
                 short_oi_available = False
 
+        near_term_move = recent_momentum_pct(symbol, T.MOMENTUM_LOOKBACK_MIN)
         out.short_horizon = detect_short_horizon(
             symbol,
             oi_score=short_oi_score if short_oi_available else 0.0,
@@ -235,7 +261,7 @@ class DecisionEngine:
             strike_step=strike_step,
             fut_ltp=float(getattr(er, "fut_ltp", 0.0) or 0.0),
             fut_vwap=float(getattr(er, "fut_vwap", 0.0) or 0.0),
-            near_term_move_pct=recent_momentum_pct(symbol, T.MOMENTUM_LOOKBACK_MIN),
+            near_term_move_pct=near_term_move,
             session_move_pct=float(getattr(er, "spot_chg_pct", 0.0) or 0.0),
         )
         out.short_horizon["coiBreakout"] = coi_breakout
@@ -351,7 +377,6 @@ class DecisionEngine:
         # Any firing fails closed to WEAK / WAIT rather than recommending a
         # moderate/strong countertrend call.
         spot_move = float(getattr(er, "spot_chg_pct", 0.0) or 0.0)
-        near_term_move = recent_momentum_pct(symbol, T.MOMENTUM_LOOKBACK_MIN)
         extended_move = recent_momentum_pct(symbol, T.MOMENTUM_EXTENDED_LOOKBACK_MIN)
         extremes = intraday_extreme_moves(symbol)
         intraday_reversal = None

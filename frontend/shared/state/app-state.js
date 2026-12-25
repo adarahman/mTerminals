@@ -52,7 +52,7 @@ const AppState = {
     status: 'CONNECTING',
     quality: 'UNKNOWN',        // FULL | PARTIAL | UNKNOWN
     missing: [],               // critical analytical inputs currently unavailable
-    marketSession: 'UNKNOWN',  // OPEN | MARKET_CLOSED | HOLIDAY | UNKNOWN
+    marketSession: 'UNKNOWN',  // OPEN | PRE_OPEN | MARKET_CLOSED | HOLIDAY | UNKNOWN
     lastMessageAt: null,       // last canonical market full/delta snapshot
     lastTransportAt: null,     // any WS traffic, including portfolio/algo
     lastStatusAt: Date.now(),

@@ -16,6 +16,8 @@ const service = read('shared/services/data-service.js');
 const server = read('../src/application/market_cycle.py');
 const modal = read('Dashboard/modal-manager.js');
 const chainView = read('Dashboard/chain/chain-view.js');
+const uiControls = read('Dashboard/ui-controls.js');
+const dashboardHtml = read('Dashboard/DashboardPro.html');
 const storeContext = vm.createContext({ window: {} });
 vm.runInContext(`${store}\nthis.MarketStore = MarketStore;`, storeContext);
 const deltaStore = new storeContext.MarketStore();
@@ -42,6 +44,9 @@ const checks = [
   ['baseline mismatch requests coherent recovery', service.includes("this.store.on('baselineMismatch'") && service.includes('this.wsManager.connect(undefined, true)')],
   ['market events carry metadata rather than snapshots', store.includes('messageType: msg && msg.type') && !store.includes("emit('market:update', this.state)")],
   ['semantic navigation events are published', chainView.includes("emit('range:change'") && renderer.includes("emit('expiry:change'") && modal.includes("emit('strike:select'")],
+  ['jump rail follows the active workspace', uiControls.includes('_syncRailContext(next)') && dashboardHtml.includes('data-rail-destination="market"') && dashboardHtml.includes('data-rail-destination="analytics"')],
+  ['jump rail keeps workspace jumps separate from utility actions', dashboardHtml.includes('rail-context-nav') && dashboardHtml.includes('rail-tools-menu') && dashboardHtml.includes('data-rail-destination="trade"')],
+  ['collapsed Horizon and Trade icons are distinct', dashboardHtml.includes('decision-short-horizon-dock') && dashboardHtml.includes('aria-hidden="true">◷</span><strong>Horizon') && dashboardHtml.includes('aria-hidden="true">⇄</span><strong>Trade')],
   ['modal lifecycle is semantic and restores focus', modal.includes("emit('modal:open'") && modal.includes("emit('modal:close'") && modal.includes('requestAnimationFrame(() => invoker.focus())')],
   ['partial keyed deltas patch and remove row fields', patchedRow.ceLTP === 101.5 && patchedRow.ceOI === 500 && !('temporary' in patchedRow) && !('_removed' in patchedRow)],
   ['auxiliary store changes bypass full market rendering', store.includes("messageType: msg && msg.type") && service.includes("messageType === 'portfolio'") && service.includes("messageType === 'algoStatus'") && service.includes("messageType === 'indexQuotes'") && service.includes('window.patchIndexTicker(AppState.wsState)')],

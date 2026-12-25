@@ -141,17 +141,10 @@ class ChartRenderer {
       highValues.push(livePrice);
     }
     const visiblePrices = [...priceValues, ...highValues].map(Number).filter(Number.isFinite);
-    if (Array.isArray(options.includeLevels) && visiblePrices.length) {
-      const midPrice = (Math.min(...visiblePrices) + Math.max(...visiblePrices)) / 2;
-      const minBound = midPrice * 0.75;
-      const maxBound = midPrice * 1.25;
-      options.includeLevels.forEach((raw) => {
-        const val = Number(raw);
-        if (Number.isFinite(val) && val > 0 && val >= minBound && val <= maxBound) {
-          visiblePrices.push(val);
-        }
-      });
-    }
+    // OI levels are reference overlays. Let candle prices and the live quote
+    // determine the frame so a distant wall or gamma level cannot flatten
+    // the visible price action. Offscreen levels are marked at the edge by
+    // drawOiLevels().
     const yMin = visiblePrices.length ? Math.min(...visiblePrices) : 0;
     const yMax = visiblePrices.length ? Math.max(...visiblePrices) : 1;
     const baseSpan = (yMax - yMin) || Math.max(Math.abs(yMax) * 0.01, 0.1);
@@ -315,15 +308,19 @@ class ChartRenderer {
       { key: 'gammaFlip', label: 'γ Flip', shortLabel: 'γ', color: '#F59E0B', dash: [2, 3] },
     ];
     const fmtP = (v) => this._formatAxisPrice(v, y0, y1);
-    const visible = specs
+    const levels = specs
       .map((spec) => ({ ...spec, price: Number(oiLevels[spec.key]) }))
       .filter((item) => Number.isFinite(item.price) && item.price > 0)
-      .map((item) => ({ ...item, y: yScale(item.price) }))
-      .filter((item) => item.y >= PAD.t && item.y <= PAD.t + PH);
-    if (!visible.length) return 0;
+      .map((item) => ({ ...item, rawY: yScale(item.price) }))
+      .map((item) => ({
+        ...item,
+        isOffscreen: item.rawY < PAD.t || item.rawY > PAD.t + PH,
+        y: Math.max(PAD.t, Math.min(PAD.t + PH, item.rawY)),
+      }));
+    if (!levels.length) return 0;
 
     // Sort top-to-bottom so nearby tag pills nudge apart without obscuring each other.
-    visible.sort((a, b) => a.y - b.y);
+    levels.sort((a, b) => a.y - b.y);
     const usedLabelYs = [];
     const labelStep = isCompact ? 12 : 15;
     const minLy = PAD.t + (isCompact ? 7 : 10);
@@ -340,21 +337,24 @@ class ChartRenderer {
 
     const recorded = [];
     ctx.save();
-    visible.forEach((item) => {
+    levels.forEach((item) => {
       // Plot line clipped inside plot rect.
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(PAD.l, PAD.t, PW, PH);
-      ctx.clip();
-      ctx.strokeStyle = item.color;
-      ctx.lineWidth = isCompact ? 1 : 1.15;
-      ctx.globalAlpha = 0.82;
-      ctx.setLineDash(isCompact ? [3, 3] : item.dash);
-      ctx.beginPath();
-      ctx.moveTo(PAD.l, item.y);
-      ctx.lineTo(PAD.l + PW, item.y);
-      ctx.stroke();
-      ctx.setLineDash([]);
+      if (!item.isOffscreen) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(PAD.l, PAD.t, PW, PH);
+        ctx.clip();
+        ctx.strokeStyle = item.color;
+        ctx.lineWidth = isCompact ? 1 : 1.15;
+        ctx.globalAlpha = 0.82;
+        ctx.setLineDash(isCompact ? [3, 3] : item.dash);
+        ctx.beginPath();
+        ctx.moveTo(PAD.l, item.y);
+        ctx.lineTo(PAD.l + PW, item.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
 
       const tagText = item.label;
       ctx.font = `600 ${isCompact ? 8.5 : 10}px Inter,sans-serif`;
@@ -371,7 +371,7 @@ class ChartRenderer {
       ctx.fillStyle = item.color;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(tagText, bx + (isCompact ? 3.5 : 5), ly);
+      ctx.fillText(`${tagText}${item.isOffscreen ? (item.rawY < PAD.t ? ' ↑' : ' ↓') : ''}`, bx + (isCompact ? 3.5 : 5), ly);
       ctx.restore();
 
       // Right-axis price pill.
@@ -395,6 +395,7 @@ class ChartRenderer {
         shortLabel: item.shortLabel,
         price: item.price,
         y: item.y,
+        isOffscreen: item.isOffscreen,
         ly,
         color: item.color,
         bx,
@@ -409,7 +410,7 @@ class ChartRenderer {
     });
     ctx.restore();
     this._lastOiLevels = recorded;
-    return visible.length;
+    return levels.length;
   }
 
   findOiLevelAtPoint(x, y, tolerance = 8) {

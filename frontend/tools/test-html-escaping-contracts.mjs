@@ -273,7 +273,8 @@ check('renderIndexTicker escapes symbol markup and avoids inline JS string inter
   assert.ok(!filteredHtml.includes('BANKEX'), 'BANKEX must be omitted from equity ticker');
   assert.ok(!filteredHtml.includes('SENSEX50') && !filteredHtml.includes('SENSEX 50'), 'SENSEX50 must be omitted from equity ticker');
   const navCss = read('styles/navigation.css');
-  assert.match(navCss, /\.index-ticker\{[^}]*flex-wrap:wrap/, 'index ticker must allow wrapping onto a second line within available space');
+  assert.match(navCss, /\.index-ticker\{[^}]*flex-wrap:nowrap/, 'index ticker must keep its carousel on one compact line');
+  assert.ok(filteredHtml.includes('Previous tickers') && filteredHtml.includes('Next tickers') && filteredHtml.includes('ticker-page-item'), 'ticker carousel must page through pairs of visible ticker controls');
 });
 
 check('algo-status renders Auto-trade feed and escapes dynamic fields', () => {

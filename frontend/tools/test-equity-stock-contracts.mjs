@@ -10,6 +10,10 @@ const template = fs.readFileSync(
   new URL('../Dashboard/chain/chain-template.js', import.meta.url),
   'utf8',
 );
+const homeRenderer = fs.readFileSync(
+  new URL('../Dashboard/chain/chain-dashboard-renderer.js', import.meta.url),
+  'utf8',
+);
 
 assert.ok(template.includes("setDashboardInstrumentMode('equity')\">Equity</button>"), 'unified top-level mode button must be labeled Equity');
 assert.ok(!template.includes("setDashboardInstrumentMode('stock')\">Equity</button>"), 'separate top-level stock mode button must be removed');
@@ -113,8 +117,9 @@ assert.ok(viewEl.innerHTML.includes('eqs-breadth-slot'));
 assert.ok(viewEl.innerHTML.includes('id="eqs-tab-subcontext"'));
 assert.ok(viewEl.innerHTML.includes('Chart'));
 assert.ok(viewEl.innerHTML.includes('Latest News'));
-assert.ok(viewEl.innerHTML.includes('Market Breadth'));
-assert.ok(viewEl.innerHTML.includes('Sectoral Heatmap'));
+assert.ok(!ctx.eqs._renderSubContextHtml('overview').includes('Market Breadth'), 'Cash Overview must not own Market Breadth');
+assert.ok(!ctx.eqs._renderSubContextHtml('overview').includes('Sectoral Heatmap'), 'Cash Overview must not own Sectoral Heatmap');
+assert.ok(homeRenderer.includes("{ key: 'breadth', label: 'Market Breadth', target: 'fno-breadth-slot' }") && homeRenderer.includes("{ key: 'heatmap', label: 'Sectoral Heatmap', target: 'fno-breadth-slot' }"), 'Cash Market context must own Market Breadth and Sectoral Heatmap');
 assert.ok(ctx.eqs._renderSubContextHtml('financials').includes('Key Ratios'));
 assert.ok(ctx.eqs._renderSubContextHtml('technical').includes('Pivot Points'));
 viewEl.dataset = {};

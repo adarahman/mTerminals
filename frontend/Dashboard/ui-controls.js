@@ -68,6 +68,68 @@ class UiControls {
   });
   }
 
+  _syncRailContext(destination = this.dashboardDestination) {
+  const nav = document.getElementById('rail-context-nav');
+  const heading = document.getElementById('rail-context-heading');
+  if (!nav) return;
+  const homeView = window.dashboardInstrumentMode === 'stock'
+    ? window.equityStockView
+    : window.fnoHomeView;
+  const homeTab = homeView?._effectiveTab?.(homeView.activeTab) || homeView?.activeTab || 'overview';
+  const homeSub = homeView?._getActiveSubContext?.(homeTab) || '';
+  const homeKeys = new Set(
+    (homeView?._getSubContextItems?.(homeTab, homeView.symbol) || [])
+      .filter((item) => !item.disabled)
+      .map((item) => item.key),
+  );
+  const labels = {
+    home: `Home · ${homeTab[0].toUpperCase()}${homeTab.slice(1)}`,
+    market: 'Market sections',
+    analytics: 'Analytics sections',
+    trade: 'Trade actions',
+  };
+  const available = ['home', 'market', 'analytics', 'trade'].includes(destination);
+  nav.hidden = !available;
+  nav.setAttribute('aria-label', labels[destination] || 'Workspace sections');
+  if (heading) heading.textContent = labels[destination] || 'Workspace sections';
+  nav.querySelectorAll('[data-rail-destination]').forEach((button) => {
+    const modeMismatch = button.dataset.railMode === 'equity'
+      && window.dashboardInstrumentMode === 'commodity';
+    const homeTabMismatch = destination === 'home'
+      && button.dataset.railHomeTab
+      && button.dataset.railHomeTab !== homeTab;
+    const unavailableHomeContext = Boolean(homeView) && destination === 'home'
+      && button.dataset.railHomeTab === homeTab
+      && !homeKeys.has(button.dataset.railContextKey);
+    button.hidden = button.dataset.railDestination !== destination
+      || modeMismatch || homeTabMismatch || unavailableHomeContext;
+    const active = (destination === 'market'
+        && button.dataset.railContextKey
+        && button.dataset.railContextKey === this.marketSegment)
+      || (destination === 'analytics'
+        && button.dataset.railContextKey
+        && button.dataset.railContextKey === this.analyticsSegment)
+      || (destination === 'home'
+        && button.dataset.railHomeTab === homeTab
+        && button.dataset.railContextKey === homeSub);
+    button.classList.toggle('active', Boolean(active));
+    if (active) button.setAttribute('aria-current', 'location');
+    else button.removeAttribute('aria-current');
+  });
+  }
+
+  selectHomeContext(tab, key) {
+  const view = window.dashboardInstrumentMode === 'stock'
+    ? window.equityStockView
+    : window.fnoHomeView;
+  if (!view) return;
+  if (this.dashboardDestination !== 'home') this.switchDashboardDestination('home');
+  if (view.activeTab !== tab) view.setTab(tab);
+  const current = view._getActiveSubContext?.(tab) || '';
+  if (current !== key) view.toggleSubContext(key);
+  this._syncRailContext('home');
+  }
+
   cancelPendingModalRestore() {
   this._modalAndScrollRestored = true;
   }
@@ -331,6 +393,7 @@ class UiControls {
 
   this.dashboardDestination = next;
   document.body.dataset.dashboardDestination = next;
+  this._syncRailContext(next);
   if(next === 'home' && (
     window.dashboardInstrumentMode === 'stock'
     || window.fnoHomeView?._effectiveTab?.() === 'technical'
@@ -604,6 +667,12 @@ class UiControls {
   }
   
   const resolvedId=el.id;
+  document.querySelectorAll('#rail-context-nav [data-rail-jump]').forEach(button=>{
+    const active = button.dataset.railJump === resolvedId;
+    button.classList.toggle('active', active);
+    if(active) button.setAttribute('aria-current', 'location');
+    else button.removeAttribute('aria-current');
+  });
   // Tier-3 targets (e.g. iv-hv-skew-detail-card) are <details class="card">
   // elements, collapsed by default — scrolling to a closed disclosure with
   // no visible content defeats the point of "jump to section". Force it

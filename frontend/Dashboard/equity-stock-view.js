@@ -234,8 +234,6 @@ class EquityStockView {
     return [
       { key: 'chart', label: 'Chart' },
       { key: 'news', label: 'Latest News' },
-      { key: 'breadth', label: 'Market Breadth' },
-      { key: 'heatmap', label: 'Sectoral Heatmap', openSelector: '#eqs-breadth-slot .mb-heatmap-details' },
     ];
   }
 
@@ -315,6 +313,9 @@ class EquityStockView {
       if (subctx) subctx.innerHTML = this._renderSubContextHtml(this.activeTab);
       this._applySubContext(container, this.activeTab);
     }
+    if (document.body?.dataset?.dashboardDestination === 'home') {
+      if (typeof app !== 'undefined') app.ui?._syncRailContext?.('home');
+    }
   }
 
   setSecondaryChartRange(range) {
@@ -344,6 +345,9 @@ class EquityStockView {
       const subctx = container.querySelector('#fno-tab-subcontext, #eqs-tab-subcontext');
       if (subctx) subctx.innerHTML = this._renderSubContextHtml(this.activeTab);
       this._applySubContext(container, this.activeTab);
+    }
+    if (document.body?.dataset?.dashboardDestination === 'home') {
+      if (typeof app !== 'undefined') app.ui?._syncRailContext?.('home');
     }
   }
 
@@ -402,6 +406,9 @@ class EquityStockView {
       window.syncHomeTechnicalAnalysis({ symbol: analysisSym });
     } else if (next === 'overview') {
       this._loadEquityChart(this.symbol);
+    }
+    if (document.body?.dataset?.dashboardDestination === 'home') {
+      if (typeof app !== 'undefined') app.ui?._syncRailContext?.('home');
     }
   }
 

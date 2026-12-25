@@ -160,6 +160,8 @@ def test_upstox_commodity_futures_and_option_chain_normalize_expiry_pct_and_prev
     ce_row = next(r for r in chain["rows"] if r["type"] == "CE")
     assert ce_row["token"] == "MCX_FO|101"
     assert ce_row["pct_change"] == -25.0
+    assert ce_row["oi"] == 18.0
+    assert ce_row["lot_size"] == 100.0
     assert adapter.get_commodity_option_previous_close_oi("MCX_FO|101") == 1661.0
     assert expiry_iso != expiry_compact
 

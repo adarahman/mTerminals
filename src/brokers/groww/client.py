@@ -192,6 +192,7 @@ class GrowwSession:
         self._api_key = os.getenv("GROWW_API_KEY") or ""
         self._api_secret = os.getenv("GROWW_API_SECRET") or ""
         self._totp_secret = os.getenv("GROWW_TOTP_SECRET") or ""
+        self._totp_secret_explicit = False
         self._access_token = os.getenv("GROWW_ACCESS_TOKEN") or ""
         self._generated_token = ""
         self._generated_date: Optional[date] = None
@@ -220,8 +221,9 @@ class GrowwSession:
                     changed = True
             if totp_secret is not None:
                 val = str(totp_secret or "").strip()
-                if val != self._totp_secret:
+                if val != self._totp_secret or not self._totp_secret_explicit:
                     self._totp_secret = val
+                    self._totp_secret_explicit = True
                     changed = True
             if access_token is not None:
                 val = str(access_token or "").strip()
@@ -243,7 +245,11 @@ class GrowwSession:
     def _can_exchange_token(self) -> bool:
         api_key = self._api_key or os.getenv("GROWW_API_KEY") or ""
         api_secret = self._api_secret or os.getenv("GROWW_API_SECRET") or ""
-        totp_secret = self._totp_secret or os.getenv("GROWW_TOTP_SECRET") or ""
+        totp_secret = (
+            self._totp_secret
+            if self._totp_secret_explicit
+            else self._totp_secret or os.getenv("GROWW_TOTP_SECRET") or ""
+        )
         return bool(api_key and (totp_secret or api_secret))
 
     def _clear_generated_token(self) -> None:
@@ -263,7 +269,11 @@ class GrowwSession:
                 )
             api_key = self._api_key or os.getenv("GROWW_API_KEY") or ""
             api_secret = self._api_secret or os.getenv("GROWW_API_SECRET") or ""
-            totp_secret = self._totp_secret or os.getenv("GROWW_TOTP_SECRET") or ""
+            totp_secret = (
+                self._totp_secret
+                if self._totp_secret_explicit
+                else self._totp_secret or os.getenv("GROWW_TOTP_SECRET") or ""
+            )
 
         if not api_key:
             raise GrowwError("Missing GROWW_API_KEY for Groww token exchange.")

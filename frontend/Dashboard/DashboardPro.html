@@ -737,9 +737,38 @@
             data-primary-nav="trade"
             onclick="desktopPrimaryNav('trade', this)"
             title="Trade — portfolio, positions, orders and P&amp;L">
-      <span aria-hidden="true">↗</span><strong>Trade</strong>
+      <span aria-hidden="true">⇄</span><strong>Trade</strong>
     </button>
 
+  </nav>
+
+  <nav class="rail-context-nav" id="rail-context-nav" aria-label="Home workspace sections">
+    <p class="rail-context-heading" id="rail-context-heading">Home sections</p>
+    <div class="rail-context-list">
+      <button type="button" class="rail-jump-btn" data-rail-destination="home" data-rail-home-tab="overview" data-rail-context-key="chart" onclick="app.ui.selectHomeContext('overview','chart')"><span aria-hidden="true">⌖</span><strong>Chart &amp; Horizon</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="home" data-rail-home-tab="overview" data-rail-context-key="levels" onclick="app.ui.selectHomeContext('overview','levels')"><span aria-hidden="true">↕</span><strong>Levels</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="home" data-rail-home-tab="overview" data-rail-context-key="confirmation" onclick="app.ui.selectHomeContext('overview','confirmation')"><span aria-hidden="true">✓</span><strong>Confirmation</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="home" data-rail-home-tab="overview" data-rail-context-key="news" onclick="app.ui.selectHomeContext('overview','news')"><span aria-hidden="true">▤</span><strong>Latest News</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="home" data-rail-home-tab="technical" data-rail-context-key="summary" onclick="app.ui.selectHomeContext('technical','summary')"><span aria-hidden="true">Σ</span><strong>Summary</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="home" data-rail-home-tab="technical" data-rail-context-key="indicators" onclick="app.ui.selectHomeContext('technical','indicators')"><span aria-hidden="true">◉</span><strong>Indicators</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="home" data-rail-home-tab="technical" data-rail-context-key="ma" onclick="app.ui.selectHomeContext('technical','ma')"><span aria-hidden="true">⌁</span><strong>Moving Averages</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="home" data-rail-home-tab="technical" data-rail-context-key="pivots" onclick="app.ui.selectHomeContext('technical','pivots')"><span aria-hidden="true">⊹</span><strong>Pivot Points</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="home" data-rail-home-tab="technical" data-rail-context-key="matrix" onclick="app.ui.selectHomeContext('technical','matrix')"><span aria-hidden="true">▦</span><strong>All Timeframes</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="home" data-rail-home-tab="financials" data-rail-context-key="ratios" onclick="app.ui.selectHomeContext('financials','ratios')"><span aria-hidden="true">%</span><strong>Key Ratios</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="home" data-rail-home-tab="financials" data-rail-context-key="statements" onclick="app.ui.selectHomeContext('financials','statements')"><span aria-hidden="true">▤</span><strong>Statements</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="home" data-rail-home-tab="financials" data-rail-context-key="dividends" onclick="app.ui.selectHomeContext('financials','dividends')"><span aria-hidden="true">$</span><strong>Dividends</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="home" data-rail-home-tab="financials" data-rail-context-key="earnings" onclick="app.ui.selectHomeContext('financials','earnings')"><span aria-hidden="true">◷</span><strong>Earnings</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="market" data-rail-jump="zone-structure" onclick="secJump('zone-structure')"><span aria-hidden="true">◉</span><strong>Pulse</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="market" data-rail-jump="zone-market-snapshot" onclick="secJump('zone-market-snapshot')"><span aria-hidden="true">▦</span><strong>Snapshot</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="market" data-rail-mode="equity" data-rail-context-key="breadth" onclick="window.fnoHomeView?.selectWorkspaceSubContext('market','breadth')"><span aria-hidden="true">◫</span><strong>Breadth</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="market" data-rail-mode="equity" data-rail-context-key="heatmap" onclick="window.fnoHomeView?.selectWorkspaceSubContext('market','heatmap')"><span aria-hidden="true">▧</span><strong>Heatmap</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="analytics" data-rail-jump="zone-capital-flow" onclick="secJump('zone-capital-flow')"><span aria-hidden="true">01</span><strong>Participation</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="analytics" data-rail-jump="zone-institutional" onclick="secJump('zone-institutional')"><span aria-hidden="true">02</span><strong>Institutional</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="analytics" data-rail-jump="zone-advanced-analytics" onclick="secJump('zone-advanced-analytics')"><span aria-hidden="true">03</span><strong>Signals</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="analytics" data-rail-jump="zone-confirmation" onclick="secJump('zone-confirmation')"><span aria-hidden="true">04</span><strong>Validation</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="trade" onclick="togglePortfolioPanel()"><span aria-hidden="true">▤</span><strong>Portfolio</strong></button>
+      <button type="button" class="rail-jump-btn" data-rail-destination="trade" onclick="toggleOrderPanel()"><span aria-hidden="true">＋</span><strong>Order entry</strong></button>
+    </div>
   </nav>
 
   <details class="rail-tools-menu" id="rail-tools-menu">

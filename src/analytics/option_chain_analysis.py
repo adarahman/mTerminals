@@ -114,6 +114,7 @@ def _max_pain(rows):
 def _history_scores(chain, previous_rows, elapsed_seconds):
     if not previous_rows or elapsed_seconds is None or elapsed_seconds < _HISTORY_WINDOW_SECONDS:
         return 0.0, False, 0.0, False
+    window_scale = _HISTORY_WINDOW_SECONDS / float(elapsed_seconds)
     previous = {
         (row.get("type"), _number(row.get("strike"))): row
         for row in previous_rows if _number(row.get("strike")) is not None
@@ -135,10 +136,10 @@ def _history_scores(chain, previous_rows, elapsed_seconds):
             "ceNow": 0.0, "ceDOI": 0.0, "ceLTPChangePct": None,
             "peNow": 0.0, "peDOI": 0.0, "peLTPChangePct": None})
         prefix = "ce" if side == "CE" else "pe"
-        doi = oi - old_oi
+        doi = (oi - old_oi) * window_scale
         old_ltp = _number(old.get("ltp"))
         ltp_chg_pct = (
-            round((ltp - old_ltp) / old_ltp * 100.0, 3)
+            round((ltp - old_ltp) / old_ltp * 100.0 * window_scale, 3)
             if ltp is not None and ltp > 0 and old_ltp is not None and old_ltp > 0
             else None
         )
@@ -521,10 +522,14 @@ def analyze_option_chain(chain: dict, *, previous_rows=None, elapsed_seconds=Non
             "premiumAdjusted": pain_details["premium_adjusted"],
         } if pain_details else None,
         "price_move_5m_pct": price_move_5m, "momentum_conflict": momentum_conflict,
-        "oi_velocity_window_seconds": _HISTORY_WINDOW_SECONDS if vel_ok else None,
-        "capital_flow_window_seconds": _HISTORY_WINDOW_SECONDS if flow_ok else None,
-        "scope": "Visible strike window; max pain is a visible-window estimate; OI is current positioning; velocity and capital flow compare five-minute snapshots.",
-        "method": "Shared weighted evidence scores use available normalized chain, futures, tick, and polling data. Five-minute commodity OI velocity scores matched contracts with at least a 0.3% OI change; commodity capital flow has a 0.05% noise floor and reaches full score at 0.5%; confidence is not a probability."}
+        # Preserve the real baseline age for the UI/audit trail. The scores
+        # are normalized to a five-minute-equivalent rate when the polling
+        # interval is longer; reporting 300 seconds here would imply a more
+        # recent observation than the source data supports.
+        "oi_velocity_window_seconds": round(float(elapsed_seconds)) if vel_ok else None,
+        "capital_flow_window_seconds": round(float(elapsed_seconds)) if flow_ok else None,
+        "scope": "Visible strike window; max pain is a visible-window estimate; OI is current positioning; velocity and capital flow use the observed snapshot interval, normalized to a five-minute-equivalent rate.",
+        "method": "Shared weighted evidence scores use available normalized chain, futures, tick, and polling data. Commodity OI velocity uses matched contracts and a five-minute-equivalent rate; commodity capital flow has a 0.05% noise floor and reaches full score at 0.5%; confidence is not a probability."}
     if short is not None:
         result["short_horizon"] = short
     return result

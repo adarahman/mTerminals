@@ -28,7 +28,7 @@ import os
 from dataclasses import dataclass, fields, field
 from typing import Optional
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 from infrastructure.paths import PROJECT_ROOT, RUNTIME_DIR, SOURCE_DIR
 
@@ -69,6 +69,19 @@ if ENV_PATH:
     # token or old broker selection in the parent process does not silently
     # override the checked-in .env defaults for the current checkout.
     load_dotenv(ENV_PATH, override=True)
+    # `override=True` replaces inherited values only when a key is present in
+    # the file. Provider selectors are project-owned settings: if a selector
+    # is omitted from this checkout's .env, discard a stale parent-process
+    # value so the Settings default takes effect instead.
+    _PROJECT_PROVIDER_SELECTORS = (
+        "EXECUTION_BROKER",
+        "LIVE_FEED_PROVIDER",
+        "MARKET_DATA_PROVIDER",
+    )
+    _PROJECT_ENV_VALUES = dotenv_values(ENV_PATH)
+    for _selector in _PROJECT_PROVIDER_SELECTORS:
+        if _selector not in _PROJECT_ENV_VALUES:
+            os.environ.pop(_selector, None)
     logger.info(f"Loaded .env from {ENV_PATH} (override=True)")
 else:
     logger.warning(

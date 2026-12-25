@@ -264,7 +264,7 @@ def test_mcx_previous_close_oi_normalizes_units_by_lot_size_for_smartapi_and_kot
     assert chain["rows"][0]["capital_flow"] == pytest.approx(500.0)
 
 
-def test_mcx_previous_close_oi_keeps_upstox_lots_unchanged():
+def test_mcx_previous_close_oi_normalizes_upstox_units_by_lot_size():
     from datetime import datetime
     from zoneinfo import ZoneInfo
     from server.commodity_prices_api import CommodityPricesApi
@@ -273,9 +273,11 @@ def test_mcx_previous_close_oi_keeps_upstox_lots_unchanged():
     api = CommodityPricesApi()
 
     class _LotsProvider:
+        commodity_previous_close_oi_unit = "units"
+
         @staticmethod
         def get_commodity_option_previous_close_oi(_token):
-            return 749.0  # Already in lots
+            return 74900.0  # 749 lots * 100 underlying units
 
     async def _run():
         api._schedule_previous_close_oi(
@@ -290,6 +292,8 @@ def test_mcx_previous_close_oi_keeps_upstox_lots_unchanged():
         await job
 
     asyncio.run(_run())
+    # 74,900 underlying units / 100 units per lot = 749 lots, matching the
+    # normalized current OI value of 759 lots used by the commodity chain.
     assert api._previous_close_oi[("CRUDEOIL", "16-Dec-2026", "MCX_FO|101", today)] == pytest.approx(749.0)
 
 

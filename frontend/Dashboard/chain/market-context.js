@@ -12,6 +12,7 @@ const DASHBOARD_MODE_STORAGE_KEY = 'dashboard.instrumentMode';
 const COMMODITY_SYMBOL_STORAGE_KEY = 'dashboard.commoditySymbol';
 const COMMODITY_TICKER_STORAGE_KEY = 'dashboard.globalCommodityTickerPins';
 const DATA_SOURCE_STORAGE_KEY = 'dashboard.dataSource';
+let _indexTickerPage = 0;
 let savedInstrumentMode = 'equity';
 let savedCommoditySymbol = 'CRUDEOIL';
 try {
@@ -531,15 +532,34 @@ function renderFxBenchmarkControl(benchmarks = {}, idPrefix = '') {
 
 function renderCommodityTickerPins(benchmarks = {}) {
   const pins = getCommodityTickerPins();
-  return `<span class="commodity-ticker-pins">${pins.map((symbol, slot) => {
+  return pins.map((symbol, slot) => {
     const options = COMMODITY_BENCHMARK_KEYS.map(option => `<option value="${escapeHtml(option)}"${option === symbol ? ' selected' : ''}>${escapeHtml(GLOBAL_BENCHMARK_SPECS[option]?.label || option)}</option>`).join('');
     const pill = renderGlobalBenchmarkPills([symbol], benchmarks, `commodity-pin-${slot}`);
     return `<span class="world-index-control commodity-instrument-control">
       ${pill}
       <select class="ticker-pin-select commodity-pin-select" data-commodity-slot="${slot}" aria-label="Select global commodity ticker ${slot + 1}" title="Choose global commodity reference ${slot + 1}" onchange="setCommodityTickerPin(${slot},this.value)">${options}</select>
     </span>`;
-  }).join('')}</span>`;
+  });
 }
+
+function renderTickerPages(items) {
+  const pages = [];
+  for (let i = 0; i < items.length; i += 2) pages.push(items.slice(i, i + 2));
+  const pageCount = Math.max(1, pages.length);
+  _indexTickerPage = Math.min(_indexTickerPage, pageCount - 1);
+  return `<button type="button" class="ticker-page-btn" aria-label="Previous tickers" title="Previous tickers" onclick="shiftIndexTickerPage(-1)"${pageCount < 2 ? ' disabled' : ''}>‹</button><div class="ticker-pages">${pages.map((page, index) => `<span class="ticker-page" data-ticker-page="${index}"${index === _indexTickerPage ? '' : ' hidden'}>${page.map(item => `<span class="ticker-page-item">${item}</span>`).join('')}</span>`).join('')}</div><span class="ticker-page-count" aria-live="polite">${_indexTickerPage + 1}/${pageCount}</span><button type="button" class="ticker-page-btn" aria-label="Next tickers" title="Next tickers" onclick="shiftIndexTickerPage(1)"${pageCount < 2 ? ' disabled' : ''}>›</button>`;
+}
+
+function shiftIndexTickerPage(direction) {
+  const ticker = document.getElementById('index-ticker-bar');
+  const pages = Array.from(ticker?.querySelectorAll('.ticker-page') || []);
+  if (pages.length < 2) return;
+  _indexTickerPage = (_indexTickerPage + Number(direction) + pages.length) % pages.length;
+  pages.forEach((page, index) => { page.hidden = index !== _indexTickerPage; });
+  const count = ticker.querySelector('.ticker-page-count');
+  if (count) count.textContent = `${_indexTickerPage + 1}/${pages.length}`;
+}
+window.shiftIndexTickerPage = shiftIndexTickerPage;
 
 function renderSharedMarketTickerControls(d = {}, benchmarks = {}) {
   const indices = uniqueTickerIndices(d.allIndices);
@@ -547,7 +567,14 @@ function renderSharedMarketTickerControls(d = {}, benchmarks = {}) {
   const selectedNse = getNseIndexPin(active, indices);
   const sensexIdx = selectedNse === 'SENSEX' ? null : indices.find(idx => isSensexIndex(idx)
     && String(idx.BackendSymbol || idx.Symbol || '').trim().toUpperCase() !== active);
-  return `${renderCommodityTickerPins(benchmarks)}${sensexIdx ? renderIndianIndexPill(sensexIdx, 'SENSEX') : ''}${renderNseIndexControl(indices, active)}${renderWorldIndexControl(benchmarks, 'shared-benchmark')}${renderFxBenchmarkControl(benchmarks, 'shared-fx')}`;
+  const items = [
+    ...renderCommodityTickerPins(benchmarks),
+    ...(sensexIdx ? [renderIndianIndexPill(sensexIdx, 'SENSEX')] : []),
+    renderNseIndexControl(indices, active),
+    renderWorldIndexControl(benchmarks, 'shared-benchmark'),
+    renderFxBenchmarkControl(benchmarks, 'shared-fx'),
+  ];
+  return renderTickerPages(items);
 }
 
 window.GLOBAL_BENCHMARK_SPECS = GLOBAL_BENCHMARK_SPECS;
@@ -578,10 +605,6 @@ function renderIndexTicker(d) {
     || {};
   const sharedControls = renderSharedMarketTickerControls(d, latestBenchmarks);
 
-  requestAnimationFrame(() => {
-    const ticker = document.getElementById('index-ticker-bar');
-    if (ticker) startIndexTickerMotion(ticker);
-  });
   return `<div class="index-ticker" id="index-ticker-bar">${sharedControls}</div>`;
 }
 
@@ -591,7 +614,6 @@ function renderIndexTicker(d) {
 function patchIndexTicker(d) {
   const ticker = document.getElementById('index-ticker-bar');
   if (!ticker) return;
-  startIndexTickerMotion(ticker);
   const active = String(d.symbol || 'NIFTY').trim().toUpperCase();
   const indices = uniqueTickerIndices(d.allIndices);
   const selectedNse = getNseIndexPin(active, indices);

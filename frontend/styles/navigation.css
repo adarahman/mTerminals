@@ -14,16 +14,25 @@
    based on .active. */
 
 .index-ticker{
-  display:flex;gap:5px 6px;flex-wrap:wrap;
+  display:flex;gap:5px 6px;flex-wrap:nowrap;
   align-items:center;
   align-content:center;
   min-height:34px;
-  overflow-x:auto;
+  overflow:hidden;
   scrollbar-width:none;
   -webkit-font-smoothing:antialiased;
   -moz-osx-font-smoothing:grayscale;
   text-rendering:optimizeLegibility;
 }
+
+.ticker-pages{display:flex;min-width:0;flex:0 1 auto;}
+.ticker-page{display:flex;align-items:center;gap:5px;min-width:0;}
+.ticker-page[hidden]{display:none;}
+.ticker-page-item{display:inline-flex;flex:0 0 auto;}
+.ticker-page-btn{width:20px;height:24px;padding:0;border:1px solid var(--border);border-radius:6px;background:var(--bg-2);color:var(--text-secondary);font:600 16px/1 var(--font-sans);cursor:pointer;flex:0 0 auto;}
+.ticker-page-btn:disabled{opacity:.35;cursor:default;}
+.ticker-page-btn:focus-visible{outline:2px solid var(--info);outline-offset:1px;}
+.ticker-page-count{min-width:24px;color:var(--text-tertiary);font:500 10px/1 var(--font-mono);text-align:center;white-space:nowrap;}
 
 .index-ticker::-webkit-scrollbar{display:none;}
 
@@ -210,6 +219,7 @@
 .feed-status-pill[data-status="disconnected"]{color:var(--neg);border-color:color-mix(in srgb,var(--neg) 45%,var(--border));background:var(--neg-dim);}
 .feed-status-pill[data-status="market-closed"],
 .feed-status-pill[data-status="holiday"]{color:var(--text-secondary);border-color:var(--border);background:var(--bg-1);}
+.feed-status-pill[data-status="pre-open"]{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 45%,var(--border));background:var(--warn-dim);}
 
 .dte-val{color:var(--warn);}
 .expiry-row{display:flex;align-items:baseline;gap:6px;width:100%;white-space:nowrap;}
@@ -614,7 +624,7 @@ body[data-dashboard-destination="analytics"] .short-horizon-layout{grid-template
 }
 .rail-collapse-btn:hover,.rail-collapse-btn:focus-visible{color:var(--info);border-color:var(--info);outline:none;}
 
-body.rail-collapsed .sec-nav{width:54px;padding:10px 7px;bottom:auto;}
+body.rail-collapsed .sec-nav{width:54px;padding:10px 7px;bottom:10px;}
 body.rail-collapsed .sec-nav details{display:block;}
 body.rail-collapsed .db{padding-left:80px;}
 body.rail-collapsed .sec-nav .rail-tools-list{display:none;}
@@ -958,6 +968,69 @@ body.rail-collapsed .rail-menu-icon{font-size:15px;line-height:1;}
 .desktop-primary-nav .primary-nav-home{
   color:var(--info);
 }
+
+.rail-context-nav{
+  display:grid;
+  gap:6px;
+  padding:8px 0 10px;
+  border-bottom:1px solid var(--border);
+}
+.rail-context-nav[hidden]{display:none!important;}
+.rail-context-heading{
+  margin:0 2px 2px;
+  color:var(--text-tertiary);
+  font-size:9px;
+  line-height:1.2;
+  font-weight:800;
+  text-transform:uppercase;
+  letter-spacing:.09em;
+  text-align:center;
+}
+.rail-context-list{display:grid;gap:5px;}
+.rail-jump-btn{
+  display:flex;
+  align-items:center;
+  gap:8px;
+  width:100%;
+  min-height:34px;
+  padding:6px 7px;
+  border:1px solid transparent;
+  border-radius:8px;
+  background:transparent;
+  color:var(--text-secondary);
+  font:inherit;
+  font-size:11px;
+  text-align:left;
+  cursor:pointer;
+  transition:background .15s ease,color .15s ease,border-color .15s ease;
+}
+.rail-jump-btn[hidden]{display:none!important;}
+.rail-jump-btn span{
+  flex:0 0 18px;
+  color:var(--text-tertiary);
+  font-size:12px;
+  font-weight:800;
+  text-align:center;
+}
+.rail-jump-btn strong{font:inherit;font-weight:600;}
+.rail-jump-btn:hover,.rail-jump-btn:focus-visible{
+  color:var(--info);
+  background:color-mix(in srgb,var(--info) 9%,transparent);
+  border-color:color-mix(in srgb,var(--info) 24%,transparent);
+  outline:none;
+}
+.rail-jump-btn.active{
+  color:var(--info);
+  background:color-mix(in srgb,var(--info) 12%,transparent);
+  border-color:color-mix(in srgb,var(--info) 28%,transparent);
+}
+.rail-jump-btn.active span{color:var(--info);}
+
+body.rail-collapsed .rail-context-heading,
+body.rail-collapsed .rail-jump-btn strong{display:none;}
+body.rail-collapsed .rail-context-list{gap:3px;}
+body.rail-collapsed .rail-jump-btn{justify-content:center;padding:5px 0;}
+body.rail-collapsed .rail-jump-btn span{flex-basis:auto;}
 
 body.rail-collapsed .desktop-primary-nav .primary-nav-btn strong{
   display:none;
