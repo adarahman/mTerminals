@@ -79,6 +79,62 @@ from analytics.oversold_oi_support import (
 logger = logging.getLogger(__name__)
 
 
+def emit_quant_advisory_signals(out: DecisionResult, quant_signals: dict) -> None:
+    """Append advisory-only ActiveSignals from specialized quant layers.
+
+    Never mutates ``out.bias``, ``out.confidence``, or directional scores —
+    these surface risk/regime context directly inside Active Signals.
+    """
+    stt = quant_signals.get("expirySttRisk")
+    if isinstance(stt, dict) and stt.get("available"):
+        if stt.get("lastHourActive") or stt.get("liquidationWave"):
+            sev = "warn"
+            prio = 2 if stt.get("severity") in {"critical", "high"} else 4
+            out.active_signals.append(
+                ActiveSignal(str(stt.get("summary") or "0DTE STT exercise risk active"), sev, prio, "expiry:stt-trap")
+            )
+
+    mc = quant_signals.get("marginCascade")
+    if isinstance(mc, dict) and mc.get("available") and mc.get("active"):
+        out.active_signals.append(
+            ActiveSignal(str(mc.get("summary") or "Margin-call cascade alert"), "warn", 3, "risk:margin-cascade")
+        )
+
+    rnd = quant_signals.get("impliedDistribution")
+    if isinstance(rnd, dict) and rnd.get("available") and rnd.get("isBimodal"):
+        modes = rnd.get("modes") or []
+        peaks_txt = " / ".join(f"{int(round(float(m['strike'])))}" for m in modes[:2] if isinstance(m, dict) and m.get("strike") is not None)
+        msg = f"Bimodal implied distribution detected{f' (peaks {peaks_txt})' if peaks_txt else ''} — binary move priced in"
+        out.active_signals.append(ActiveSignal(msg, "warn", 6, "vol:rnd-bimodal"))
+
+    micro = quant_signals.get("microstructure")
+    if isinstance(micro, dict) and micro.get("available"):
+        pull = micro.get("liquidityPull")
+        if isinstance(pull, dict) and pull.get("active"):
+            out.active_signals.append(
+                ActiveSignal(str(pull.get("summary") or "One-sided liquidity pull detected"), "info", 8, "flow:liquidity-pull")
+            )
+
+    vs = quant_signals.get("vixStraddle")
+    if isinstance(vs, dict) and vs.get("available"):
+        ratio = vs.get("ivToVixRatio")
+        if isinstance(ratio, (int, float)) and (ratio >= 1.25 or ratio <= 0.75):
+            out.active_signals.append(
+                ActiveSignal(
+                    f"Straddle IV/VIX {ratio:.2f}× ({vs.get('regime', '')}) — {vs.get('straddleImpliedIv', 0):.1f}% vs VIX {vs.get('vix', 0):.1f}",
+                    "info",
+                    9,
+                    "vol:vix-straddle",
+                )
+            )
+
+    disp = quant_signals.get("dispersion")
+    if isinstance(disp, dict) and disp.get("available") and disp.get("regime") == "Stocks Rich (Dispersion Pin)":
+        out.active_signals.append(
+            ActiveSignal(str(disp.get("summary") or "Dispersion pin regime active"), "info", 10, "vol:dispersion")
+        )
+
+
 # ── Main engine ───────────────────────────────────────────────────────────────
 
 class DecisionEngine:
@@ -598,6 +654,10 @@ class DecisionEngine:
                     "flow:unusual-vol-oi",
                 )
             )
+
+        quant_signals = getattr(er, "quant_signals", None) or ctx_dict.get("quant_signals") or {}
+        if isinstance(quant_signals, dict):
+            emit_quant_advisory_signals(out, quant_signals)
 
         auto_legs = (out.auto_strategy or {}).get("legs") or []
         illiquid_legs = [

@@ -644,6 +644,15 @@ def export_dashboard_json(
             # Preserve the same normalized market tick used for this payload
             # so decision logging can archive aligned option prices.
             engine_result.df_clean = df_clean
+            engine_result.quant_signals = {
+                "vixStraddle": payload.get("vixStraddle"),
+                "roundNumberAnchors": payload.get("roundNumberAnchors"),
+                "expirySttRisk": payload.get("expirySttRisk"),
+                "marginCascade": payload.get("marginCascade"),
+                "impliedDistribution": payload.get("impliedDistribution"),
+                "microstructure": payload.get("microstructure"),
+                "dispersion": payload.get("dispersion"),
+            }
         except Exception:
             pass
         payload["decision"] = build_decision(

@@ -96,6 +96,9 @@ function applyDelta(target, diff, keyField='strike'){
       const patched = arr.filter(row => byKey.has(row[kf])).map(row => byKey.get(row[kf]));
       for(const row of v.changed) if(!existing.has(row[kf])) patched.push(row);
       target[k] = patched;
+    } else if(k === 'cobPrints' && Array.isArray(v)){
+      const existingPrints = Array.isArray(target[k]) ? target[k] : [];
+      target[k] = v.concat(existingPrints).slice(0, 10);
     } else if(v && typeof v === 'object' && !Array.isArray(v)){
       if(!target[k] || typeof target[k] !== 'object') target[k] = {};
       applyDelta(target[k], v, keyField);
