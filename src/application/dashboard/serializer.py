@@ -31,6 +31,7 @@ from oi.bedrock_metrics import (
     compute_tick_friction_scan,
     detect_margin_relief_wings,
 )
+from oi.meta_summary import compute_meta_hypothesis
 from oi.pricing import get_dividend_yield
 
 _STICKY_TRACKER = StickyRegimeTracker()
@@ -701,6 +702,20 @@ def export_dashboard_json(
         spot=payload["spot"],
     )
     payload["tickFriction"] = compute_tick_friction_scan(chain_rows)
+    payload["metaHypothesis"] = compute_meta_hypothesis(
+        atm_iv=payload["atmIV"],
+        hv30=payload["hv30"],
+        pcr_contrarian=payload["pcrContrarian"],
+        gex_summary=payload.get("gexSummary"),
+        vix_straddle=payload.get("vixStraddle"),
+        round_number_anchors=payload.get("roundNumberAnchors"),
+        expiry_stt_risk=payload.get("expirySttRisk"),
+        margin_cascade=payload.get("marginCascade"),
+        implied_distribution=payload.get("impliedDistribution"),
+        flow_toxicity=payload.get("flowToxicity"),
+        surface_pca=payload.get("surfacePca"),
+        dispersion=payload.get("dispersion"),
+    )
 
     # ── 11. ExpiryContext (current / near / monthly / far) ─────────────────
     apply_expiry_context(payload, expiry_dates, EXPIRY)

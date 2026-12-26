@@ -33,6 +33,7 @@ use the scalar bs_* functions below.
 from __future__ import annotations
 
 import math
+import os
 
 import numpy as np
 import pandas as pd
@@ -58,7 +59,22 @@ __all__ = [
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
-ANNUAL_RISK_FREE_RATE = 0.07    # 7% — India repo/T-bill rate proxy (reconciled, see module docstring)
+def _load_risk_free_rate() -> float:
+    raw = os.getenv("RISK_FREE_RATE", "").strip()
+    if not raw:
+        return 0.07
+    try:
+        val = float(raw)
+    except ValueError:
+        return 0.07
+    if val > 1.0:
+        val /= 100.0
+    if not math.isfinite(val) or val < 0.0 or val > 0.30:
+        return 0.07
+    return val
+
+
+ANNUAL_RISK_FREE_RATE = _load_risk_free_rate()    # Default 7% — override via RISK_FREE_RATE env var
 DIVIDEND_YIELD        = 0.0123  # approx NIFTY dividend yield — default q, kept for backward compat
                                  # with any call site not yet updated to pass q explicitly
 

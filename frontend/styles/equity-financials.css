@@ -961,6 +961,73 @@ body.commodity-mode[data-dashboard-destination="market"] .commodity-prices-conte
 .gv-pin-active {
   color: var(--warn);
 }
+.gv-hypothesis-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-2);
+  background: var(--bg-2);
+  font-size: 11px;
+}
+.gv-hypothesis-bar.tone-bear { border-color: color-mix(in srgb, var(--neg) 45%, var(--border)); }
+.gv-hypothesis-bar.tone-warn { border-color: color-mix(in srgb, var(--warn) 45%, var(--border)); }
+.gv-hypothesis-bar.tone-bull { border-color: color-mix(in srgb, var(--pos) 45%, var(--border)); }
+.gv-hypothesis-bar.tone-info { border-color: color-mix(in srgb, var(--info) 45%, var(--border)); }
+.gv-hyp-label {
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-tertiary);
+  font-weight: 700;
+}
+.gv-hyp-value {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+.gv-hyp-rationale {
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  margin-left: auto;
+}
+.gv-quant-lab {
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  padding-top: 6px;
+}
+.gv-quant-lab > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+  padding: 3px 2px;
+}
+.gv-quant-lab > summary::-webkit-details-marker { display: none; }
+.gv-quant-lab-summary {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-tertiary);
+}
+.gv-quant-lab-summary.has-alerts {
+  color: var(--warn);
+  font-weight: 600;
+}
+.gv-quant-lab-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 8px;
+}
 /* Dealer Force Tri-Profile toggle bar in F&O Simulator */
 #sec-simulator .sim-chart-label {
   display: flex;

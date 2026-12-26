@@ -147,7 +147,33 @@ function _volIvRankHtml(d) {
       </div>
     </div>` : '';
 
+  const meta = safeD.metaHypothesis && safeD.metaHypothesis.available ? safeD.metaHypothesis : null;
+  const hypothesisHtml = meta ? `
+    <div class="gv-hypothesis-bar tone-${escapeHtml(String(meta.tone || 'neutral'))}" title="${escapeHtml(String(meta.rationale || ''))}">
+      <span class="gv-hyp-label">Primary Hypothesis</span>
+      <strong class="gv-hyp-value">${escapeHtml(String(meta.hypothesis || ''))}</strong>
+      ${meta.crowdedTrap ? `<span class="gv-regime-badge bear" title="${escapeHtml(`Goodhart / squeeze risk: ${(meta.crowdingCues || []).join(' · ')}`)}">Crowded / Trap Risk</span>` : ''}
+      <span class="gv-hyp-rationale">${escapeHtml(String(meta.rationale || ''))}</span>
+    </div>` : '';
+
+  const labAlertCount = meta ? Number(meta.alertCount || 0) : 0;
+  const labSummaryTxt = labAlertCount > 0
+    ? `${labAlertCount} active alert${labAlertCount === 1 ? '' : 's'}${meta && Array.isArray(meta.alerts) && meta.alerts.length ? ` · ${meta.alerts.join(', ')}` : ''}`
+    : 'Microstructure, RND, SVI, 3rd-order Greeks & bedrock proxies';
+  const quantLabHtml = (quantSignalsHtml || frontierHtml) ? `
+    <details class="gv-quant-lab">
+      <summary>
+        <span>Advanced Quant Lab</span>
+        <span class="gv-quant-lab-summary${labAlertCount > 0 ? ' has-alerts' : ''}">${escapeHtml(labSummaryTxt)}</span>
+      </summary>
+      <div class="gv-quant-lab-body">
+        ${quantSignalsHtml}
+        ${frontierHtml}
+      </div>
+    </details>` : '';
+
   return `<div class="gv-hub">
+    ${hypothesisHtml}
     <div class="gv-group">
       <div class="gv-group-head">
         <span>Volatility Regime</span>
@@ -200,8 +226,7 @@ function _volIvRankHtml(d) {
         <div class="metric-cell" title="Dominant |GEX| strike (highlighted within 2 DTE)"><div class="k">Gamma Pin</div><div class="v${pinActive ? ' gv-pin-active' : ''}">${pinStrike != null ? `${fmtI(pinStrike)}${pinActive ? ' · active' : ''}` : '—'}</div></div>
       </div>
     </div>
-    ${quantSignalsHtml}
-    ${frontierHtml}
+    ${quantLabHtml}
   </div>`;
 }
 
