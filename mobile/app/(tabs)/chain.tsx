@@ -126,6 +126,7 @@ export default function ChainScreen() {
             g.peVega,
 
           ceIv:
+            row.ceIV ??
             row.ceIv ??
             row.ce_iv ??
             g.cIV ??
@@ -133,6 +134,7 @@ export default function ChainScreen() {
             g.cIv,
 
           peIv:
+            row.peIV ??
             row.peIv ??
             row.pe_iv ??
             g.pIV ??

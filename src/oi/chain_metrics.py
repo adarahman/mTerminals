@@ -32,7 +32,10 @@ __all__ = [
     "compute_max_pain_details_from_oi",
     "compute_max_pain_from_oi",
     "compute_total_pcr",
+    "compute_volume_pcr",
     "compute_oi_change_pcr",
+    "detect_oi_migration",
+    "classify_iv_premium_context",
     "compute_synthetic_future",
     "compute_iv_skew_metrics",
     "_build_greeks_table",
@@ -211,6 +214,155 @@ def compute_total_pcr(df: pd.DataFrame) -> float:
     total_ce = df['CE_OI'].fillna(0).sum()
     total_pe = df['PE_OI'].fillna(0).sum()
     return round(total_pe / total_ce, 2) if total_ce > 0 else 0.0
+
+
+def compute_volume_pcr(df: pd.DataFrame) -> float | None:
+    """Return chain-wide Volume PCR (total PE volume / total CE volume)."""
+    if df is None or getattr(df, "empty", True):
+        return None
+    if "CE_Volume" not in df.columns or "PE_Volume" not in df.columns:
+        return None
+    total_ce_vol = float(pd.to_numeric(df["CE_Volume"], errors="coerce").fillna(0.0).sum())
+    total_pe_vol = float(pd.to_numeric(df["PE_Volume"], errors="coerce").fillna(0.0).sum())
+    if not (math.isfinite(total_ce_vol) and math.isfinite(total_pe_vol)) or total_ce_vol <= 0:
+        return None
+    return round(total_pe_vol / total_ce_vol, 2)
+
+
+def detect_oi_migration(
+    vel_df: pd.DataFrame | None,
+    *,
+    window: int = 15,
+    min_abs_doi: float = 0.0,
+) -> dict:
+    """Detect intraday OI wall rolling (unwinding at one strike, building at another).
+
+    Uses the requested velocity window (default 15m, falls back to 5m if empty).
+    """
+    empty = {"available": False, "windowMinutes": None, "call": None, "put": None}
+    if vel_df is None or getattr(vel_df, "empty", True):
+        return empty
+    if "strike" not in vel_df.columns or "ceDOI" not in vel_df.columns or "peDOI" not in vel_df.columns:
+        return empty
+
+    chosen_window = window
+    subset = vel_df[vel_df["window"] == window] if "window" in vel_df.columns else vel_df
+    if subset.empty and "window" in vel_df.columns:
+        chosen_window = 5
+        subset = vel_df[vel_df["window"] == 5]
+    if subset.empty or len(subset) < 2:
+        return empty
+
+    def _side_migration(doi_col: str, now_col: str, side: str) -> dict | None:
+        rows = []
+        for row in subset.to_dict("records"):
+            strike = _safe_num(row.get("strike"), 0.0)
+            doi = _safe_num(row.get(doi_col), 0.0)
+            oi_now = _safe_num(row.get(now_col), 0.0) if now_col in subset.columns else 0.0
+            if strike <= 0 or not math.isfinite(doi):
+                continue
+            rows.append((strike, doi, oi_now))
+        if len(rows) < 2:
+            return None
+        unwind = min(rows, key=lambda r: r[1])
+        build = max(rows, key=lambda r: r[1])
+        if unwind[1] >= 0 or build[1] <= 0 or unwind[0] == build[0]:
+            return None
+        # Require meaningful relative shift when OI baseline is present
+        if unwind[2] > 0 and abs(unwind[1]) / max(unwind[2] - unwind[1], 1.0) < 0.01:
+            return None
+        if build[2] > 0 and build[1] / max(build[2], 1.0) < 0.01:
+            return None
+        if min_abs_doi > 0 and (abs(unwind[1]) < min_abs_doi or build[1] < min_abs_doi):
+            return None
+        direction = "UP" if build[0] > unwind[0] else "DOWN"
+        if side == "CE":
+            meaning = "resistance rolling up (bullish)" if direction == "UP" else "resistance shifting down (bearish)"
+        else:
+            meaning = "support rolling up (bullish)" if direction == "UP" else "support shifting down (bearish)"
+        return {
+            "fromStrike": int(unwind[0]) if float(unwind[0]).is_integer() else round(unwind[0], 2),
+            "toStrike": int(build[0]) if float(build[0]).is_integer() else round(build[0], 2),
+            "direction": direction,
+            "unwindDOI": round(unwind[1], 0),
+            "buildDOI": round(build[1], 0),
+            "meaning": meaning,
+        }
+
+    call_mig = _side_migration("ceDOI", "ceNow", "CE")
+    put_mig = _side_migration("peDOI", "peNow", "PE")
+    return {
+        "available": True,
+        "windowMinutes": chosen_window,
+        "call": call_mig,
+        "put": put_mig,
+    }
+
+
+def classify_iv_premium_context(
+    vel_df: pd.DataFrame | None,
+    *,
+    atm_strike: float | None = None,
+    window: int = 15,
+    iv_eps: float = 0.05,
+    ltp_pct_eps: float = 0.25,
+) -> dict:
+    """Pair ΔIV with ΔPremium at the ATM strike to classify volatility/demand context."""
+    empty = {"available": False, "windowMinutes": None, "strike": None, "ce": None, "pe": None}
+    if vel_df is None or getattr(vel_df, "empty", True):
+        return empty
+    if "strike" not in vel_df.columns:
+        return empty
+    if "ceIVChange" not in vel_df.columns and "peIVChange" not in vel_df.columns:
+        return empty
+
+    chosen_window = window
+    subset = vel_df[vel_df["window"] == window] if "window" in vel_df.columns else vel_df
+    if subset.empty and "window" in vel_df.columns:
+        chosen_window = 5
+        subset = vel_df[vel_df["window"] == 5]
+    if subset.empty:
+        return empty
+
+    records = subset.to_dict("records")
+    if atm_strike is not None and math.isfinite(float(atm_strike)) and float(atm_strike) > 0:
+        target = min(records, key=lambda r: abs(_safe_num(r.get("strike"), 0.0) - float(atm_strike)))
+    else:
+        target = records[len(records) // 2]
+
+    def _classify_leg(iv_chg_raw, ltp_chg_raw) -> dict | None:
+        if iv_chg_raw is None or ltp_chg_raw is None:
+            return None
+        iv_chg = _safe_num(iv_chg_raw, float("nan"))
+        ltp_chg = _safe_num(ltp_chg_raw, float("nan"))
+        if not (math.isfinite(iv_chg) and math.isfinite(ltp_chg)):
+            return None
+        if abs(iv_chg) < iv_eps and abs(ltp_chg) < ltp_pct_eps:
+            label = "Flat"
+        elif iv_chg >= iv_eps and ltp_chg >= ltp_pct_eps:
+            label = "Event / Expansion Demand"
+        elif iv_chg <= -iv_eps and ltp_chg >= ltp_pct_eps:
+            label = "Localized Demand / Crowding"
+        elif iv_chg >= iv_eps and ltp_chg <= -ltp_pct_eps:
+            label = "Hedging / Skew Bid"
+        elif iv_chg <= -iv_eps and ltp_chg <= -ltp_pct_eps:
+            label = "IV Crush / Decay"
+        else:
+            label = "Mixed"
+        return {
+            "label": label,
+            "ivChange": round(iv_chg, 2),
+            "ltpChangePct": round(ltp_chg, 2),
+        }
+
+    strike_val = _safe_num(target.get("strike"), 0.0)
+    return {
+        "available": True,
+        "windowMinutes": chosen_window,
+        "strike": int(strike_val) if float(strike_val).is_integer() else round(strike_val, 2),
+        "ce": _classify_leg(target.get("ceIVChange"), target.get("ceLTPChangePct")),
+        "pe": _classify_leg(target.get("peIVChange"), target.get("peLTPChangePct")),
+    }
 
 
 def compute_synthetic_future(
@@ -530,13 +682,17 @@ def _build_greeks_table(df: pd.DataFrame, spot: float, base_iv: float,
     })
 
 
-def _summarize_gex(greeks_table: pd.DataFrame, dte: int | None = None) -> dict:
+def _summarize_gex(
+    greeks_table: pd.DataFrame,
+    dte: int | None = None,
+    spot: float | None = None,
+) -> dict:
     """Roll per-strike netGEX/netVEX/netCEX up into a single dealer-exposure summary.
 
     Includes total GEX, Vanna Exposure (VEX), Charm Exposure (CEX), the
-    cumulative-GEX flip strike, and the dominant gamma-pin strike (flagged
-    ``pin_active`` inside the final two days to expiry). Pure aggregation over
-    columns already produced by ``_build_greeks_table``.
+    cumulative-GEX flip strike (skipping near-zero wing strikes, linearly
+    interpolated, nearest ``spot`` when provided), and the dominant gamma-pin
+    strike (flagged ``pin_active`` inside the final two days to expiry).
     """
     if greeks_table is None or greeks_table.empty or "netGEX" not in greeks_table.columns:
         return {
@@ -554,14 +710,41 @@ def _summarize_gex(greeks_table: pd.DataFrame, dte: int | None = None) -> dict:
     total_vex = float(sorted_tbl["netVEX"].sum()) if "netVEX" in sorted_tbl.columns else 0.0
     total_cex = float(sorted_tbl["netCEX"].sum()) if "netCEX" in sorted_tbl.columns else 0.0
 
+    # Canonical Gamma Flip (matches frontend findGammaFlipStrike):
+    # - Skip near-zero wing strikes (|netGEX| < _GEX_FLIP_EPS) so a 0.0 -> -eps
+    #   transition at the lowest deep-OTM put never triggers a fake flip.
+    # - Track cumulative netGEX across active strikes and linearly interpolate
+    #   every true sign crossing.
+    # - Select the crossing nearest `spot` when provided (else the first).
+    gex_flip_eps = 1e-6
+    crossings: list[float] = []
+    cum = 0.0
+    prev_strike: float | None = None
+    prev_cum: float | None = None
+    for row_strike, row_gex in zip(
+        sorted_tbl["Strike"].to_numpy(dtype=float),
+        sorted_tbl["netGEX"].fillna(0.0).to_numpy(dtype=float),
+    ):
+        if not (math.isfinite(row_strike) and math.isfinite(row_gex)):
+            continue
+        if abs(row_gex) < gex_flip_eps:
+            continue
+        cum += row_gex
+        if abs(cum) < gex_flip_eps:
+            continue
+        if prev_strike is not None and prev_cum is not None and prev_cum * cum < 0.0:
+            ratio = abs(prev_cum) / (abs(prev_cum) + abs(cum))
+            crossings.append(prev_strike + ratio * (row_strike - prev_strike))
+        prev_strike = row_strike
+        prev_cum = cum
+
     flip_strike = None
-    cumulative_gex = sorted_tbl["netGEX"].cumsum()
-    sign_changes = cumulative_gex.lt(0).ne(cumulative_gex.shift().lt(0))
-    if not sign_changes.empty:
-        sign_changes.iloc[0] = False
-        crossing_rows = sorted_tbl.loc[sign_changes]
-        if not crossing_rows.empty:
-            flip_strike = float(crossing_rows.iloc[0]["Strike"])
+    if crossings:
+        spot_num = _safe_num(spot, 0.0)
+        if math.isfinite(spot_num) and spot_num > 0.0:
+            flip_strike = round(min(crossings, key=lambda k: abs(k - spot_num)), 2)
+        else:
+            flip_strike = round(crossings[0], 2)
 
     pin_strike = None
     abs_gex = sorted_tbl["netGEX"].abs()
@@ -591,7 +774,7 @@ def _build_smart_money_top(df: pd.DataFrame, top_n: int = 4) -> pd.DataFrame:
     pe_vol = df_scores['PE_Volume'].fillna(0) if 'PE_Volume' in df_scores.columns else pd.Series(0, index=df_scores.index)
     df_scores['CE_Score'] = ce_vol / df_scores['CE_OI'].replace(0, 1)
     df_scores['PE_Score'] = pe_vol / df_scores['PE_OI'].replace(0, 1)
-    df_scores['Score'] = df_scores['CE_Score']   # primary sort still CE vol/OI
+    df_scores['Score'] = df_scores[['CE_Score', 'PE_Score']].max(axis=1)
     return df_scores.sort_values(by='Score', ascending=False).head(top_n)
 
 

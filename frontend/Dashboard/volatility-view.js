@@ -33,8 +33,8 @@ function _volIvRankHtml(d) {
   const hasHv = hasNum(safeD.hv30);
   const hasVix = hasNum(safeD.indiaVix) && Number(safeD.indiaVix) > 0;
   const hasVixPct = hasVix && hasNum(safeD.indiaVixChgPct);
-  const hasSkew = hasNum(safeD.atmSkew);
   const skewMetrics = safeD.ivSkewMetrics && typeof safeD.ivSkewMetrics === 'object' ? safeD.ivSkewMetrics : null;
+  const atmIvSkew = skewMetrics && hasNum(skewMetrics.atmIvSkew) ? Number(skewMetrics.atmIvSkew) : null;
   const wingSkew = skewMetrics && hasNum(skewMetrics.wingSkew25d) ? Number(skewMetrics.wingSkew25d) : null;
   const smileSlope = skewMetrics && hasNum(skewMetrics.smileSlope) ? Number(skewMetrics.smileSlope) : null;
   const skewRegime = skewMetrics && skewMetrics.skewRegime ? String(skewMetrics.skewRegime) : '';
@@ -100,8 +100,8 @@ function _volIvRankHtml(d) {
         ${skewRegime ? `<span class="gv-regime-badge">${escapeHtml(skewRegime)}</span>` : ''}
       </div>
       <div class="metric-strip">
-        <div class="metric-cell"><div class="k">25Δ Wing Skew</div><div class="v ${wingSkew == null ? '' : wingSkew >= 1 ? 'bear' : wingSkew <= -1 ? 'bull' : ''}" title="OTM 25-delta Put IV minus OTM 25-delta Call IV">${wingSkew == null ? (hasSkew ? `${fmtN(safeD.atmSkew, 2)}%` : '—') : fmtSigned(wingSkew, 2, '%')}</div></div>
-        <div class="metric-cell"><div class="k">ATM Skew</div><div class="v">${hasSkew ? fmtSigned(safeD.atmSkew, 2, '%') : '—'}</div></div>
+        <div class="metric-cell"><div class="k">25Δ Wing Skew</div><div class="v ${wingSkew == null ? '' : wingSkew >= 1 ? 'bear' : wingSkew <= -1 ? 'bull' : ''}" title="OTM 25-delta Put IV minus OTM 25-delta Call IV">${wingSkew == null ? '—' : fmtSigned(wingSkew, 2, '%')}</div></div>
+        <div class="metric-cell"><div class="k">ATM IV Skew</div><div class="v ${atmIvSkew == null ? '' : atmIvSkew >= 1 ? 'bear' : atmIvSkew <= -1 ? 'bull' : ''}" title="ATM Put IV minus ATM Call IV">${atmIvSkew == null ? '—' : fmtSigned(atmIvSkew, 2, '%')}</div></div>
         ${smileSlope != null ? `<div class="metric-cell"><div class="k">Smile Slope</div><div class="v" title="Average 25-delta wing IV minus ATM IV">${fmtSigned(smileSlope, 2, '%')}</div></div>` : ''}
       </div>
       ${termHtml}

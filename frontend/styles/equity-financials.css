@@ -898,6 +898,63 @@ body.commodity-mode[data-dashboard-destination="market"] .commodity-prices-conte
 .gv-pin-active {
   color: var(--warn);
 }
+/* Dealer Force Tri-Profile toggle bar in F&O Simulator */
+#sec-simulator .sim-chart-label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.sim-force-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-2);
+  margin-left: 4px;
+  vertical-align: middle;
+}
+.sim-force-pill {
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  line-height: 1;
+  padding: 3px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.sim-force-pill:hover {
+  color: var(--text-primary);
+}
+.sim-force-pill.is-active {
+  background: var(--bg-1);
+  color: var(--text-primary);
+  box-shadow: 0 0 0 1px var(--border);
+}
+.sim-force-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 8px;
+  font-size: 9.5px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.sim-force-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 3px;
+  vertical-align: middle;
+}
 .gv-term-strip {
   display: flex;
   align-items: center;

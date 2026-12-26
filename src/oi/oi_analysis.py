@@ -8,6 +8,7 @@ import logging
 import os
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 import numpy as np
 import pandas as pd
@@ -86,9 +87,11 @@ def combined_view(ce_signal, pe_signal, ce_strength, pe_strength):
     return "Mixed / Neutral"
 
 
-def moneyness_label(spot, strike, atm_band=ATM_BAND):
+def moneyness_label(spot, strike, atm_band=ATM_BAND, opt_type=None):
     if abs(strike - spot) <= atm_band:
         return "ATM"
+    if opt_type and str(opt_type).upper() in {"PE", "P", "PUT"}:
+        return "ITM" if strike > spot else "OTM"
     return "ITM" if strike < spot else "OTM"
 
 
@@ -97,7 +100,7 @@ def compute_dte(expiry_date, today=None):
     🎯 UPGRADED: High-Resolution Intraday Fraction Tracker
     Calculates precise minutes remaining on Expiry day to prevent 0-division bugs.
     """
-    now = datetime.now()
+    now = datetime.now(ZoneInfo("Asia/Kolkata"))
     # Fast path: every caller in this pipeline (market_api.py,
     # option_chain_json.py, expiry_manager.py) always hands this a
     # "DD-Mon-YYYY" string (e.g. "04-Jul-2026"). Profiling
@@ -269,7 +272,7 @@ def build_master_table_nse(df, spot, risk_free_rate=ANNUAL_RISK_FREE_RATE,
             'ce_vega': ce_vega, 'ce_rho': ce_rho, 'ce_charm': ce_charm, 'ce_vanna': ce_vanna,
             'pe_iv': pe_iv, 'pe_delta': pe_delta, 'pe_gamma': pe_gamma, 'pe_theta': pe_theta,
             'pe_vega': pe_vega, 'pe_rho': pe_rho, 'pe_charm': pe_charm, 'pe_vanna': pe_vanna,
-            'iv_skew': ce_iv - pe_iv, 'sr_tag': ''
+            'iv_skew': pe_iv - ce_iv, 'sr_tag': ''
         })
 
     master = pd.DataFrame(rows)
@@ -277,7 +280,8 @@ def build_master_table_nse(df, spot, risk_free_rate=ANNUAL_RISK_FREE_RATE,
     for rank, idx in enumerate(master.nlargest(3, 'ce_oi').index, start=1):
         master.at[idx, 'sr_tag'] = f"R{rank}"
     for rank, idx in enumerate(master.nlargest(3, 'pe_oi').index, start=1):
-        master.at[idx, 'sr_tag'] = f"S{rank}"
+        existing = master.at[idx, 'sr_tag']
+        master.at[idx, 'sr_tag'] = f"{existing} / S{rank}" if existing else f"S{rank}"
 
     return master
 
@@ -784,6 +788,10 @@ def get_oi_velocity(current_df, symbol, expiry, windows=(5, 15, 30), lot_size=1,
             pe_ltp = float(cur.get("PE_LTP", 0) or 0)
             prev_ce_ltp = float(prev.get("CE_LTP", 0) or 0)
             prev_pe_ltp = float(prev.get("PE_LTP", 0) or 0)
+            ce_iv_cur = float(cur.get("CE_IV", 0) or 0)
+            pe_iv_cur = float(cur.get("PE_IV", 0) or 0)
+            ce_iv_prev = float(prev.get("CE_IV", 0) or 0)
+            pe_iv_prev = float(prev.get("PE_IV", 0) or 0)
 
             if ce_now == 0 and pe_now == 0:
                 continue
@@ -799,11 +807,19 @@ def get_oi_velocity(current_df, symbol, expiry, windows=(5, 15, 30), lot_size=1,
                     round((ce_ltp - prev_ce_ltp) / prev_ce_ltp * 100.0, 3)
                     if ce_ltp > 0 and prev_ce_ltp > 0 else None
                 ),
+                "ceIVChange": (
+                    round(ce_iv_cur - ce_iv_prev, 3)
+                    if ce_iv_cur > 0 and ce_iv_prev > 0 else None
+                ),
                 "peNow": pe_now, "peDOI": pe_doi,
                 "peLTP": round(pe_ltp, 1),
                 "peLTPChangePct": (
                     round((pe_ltp - prev_pe_ltp) / prev_pe_ltp * 100.0, 3)
                     if pe_ltp > 0 and prev_pe_ltp > 0 else None
+                ),
+                "peIVChange": (
+                    round(pe_iv_cur - pe_iv_prev, 3)
+                    if pe_iv_cur > 0 and pe_iv_prev > 0 else None
                 ),
                 "signal": signal,
                 "actual_age_min": round(actual_age / 60.0, 2),

@@ -388,6 +388,7 @@ def export_dashboard_json(
         "futureDepth":   ctx_dict.get("fut_depth") or None,
         "syntheticFuture": _nullable_r(ctx_dict.get("synthetic_future"), 2),
         "syntheticBasis":  _nullable_r(ctx_dict.get("synthetic_basis"), 2),
+        "conversionSpread": _nullable_r(ctx_dict.get("conversion_spread"), 2),
         "syntheticFutureDetails": format_synthetic_future_details(ctx_dict.get("synthetic_future_details")),
 
         "maxPain":       _to_int(ctx_dict.get("max_pain",      0)),
@@ -403,7 +404,10 @@ def export_dashboard_json(
         "peWall":        _to_int(ctx_dict.get("pe_wall",        0)),
 
         "totalPCR":      _r(ctx_dict.get("total_pcr",    1.0), 2),
+        "volumePCR":     _nullable_r(ctx_dict.get("volume_pcr"), 2),
         "oiChgPCR":      _nullable_r(ctx_dict.get("oi_chg_pcr"), 2),
+        "oiMigration":   ctx_dict.get("oi_migration") or None,
+        "ivPremiumContext": ctx_dict.get("iv_premium_context") or None,
         "pcrSentiment":  str(ctx_dict.get("pcr_sentiment", "Balanced")),
         "pcrContrarian": classify_pcr_contrarian(ctx_dict.get("total_pcr", 1.0)),
 

@@ -529,7 +529,7 @@ def analyze_option_chain(chain: dict, *, previous_rows=None, elapsed_seconds=Non
         "oi_velocity_window_seconds": round(float(elapsed_seconds)) if vel_ok else None,
         "capital_flow_window_seconds": round(float(elapsed_seconds)) if flow_ok else None,
         "scope": "Visible strike window; max pain is a visible-window estimate; OI is current positioning; velocity and capital flow use the observed snapshot interval, normalized to a five-minute-equivalent rate.",
-        "method": "Shared weighted evidence scores use available normalized chain, futures, tick, and polling data. Commodity OI velocity uses matched contracts and a five-minute-equivalent rate; commodity capital flow has a 0.05% noise floor and reaches full score at 0.5%; confidence is not a probability."}
+        "method": "Shared weighted evidence scores use available normalized chain, futures, tick, and polling data. Commodity OI velocity uses matched contracts and a five-minute-equivalent rate; commodity capital flow has a 0.2% noise floor and reaches full score at 2.0%; confidence is not a probability."}
     if short is not None:
         result["short_horizon"] = short
     return result

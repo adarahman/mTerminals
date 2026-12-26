@@ -17,6 +17,18 @@
    on the page.
    ============================================================ */
 
+/* Allow scrolling the full FII/DII/Pro/Retail modal without affecting
+   #greeks-dashboard-modal or #iv-surface-modal (which manage inner panes). */
+#fiidii-dashboard-modal .greeks-modal-body{
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  padding-bottom:24px;
+}
+#fiidii-dashboard-modal .fd-report,
+#fiidii-dashboard-modal #fiidii-modal-content{
+  flex:0 0 auto;
+}
+
 .fd-report{
   --fd-violet:#9585f8;
   --fd-dii:var(--spine, #F4B740);

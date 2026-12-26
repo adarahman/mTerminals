@@ -93,12 +93,6 @@ class ModalManager {
     case 'strat-payoff-modal':
       this.openStratPayoffModal();
       return;
-    case 'strat-payoff-chart-modal':
-      this.openStratPayoffChartModal();
-      return;
-    case 'sim-gex-modal':
-      this.openSimGexModal();
-      return;
     case 'simulator-focus-modal':
       this.openSimulatorFocusModal();
       return;
@@ -935,9 +929,12 @@ class ModalManager {
 
   _extractPriceChartOiLevels(d){
   if(!d||typeof d!=='object') return null;
-  const flip = typeof computeGammaFlip==='function' && Array.isArray(d.greeks) && d.greeks.length
-    ? computeGammaFlip(d.greeks, d.atm)
-    : null;
+  const summaryFlip = Number(d?.gexSummary?.gammaFlipStrike);
+  const flip = Number.isFinite(summaryFlip) && summaryFlip > 0
+    ? { strike: summaryFlip }
+    : (typeof computeGammaFlip==='function' && Array.isArray(d.greeks) && d.greeks.length
+      ? computeGammaFlip(d.greeks, d.atm)
+      : null);
   const em = typeof resolveExpectedMove==='function' ? resolveExpectedMove(d) : null;
   return {
     symbol: d.symbol||'',
@@ -1199,17 +1196,39 @@ class ModalManager {
   if(e.key === 'Escape') closeIvSurfaceModal();
 }
 
+  // ── MODALS HUB (full-page launcher for all modals) ──
+  openModalsHubModal(){
+  var modal = document.getElementById('modals-hub-modal');
+  if(!modal) return;
+  this._openModal(modal, () => this.closeModalsHubModal(), {
+    reopenFn: () => this.openModalsHubModal(),
+  });
+  document.addEventListener('keydown', _modalsHubEscHandler);
+}
+
+  closeModalsHubModal(){
+  var modal = document.getElementById('modals-hub-modal');
+  if(!modal) return;
+  this._closeModal(modal);
+  document.removeEventListener('keydown', _modalsHubEscHandler);
+}
+
+  _modalsHubEscHandler(e){
+  if(e.key === 'Escape'){
+    var hub = document.getElementById('modals-hub-modal');
+    if(hub && hub.classList.contains('open')) closeModalsHubModal();
+  }
+}
+
+  openFromModalsHub(fnName){
+  if (typeof fnName === 'string' && typeof window[fnName] === 'function') {
+    window[fnName]();
+  }
+}
+
   // ── STRATEGY PAYOFF EXPAND MODAL ──
-  // Unlike the Greeks/FII-DII/IV-Surface modals above (which wrap a
-  // separate content block that's kept current independent of the modal's
-  // open state), this modal wraps a second canvas
-  // (#strat-payoff-canvas-modal) that renderStratPayoff() already paints
-  // in the same pass as the inline card's canvas (see
-  // _drawPayoffOnCanvas in panels-views.js) — so opening this is purely a
-  // visibility toggle, same chrome/Esc/backdrop behavior as the others.
-  // Still call renderStratPayoff() once on open in case a tick landed
-  // while the modal was closed and the canvas element didn't exist yet
-  // for _drawPayoffOnCanvas to find.
+  // Moves the live #sec-strats subtree into #strategy-focus-host so slider
+  // and dropdown state remain canonical, then calls renderStratPayoff().
   openStratPayoffModal(){
   var modal = document.getElementById('strat-payoff-modal');
   var host = document.getElementById('strategy-focus-host');
@@ -1240,52 +1259,6 @@ class ModalManager {
 
   _stratPayoffEscHandler(e){
   if(e.key === 'Escape') closeStratPayoffModal();
-}
-
-  openStratPayoffChartModal(){
-  var modal = document.getElementById('strat-payoff-chart-modal');
-  if(!modal) return;
-  this._openModal(modal, () => this.closeStratPayoffChartModal());
-  document.addEventListener('keydown', _stratPayoffChartEscHandler);
-  if(window.renderStratPayoff) requestAnimationFrame(() => renderStratPayoff());
-}
-
-  closeStratPayoffChartModal(){
-  var modal = document.getElementById('strat-payoff-chart-modal');
-  if(!modal) return;
-  this._closeModal(modal);
-  document.removeEventListener('keydown', _stratPayoffChartEscHandler);
-}
-
-  _stratPayoffChartEscHandler(e){
-  if(e.key === 'Escape') closeStratPayoffChartModal();
-}
-
-  // ── SIMULATOR GEX CHART EXPAND MODAL ──
-  // Same treatment as the Strategy Payoff expand modal just above: wraps
-  // a second canvas (#sim-gex-canvas-modal) that simRenderGEXChart()
-  // already paints in the same pass as the inline card's canvas (see
-  // _drawGexOnCanvas in panels-views.js). simUpdate() re-runs the whole
-  // simulator calc (stats/regime/GEX chart together), so call that on
-  // open rather than the chart draw alone, in case the modal canvas
-  // didn't exist yet for the last tick's draw to find.
-  openSimGexModal(){
-  var modal = document.getElementById('sim-gex-modal');
-  if(!modal) return;
-  this._openModal(modal, () => this.closeSimGexModal());
-  document.addEventListener('keydown', _simGexEscHandler);
-  if(window.simUpdate) simUpdate();
-}
-
-  closeSimGexModal(){
-  var modal = document.getElementById('sim-gex-modal');
-  if(!modal) return;
-  this._closeModal(modal);
-  document.removeEventListener('keydown', _simGexEscHandler);
-}
-
-  _simGexEscHandler(e){
-  if(e.key === 'Escape') closeSimGexModal();
 }
 
   // ── FULL INSTITUTIONAL F&O SIMULATOR WORKSPACE ──
@@ -1322,7 +1295,7 @@ class ModalManager {
   // pass as every other simulator panel regardless of whether this modal
   // is open, so it's already current the instant it opens — call
   // simUpdate() on open anyway in case the modal's copy of the element
-  // didn't exist yet for the last tick to find (mirrors openSimGexModal).
+  // didn't exist yet for the last tick to find.
   openVolOiVelocityModal(){
   var modal = document.getElementById('vol-oi-velocity-modal');
   if(!modal) return;
@@ -1619,7 +1592,7 @@ class ModalManager {
   // purely a visibility toggle — same chrome/Esc/backdrop behavior as
   // every other modal here. Re-run the chart update once on open anyway,
   // in case a tick landed before this modal's canvas existed in the DOM
-  // for that pass to find (mirrors openSimGexModal/openVolOiVelocityModal
+  // for that pass to find (mirrors openVolOiVelocityModal
   // re-calling simUpdate() for the same reason).
   openGreeksChartModal(){
   var modal = document.getElementById('greeks-chart-modal');

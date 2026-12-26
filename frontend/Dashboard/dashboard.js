@@ -309,6 +309,10 @@ window.openOptionChartModal = (...args) => app.modal.openOptionChartModal(...arg
 window.openBenchmarkChartModal = (...args) => app.modal.openBenchmarkChartModal(...args);
 window.closePriceChartModal = (...args) => app.modal.closePriceChartModal(...args);
 window.openCommodityPricesModal = (symbol) => {
+  const hub = document.getElementById('modals-hub-modal');
+  if (hub && hub.classList.contains('open') && typeof app !== 'undefined' && app.modal?.closeModalsHubModal) {
+    app.modal.closeModalsHubModal();
+  }
   if (symbol) {
     const normalized = String(symbol).toUpperCase();
     if (typeof persistCommoditySymbol === 'function') persistCommoditySymbol(normalized);
@@ -329,12 +333,6 @@ window._ivSurfaceEscHandler = (...args) => app.modal._ivSurfaceEscHandler(...arg
 window.openStratPayoffModal = (...args) => app.modal.openStratPayoffModal(...args);
 window.closeStratPayoffModal = (...args) => app.modal.closeStratPayoffModal(...args);
 window._stratPayoffEscHandler = (...args) => app.modal._stratPayoffEscHandler(...args);
-window.openStratPayoffChartModal = (...args) => app.modal.openStratPayoffChartModal(...args);
-window.closeStratPayoffChartModal = (...args) => app.modal.closeStratPayoffChartModal(...args);
-window._stratPayoffChartEscHandler = (...args) => app.modal._stratPayoffChartEscHandler(...args);
-window.openSimGexModal = (...args) => app.modal.openSimGexModal(...args);
-window.closeSimGexModal = (...args) => app.modal.closeSimGexModal(...args);
-window._simGexEscHandler = (...args) => app.modal._simGexEscHandler(...args);
 window.openSimulatorFocusModal = (...args) => app.modal.openSimulatorFocusModal(...args);
 window.closeSimulatorFocusModal = (...args) => app.modal.closeSimulatorFocusModal(...args);
 window.openVolOiVelocityModal = (...args) => app.modal.openVolOiVelocityModal(...args);
@@ -352,6 +350,10 @@ window.closeGreeksChartModal = (...args) => app.modal.closeGreeksChartModal(...a
 window._greeksChartEscHandler = (...args) => app.modal._greeksChartEscHandler(...args);
 window.openSignalHistoryModal = (...args) => app.modal.openSignalHistoryModal(...args);
 window.closeSignalHistoryModal = (...args) => app.modal.closeSignalHistoryModal(...args);
+window.openModalsHubModal = (...args) => app.modal.openModalsHubModal(...args);
+window.closeModalsHubModal = (...args) => app.modal.closeModalsHubModal(...args);
+window._modalsHubEscHandler = (...args) => app.modal._modalsHubEscHandler(...args);
+window.openFromModalsHub = (...args) => app.modal.openFromModalsHub(...args);
 
 // ── Canonical option-chain row mapping and expiry population. The
 // dense in-dashboard table, its right analytics panel, and their

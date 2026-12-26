@@ -650,9 +650,9 @@ def detect_traps(
     if ce_otm_dist > 0 and pe_otm_dist > 0:
         atm_skew = round((pe_otm_dist - ce_otm_dist) / max(pe_otm_dist + ce_otm_dist, 1), 3)
         if atm_skew > 0.15:
-            skew_warn = (f"Put skew elevated ({atm_skew:.2f}) — OTM put IV bid heavy.")
+            skew_warn = (f"Put wall skew ({atm_skew:.2f}) — PE wall farther OTM than CE wall.")
         elif atm_skew < -0.15:
-            skew_warn = (f"Call skew elevated ({atm_skew:.2f}) — unusual breakout positioning.")
+            skew_warn = (f"Call wall skew ({atm_skew:.2f}) — CE wall farther OTM than PE wall.")
 
     n_traps = len(traps_active)
     vix_penalty = 2 if india_vix > 24 else (1 if india_vix > T.VIX_NORMAL else 0)

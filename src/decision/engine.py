@@ -73,7 +73,10 @@ from oi.chain_metrics import (
     compute_synthetic_future,
     compute_iv_skew_metrics,
     compute_total_pcr,
+    compute_volume_pcr,
     compute_oi_change_pcr,
+    detect_oi_migration,
+    classify_iv_premium_context,
 )
 from oi.futures_oi_tracker import get_tracker as _get_futures_oi_tracker
 from oi.oi_analysis import build_master_table_nse, get_oi_velocity, get_strike_step
@@ -359,7 +362,11 @@ class EngineResult:
     synthetic_future: "float | None" = None
     synthetic_basis: "float | None" = None
     synthetic_future_details: dict = field(default_factory=dict)
+    conversion_spread: "float | None" = None
     iv_skew_metrics: dict = field(default_factory=dict)
+    volume_pcr: "float | None" = None
+    oi_migration: dict = field(default_factory=dict)
+    iv_premium_context: dict = field(default_factory=dict)
     # Canonical chain rows for contract-specific quality checks in the
     # decision layer. Kept optional for legacy callers and replay fixtures.
     chain_rows: list[dict] = field(default_factory=list)
@@ -416,7 +423,11 @@ class EngineResult:
             "synthetic_future": self.synthetic_future,
             "synthetic_basis": self.synthetic_basis,
             "synthetic_future_details": self.synthetic_future_details,
+            "conversion_spread": self.conversion_spread,
             "iv_skew_metrics": self.iv_skew_metrics,
+            "volume_pcr": self.volume_pcr,
+            "oi_migration": self.oi_migration,
+            "iv_premium_context": self.iv_premium_context,
         }
 
 
@@ -486,7 +497,7 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
 
     # ── Greeks table (full chain — window is kept as a compatibility alias) ──
     greeks_table = _build_greeks_table(master, spot, base_iv, dte, lot_size, q=q)
-    gex_summary = _summarize_gex(greeks_table, dte=dte)
+    gex_summary = _summarize_gex(greeks_table, dte=dte, spot=spot)
     iv_skew_metrics = compute_iv_skew_metrics(
         df_clean, greeks_table=greeks_table, spot=spot, atm_strike=atm
     )
@@ -553,6 +564,11 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
     have_futures = df_fut is not None and not df_fut.empty and "LTP" in df_fut.columns
     futures_ltp = df_fut["LTP"].iloc[0] if have_futures else None
     basis = (futures_ltp - spot) if have_futures and futures_ltp is not None else 0.0
+    conversion_spread = (
+        round(float(synthetic_future) - float(futures_ltp), 2)
+        if have_futures and futures_ltp is not None and float(futures_ltp) > 0 and synthetic_future is not None
+        else None
+    )
     # Do not infer position build-up from basis. A future trading above spot
     # is contango, not evidence that OI is increasing; the real futures
     # regime is assigned below after price change and futures-OI change are
@@ -691,6 +707,9 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
     risk_meters = _build_risk_meters(atm_delta, atm_gamma, base_iv, atm_theta, lot_size, dte, total_pcr)
     smart_money_top = _build_smart_money_top(df_clean)
     vol_oi_ratios = _build_vol_oi_ratios(df_clean)
+    volume_pcr = compute_volume_pcr(df_clean)
+    oi_migration = detect_oi_migration(vel_df)
+    iv_premium_context = classify_iv_premium_context(vel_df, atm_strike=atm)
 
     # ── OTM wing premiums for decision_engine.py's spread/condor/strangle
     # BUY legs — looked up at the exact same strikes those legs use
@@ -765,5 +784,9 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
         synthetic_future=synthetic_future,
         synthetic_basis=synthetic_basis,
         synthetic_future_details=synthetic_future_details,
+        conversion_spread=conversion_spread,
         iv_skew_metrics=iv_skew_metrics,
+        volume_pcr=volume_pcr,
+        oi_migration=oi_migration,
+        iv_premium_context=iv_premium_context,
     )

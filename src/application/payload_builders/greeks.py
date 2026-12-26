@@ -42,6 +42,8 @@ def build_greeks_rows(
                 "pTheta": nullable_rounded_number(row.get("pTheta"), 4),
                 "pVega": nullable_rounded_number(row.get("pVega"), 4),
                 "netGEX": nullable_rounded_number(row.get("netGEX"), 4),
+                "netVEX": nullable_rounded_number(row.get("netVEX"), 4),
+                "netCEX": nullable_rounded_number(row.get("netCEX"), 4),
             }
         )
     return rows

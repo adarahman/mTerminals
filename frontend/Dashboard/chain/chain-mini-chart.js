@@ -579,6 +579,7 @@ ChainView.prototype._buildMiniChartHtml = function(d, options = {}) {
       emUpper: expectedMove ? expectedMove.upper : null,
       emLower: expectedMove ? expectedMove.lower : null,
     } : null;
+    const gexProfile = (!isCurrency && Array.isArray(d.greeks) && d.greeks.length) ? d.greeks : null;
     this._miniChartRenderState = {
       contextKey: miniChartContextKey,
       symbol: d.symbol || 'NIFTY',
@@ -594,6 +595,7 @@ ChainView.prototype._buildMiniChartHtml = function(d, options = {}) {
         livePrice: Number.isFinite(spotNum) && spotNum > 0 ? spotNum : (values.length ? values[values.length - 1] : null),
       },
       oiLevels,
+      gexProfile,
     };
 
     const chartTrigger = isCommodity
@@ -716,6 +718,7 @@ ChainView.prototype.renderMiniChartCanvas = function() {
           includeLevels: effectiveIncludeLevels,
           priceFramePct,
           priceFrameAnchor: frameAnchor,
+          gexProfile: (state.settings && state.settings.showOiLevels !== false) ? (state.gexProfile || null) : null,
         }
       : {
           compact: true,
@@ -730,6 +733,7 @@ ChainView.prototype.renderMiniChartCanvas = function() {
           includeLevels: effectiveIncludeLevels,
           priceFramePct,
           priceFrameAnchor: frameAnchor,
+          gexProfile: (state.settings && state.settings.showOiLevels !== false) ? (state.gexProfile || null) : null,
         };
     const renderResult = renderer.render(
       canvas,

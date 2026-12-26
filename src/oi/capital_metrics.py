@@ -14,16 +14,11 @@ below multiplies by lot_size explicitly.
 
 IMPORTANT — capital_flow here uses ce_oi_chg/pe_oi_chg (NSE's day-session
 ChgOI vs previous close), not the intraday 5/15/30-min vel_df deltas.
-vel_df's ceDOI/peDOI would be the more responsive "new money entering"
-input, but decision/signal_builder.py's score_oi_velocity()/_detect_traps()
-currently read vel_df via row.get("Strike")/row.get("CE_OI_Delta") — column
-names that don't exist on oi_analysis.get_oi_velocity()'s actual output
-(window/strike/ceNow/ceDOI/ceLTP/peNow/peDOI/peLTP/signal/actual_age_min).
-Those calls silently default to 0 for every row, so the OI-velocity
-contribution to decision scoring is currently always exactly zero. An
-intraday capital-flow variant should read strike/ceDOI/peDOI/ceLTP/peLTP
-directly off vel_df once that mismatch is fixed — not built on top of it
-here.
+vel_df's ceDOI/peDOI would be a more responsive "new money entering"
+input; decision/signal_builder.py's score_oi_velocity() and detect_traps()
+already read strike/ceDOI/peDOI/ceLTPChangePct/peLTPChangePct directly off
+vel_df. An intraday capital-flow variant can build on those same columns
+if desired.
 """
 
 from __future__ import annotations

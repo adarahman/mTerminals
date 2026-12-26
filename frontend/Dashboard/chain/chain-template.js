@@ -265,8 +265,10 @@ ChainView.prototype.renderTopBarHtml = function(d, isBear) {
   const synBasisVal = d.syntheticBasis != null && Number.isFinite(Number(d.syntheticBasis)) ? Number(d.syntheticBasis) : null;
   const synBasisCls = synBasisVal == null ? '' : synBasisVal >= 0 ? 'chg-pos' : 'chg-neg';
   const synDetails = d.syntheticFutureDetails && typeof d.syntheticFutureDetails === 'object' ? d.syntheticFutureDetails : null;
+  const convSpreadVal = d.conversionSpread != null && Number.isFinite(Number(d.conversionSpread)) ? Number(d.conversionSpread) : null;
+  const convSpreadText = convSpreadVal != null ? `${convSpreadVal >= 0 ? '+' : '−'}${fmtN(Math.abs(convSpreadVal), 2)}` : '';
   const synMetaTitle = synFutVal != null
-    ? `Synthetic Futures (${d.expiry || 'expiry'}) ${fmtN(synFutVal, 2)} · Basis ${synBasisVal != null ? `${synBasisVal >= 0 ? '+' : '−'}${fmtN(Math.abs(synBasisVal), 2)}` : '—'}${synDetails && synDetails.strike ? ` · Parity near ${fmtI(synDetails.strike)} (${synDetails.priceBasis || 'LTP'})` : ''}`
+    ? `Synthetic Futures (${d.expiry || 'expiry'}) ${fmtN(synFutVal, 2)} · Basis ${synBasisVal != null ? `${synBasisVal >= 0 ? '+' : '−'}${fmtN(Math.abs(synBasisVal), 2)}` : '—'}${convSpreadVal != null ? ` · Conv/Rev (Syn−Fut) ${convSpreadText}` : ''}${synDetails && synDetails.strike ? ` · Parity near ${fmtI(synDetails.strike)} (${synDetails.priceBasis || 'LTP'})` : ''}`
     : 'Synthetic Futures via Put-Call Parity';
   const synPillHtml = isCurrency ? '' : `<span class="spot-meta spot-meta-fut" id="topbar-syn-fut-segment" title="${escapeHtml(synMetaTitle)}"${synFutVal == null || casSession ? ' hidden' : ''}>
             <span class="spot-meta-fut-label">SYN</span>
@@ -1354,9 +1356,94 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
     const vpAdj = Number(volumePrice?.confidenceAdjustment) || 0;
     const vpStateText = `${volumePriceLabel}${vpAdj ? ` (${vpAdj > 0 ? '+' : ''}${vpAdj})` : ''}`;
     const regimeText = (d.marketRegime && d.marketRegime.regime) ? String(d.marketRegime.regime) : '—';
+    const coiBo = (sh && sh.coiBreakout && typeof sh.coiBreakout === 'object') ? sh.coiBreakout : null;
+    const coiBoState = coiBo ? String(coiBo.state || 'NEUTRAL') : 'UNAVAILABLE';
+    const coiBoColor = coiBoState === 'BULLISH_COI_BREAKOUT' ? 'var(--pos)'
+      : coiBoState === 'BEARISH_COI_BREAKOUT' ? 'var(--neg)' : 'var(--text-tertiary)';
+    const coiBoLabel = coiBoState === 'BULLISH_COI_BREAKOUT' ? '▲ CE Short-Cover'
+      : coiBoState === 'BEARISH_COI_BREAKOUT' ? '▼ PE Short-Cover'
+      : (coiBo && coiBo.available ? 'Neutral' : '—');
+    const coiBoTitle = coiBo && coiBo.detail ? String(coiBo.detail) : '15m COI short-covering breakout status';
+
+    // Expiry-day IST theta clock + buyer strike / wall-buffer guidance
+    const istNowParts = (() => {
+      try {
+        const parts = new Intl.DateTimeFormat('en-GB', {
+          timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false,
+        }).formatToParts(new Date());
+        const h = Number(parts.find(p => p.type === 'hour')?.value || 0);
+        const m = Number(parts.find(p => p.type === 'minute')?.value || 0);
+        return h * 60 + m;
+      } catch (_) {
+        return null;
+      }
+    })();
+    const isExpiryDay = Number(d.dte) === 0;
+    const strikeStepNum = Number(d.strikeStep || d.step) || 50;
+    const wallBuf = Math.max(15, Math.round(strikeStepNum * 0.4));
+    const atmNum = Number(d.atm || confirmationLevels.atm || 0);
+    let buyerRowHtml = '';
+    if (isExpiryDay && istNowParts != null && istNowParts >= 14 * 60) {
+      buyerRowHtml = `<div class="dec-confirm-row" title="Expiry day after 2:00 PM IST: theta decay spikes—prefer ITM strikes only on confirmed short covering"><span>Expiry clock</span><strong style="color:var(--neg);">≥14:00 · ITM only</strong></div>`;
+    } else if (isExpiryDay && istNowParts != null && istNowParts >= 13 * 60 + 30) {
+      buyerRowHtml = `<div class="dec-confirm-row" title="Expiry day after 1:30 PM IST: theta decay accelerating"><span>Expiry clock</span><strong style="color:var(--warn);">≥13:30 · θ spike</strong></div>`;
+    } else if (coiBoState === 'BULLISH_COI_BREAKOUT' && atmNum > 0) {
+      const targetTxt = confirmationLevels.aboveResistance != null ? ` · exit ~${fmtI(Number(confirmationLevels.aboveResistance) - wallBuf)}` : '';
+      buyerRowHtml = `<div class="dec-confirm-row" title="Breakout buyer guide: ATM or 1-strike ITM CE; book before next major CE OI wall"><span>Buyer setup</span><strong style="color:var(--pos);">${fmtI(atmNum)} / ${fmtI(atmNum - strikeStepNum)} CE${escapeHtml(targetTxt)}</strong></div>`;
+    } else if (coiBoState === 'BEARISH_COI_BREAKOUT' && atmNum > 0) {
+      const targetTxt = confirmationLevels.belowSupport != null ? ` · exit ~${fmtI(Number(confirmationLevels.belowSupport) + wallBuf)}` : '';
+      buyerRowHtml = `<div class="dec-confirm-row" title="Breakdown buyer guide: ATM or 1-strike ITM PE; book before next major PE OI wall"><span>Buyer setup</span><strong style="color:var(--neg);">${fmtI(atmNum)} / ${fmtI(atmNum + strikeStepNum)} PE${escapeHtml(targetTxt)}</strong></div>`;
+    }
+
+    const volPcrNum = d.volumePCR != null && Number.isFinite(Number(d.volumePCR)) ? Number(d.volumePCR) : null;
+    const totalPcrNum = d.totalPCR != null && Number.isFinite(Number(d.totalPCR)) ? Number(d.totalPCR) : null;
+    const volPcrDiv = (volPcrNum != null && totalPcrNum != null) ? (volPcrNum - totalPcrNum) : null;
+    const volPcrRowHtml = volPcrNum != null
+      ? `<div class="dec-confirm-row" title="Chain-wide Volume PCR (PE Vol ÷ CE Vol) vs OI PCR${volPcrDiv != null && Math.abs(volPcrDiv) >= 0.25 ? ' — diverging from OI positioning!' : ''}"><span>Volume PCR</span><strong style="color:${volPcrDiv != null && Math.abs(volPcrDiv) >= 0.25 ? 'var(--warn)' : 'var(--text-primary)'};">${volPcrNum.toFixed(2)}${volPcrDiv != null && Math.abs(volPcrDiv) >= 0.25 ? ` (${volPcrDiv > 0 ? '+' : ''}${volPcrDiv.toFixed(2)} vs OI)` : ''}</strong></div>`
+      : '';
+
+    const oiMig = d.oiMigration && typeof d.oiMigration === 'object' ? d.oiMigration : null;
+    const migParts = [];
+    const migTips = [];
+    if (oiMig && oiMig.call) {
+      migParts.push(`CE ${oiMig.call.direction === 'UP' ? '↑' : '↓'} ${fmtI(oiMig.call.fromStrike)}→${fmtI(oiMig.call.toStrike)}`);
+      migTips.push(oiMig.call.meaning || '');
+    }
+    if (oiMig && oiMig.put) {
+      migParts.push(`PE ${oiMig.put.direction === 'UP' ? '↑' : '↓'} ${fmtI(oiMig.put.fromStrike)}→${fmtI(oiMig.put.toStrike)}`);
+      migTips.push(oiMig.put.meaning || '');
+    }
+    const oiMigRowHtml = migParts.length
+      ? `<div class="dec-confirm-row" title="${escapeHtml(`${oiMig.windowMinutes || 15}m OI wall migration: ${migTips.filter(Boolean).join(' · ')}`)}"><span>OI Migration</span><strong style="color:var(--info);">${escapeHtml(migParts.join(' · '))}</strong></div>`
+      : '';
+
+    const ivPrem = d.ivPremiumContext && typeof d.ivPremiumContext === 'object' ? d.ivPremiumContext : null;
+    const ivPremCe = ivPrem && ivPrem.ce && ivPrem.ce.label && ivPrem.ce.label !== 'Flat' ? `CE: ${ivPrem.ce.label}` : '';
+    const ivPremPe = ivPrem && ivPrem.pe && ivPrem.pe.label && ivPrem.pe.label !== 'Flat' ? `PE: ${ivPrem.pe.label}` : '';
+    const ivPremText = [ivPremCe, ivPremPe].filter(Boolean).join(' · ');
+    const ivPremRowHtml = ivPremText
+      ? `<div class="dec-confirm-row" title="${escapeHtml(`ATM ${ivPrem.strike || ''} (${ivPrem.windowMinutes || 15}m ΔIV vs ΔLTP)`)}"><span>IV vs Premium</span><strong>${escapeHtml(ivPremText)}</strong></div>`
+      : '';
+
+    const convSpreadNum = d.conversionSpread != null && Number.isFinite(Number(d.conversionSpread)) ? Number(d.conversionSpread) : null;
+    const convSpotNum = Number(d.spot);
+    const convSpreadPct = (convSpreadNum != null && Number.isFinite(convSpotNum) && convSpotNum > 0)
+      ? (Math.abs(convSpreadNum) / convSpotNum) * 100
+      : null;
+    const convIsAnom = convSpreadPct != null && convSpreadPct >= 0.15;
+    const convRowHtml = convSpreadNum != null
+      ? `<div class="dec-confirm-row" title="Conversion/Reversal spread: Synthetic Futures minus Actual Futures${convIsAnom ? ' — elevated parity discrepancy (arb / dividend / borrow pressure)' : ''}"><span>Conv / Rev (Syn−Fut)</span><strong style="color:${convIsAnom ? 'var(--warn)' : 'var(--text-primary)'};">${convSpreadNum >= 0 ? '+' : '−'}${fmtN(Math.abs(convSpreadNum), 2)}${convIsAnom ? ' ⚠' : ''}</strong></div>`
+      : '';
+
     const confirmationCardRows = [
       `<div class="dec-confirm-row" title="${escapeHtml((priceAction?.evidence || []).join(' · ') || priceAction?.keyLevelState || '')}"><span>Price action</span><strong style="color:${paColor};">${escapeHtml(paStateText)}</strong></div>`,
       `<div class="dec-confirm-row" title="${escapeHtml(volumePriceDetail)}"><span>Volume + price</span><strong style="color:${vpColor};">${escapeHtml(vpStateText)}</strong></div>`,
+      `<div class="dec-confirm-row" title="${escapeHtml(coiBoTitle)}"><span>COI Breakout (15m)</span><strong style="color:${coiBoColor};">${escapeHtml(coiBoLabel)}</strong></div>`,
+      oiMigRowHtml,
+      volPcrRowHtml,
+      ivPremRowHtml,
+      convRowHtml,
+      buyerRowHtml,
       `<div class="dec-confirm-row"><span>Trade Grade / IV</span><strong><span style="color:${gradeColor};">${escapeHtml(risk.tradeGrade || '—')}</span> · <span style="color:${ivRgColor};">${escapeHtml(risk.ivRegime || '—')}</span></strong></div>`,
       `<div class="dec-confirm-row"><span>Futures regime</span><strong>${escapeHtml(regimeText)}</strong></div>`,
     ].join('');
@@ -2255,8 +2342,54 @@ ChainView.prototype.buildIvSurfaceHtml = function(d, chain, atm) {
     const atmX = (atm != null && Number(atm) >= minK && Number(atm) <= maxK) ? xAt(Number(atm)) : null;
     const hvY = hvVal != null ? yAt(hvVal) : null;
 
+    // Expected Move band overlay
+    const em = typeof resolveExpectedMove === 'function' ? resolveExpectedMove(d) : (d.expectedMove || null);
+    let emBandSvg = '';
+    if (em && finitePos(em.lower) && finitePos(em.upper)) {
+      const emLo = Math.max(minK, Number(em.lower));
+      const emHi = Math.min(maxK, Number(em.upper));
+      if (emHi > emLo) {
+        const x1 = xAt(emLo), x2 = xAt(emHi);
+        emBandSvg = `<rect x="${x1.toFixed(1)}" y="${T}" width="${(x2 - x1).toFixed(1)}" height="${ph}" fill="rgba(56,189,248,0.08)" />
+          <text x="${((x1 + x2) / 2).toFixed(1)}" y="${T + 10}" text-anchor="middle" fill="var(--info)" font-size="8.5" opacity="0.85">±EM</text>`;
+      }
+    }
+
+    // 25Δ Put and 25Δ Call wing markers from live Greeks table
+    let wingMarkers = '';
+    const greekRows = Array.isArray(d.greeks) ? d.greeks : [];
+    if (greekRows.length) {
+      let put25 = null, put25Dist = Infinity;
+      let call25 = null, call25Dist = Infinity;
+      greekRows.forEach((g) => {
+        const k = Number(g.strike);
+        if (!Number.isFinite(k) || k < minK || k > maxK) return;
+        const pd = Number(g.pDelta), cd = Number(g.cDelta);
+        if (Number.isFinite(pd) && pd <= -0.05 && pd >= -0.45 && k < Number(atm || k + 1)) {
+          const dist = Math.abs(Math.abs(pd) - 0.25);
+          if (dist < put25Dist) { put25Dist = dist; put25 = k; }
+        }
+        if (Number.isFinite(cd) && cd >= 0.05 && cd <= 0.45 && k > Number(atm || k - 1)) {
+          const dist = Math.abs(cd - 0.25);
+          if (dist < call25Dist) { call25Dist = dist; call25 = k; }
+        }
+      });
+      const rowByK = new Map(pts.map((r) => [Number(r.strike), r]));
+      if (put25 != null && rowByK.has(put25) && finitePos(rowByK.get(put25).peIV)) {
+        const cx = xAt(put25).toFixed(1), cy = yAt(Number(rowByK.get(put25).peIV)).toFixed(1);
+        wingMarkers += `<circle cx="${cx}" cy="${cy}" r="3.5" fill="var(--pos)" stroke="var(--bg-1,#0b0f17)" stroke-width="1" />
+          <text x="${cx}" y="${Math.max(T + 9, Number(cy) - 6).toFixed(1)}" text-anchor="middle" fill="var(--pos)" font-size="8" font-weight="700">25ΔP</text>`;
+      }
+      if (call25 != null && rowByK.has(call25) && finitePos(rowByK.get(call25).ceIV)) {
+        const cx = xAt(call25).toFixed(1), cy = yAt(Number(rowByK.get(call25).ceIV)).toFixed(1);
+        wingMarkers += `<circle cx="${cx}" cy="${cy}" r="3.5" fill="var(--neg)" stroke="var(--bg-1,#0b0f17)" stroke-width="1" />
+          <text x="${cx}" y="${Math.max(T + 9, Number(cy) - 6).toFixed(1)}" text-anchor="middle" fill="var(--neg)" font-size="8" font-weight="700">25ΔC</text>`;
+      }
+    }
+
     const midK = pts[Math.floor(pts.length / 2)].strike;
     return `<svg viewBox="0 0 ${W} ${H}" class="iv-smile-svg" role="img" aria-label="Implied volatility smile across strikes">
+      ${emBandSvg}
       <line x1="${L}" y1="${T}" x2="${W - R}" y2="${T}" stroke="var(--border)" stroke-dasharray="2 3" />
       <line x1="${L}" y1="${T + ph}" x2="${W - R}" y2="${T + ph}" stroke="var(--border)" />
       <text x="${L - 4}" y="${T + 4}" text-anchor="end" fill="var(--text-tertiary)" font-size="9">${fmtN(maxY, 1)}%</text>
@@ -2268,6 +2401,7 @@ ChainView.prototype.buildIvSurfaceHtml = function(d, chain, atm) {
       ${hvY != null ? `<line x1="${L}" y1="${hvY.toFixed(1)}" x2="${W - R}" y2="${hvY.toFixed(1)}" stroke="var(--info)" stroke-width="1" stroke-dasharray="2 3" />` : ''}
       ${cePts.length >= 2 ? `<polyline fill="none" stroke="var(--neg)" stroke-width="1.8" points="${cePts.join(' ')}" />` : ''}
       ${pePts.length >= 2 ? `<polyline fill="none" stroke="var(--pos)" stroke-width="1.8" points="${pePts.join(' ')}" />` : ''}
+      ${wingMarkers}
     </svg>`;
   };
 
@@ -2305,6 +2439,34 @@ ChainView.prototype.buildIvSurfaceHtml = function(d, chain, atm) {
       const cls = diff >= 0.35 ? 'bull' : diff <= -0.35 ? 'bear' : '';
       badge = `<span class="iv-term-badge ${cls}">${label} (${diff > 0 ? '+' : ''}${fmtN(diff, 2)}%)</span>`;
     }
+    let termSvg = '';
+    if (validPts.length >= 2) {
+      const W = 420, H = 96, L = 38, R = 14, T = 10, B = 20;
+      const pw = W - L - R, ph = H - T - B;
+      const dtes = validPts.map(p => Number(p.dte || 0));
+      const minD = Math.min(...dtes), maxD = Math.max(...dtes);
+      const dSpan = (maxD - minD) || 1;
+      const ivs = validPts.map(p => Number(p.atmIV));
+      const minV = Math.max(0, Math.min(...ivs) - 1);
+      const maxV = Math.max(minV + 1, Math.max(...ivs) + 1);
+      const xD = (dt) => L + ((dt - minD) / dSpan) * pw;
+      const yV = (v) => T + ph - ((v - minV) / (maxV - minV)) * ph;
+      const coords = validPts.map((p) => `${xD(Number(p.dte || 0)).toFixed(1)},${yV(Number(p.atmIV)).toFixed(1)}`);
+      const areaCoords = [`${xD(Number(validPts[0].dte || 0)).toFixed(1)},${(T + ph).toFixed(1)}`, ...coords, `${xD(Number(validPts[validPts.length - 1].dte || 0)).toFixed(1)},${(T + ph).toFixed(1)}`];
+      const dots = validPts.map((p) => {
+        const cx = xD(Number(p.dte || 0)).toFixed(1), cy = yV(Number(p.atmIV)).toFixed(1);
+        return `<circle cx="${cx}" cy="${cy}" r="${p.isPrimary ? 4 : 3}" fill="${p.isPrimary ? 'var(--pos)' : 'var(--info)'}" /><text x="${cx}" y="${H - 5}" text-anchor="middle" fill="var(--text-tertiary)" font-size="8.5">${Number(p.dte || 0)}d</text>`;
+      }).join('');
+      termSvg = `<svg viewBox="0 0 ${W} ${H}" class="iv-term-svg" role="img" aria-label="Cross-expiry ATM implied volatility term structure curve">
+        <line x1="${L}" y1="${T}" x2="${W - R}" y2="${T}" stroke="var(--border)" stroke-dasharray="2 3" />
+        <line x1="${L}" y1="${T + ph}" x2="${W - R}" y2="${T + ph}" stroke="var(--border)" />
+        <text x="${L - 4}" y="${T + 4}" text-anchor="end" fill="var(--text-tertiary)" font-size="8.5">${fmtN(maxV, 1)}%</text>
+        <text x="${L - 4}" y="${T + ph}" text-anchor="end" fill="var(--text-tertiary)" font-size="8.5">${fmtN(minV, 1)}%</text>
+        <polygon points="${areaCoords.join(' ')}" fill="rgba(56,189,248,0.12)" />
+        <polyline points="${coords.join(' ')}" fill="none" stroke="var(--info)" stroke-width="2" />
+        ${dots}
+      </svg>`;
+    }
     const maxTermIv = Math.max(...validPts.map(p => Number(p.atmIV)), 1);
     const termRows = pts.length
       ? pts.map(p => {
@@ -2312,24 +2474,28 @@ ChainView.prototype.buildIvSurfaceHtml = function(d, chain, atm) {
         const skewStr = p.wingSkew25d != null && Number.isFinite(Number(p.wingSkew25d))
           ? `${Number(p.wingSkew25d) > 0 ? '+' : ''}${fmtN(p.wingSkew25d, 1)}%`
           : '—';
-        return `<div class="iv-term-row${p.isPrimary ? ' is-primary' : ''}">
+        const expSafe = escapeHtml(p.expiry || '');
+        const clickAttr = p.expiry ? ` onclick="if(typeof app!=='undefined'&&app.chain&&typeof app.chain.onExpiryChange==='function')app.chain.onExpiryChange(this.dataset.expiry)" data-expiry="${expSafe}" title="Switch active expiry to ${expSafe}"` : '';
+        return `<button type="button" class="iv-term-row${p.isPrimary ? ' is-primary' : ''}"${clickAttr}>
           <span class="iv-term-exp">${escapeHtml(p.expiry || '—')} <small>(${Number(p.dte || 0)}d)</small></span>
           <span class="iv-term-bar-wrap"><i style="width:${w}%"></i></span>
           <strong class="iv-term-val">${finitePos(p.atmIV) ? `${fmtN(p.atmIV, 2)}%` : '—'}</strong>
           <small class="iv-term-skew" title="25-delta wing skew">Skew ${skewStr}</small>
-        </div>`;
+        </button>`;
       }).join('')
       : '<div class="iv-empty-sub">No multi-expiry metadata available.</div>';
     return `<div class="iv-term-card">
       <div class="iv-subhead"><span>Term Structure</span>${badge}</div>
+      ${termSvg}
       <div class="iv-term-rows">${termRows}</div>
     </div>`;
   };
 
-  const headerHtml = `<div style="display:grid;grid-template-columns:1fr 84px 1fr;align-items:center;gap:8px;padding:0 10px 6px;border-bottom:1px solid var(--border);margin-bottom:4px;">
+  const headerHtml = `<div style="display:grid;grid-template-columns:1fr 78px 1fr 56px;align-items:center;gap:8px;padding:0 10px 6px;border-bottom:1px solid var(--border);margin-bottom:4px;">
       <div style="text-align:right;font-size:0.6875rem;font-weight:700;color:var(--neg);text-transform:uppercase;letter-spacing:.06em;">CE IV</div>
       <div style="text-align:center;font-size:0.6875rem;font-weight:700;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:.06em;">Strike</div>
       <div style="text-align:left;font-size:0.6875rem;font-weight:700;color:var(--pos);text-transform:uppercase;letter-spacing:.06em;">PE IV</div>
+      <div style="text-align:right;font-size:0.6875rem;font-weight:700;color:var(--text-tertiary);text-transform:uppercase;letter-spacing:.06em;" title="PE IV minus CE IV">Skew</div>
     </div>`;
 
   let rowsHtml = '';
@@ -2339,7 +2505,11 @@ ChainView.prototype.buildIvSurfaceHtml = function(d, chain, atm) {
     const peIV = r.peIV || 0;
     const ceWidthPct = Math.max((ceIV / maxIV) * 100, 3);
     const peWidthPct = Math.max((peIV / maxIV) * 100, 3);
-    rowsHtml += `<div style="display:grid;grid-template-columns:1fr 84px 1fr;align-items:center;gap:8px;padding:2px 10px;${ia?'background:rgba(18,184,134,0.08);border-radius:6px;':''}">
+    const hasBoth = finitePos(r.ceIV) && finitePos(r.peIV);
+    const skewVal = hasBoth ? Number(r.peIV) - Number(r.ceIV) : null;
+    const skewCls = skewVal == null ? 'var(--text-tertiary)' : skewVal >= 0.5 ? 'var(--neg)' : skewVal <= -0.5 ? 'var(--pos)' : 'var(--text-secondary)';
+    const skewTxt = skewVal == null ? '—' : `${skewVal > 0 ? '+' : ''}${fmtN(skewVal, 2)}`;
+    rowsHtml += `<div style="display:grid;grid-template-columns:1fr 78px 1fr 56px;align-items:center;gap:8px;padding:2px 10px;${ia?'background:rgba(18,184,134,0.08);border-radius:6px;':''}">
       <div style="display:flex;align-items:center;justify-content:flex-end;gap:6px;">
         <span style="font-size:0.75rem;font-family:var(--mono);color:var(--neg);font-weight:600;white-space:nowrap;min-width:44px;text-align:right;">${fmtN(ceIV,2)}%</span>
         <div style="flex:1 1 auto;min-width:0;display:flex;justify-content:flex-end;">
@@ -2355,6 +2525,7 @@ ChainView.prototype.buildIvSurfaceHtml = function(d, chain, atm) {
         </div>
         <span style="font-size:0.75rem;font-family:var(--mono);color:var(--pos);font-weight:600;white-space:nowrap;min-width:44px;">${fmtN(peIV,2)}%</span>
       </div>
+      <div style="text-align:right;font-size:0.7rem;font-family:var(--mono);font-weight:600;color:${skewCls};white-space:nowrap;">${skewTxt}</div>
     </div>`;
   });
   const ivCandidates = ivRows.flatMap(r => [r.ceIV, r.peIV]).filter(v => v != null && Number.isFinite(Number(v)));
@@ -2374,7 +2545,9 @@ ChainView.prototype.buildIvSurfaceHtml = function(d, chain, atm) {
       </div>
       ${buildTermHtml()}
     </div>
-    ${headerHtml}<div class="iv-surface-rows">${rowsHtml}</div>
+    <div class="iv-surface-table-pane">
+      ${headerHtml}<div class="iv-surface-rows">${rowsHtml}</div>
+    </div>
   </div>
     <div class="iv-surface-footer">
       <span>25Δ Wing Skew <strong style="color:var(--warn);">${wingSkewStr}</strong></span>

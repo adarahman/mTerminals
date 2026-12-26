@@ -768,7 +768,7 @@ class CommodityPricesView {
     // an equity ticker chart (for example BANKNIFTY) has its own quote path.
     const viewingCommodity = activeChartCtx?.instrument === 'MCX_FUT'
       && String(activeChartCtx.symbol || '').toUpperCase() === chartContext.symbol
-      && normalizeExpiry(activeChartCtx.expiry) === normalizeExpiry(chartContext.expiry);
+      && this._normalizeExpiry(activeChartCtx.expiry) === this._normalizeExpiry(chartContext.expiry);
     if (window.priceChart && priceChartOpen && viewingCommodity) {
       // Keep the chart keyed to the selected futures contract. Otherwise a
       // quote for a newly selected expiry is rejected as belonging to the

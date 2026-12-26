@@ -63,7 +63,7 @@ ChainDenseView.prototype.mapPayloadToRows = function(payload) {
 
       const ce = {
         iv: row.ceIV, ivChg: ceIvChg, vol: row.ceVol, volChg: row.ceVolChg,
-        volPct: row.ceVol ? (((row.ceOI || 0) / row.ceVol) * 100).toFixed(1) : null,
+        volPct: row.ceOI ? (((row.ceVol || 0) / row.ceOI) * 100).toFixed(1) : null,
         ltp: row.ceLTP, chg: ceLtpChg, oi: row.ceOI, oiChg: row.ceChgOI,
         oiVel: vel.ceVel, velTrend: vel.ceTrend, volVel: ceVolVel, signal: row.ceSignal,
         bid: row.ceBid, bidQty: row.ceBidQty, ask: row.ceAsk, askQty: row.ceAskQty,
@@ -76,7 +76,7 @@ ChainDenseView.prototype.mapPayloadToRows = function(payload) {
       };
       const pe = {
         iv: row.peIV, ivChg: peIvChg, vol: row.peVol, volChg: row.peVolChg,
-        volPct: row.peVol ? (((row.peOI || 0) / row.peVol) * 100).toFixed(1) : null,
+        volPct: row.peOI ? (((row.peVol || 0) / row.peOI) * 100).toFixed(1) : null,
         ltp: row.peLTP, chg: peLtpChg, oi: row.peOI, oiChg: row.peChgOI,
         oiVel: vel.peVel, velTrend: vel.peTrend, volVel: peVolVel, signal: row.peSignal,
         bid: row.peBid, bidQty: row.peBidQty, ask: row.peAsk, askQty: row.peAskQty,
@@ -233,7 +233,7 @@ RightPanelView.prototype.renderRightPanel = function(rows) {
       : { label: "Mixed", cls: "sig-mixed" };
 
     const panelPCR = totCeOI > 0 ? (totPeOI / totCeOI).toFixed(2) : "—";
-    const pcrColor = parseFloat(panelPCR) > 1 ? "var(--ce)" : parseFloat(panelPCR) < 0.8 ? "var(--pe)" : "var(--oc-amber)";
+    const pcrColor = parseFloat(panelPCR) >= 1.2 ? "var(--pos)" : parseFloat(panelPCR) <= 0.8 ? "var(--neg)" : "var(--oc-amber)";
 
     const netOI = totPeOI - totCeOI;
     const netDOI = totPeDOI - totCeDOI;

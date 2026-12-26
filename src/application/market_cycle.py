@@ -171,6 +171,8 @@ class MarketEngineCycle:
         has_pending_orders=None,
         pace,
         wait_until_running=None,
+        closed_poll_seconds: float = 60.0,
+        selection_key: Callable[[], Any] | None = None,
     ):
         self._reset_daily_sessions = reset_daily_sessions
         self._trigger_eod = trigger_eod
@@ -188,20 +190,53 @@ class MarketEngineCycle:
         self._broadcast_portfolio = broadcast_portfolio
         self._pace = pace
         self._wait_until_running = wait_until_running
+        self._closed_poll_seconds = max(0.0, float(closed_poll_seconds))
+        self._selection_key = selection_key
+        self._last_closed_poll_monotonic: float | None = None
+        self._last_closed_selection_key: Any = None
+
+    def reset_closed_throttle(self) -> None:
+        """Allow the next closed-market tick to refresh immediately (e.g. symbol switch)."""
+        self._last_closed_poll_monotonic = None
 
     async def run_once(self) -> None:
         tick_started_at = time.monotonic()
         now = datetime.now()
         self._reset_daily_sessions(now)
         self._trigger_eod(now)
+        session = self._market_session_status(now)
+        is_closed = session in {"MARKET_CLOSED", "HOLIDAY"}
+        if is_closed:
+            current_key = self._selection_key() if self._selection_key is not None else None
+            selection_changed = (
+                self._selection_key is not None
+                and current_key != self._last_closed_selection_key
+            )
+            if (
+                not selection_changed
+                and self._last_closed_poll_monotonic is not None
+                and self._closed_poll_seconds > 0
+                and (tick_started_at - self._last_closed_poll_monotonic)
+                < self._closed_poll_seconds
+            ):
+                await self._pace(tick_started_at, 0.0)
+                return
+        else:
+            current_key = None
+            self._last_closed_poll_monotonic = None
+            self._last_closed_selection_key = None
+
         payload = await self._collect_pipeline(tick_started_at)
         pipeline_elapsed = time.monotonic() - tick_started_at
         self._observe_pipeline(payload is not None, pipeline_elapsed)
 
         if payload is not None:
-            payload["marketSession"] = self._market_session_status(now)
+            if is_closed:
+                self._last_closed_poll_monotonic = tick_started_at
+                self._last_closed_selection_key = current_key
+            payload["marketSession"] = session
             decision = payload.get("decision")
-            if decision:
+            if decision and not is_closed:
                 self._schedule_auto_execution(decision)
             self._seed_oi_baselines(payload)
             await self._publish_payload(payload)
@@ -223,7 +258,7 @@ class MarketEngineCycle:
                     f"(pipeline {pipeline_elapsed:.2f}s)"
                 )
             current_prices = self._build_current_prices(payload)
-            if self._has_pending_orders():
+            if not is_closed and self._has_pending_orders():
                 self._check_pending_orders(current_prices)
             await self._broadcast_portfolio(current_prices)
         await self._pace(tick_started_at, pipeline_elapsed)

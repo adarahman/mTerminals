@@ -397,6 +397,61 @@ def test_engine_cycle_still_paces_when_pipeline_has_no_payload():
     assert calls == [("metrics", False), "pace"]
 
 
+def test_engine_cycle_skips_orders_and_throttles_when_market_closed():
+    calls = []
+    payload = {"decision": {"action": "BUY"}}
+
+    async def collect(_started_at):
+        calls.append("collect")
+        return payload
+
+    async def publish(value):
+        calls.append(("publish", value["marketSession"]))
+
+    async def broadcast_portfolio(prices):
+        calls.append(("portfolio", prices))
+
+    async def pace(_started_at, _elapsed):
+        calls.append("pace")
+
+    cycle = MarketEngineCycle(
+        reset_daily_sessions=lambda _now: calls.append("reset"),
+        trigger_eod=lambda _now: calls.append("eod"),
+        collect_pipeline=collect,
+        observe_pipeline=lambda success, _elapsed: calls.append(("metrics", success)),
+        market_session_status=lambda _now: "MARKET_CLOSED",
+        schedule_auto_execution=lambda decision: calls.append(("auto", decision)),
+        seed_oi_baselines=lambda value: calls.append(("seed", value)),
+        publish_payload=publish,
+        schedule_node_relay=lambda value: calls.append(("relay", value)),
+        connected_count=lambda: 1,
+        build_current_prices=lambda value: {"spot": value["marketSession"]},
+        check_pending_orders=lambda prices: calls.append(("pending", prices)),
+        broadcast_portfolio=broadcast_portfolio,
+        pace=pace,
+        closed_poll_seconds=60.0,
+    )
+
+    # First closed tick fetches closing snapshot, skips auto-exec & pending orders
+    asyncio.run(cycle.run_once())
+    assert calls == [
+        "reset", "eod", "collect", ("metrics", True),
+        ("seed", payload), ("publish", "MARKET_CLOSED"), ("relay", payload),
+        ("portfolio", {"spot": "MARKET_CLOSED"}), "pace",
+    ]
+
+    # Second immediate closed tick is throttled (no collect/publish), still runs reset/eod/pace
+    calls.clear()
+    asyncio.run(cycle.run_once())
+    assert calls == ["reset", "eod", "pace"]
+
+    # Explicit reset allows immediate refresh (e.g. symbol switch after hours)
+    calls.clear()
+    cycle.reset_closed_throttle()
+    asyncio.run(cycle.run_once())
+    assert "collect" in calls
+
+
 def test_daily_scheduler_resets_each_session_date_once():
     calls = []
 

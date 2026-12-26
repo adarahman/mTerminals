@@ -1905,11 +1905,8 @@ ChainView.prototype.buildStratSimulatorHtml = function(d) {
       <!-- Metric cards row -->
       <div id="strat-metrics" style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:10px;"></div>
 
-      <!-- Payoff chart canvas — click to expand into a full-screen popup
-           (openStratPayoffModal(), see ModalManager). The modal's own
-           canvas (#strat-payoff-canvas-modal) is redrawn by the same
-           renderStratPayoff() pass as this one, so it's never stale. -->
-      <div class="chart-expand-wrap" role="button" tabindex="0" aria-label="Expand Strategy Payoff chart" onclick="openStratPayoffChartModal()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openStratPayoffChartModal();}" title="Click to expand chart" style="cursor:zoom-in;background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:14px 14px 10px;position:relative;">
+      <!-- Payoff chart canvas — click to expand Strategy Payoff modal -->
+      <div class="chart-expand-wrap" role="button" tabindex="0" aria-label="Expand Strategy Payoff" onclick="openStratPayoffModal()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openStratPayoffModal();}" title="Click to expand" style="cursor:zoom-in;background:var(--bg2);border:1px solid var(--border);border-radius:10px;padding:14px 14px 10px;position:relative;">
         <span class="chart-expand-icon" title="Expand">⤢</span>
         <canvas id="strat-payoff-canvas" role="img" aria-label="Strategy profit and loss payoff in Indian rupees by underlying price" style="width:100%;display:block;" height="280">Strategy payoff values are available in the strategy summary.</canvas>
       </div>
@@ -1934,9 +1931,17 @@ ChainView.prototype.buildStratSimulatorHtml = function(d) {
       </div>
       <div class="sim-body" style="padding:10px 14px;">
 
-        <div class="sim-chart-area chart-expand-wrap" role="button" tabindex="0" aria-label="Expand simulated Net GEX chart" onclick="openSimGexModal()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openSimGexModal();}" title="Click to expand" style="cursor:zoom-in;padding-bottom:12px;position:relative;" id="sim-chart-container">
+        <div class="sim-chart-area chart-expand-wrap" role="button" tabindex="0" aria-label="Expand Institutional Simulator" onclick="openSimulatorFocusModal()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openSimulatorFocusModal();}" title="Click to expand" style="cursor:zoom-in;padding-bottom:12px;position:relative;" id="sim-chart-container">
           <span class="chart-expand-icon" title="Expand">⤢</span>
-          <div class="sim-chart-label"><span id="sim-gex-title">Live Net GEX Profile (₹B)</span> &#8593; <span id="sim-gex-scope" style="text-transform:none;font-weight:500;color:var(--text-tertiary);letter-spacing:0;font-size:10px;">(Live Baseline)</span></div>
+          <div class="sim-chart-label"><span id="sim-gex-title">Live Net GEX Profile (₹B)</span> &#8593; <span id="sim-gex-scope" style="text-transform:none;font-weight:500;color:var(--text-tertiary);letter-spacing:0;font-size:10px;">(Live Baseline)</span>
+            <span class="sim-force-bar" role="group" aria-label="Dealer force mode" onclick="event.stopPropagation()">
+              <button type="button" class="sim-force-pill is-active" data-force-mode="gex" aria-pressed="true" onclick="event.stopPropagation();app.simulator.setSimForceMode('gex')">GEX</button>
+              <button type="button" class="sim-force-pill" data-force-mode="vex" aria-pressed="false" onclick="event.stopPropagation();app.simulator.setSimForceMode('vex')">VEX</button>
+              <button type="button" class="sim-force-pill" data-force-mode="cex" aria-pressed="false" onclick="event.stopPropagation();app.simulator.setSimForceMode('cex')">CEX</button>
+              <button type="button" class="sim-force-pill" data-force-mode="all" aria-pressed="false" onclick="event.stopPropagation();app.simulator.setSimForceMode('all')">All</button>
+            </span>
+            <span class="sim-force-legend" aria-hidden="true"><span><i class="sim-force-dot" style="background:#26a69a;"></i>GEX</span><span><i class="sim-force-dot" style="background:#a855f7;"></i>VEX</span><span><i class="sim-force-dot" style="background:#f59e0b;"></i>CEX/Cum</span></span>
+          </div>
           <canvas id="sim-gex-canvas" role="img" aria-label="Scenario-adjusted net gamma exposure by strike" height="180">Scenario gamma values are available in the surrounding scenario analysis.</canvas>
           <div class="sim-annot" id="sim-annot"></div>
         </div>

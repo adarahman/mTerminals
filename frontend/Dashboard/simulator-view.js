@@ -4,6 +4,15 @@
 // Depends on dashboard-thresholds.js (INST_THRESHOLDS); load after it.
 // ============================================================
 
+function _fmtSimStrike(v) {
+  var num = parseFloat(String(v));
+  if (!Number.isFinite(num)) return String(v ?? '');
+  if (Math.abs(num - Math.round(num)) < 1e-6) {
+    return Math.round(num).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+  }
+  return num.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 class SimulatorView {
   constructor() {
     this.simSpotOverride = null;
@@ -11,6 +20,7 @@ class SimulatorView {
     this.simVelOverride = null;
     this.simDealerOverride = null;
     this.gexScenarioDirty = false;
+    this.simForceMode = 'gex'; // 'gex' | 'vex' | 'cex' | 'all'
     this.simState = {
   spot: 0, iv: 15, vel: 1.2, dealerBias: 0,
   greeks: [], atm: 0, step: 50, volOiRatios: {}
@@ -36,6 +46,18 @@ class SimulatorView {
     ? (Math.abs(this.simState.greeks[1].strike - this.simState.greeks[0].strike) || 50)
     : (Number(d.strikeStep || d.step) || (chainStrikes.length > 1 ? Math.abs(chainStrikes[1].strike - chainStrikes[0].strike) : 50) || 50);
   this.simState.volOiRatios = d.volOiRatios || {};
+  const _em = typeof resolveExpectedMove === 'function' ? resolveExpectedMove(d) : (d.expectedMove || null);
+  const _gs = this.simState.gexSummary;
+  const _toPos = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) && Number(v) > 0) ? Number(v) : null;
+  this.simState.levels = {
+    pinStrike: _gs ? _toPos(_gs.pinStrike) : null,
+    pinActive: Boolean(_gs && _gs.pinActive && _toPos(_gs.pinStrike) != null),
+    maxPain: _toPos(d.maxPain || ctx.max_pain),
+    ceWall: _toPos(d.ceWall || ctx.ce_wall),
+    peWall: _toPos(d.peWall || ctx.pe_wall),
+    emLower: _em ? _toPos(_em.lower) : null,
+    emUpper: _em ? _toPos(_em.upper) : null,
+  };
   this._syncPristineControlsToLive();
   this.simUpdate();
 }
@@ -74,6 +96,19 @@ class SimulatorView {
   if (dealerEl) dealerEl.value = '0';
   this._syncPristineControlsToLive();
   this.simUpdate();
+}
+
+  setSimForceMode(mode) {
+  var valid = ['gex', 'vex', 'cex', 'all'];
+  this.simForceMode = valid.indexOf(mode) >= 0 ? mode : 'gex';
+  if (typeof document !== 'undefined') {
+    document.querySelectorAll('.sim-force-pill[data-force-mode]').forEach(function(btn) {
+      var active = btn.getAttribute('data-force-mode') === this.simForceMode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    }, this);
+  }
+  this._simUpdateNow();
 }
 
   // oninput fires on every pixel of slider drag; without coalescing, each
@@ -134,12 +169,25 @@ class SimulatorView {
 
   var simGEX = this.simState.greeks.map(function(g) {
     var adjGex = (g.netGEX || 0) * ivRatio * vannaAdj;
+    var hasVex = g.netVEX != null && Number.isFinite(Number(g.netVEX));
+    var hasCex = g.netCEX != null && Number.isFinite(Number(g.netCEX));
+    var adjVex = hasVex ? Number(g.netVEX) * ivRatio * vannaAdj : null;
+    var adjCex = hasCex ? Number(g.netCEX) * ivRatio * vannaAdj : null;
     // g.iv from the greeks payload is a decimal fraction (0.40 = 40%), unlike
     // every other IV field in this app (ceIV/peIV/atmIV are already percent,
     // e.g. 37.87). Convert here so simRenderTable's "fmtN(iv,1) + '%'" shows
     // real values instead of everything collapsing toward 0.x% after rounding.
     var ivPct = g.iv != null ? g.iv * 100 : null;
-    return { strike: g.strike, netGEX: adjGex, iv: ivPct, cDelta: g.cDelta, pDelta: g.pDelta, cGamma: g.cGamma };
+    return {
+      strike: g.strike,
+      netGEX: adjGex,
+      netVEX: adjVex,
+      netCEX: adjCex,
+      iv: ivPct,
+      cDelta: g.cDelta,
+      pDelta: g.pDelta,
+      cGamma: g.cGamma,
+    };
   });
 
   if (spotEl) {
@@ -147,14 +195,22 @@ class SimulatorView {
       var node = document.getElementById(id);
       if (node) node.textContent = value;
     };
-    setText('sim-gex-title', isLiveBaseline ? 'Live Net GEX Profile (₹B)' : 'Scenario-Adjusted Net GEX Profile (₹B)');
+    var forceMode = this.simForceMode || 'gex';
+    var forceTitle = forceMode === 'vex'
+      ? 'Vanna Exposure (VEX)'
+      : forceMode === 'cex'
+        ? 'Charm Exposure (CEX)'
+        : forceMode === 'all'
+          ? 'Dealer Force Tri-Profile (GEX · VEX · CEX)'
+          : 'Net GEX Profile';
+    setText('sim-gex-title', (isLiveBaseline ? 'Live ' : 'Scenario-Adjusted ') + forceTitle + (forceMode === 'all' ? '' : ' (₹B)'));
     setText('sim-gex-scope', isLiveBaseline ? '(Live Baseline)' : '(Scenario-Adjusted)');
     setText('sim-regime-label', isLiveBaseline ? 'Live Dealer Regime' : 'Scenario Dealer Regime');
     setText('sim-stat-gex-label', isLiveBaseline ? 'Live Net GEX (₹B)' : 'Scenario Net GEX (₹B)');
     setText('sim-stat-flip-label', isLiveBaseline ? 'Live Gamma Flip' : 'Scenario-Adjusted Gamma Flip');
 
     var spotValEl = document.getElementById('sim-spot-val');
-    if (spotValEl) spotValEl.textContent = simSpot > 0 && simSpot < 200 ? fmtN(simSpot, 2) : fmtI(Math.round(simSpot));
+    if (spotValEl) spotValEl.textContent = simSpot > 0 && simSpot < 200 ? fmtN(simSpot, 2) : _fmtSimStrike(Math.round(simSpot));
     var ivValEl = document.getElementById('sim-iv-val');
     if (ivValEl) ivValEl.textContent = fmtN(simIV, 1);
 
@@ -184,7 +240,7 @@ class SimulatorView {
     var vannaEl = document.getElementById('sim-stat-vanna');
     if (vannaEl) vannaEl.textContent = fmtN(vannaMultiplier, 2);
     var flipEl = document.getElementById('sim-stat-flip');
-    if (flipEl) flipEl.textContent = flipRow ? fmtI(flipRow.strike) : '--';
+    if (flipEl) flipEl.textContent = flipRow ? _fmtSimStrike(flipRow.strike) : '--';
 
     var needlePct = Math.max(0, Math.min(100, 50 + (totalGEX / 25) * 50));
     var needle = document.getElementById('sim-regime-needle');
@@ -210,23 +266,23 @@ class SimulatorView {
   this.simRenderTable(simGEX, simSpot, simIV);
 }
 
-  simRenderGEXChart(gexData, simSpot, flipStrike) {
+  simRenderGEXChart(gexData, simSpot, flipStrike, opts) {
   if (!gexData.length) return;
-  // Draws the identical GEX bar chart onto whichever canvas/annot id pair
-  // is passed in — factored out (same reasoning as the Strategy Payoff
-  // chart's _drawPayoffOnCanvas in renderStratPayoff above) so it can
-  // paint both the inline card canvas (#sim-gex-canvas) and the
-  // expand-modal's canvas (#sim-gex-canvas-modal) from one pass over
-  // gexData, instead of duplicating this whole draw. Called in a loop
-  // just below the function body; a canvas id not currently in the DOM
-  // (e.g. the modal canvas while closed) is a no-op.
+  var chartOpts = opts && typeof opts === 'object' ? opts : null;
+  var selfSim = this;
+  // Draws the identical GEX/VEX/CEX/All chart onto whichever canvas/annot
+  // id pair is passed in — shared by the Institutional Simulator
+  // (#sim-gex-canvas) and the Greeks & Net GEX cockpit (#grk-sim-canvas).
   var _drawGexOnCanvas = (canvasId, annotId) => {
   var canvas = document.getElementById(canvasId);
   if (!canvas) return;
   var parentW = canvas.parentElement ? canvas.parentElement.clientWidth : 0;
   if (!Number.isFinite(parentW) || parentW <= 28) return;
-  var W = parentW - 28;
-  var H = parseInt(canvas.getAttribute('data-h'),10) || 220;
+  var parentH = canvas.parentElement ? canvas.parentElement.clientHeight : 0;
+  var W = chartOpts ? parentW : (parentW - 28);
+  var H = chartOpts
+    ? Math.max(240, parentH > 40 ? parentH : 320)
+    : (parseInt(canvas.getAttribute('data-h'),10) || 220);
   // Same fix as the Strategy Payoff chart: only reset the canvas surface
   // (which clears the 2D context) when the on-screen size actually
   // changed, instead of doing it unconditionally on every live tick.
@@ -241,13 +297,40 @@ class SimulatorView {
 
   ctx.clearRect(0, 0, W, H);
 
-  var PAD_L = 46, PAD_R = 12, PAD_T = 20, PAD_B = 36;
+  var forceMode = (chartOpts && chartOpts.mode) ? chartOpts.mode : (selfSim.simForceMode || 'gex');
+  var levels = (chartOpts && chartOpts.levels) ? chartOpts.levels : (selfSim.simState.levels || {});
+  var simSpotProjected = (chartOpts && chartOpts.simSpotProjected != null && Number.isFinite(Number(chartOpts.simSpotProjected)))
+    ? Number(chartOpts.simSpotProjected) : null;
+  var hasVexData = gexData.some(function(g) { return g.netVEX != null && Number.isFinite(Number(g.netVEX)); });
+  var hasCexData = gexData.some(function(g) { return g.netCEX != null && Number.isFinite(Number(g.netCEX)); });
+  var missingSelectedForce = (forceMode === 'vex' && !hasVexData) || (forceMode === 'cex' && !hasCexData);
+  var activeMode = forceMode;
+  var valueKey = activeMode === 'vex' ? 'netVEX' : (activeMode === 'cex' ? 'netCEX' : 'netGEX');
+  var clrViolet = '#A855F7';
+  var clrAmber = cs.getPropertyValue('--amber').trim() || '#F59E0B';
+  var withAlpha = function(hex, alphaHex, fallback) {
+    return /^#[0-9a-fA-F]{6}$/.test(hex) ? (hex + alphaHex) : fallback;
+  };
+
+  if (missingSelectedForce) {
+    ctx.fillStyle = clrTxt3;
+    ctx.font = '11px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      'Per-strike ' + forceMode.toUpperCase() + ' unavailable in current feed — hard-refresh / restart backend',
+      W / 2,
+      H / 2
+    );
+    return;
+  }
+
+  var PAD_L = 46, PAD_R = activeMode === 'all' ? 12 : 46, PAD_T = 20, PAD_B = 36;
   var chartW = W - PAD_L - PAD_R;
   var chartH = H - PAD_T - PAD_B;
 
-  var vals = gexData.map(function(g) { return g.netGEX; });
+  var vals = gexData.map(function(g) { return Number(g[valueKey]) || 0; });
   var absVals = vals.map(function(v) { return Math.abs(v); });
-  var maxV = Math.max.apply(null, absVals.concat([1]));
+  var maxV = Math.max.apply(null, absVals.concat([activeMode === 'gex' ? 1 : 0.01]));
   var yRange = maxV * 1.25;
 
   // Grid lines
@@ -261,7 +344,7 @@ class SimulatorView {
     ctx.fillStyle = clrTxt3;
     ctx.font = '9px JetBrains Mono, monospace';
     ctx.textAlign = 'right';
-    ctx.fillText(fmtN(gv, 1), PAD_L - 4, gy + 3);
+    ctx.fillText(activeMode === 'all' ? (gv >= 0 ? '+' : '') + Math.round(gv / yRange * 100) + '%' : fmtN(gv, maxV < 1 ? 2 : 1), PAD_L - 4, gy + 3);
   }
 
   var zeroY = PAD_T + (yRange / (yRange * 2)) * chartH;
@@ -272,17 +355,166 @@ class SimulatorView {
   var barW = Math.max(4, Math.floor((chartW / gexData.length) - 2));
   var barGap = chartW / gexData.length;
 
-  for (var bi = 0; bi < gexData.length; bi++) {
-    var g = gexData[bi];
-    var bx = PAD_L + bi * barGap + (barGap - barW) / 2;
-    var pct = g.netGEX / yRange;
-    var barH = Math.abs(pct) * (chartH / 2);
-    var by = g.netGEX >= 0 ? zeroY - barH : zeroY;
-    ctx.fillStyle = g.netGEX >= 0 ? (clrGreen + 'AA') : (clrBlue + 'AA');
-    ctx.strokeStyle = g.netGEX >= 0 ? clrGreen : clrBlue;
-    ctx.lineWidth = 1;
-    ctx.fillRect(bx, by, barW, Math.max(barH, 1));
-    ctx.strokeRect(bx, by, barW, Math.max(barH, 1));
+  // Map any price onto the chart's X coordinate using strike bracket interpolation
+  var xForPrice = function(price) {
+    if (price == null || !Number.isFinite(Number(price)) || !gexData.length) return null;
+    var p = Number(price);
+    var firstK = Number(gexData[0].strike);
+    var lastK = Number(gexData[gexData.length - 1].strike);
+    if (gexData.length === 1 || lastK === firstK) return PAD_L + chartW / 2;
+    if (p < firstK || p > lastK) return null;
+    for (var xi = 0; xi < gexData.length - 1; xi++) {
+      var k0 = Number(gexData[xi].strike);
+      var k1 = Number(gexData[xi + 1].strike);
+      if (p >= k0 && p <= k1) {
+        var frac = (k1 - k0) > 0 ? (p - k0) / (k1 - k0) : 0;
+        return PAD_L + (xi + frac) * barGap + barGap / 2;
+      }
+    }
+    return null;
+  };
+
+  // Translucent Expected Move (±EM) band behind bars
+  if (levels.emLower != null && levels.emUpper != null && gexData.length >= 2) {
+    var firstK = Number(gexData[0].strike);
+    var lastK = Number(gexData[gexData.length - 1].strike);
+    if (levels.emUpper >= firstK && levels.emLower <= lastK) {
+      var emX1 = xForPrice(Math.max(firstK, levels.emLower));
+      var emX2 = xForPrice(Math.min(lastK, levels.emUpper));
+      if (emX1 != null && emX2 != null && emX2 > emX1) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.08)';
+        ctx.fillRect(emX1, PAD_T, emX2 - emX1, chartH);
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.72)';
+        ctx.font = '8.5px Inter, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('±EM', (emX1 + emX2) / 2, H - PAD_B - 5);
+        ctx.restore();
+      }
+    }
+  }
+
+  // Cumulative series (for GEX / VEX / CEX single-force views)
+  var cumVals = [];
+  var runningCum = 0;
+  for (var ci = 0; ci < gexData.length; ci++) {
+    runningCum += Number(gexData[ci][valueKey]) || 0;
+    cumVals.push(runningCum);
+  }
+  var maxCum = Math.max.apply(null, cumVals.map(function(v) { return Math.abs(v); }).concat([0.001])) * 1.2;
+
+  if (activeMode !== 'all') {
+    // 1. Shaded cumulative regime valleys behind the bars
+    var cumY = function(v) { return zeroY - (v / maxCum) * (chartH / 2); };
+    ctx.save();
+    for (var vi = 0; vi < cumVals.length - 1; vi++) {
+      var x0 = PAD_L + vi * barGap + barGap / 2;
+      var x1 = PAD_L + (vi + 1) * barGap + barGap / 2;
+      var v0 = cumVals[vi];
+      var v1 = cumVals[vi + 1];
+      var y0c = cumY(v0);
+      var y1c = cumY(v1);
+      if ((v0 >= 0 && v1 >= 0) || (v0 <= 0 && v1 <= 0)) {
+        ctx.fillStyle = (v0 + v1) >= 0 ? 'rgba(38, 166, 154, 0.11)' : 'rgba(239, 83, 80, 0.11)';
+        ctx.beginPath();
+        ctx.moveTo(x0, zeroY);
+        ctx.lineTo(x0, y0c);
+        ctx.lineTo(x1, y1c);
+        ctx.lineTo(x1, zeroY);
+        ctx.closePath();
+        ctx.fill();
+      } else {
+        var frac = Math.abs(v0) / (Math.abs(v0) + Math.abs(v1));
+        var xm = x0 + (x1 - x0) * frac;
+        ctx.fillStyle = v0 >= 0 ? 'rgba(38, 166, 154, 0.11)' : 'rgba(239, 83, 80, 0.11)';
+        ctx.beginPath();
+        ctx.moveTo(x0, zeroY); ctx.lineTo(x0, y0c); ctx.lineTo(xm, zeroY); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = v1 >= 0 ? 'rgba(38, 166, 154, 0.11)' : 'rgba(239, 83, 80, 0.11)';
+        ctx.beginPath();
+        ctx.moveTo(xm, zeroY); ctx.lineTo(x1, y1c); ctx.lineTo(x1, zeroY); ctx.closePath(); ctx.fill();
+      }
+    }
+    ctx.restore();
+
+    // 2. Per-strike bars
+    var barPosClr = activeMode === 'vex' ? clrViolet : (activeMode === 'cex' ? clrAmber : clrGreen);
+    var barNegClr = activeMode === 'vex' ? '#7C3AED' : (activeMode === 'cex' ? '#D97706' : clrBlue);
+    for (var bi = 0; bi < gexData.length; bi++) {
+      var g = gexData[bi];
+      var val = Number(g[valueKey]) || 0;
+      var bx = PAD_L + bi * barGap + (barGap - barW) / 2;
+      var pct = val / yRange;
+      var barH = Math.abs(pct) * (chartH / 2);
+      var by = val >= 0 ? zeroY - barH : zeroY;
+      ctx.fillStyle = val >= 0 ? withAlpha(barPosClr, 'A8', 'rgba(38,166,154,0.66)') : withAlpha(barNegClr, 'A8', 'rgba(59,130,246,0.66)');
+      ctx.strokeStyle = val >= 0 ? barPosClr : barNegClr;
+      ctx.lineWidth = 1;
+      ctx.fillRect(bx, by, barW, Math.max(barH, 1));
+      ctx.strokeRect(bx, by, barW, Math.max(barH, 1));
+    }
+
+    // 3. Cumulative regime curve overlaid on top
+    if (cumVals.length >= 2) {
+      ctx.save();
+      ctx.strokeStyle = clrAmber;
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      for (var li2 = 0; li2 < cumVals.length; li2++) {
+        var lx = PAD_L + li2 * barGap + barGap / 2;
+        var ly = cumY(cumVals[li2]);
+        if (li2 === 0) ctx.moveTo(lx, ly);
+        else ctx.lineTo(lx, ly);
+      }
+      ctx.stroke();
+
+      // Right-hand cumulative axis ticks
+      ctx.fillStyle = clrAmber;
+      ctx.font = '8.5px JetBrains Mono, monospace';
+      ctx.textAlign = 'left';
+      var cumTicks = [maxCum / 1.2, 0, -(maxCum / 1.2)];
+      for (var ti = 0; ti < cumTicks.length; ti++) {
+        var tv = cumTicks[ti];
+        ctx.fillText(fmtN(tv, Math.abs(tv) < 1 ? 2 : 1), W - PAD_R + 4, cumY(tv) + 3);
+      }
+      ctx.fillText('CUM', W - PAD_R + 4, PAD_T - 4);
+      ctx.restore();
+    }
+  } else {
+    // Dealer Force Tri-Profile: normalized grouped bars (GEX · VEX · CEX)
+    var maxGexAbs = Math.max.apply(null, gexData.map(function(g) { return Math.abs(Number(g.netGEX) || 0); }).concat([0.001]));
+    var maxVexAbs = Math.max.apply(null, gexData.map(function(g) { return Math.abs(Number(g.netVEX) || 0); }).concat([0.001]));
+    var maxCexAbs = Math.max.apply(null, gexData.map(function(g) { return Math.abs(Number(g.netCEX) || 0); }).concat([0.001]));
+    var subW = Math.max(2, Math.floor((barGap - 3) / 3));
+    for (var ai = 0; ai < gexData.length; ai++) {
+      var row = gexData[ai];
+      var gx = Number(row.netGEX) || 0;
+      var vx = Number(row.netVEX) || 0;
+      var cx = Number(row.netCEX) || 0;
+      var baseX = PAD_L + ai * barGap + (barGap - subW * 3) / 2;
+      var trio = [
+        { norm: gx / maxGexAbs, clr: gx >= 0 ? clrGreen : clrBlue },
+        { norm: hasVexData ? (vx / maxVexAbs) : 0, clr: clrViolet },
+        { norm: hasCexData ? (cx / maxCexAbs) : 0, clr: clrAmber },
+      ];
+      // Subtle alignment band when GEX, VEX, and CEX are all strong at a strike
+      if (hasVexData && hasCexData && Math.abs(trio[0].norm) > 0.45 && Math.abs(trio[1].norm) > 0.45 && Math.abs(trio[2].norm) > 0.45) {
+        ctx.fillStyle = 'rgba(245, 158, 11, 0.08)';
+        ctx.fillRect(PAD_L + ai * barGap, PAD_T, barGap, chartH);
+      }
+      for (var k = 0; k < 3; k++) {
+        var nh = Math.abs(trio[k].norm) * (chartH / 2) * 0.88;
+        if (nh < 0.5) continue;
+        var ny = trio[k].norm >= 0 ? zeroY - nh : zeroY;
+        ctx.fillStyle = withAlpha(trio[k].clr, 'CC', 'rgba(168,85,247,0.8)');
+        ctx.fillRect(baseX + k * subW, ny, Math.max(1.5, subW - 0.5), Math.max(nh, 1));
+      }
+    }
+    if (!hasVexData || !hasCexData) {
+      ctx.fillStyle = clrAmber;
+      ctx.font = '9.5px Inter, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText('VEX/CEX pending backend data (showing GEX only)', PAD_L + 4, PAD_T + 11);
+    }
   }
 
   // Persistent strike-axis labels: the chart must remain readable without
@@ -302,7 +534,7 @@ class SimulatorView {
     ctx.lineTo(labelX, H - PAD_B + 4);
     ctx.stroke();
     ctx.textAlign = labelIdx === 0 ? 'left' : 'center';
-    ctx.fillText(fmtI(gexData[labelIdx].strike), labelX, H - PAD_B + 15);
+    ctx.fillText(_fmtSimStrike(gexData[labelIdx].strike), labelX, H - PAD_B + 15);
   }
   if ((gexData.length - 1) % strikeLabelStep !== 0) {
     var lastIdx = gexData.length - 1;
@@ -312,7 +544,7 @@ class SimulatorView {
     ctx.lineTo(lastX, H - PAD_B + 4);
     ctx.stroke();
     ctx.textAlign = 'right';
-    ctx.fillText(fmtI(gexData[lastIdx].strike), lastX, H - PAD_B + 15);
+    ctx.fillText(_fmtSimStrike(gexData[lastIdx].strike), lastX, H - PAD_B + 15);
   }
 
   // Spot marker
@@ -331,7 +563,7 @@ class SimulatorView {
   ctx.fillStyle = clrBlue;
   ctx.font = '9px Inter, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('SPOT:' + fmtI(Math.round(simSpot)), spotX, PAD_T - 4);
+  ctx.fillText('SPOT:' + _fmtSimStrike(Math.round(simSpot)), spotX, PAD_T - 4);
 
   // Flip zone
   if (flipStrike) {
@@ -400,11 +632,41 @@ class SimulatorView {
       ctx.stroke();
 
       ctx.fillStyle = clrRed;
-      ctx.fillText('FLIP ' + fmtI(Math.round(flipStrike)), flipX, zeroY+16);
+      ctx.fillText('FLIP ' + _fmtSimStrike(Math.round(flipStrike)), flipX, zeroY+16);
 
     } // fi
 
   } // flipStrike
+  // Dealer Exposure overlays: Walls, Max Pain, Pin, and projected What-If S'
+  var placedOverlayLabels = [];
+  var drawLevelMarker = function(price, text, color, dash) {
+    var mx = xForPrice(price);
+    if (mx == null) return;
+    ctx.save();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.15;
+    if (dash) ctx.setLineDash(dash);
+    ctx.beginPath(); ctx.moveTo(mx, PAD_T); ctx.lineTo(mx, H - PAD_B); ctx.stroke();
+    ctx.setLineDash([]);
+    var row = 0;
+    while (placedOverlayLabels.some(function(p) { return p.row === row && Math.abs(p.x - mx) < 34; })) row++;
+    placedOverlayLabels.push({ x: mx, row: row });
+    ctx.fillStyle = color;
+    ctx.font = 'bold 8.5px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(text, Math.max(PAD_L + 14, Math.min(W - PAD_R - 14, mx)), Math.max(9, PAD_T - 4 - (row % 2) * 10));
+    ctx.restore();
+  };
+  drawLevelMarker(levels.ceWall, 'CE W', clrRed, [2, 3]);
+  drawLevelMarker(levels.peWall, 'PE W', clrGreen, [2, 3]);
+  drawLevelMarker(levels.maxPain, 'MP', clrViolet, [2, 2]);
+  if (levels.pinActive && levels.pinStrike != null) {
+    drawLevelMarker(levels.pinStrike, 'PIN', clrAmber, [3, 2]);
+  }
+  if (simSpotProjected != null) {
+    drawLevelMarker(simSpotProjected, "S'", clrAmber, [4, 3]);
+  }
+
   ctx.fillStyle = clrTxt3;
   ctx.font = '9px Inter, sans-serif';
   ctx.textAlign = 'right';
@@ -419,7 +681,12 @@ class SimulatorView {
     if (annot && idx >= 0 && idx < gexData.length) {
       var gp = gexData[idx];
       annot.style.display = 'block';
-      annot.innerHTML = '<strong>Net GEX Profile (₹B) \u2191 ' + fmtN(gp.netGEX, 2) + '</strong><br>Strike \u2192 ' + fmtI(gp.strike);
+      var vexLine = gp.netVEX != null ? '<br>VEX: ' + fmtN(gp.netVEX, 3) + 'B' : '';
+      var cexLine = gp.netCEX != null ? '<br>CEX: ' + fmtN(gp.netCEX, 3) + 'B' : '';
+      var cumLine = activeMode !== 'all' ? '<br>Cum ' + activeMode.toUpperCase() + ': ' + fmtN(cumVals[idx], 2) + 'B' : '';
+      annot.innerHTML = '<strong>Strike ' + _fmtSimStrike(gp.strike) + '</strong>'
+        + '<br>GEX: ' + fmtN(gp.netGEX, 2) + 'B'
+        + vexLine + cexLine + cumLine;
       annot.style.left = Math.min(mx + 10, W - 180) + 'px';
     }
   };
@@ -430,8 +697,11 @@ class SimulatorView {
 
   }; // <-- close _drawGexOnCanvas()
 
+  if (chartOpts && chartOpts.canvasId) {
+    _drawGexOnCanvas(chartOpts.canvasId, chartOpts.annotId || 'grk-sim-annot');
+    return;
+  }
   _drawGexOnCanvas('sim-gex-canvas', 'sim-annot');
-  _drawGexOnCanvas('sim-gex-canvas-modal', 'sim-annot-modal');
 
 } // <-- close simRenderGEXChart()
 
@@ -481,8 +751,8 @@ simRenderVolGrid(gexData, simVel) {
   function barRow(strike, val, max, side, oi, band) {
     var pct = Math.max(0, Math.min(Math.round((val / max) * 100), 100));
     var isBlock = val > INST_THRESHOLDS[band].blockVal;
-    return '<div class="sim-vol-bar-row' + (isBlock ? ' is-flagged' : '') + '" title="' + side + ' ' + fmtI(strike) + ' · Vol/OI ' + fmtN(val, 2) + 'x · OI ' + fmtK(oi) + '">' +
-      '<span class="sim-vol-bar-label">' + fmtI(strike) + '</span>' +
+    return '<div class="sim-vol-bar-row' + (isBlock ? ' is-flagged' : '') + '" title="' + side + ' ' + _fmtSimStrike(strike) + ' · Vol/OI ' + fmtN(val, 2) + 'x · OI ' + fmtK(oi) + '">' +
+      '<span class="sim-vol-bar-label">' + _fmtSimStrike(strike) + '</span>' +
       '<div class="sim-vol-bar-track" role="meter" aria-label="' + side + ' Vol/OI ratio" aria-valuemin="0" aria-valuemax="' + fmtN(max, 2) + '" aria-valuenow="' + fmtN(val, 2) + '"><div class="sim-vol-bar-fill ' + side.toLowerCase() + '" style="width:' + pct + '%"></div></div>' +
       '<span class="sim-vol-bar-val">' + fmtN(val, 2) + 'x</span>' +
       '<span class="sim-vol-bar-oi">OI ' + fmtK(oi) + '</span>' +
@@ -544,7 +814,7 @@ simRenderVolGrid(gexData, simVel) {
     var nearCount = flaggedAll.filter(function(item) { return item.band === 'near'; }).length;
     var farCount = flaggedAll.length - nearCount;
     var note = strongest
-      ? 'Strongest: ' + fmtI(strongest.strike) + ' ' + strongest.side + ' · ' + fmtN(strongest.value, 2) + 'x Vol/OI' + (strongest.band === 'near' ? ' · near ATM' : ' · far strike')
+      ? 'Strongest: ' + _fmtSimStrike(strongest.strike) + ' ' + strongest.side + ' · ' + fmtN(strongest.value, 2) + 'x Vol/OI' + (strongest.band === 'near' ? ' · near ATM' : ' · far strike')
       : 'No strikes currently exceed the unusual-turnover threshold.';
     summaryEl.innerHTML = '<div class="voi-summary-stats">' +
       '<span class="voi-stat is-alert"><small>High turnover</small><strong>' + flaggedAll.length + '</strong></span>' +
@@ -746,7 +1016,7 @@ const farStructure = marketStructureLabels(
 return '<div class="sdt-row' +
        (isAtm ? ' atm-row' : '') +
        '" data-strike="' + g.strike + '">' +
-      '<span style="font-family:var(--mono);font-weight:' + (isAtm ? 700 : 400) + ';color:' + (isAtm ? 'var(--txt)' : 'var(--txt2)') + ';">' + fmtI(g.strike) + '</span>' +
+      '<span style="font-family:var(--mono);font-weight:' + (isAtm ? 700 : 400) + ';color:' + (isAtm ? 'var(--txt)' : 'var(--txt2)') + ';">' + _fmtSimStrike(g.strike) + '</span>' +
       '<span style="font-family:var(--mono);color:' + (isAtm ? 'var(--green)' : 'var(--txt3)') + ';font-weight:' + (isAtm ? 700 : 400) + ';">' + distText + '</span>' +
       '<span class="sdt-oi-cellwrap">' +
         '<span class="sdt-oi-fig" style="color:var(--ce);text-align:right;">' + fmtK(oiSplit.ce) + '</span>' +
@@ -803,7 +1073,7 @@ return '<div class="sdt-row' +
     var nearTotalOI = nearTotalCe + nearTotalPe;
     var nearPCR = nearTotalCe > 0 ? nearTotalPe / nearTotalCe : 0;
     var liveSpot = (_data && _data.spot != null) ? Number(_data.spot) : (this.simState.spot || simSpot);
-    if (atmEl) atmEl.textContent = fmtI(atm);
+    if (atmEl) atmEl.textContent = _fmtSimStrike(atm);
     if (spotEl) spotEl.textContent = (liveSpot != null && Number.isFinite(Number(liveSpot))) ? Number(liveSpot).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '\u2014';
     if (totalOiEl) totalOiEl.textContent = fmtK(nearTotalOI);
     if (pcrEl) {

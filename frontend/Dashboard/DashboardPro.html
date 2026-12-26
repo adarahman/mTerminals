@@ -50,11 +50,8 @@
   .greeks-modal-body .section-footer{ flex:0 0 auto; }
 
   /* Click-to-expand affordance shared by the Strategy Payoff canvas and the
-     Institutional F&O Simulator's GEX canvas — both now open a lightbox-
-     style modal (openStratPayoffModal()/openSimGexModal()) instead of only
-     living inline, since each chart also has a wider, unpaired look in its
-     own modal. .chart-expand-icon is hidden until hover so it doesn't
-     compete with the chart's own tooltip/annotation for attention. */
+     Institutional F&O Simulator's GEX canvas — both open their focus
+     modals (openStratPayoffModal()/openSimulatorFocusModal()). */
   .chart-expand-wrap{ transition:box-shadow .15s ease; }
   .chart-expand-wrap:hover{ box-shadow:0 0 0 1px var(--accent,#3b82f6) inset; }
   .chart-expand-icon{
@@ -255,6 +252,8 @@
         <button type="button" class="tab-btn" onclick="switchGrkTab('theta',this)">Θ</button>
         <button type="button" class="tab-btn" onclick="switchGrkTab('vega',this)">Vega</button>
         <button type="button" class="tab-btn" onclick="switchGrkTab('capital',this)">₹</button>
+        <button type="button" class="tab-btn" onclick="switchGrkTab('vex',this)" title="Net Vanna Exposure per strike">VEX</button>
+        <button type="button" class="tab-btn" onclick="switchGrkTab('cex',this)" title="Net Charm Exposure per strike">CEX</button>
       </div>
       <!-- Strike-level table, so it needs the same ATM range control the
            sidebar has — renderGreeksGex() already filters through
@@ -263,6 +262,21 @@
            Registered in switchChainRange's group list (chain-view.js) so
            it stays in lockstep with the sidebar's own toggle. -->
       <div class="tab-group" id="range-tabs-grk" data-range-tabs></div>
+    </div>
+    <div class="grk-whatif-bar" id="grkgex-whatif-bar">
+      <div class="grk-whatif-label">What-If</div>
+      <label class="grk-whatif-ctrl">
+        <span>Spot</span>
+        <input id="grk-spot-shock" type="range" min="-2" max="2" step="0.25" value="0" aria-label="Spot shock percentage" oninput="setGrkWhatIf('spotShockPct', this.value)">
+        <strong id="grk-spot-shock-val">0.00%</strong>
+      </label>
+      <label class="grk-whatif-ctrl">
+        <span>IV</span>
+        <input id="grk-iv-shock" type="range" min="-5" max="5" step="0.5" value="0" aria-label="IV shock points" oninput="setGrkWhatIf('ivShockPts', this.value)">
+        <strong id="grk-iv-shock-val">0.0 pts</strong>
+      </label>
+      <button type="button" class="grk-whatif-reset" onclick="resetGrkWhatIf()" title="Reset What-If sliders">Reset</button>
+      <div id="grk-whatif-readout" class="grk-whatif-readout">Baseline (no shock)</div>
     </div>
     <div class="greeks-modal-body">
       <!-- Single strike-indexed table: Greeks (CE/PE, tab-selected) and
@@ -445,14 +459,7 @@
 
 <!-- ── STRATEGY PAYOFF EXPAND MODAL (same-screen, no new window) ──
      Enlarged view of the Strategy Payoff card's canvas, opened by clicking
-     the chart itself (openStratPayoffModal(), wired via the
-     .chart-expand-wrap click handler on the inline canvas in
-     renderDashboard's grid). Unlike the Greeks/FII-DII/IV-Surface modals
-     above, this doesn't wrap a separate always-current content block —
-     it's a second canvas (#strat-payoff-canvas-modal) that
-     renderStratPayoff()'s _drawPayoffOnCanvas paints in the same pass as
-     the inline card's canvas on every render/live tick, so it's already
-     current the instant the modal opens; no extra push needed. -->
+<!-- Strategy Payoff focus view. -->
 <div id="strat-payoff-modal" class="oc-modal" onclick="if(event.target===this) closeStratPayoffModal()">
   <div class="oc-modal-panel">
     <div class="oc-modal-bar">
@@ -462,45 +469,6 @@
       </div>
     </div>
     <div id="strategy-focus-host" class="strategy-focus-body"></div>
-  </div>
-</div>
-
-<!-- Strategy Payoff chart-only focus view. The card header opens the full
-     strategy workspace above; clicking the curve opens only this chart. -->
-<div id="strat-payoff-chart-modal" class="oc-modal" onclick="if(event.target===this) closeStratPayoffChartModal()">
-  <div class="oc-modal-panel">
-    <div class="oc-modal-bar">
-      <div class="oc-modal-id">
-        <button id="strat-payoff-chart-modal-close" class="oc-modal-back" onclick="closeStratPayoffChartModal()" title="Back to dashboard">←</button>
-        <span class="oc-modal-title">🎯 Strategy Payoff Curve</span>
-      </div>
-    </div>
-    <div class="chart-modal-body" style="position:relative;overflow:hidden;">
-      <canvas id="strat-payoff-canvas-modal" role="img" aria-label="Expanded strategy profit and loss payoff in Indian rupees by underlying price" style="width:100%;height:100%;display:block;" height="520" data-h="520">Strategy payoff values are available in the strategy summary.</canvas>
-    </div>
-  </div>
-</div>
-
-<!-- ── SIMULATOR GEX CHART EXPAND MODAL (same-screen, no new window) ──
-     Same treatment as the Strategy Payoff expand modal just above:
-     enlarged view of the Institutional F&O Simulator's Net GEX Profile
-     canvas, opened by clicking the chart itself (openSimGexModal()).
-     #sim-gex-canvas-modal is painted by simRenderGEXChart()'s
-     _drawGexOnCanvas in the same pass as the inline card's canvas, and
-     #sim-annot-modal is its matching hover-tooltip target (mirrors
-     #sim-annot next to the inline canvas). -->
-<div id="sim-gex-modal" class="oc-modal" onclick="if(event.target===this) closeSimGexModal()">
-  <div class="oc-modal-panel">
-    <div class="oc-modal-bar">
-      <div class="oc-modal-id">
-        <button id="sim-gex-modal-close" class="oc-modal-back" onclick="closeSimGexModal()" title="Back to dashboard">←</button>
-        <span class="oc-modal-title">🏦 Net GEX Profile ($B) &#8593;</span>
-      </div>
-    </div>
-    <div class="chart-modal-body" style="position:relative;">
-      <canvas id="sim-gex-canvas-modal" role="img" aria-label="Expanded scenario-adjusted net gamma exposure by strike" height="480" data-h="480" style="width:100%;display:block;">Scenario gamma values are available in the surrounding scenario analysis.</canvas>
-      <div class="sim-annot" id="sim-annot-modal"></div>
-    </div>
   </div>
 </div>
 
@@ -730,6 +698,15 @@
             title="Greeks / GEX — per-strike Greeks and Net GEX table"
             aria-label="Greeks and GEX">
       <span aria-hidden="true">Δ</span><strong>Greeks GEX</strong>
+    </button>
+
+    <button type="button"
+            class="sec-btn primary-nav-btn"
+            id="rail-modals-btn"
+            onclick="openModalsHubModal()"
+            title="Modals — browse and open any modal view"
+            aria-label="Modals">
+      <span aria-hidden="true">⊞</span><strong>Modals</strong>
     </button>
 
     <button type="button"
@@ -1090,4 +1067,54 @@
 <script src="equity-stock-view.js"></script>
 <script src="technical-analysis-view.js"></script>
 <script src="equity-financials-view.js"></script>
+<div id="modals-hub-modal" class="oc-modal" onclick="if(event.target===this) closeModalsHubModal()">
+  <div class="oc-modal-panel">
+    <div class="oc-modal-bar">
+      <div class="oc-modal-id">
+        <button id="modals-hub-modal-close" class="oc-modal-back" onclick="closeModalsHubModal()" title="Back to dashboard">←</button>
+        <span class="oc-modal-title">⊞ All Modals</span>
+      </div>
+      <span class="modals-hub-hint">Select any view to open</span>
+    </div>
+    <div class="modals-hub-body">
+      <section class="modals-hub-group">
+        <h3>Option Chain &amp; Flow</h3>
+        <div class="modals-hub-grid">
+          <button type="button" class="modals-hub-card" onclick="openFromModalsHub('openOptionChainModal')"><span class="mh-ic" aria-hidden="true">⛓</span><strong>Option Chain</strong><small>Full strike matrix with OI, ΔOI, IV, Volume, Depth &amp; signals</small></button>
+          <button type="button" class="modals-hub-card" onclick="openFromModalsHub('openOIDashboardModal')"><span class="mh-ic" aria-hidden="true">📊</span><strong>OI Flow</strong><small>Strike-by-strike OI and intraday change-in-OI butterfly flow</small></button>
+          <button type="button" class="modals-hub-card" onclick="openFromModalsHub('openVolOiVelocityModal')"><span class="mh-ic" aria-hidden="true">⚡</span><strong>Vol / OI Velocity</strong><small>5m / 15m / 30m buildup velocity and unusual volume spikes</small></button>
+          <button type="button" class="modals-hub-card" onclick="openFromModalsHub('openCommodityPricesModal')"><span class="mh-ic" aria-hidden="true">◈</span><strong>Commodity Prices</strong><small>Live MCX commodity quotes and futures comparison</small></button>
+        </div>
+      </section>
+
+      <section class="modals-hub-group">
+        <h3>Volatility &amp; Greeks</h3>
+        <div class="modals-hub-grid">
+          <button type="button" class="modals-hub-card" onclick="openFromModalsHub('openGreeksModal')"><span class="mh-ic" aria-hidden="true">Δ</span><strong>Greeks &amp; Net GEX</strong><small>Cockpit with KPI ribbon, exposure profile, What-If sliders &amp; strike table</small></button>
+          <button type="button" class="modals-hub-card" onclick="openFromModalsHub('openIvSurfaceModal')"><span class="mh-ic" aria-hidden="true">📉</span><strong>IV Surface</strong><small>IV smile (±EM &amp; 25Δ wings), term structure curve &amp; strike skew table</small></button>
+          <button type="button" class="modals-hub-card" onclick="openFromModalsHub('openGreeksChartModal')"><span class="mh-ic" aria-hidden="true">◎</span><strong>Greeks by Moneyness</strong><small>Delta, Gamma, Theta &amp; Vega curves across ITM / ATM / OTM</small></button>
+        </div>
+      </section>
+
+      <section class="modals-hub-group">
+        <h3>Institutional &amp; Participants</h3>
+        <div class="modals-hub-grid">
+          <button type="button" class="modals-hub-card" onclick="openFromModalsHub('openInstitutionalStrikeReportModal')"><span class="mh-ic" aria-hidden="true">🏛</span><strong>Institutional Activity Report</strong><small>Qualified high-conviction strikes ranked by footprint &amp; OI</small></button>
+          <button type="button" class="modals-hub-card" onclick="openFromModalsHub('openFiiDiiModal')"><span class="mh-ic" aria-hidden="true">🏦</span><strong>FII / DII / Pro / Retail Participant OI</strong><small>30D FII/DII cash flow, L/S ratio gauge, sector heatmap &amp; OI table</small></button>
+        </div>
+      </section>
+
+      <section class="modals-hub-group">
+        <h3>Strategy, Simulation &amp; Charts</h3>
+        <div class="modals-hub-grid">
+          <button type="button" class="modals-hub-card" onclick="openFromModalsHub('openSimulatorFocusModal')"><span class="mh-ic" aria-hidden="true">🎛</span><strong>Institutional Simulator</strong><small>Scenario controls for Spot, IV, Velocity &amp; Dealer Bias</small></button>
+          <button type="button" class="modals-hub-card" onclick="openFromModalsHub('openStratPayoffModal')"><span class="mh-ic" aria-hidden="true">⟋</span><strong>Strategy Payoff</strong><small>Multi-leg strategy selector, metrics &amp; expiry payoff</small></button>
+          <button type="button" class="modals-hub-card" onclick="openFromModalsHub('openPriceChartModal')"><span class="mh-ic" aria-hidden="true">📈</span><strong>Price Chart</strong><small>Interactive underlying chart with OI wall, Max Pain &amp; γ Flip levels</small></button>
+          <button type="button" class="modals-hub-card" onclick="openFromModalsHub('openSignalHistoryModal')"><span class="mh-ic" aria-hidden="true">◷</span><strong>Signal History</strong><small>Chronological log of decision engine &amp; breakout alerts</small></button>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
 </body></html>

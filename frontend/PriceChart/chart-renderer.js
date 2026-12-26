@@ -246,6 +246,9 @@ class ChartRenderer {
     ctx.beginPath();
     ctx.rect(PAD.l, PAD.t, PW, priceH);
     ctx.clip();
+    if (options && Array.isArray(options.gexProfile) && options.gexProfile.length) {
+      this._drawGexProfile(ctx, PAD, PW, priceH, yScale, y0, y1, options.gexProfile, isCompact);
+    }
     if (settings.type === 'candle') {
       this._drawCandles(ctx, series, xScale, yScale, C, rangeConfig, vSpan, PW);
     } else {
@@ -258,6 +261,48 @@ class ChartRenderer {
       vWindowStart, vSpan, span: zoomState.windowEnd - zoomState.windowStart,
       y0, y1, C, compact: isCompact,
     };
+  }
+
+  _drawGexProfile(ctx, PAD, PW, priceH, yScale, y0, y1, gexProfile, isCompact) {
+    if (!Array.isArray(gexProfile) || !gexProfile.length || PW < 120 || priceH < 40) return;
+    const rows = [];
+    for (let i = 0; i < gexProfile.length; i++) {
+      const g = gexProfile[i];
+      if (!g) continue;
+      const strike = Number(g.strike);
+      const netGex = Number(g.netGEX);
+      if (!Number.isFinite(strike) || !Number.isFinite(netGex) || netGex === 0) continue;
+      if (strike < y0 || strike > y1) continue;
+      rows.push({ strike, netGex, y: yScale(strike) });
+    }
+    if (!rows.length) return;
+    rows.sort((a, b) => a.strike - b.strike);
+    const maxAbs = Math.max(...rows.map((r) => Math.abs(r.netGex)));
+    if (!(maxAbs > 0)) return;
+    const maxBarW = Math.min(PW * 0.22, isCompact ? 54 : 92);
+    let minGapPx = Infinity;
+    for (let i = 1; i < rows.length; i++) {
+      const gap = Math.abs(rows[i].y - rows[i - 1].y);
+      if (gap > 0.5 && gap < minGapPx) minGapPx = gap;
+    }
+    const barH = Number.isFinite(minGapPx)
+      ? Math.max(2, Math.min(isCompact ? 9 : 13, minGapPx * 0.62))
+      : (isCompact ? 5 : 8);
+    const rightX = PAD.l + PW;
+    ctx.save();
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (r.y + barH / 2 < PAD.t || r.y - barH / 2 > PAD.t + priceH) continue;
+      const w = Math.max(2, (Math.abs(r.netGex) / maxAbs) * maxBarW);
+      const x = rightX - w;
+      const y = r.y - barH / 2;
+      const pos = r.netGex > 0;
+      ctx.fillStyle = pos ? 'rgba(38, 166, 154, 0.20)' : 'rgba(239, 83, 80, 0.20)';
+      ctx.fillRect(x, y, w, barH);
+      ctx.fillStyle = pos ? 'rgba(38, 166, 154, 0.58)' : 'rgba(239, 83, 80, 0.58)';
+      ctx.fillRect(x, y, 1.5, barH);
+    }
+    ctx.restore();
   }
 
   _drawVolume(ctx, series, xScale, PAD, PW, PH, priceH, rangeConfig, vSpan) {

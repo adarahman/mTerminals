@@ -291,6 +291,9 @@ def detect_coi_breakout(
         "direction": "NEUTRAL",
         "ceDelta15m": 0.0,
         "peDelta15m": 0.0,
+        "ceLtpChg15mPct": None,
+        "peLtpChg15mPct": None,
+        "premiumConfirmed": None,
         "vwapSide": None,
         "vwapConfirmed": None,
         "detail": "15m COI history unavailable",
@@ -314,6 +317,37 @@ def detect_coi_breakout(
     ce_doi = float(near["ceDOI"].sum())
     pe_doi = float(near["peDOI"].sum())
 
+    def _avg_premium_chg(col: str, weight_col: str) -> float | None:
+        if col not in near.columns:
+            return None
+        pairs = []
+        for row in near.to_dict("records"):
+            raw = row.get(col)
+            if raw is None:
+                continue
+            try:
+                val = float(raw)
+            except (TypeError, ValueError):
+                continue
+            if not (val == val):  # NaN check
+                continue
+            w = 1.0
+            if weight_col in near.columns:
+                try:
+                    wv = float(row.get(weight_col) or 0.0)
+                    if wv > 0:
+                        w = wv
+                except (TypeError, ValueError):
+                    pass
+            pairs.append((val, w))
+        if not pairs:
+            return None
+        total_w = sum(w for _, w in pairs)
+        return round(sum(v * w for v, w in pairs) / total_w, 3) if total_w > 0 else None
+
+    ce_ltp_chg = _avg_premium_chg("ceLTPChangePct", "ceNow")
+    pe_ltp_chg = _avg_premium_chg("peLTPChangePct", "peNow")
+
     vwap_side = None
     if fut_ltp and fut_vwap and fut_ltp > 0 and fut_vwap > 0:
         if fut_ltp > fut_vwap:
@@ -328,26 +362,37 @@ def detect_coi_breakout(
     state = "NEUTRAL"
     direction = "NEUTRAL"
     vwap_confirmed: bool | None = None
+    premium_confirmed: bool | None = None
     detail = "No 15m COI short-covering divergence near ATM"
 
     if ce_doi < 0 < pe_doi and move_pct >= 0.05:
         vwap_confirmed = (vwap_side == "ABOVE") if vwap_side is not None else None
-        if vwap_side in (None, "ABOVE"):
+        premium_confirmed = (ce_ltp_chg > 0) if ce_ltp_chg is not None else None
+        if vwap_side in (None, "ABOVE") and premium_confirmed in (None, True):
             state = "BULLISH_COI_BREAKOUT"
             direction = "UP"
+            prem_note = f" · CE LTP {ce_ltp_chg:+.2f}%" if ce_ltp_chg is not None else ""
             detail = (
                 f"15m CE unwinding ({ce_doi:,.0f}) + PE build ({pe_doi:+,.0f})"
                 + (" above VWAP" if vwap_side == "ABOVE" else "")
+                + prem_note
             )
+        elif premium_confirmed is False:
+            detail = f"15m CE unwinding with non-rising premium ({ce_ltp_chg:+.2f}%) — long unwinding, not short covering"
     elif pe_doi < 0 < ce_doi and move_pct <= -0.05:
         vwap_confirmed = (vwap_side == "BELOW") if vwap_side is not None else None
-        if vwap_side in (None, "BELOW"):
+        premium_confirmed = (pe_ltp_chg > 0) if pe_ltp_chg is not None else None
+        if vwap_side in (None, "BELOW") and premium_confirmed in (None, True):
             state = "BEARISH_COI_BREAKOUT"
             direction = "DOWN"
+            prem_note = f" · PE LTP {pe_ltp_chg:+.2f}%" if pe_ltp_chg is not None else ""
             detail = (
                 f"15m PE unwinding ({pe_doi:,.0f}) + CE build ({ce_doi:+,.0f})"
                 + (" below VWAP" if vwap_side == "BELOW" else "")
+                + prem_note
             )
+        elif premium_confirmed is False:
+            detail = f"15m PE unwinding with non-rising premium ({pe_ltp_chg:+.2f}%) — long unwinding, not short covering"
 
     return {
         "available": True,
@@ -356,6 +401,9 @@ def detect_coi_breakout(
         "direction": direction,
         "ceDelta15m": round(ce_doi, 2),
         "peDelta15m": round(pe_doi, 2),
+        "ceLtpChg15mPct": ce_ltp_chg,
+        "peLtpChg15mPct": pe_ltp_chg,
+        "premiumConfirmed": premium_confirmed,
         "vwapSide": vwap_side,
         "vwapConfirmed": vwap_confirmed,
         "detail": detail,

@@ -170,6 +170,13 @@ def build_market_runtime(
         eod_trigger_time=eod_trigger_time,
         schedule_eod_jobs=operations.schedule_eod_jobs,
     )
+    selection_key = lambda: (
+        f"{runtime_state.MARKET_SELECTION.data_source}|"
+        f"{runtime_state.MARKET_SELECTION.symbol}|"
+        f"{runtime_state.MARKET_SELECTION.expiry}|"
+        f"{runtime_state.MARKET_SELECTION.price_source}|"
+        f"{runtime_state.MARKET_SELECTION.futures_expiry}"
+    )
     pipeline = MarketPipelineService(
         run_pipeline=run_pipeline,
         publish_status=operations.publish_pipeline_status,
@@ -180,13 +187,7 @@ def build_market_runtime(
         # Discard a completed pass if the user changed market selection
         # while it was running. Provider-only checks allowed an old-symbol
         # full snapshot to publish after the UI had begun switching.
-        source_key=lambda: (
-            f"{runtime_state.MARKET_SELECTION.data_source}|"
-            f"{runtime_state.MARKET_SELECTION.symbol}|"
-            f"{runtime_state.MARKET_SELECTION.expiry}|"
-            f"{runtime_state.MARKET_SELECTION.price_source}|"
-            f"{runtime_state.MARKET_SELECTION.futures_expiry}"
-        ),
+        source_key=selection_key,
     )
     oi_baselines = OiBaselineSynchronizer(aggregators=aggregators.active)
     publisher = CanonicalPayloadPublisher(
@@ -243,6 +244,7 @@ def build_market_runtime(
         has_pending_orders=lambda: paper_engine.has_pending_limit_orders,
         pace=pacer.wait,
         wait_until_running=runtime_state.MARKET_CYCLE_RESUME_EVENT.wait,
+        selection_key=selection_key,
     )
     runtime_state.CANONICAL_PAYLOAD_PUBLISHER = publisher
     runtime_state.MARKET_TICK_PACER = pacer

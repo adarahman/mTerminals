@@ -389,7 +389,7 @@ ChainView.prototype._rerenderChainPanels = function() {
       </tr>
       ${g.cDelta!=null?`<tr id="grk-row-${sk}" class="grk-row" style="display:none;">
         <td colspan="12" style="text-align:left;padding:2px 8px;white-space:nowrap;font-size:10px;line-height:1.2;color:var(--txt3);">
-          <span style="display:inline-block;">CΔ <strong style="color:var(--blue);">${fmtN(g.cDelta,3)}</strong> &nbsp;Γ×10⁴ <strong style="color:var(--amber);">${fmtN(g.cGamma,3)}</strong> &nbsp;Θ <strong style="color:var(--red);">${fmtN(g.cTheta,2)}</strong> &nbsp;Vega <strong style="color:var(--blue);">${fmtN(g.cVega,2)}</strong></span>
+          <span style="display:inline-block;">CΔ <strong style="color:var(--blue);">${fmtN(g.cDelta,3)}</strong> &nbsp;Γ×10⁴ <strong style="color:var(--amber);">${fmtN(g.cGamma!=null&&Number.isFinite(Number(g.cGamma))?Number(g.cGamma)*1e4:null,2)}</strong> &nbsp;Θ <strong style="color:var(--red);">${fmtN(g.cTheta,2)}</strong> &nbsp;Vega <strong style="color:var(--blue);">${fmtN(g.cVega,2)}</strong></span>
           <span style="display:inline-block;margin-left:10px;">GEX <strong style="color:${sClr(g.netGEX||0)};">${fmtN(g.netGEX,3)}B</strong></span>
           <span style="display:inline-block;margin-left:12px;">CE IV <strong style="color:var(--red);">${fmtN(r.ceIV,2)}%</strong> &nbsp;PE IV <strong style="color:var(--green);">${fmtN(r.peIV,2)}%</strong></span>
           <span style="display:inline-block;margin-left:10px;">PΔ <strong style="color:var(--red);">${fmtN(g.pDelta,3)}</strong></span>
@@ -619,7 +619,6 @@ ChainView.prototype._rerenderChainPanels = function() {
   const simActive = Boolean(
     document.getElementById('strategy-simulator-card')?.open
     || isModalOpen('simulator-focus-modal')
-    || isModalOpen('sim-gex-modal')
   );
   const voiSummaryEl = document.getElementById('oi-flow-block-summary');
   const voiSummaryVisible = Boolean(voiSummaryEl && !voiSummaryEl.closest?.('[hidden]'));

@@ -2149,6 +2149,20 @@ class PriceChartEngine {
       maxT: dataMaxT,
       livePrice: chartLivePrice,
     };
+    const wsState = (typeof window !== 'undefined' && window.AppState && window.AppState.wsState) || null;
+    const activeGexProfile = (
+      activeOiLevels
+      && wsState
+      && Array.isArray(wsState.greeks)
+      && wsState.greeks.length
+      && String(wsState.symbol || '').toUpperCase() === String(chartContext.symbol || '').toUpperCase()
+    ) ? wsState.greeks : null;
+    const renderOptions = (includeLevels || activeGexProfile)
+      ? {
+          ...(includeLevels ? { includeLevels } : {}),
+          ...(activeGexProfile ? { gexProfile: activeGexProfile } : {}),
+        }
+      : undefined;
     const renderResult = this.chartRenderer.render(
       canvas,
       series,
@@ -2157,7 +2171,7 @@ class PriceChartEngine {
       cfg,
       zoomState,
       dataBounds,
-      includeLevels ? { includeLevels } : undefined,
+      renderOptions,
     );
     const activeXScale = (renderResult && renderResult.xScale) || xScale;
     this._lastRenderedSeries = series;

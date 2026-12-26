@@ -132,13 +132,7 @@ class StrategyView {
       </div>`);
   }
   // ── CANVAS DRAW ──
-  // Draws the identical payoff curve onto whichever canvas id is passed in
-  // — factored out so the same computed xs/ys/breakevens/metrics above can
-  // be painted onto both the inline card canvas (#strat-payoff-canvas) and
-  // the expand-modal's canvas (#strat-payoff-canvas-modal, only present in
-  // the DOM while the modal is open) without duplicating the drawing math.
-  // Called in a loop just below; any canvas id that isn't currently in the
-  // DOM (e.g. the modal canvas when the modal is closed) is a no-op.
+  // Draws the payoff curve onto the passed canvas id (#strat-payoff-canvas).
   const _drawPayoffOnCanvas = (canvasId) => {
   const canvas = document.getElementById(canvasId);
   if(!canvas) return;
@@ -281,13 +275,7 @@ class StrategyView {
   });
   }; // <-- close _drawPayoffOnCanvas()
 
-  // Paint the inline card canvas always; paint the modal's canvas too, but
-  // only when it's actually in the DOM (the modal markup uses the same
-  // id whether open or closed — no need to check .open, since drawing
-  // onto a hidden canvas is harmless and keeps it current for the moment
-  // the person opens it).
   _drawPayoffOnCanvas('strat-payoff-canvas');
-  _drawPayoffOnCanvas('strat-payoff-canvas-modal');
 
   // ── LEG PILLS ──
   const legsEl = document.getElementById('strat-legs-row');

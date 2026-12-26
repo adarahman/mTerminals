@@ -140,7 +140,7 @@ function buildStrikeDetailLegViewModel(leg, g, side, hasGreeks, maxOI) {
     askStr: leg.ask != null ? fmtN(leg.ask, 2) + (leg.askQty ? ' ×' + fmt(leg.askQty) : '') : '—',
     hasGreeks,
     deltaText: fmtN(delta, 3),
-    gammaText: fmtN(gamma, 3),
+    gammaText: gamma != null && Number.isFinite(Number(gamma)) ? fmtN(Number(gamma) * 1e4, 2) : '—',
     thetaText: fmtN(theta, 2),
     vegaText: fmtN(vega, 2),
     signalLabel: leg.signal || '—',
@@ -186,8 +186,8 @@ function buildStrikeDetailViewModel(r, g, maxOI) {
 
     netGEXColor:
       (g.netGEX || 0)>=0
-      ? 'var(--ce)'
-      : 'var(--pe)',
+      ? 'var(--pos)'
+      : 'var(--neg)',
 
 
     // NEW FINAL INSTITUTIONAL VIEW
@@ -201,24 +201,21 @@ function buildInstitutionalView(r, g) {
   const ceOI = r.ce?.oi || 0;
   const peOI = r.pe?.oi || 0;
 
-  const ceChg = r.ce?.oiChange || 0;
-  const peChg = r.pe?.oiChange || 0;
-
   const ceSignal = (r.ce?.signal || '').toLowerCase();
   const peSignal = (r.pe?.signal || '').toLowerCase();
 
   let score = 0;
   let reasons = [];
 
-  // OI dominance
-  if (ceOI > peOI) {
+  // OI dominance (option seller's perspective: heavy PE OI = support, heavy CE OI = resistance)
+  if (peOI > ceOI) {
     score += 1;
-    reasons.push('CE OI dominance');
+    reasons.push('PE OI dominance');
   }
 
-  if (peOI > ceOI) {
+  if (ceOI > peOI) {
     score -= 1;
-    reasons.push('PE OI dominance');
+    reasons.push('CE OI dominance');
   }
 
 

@@ -41,49 +41,54 @@ const GEX_FLIP_EPS = 1e-6;
 // not the one that actually matters for dealer positioning: the crossing
 // nearest current price. Without refPrice this still returns the first
 // crossing found, same as before.
+// Canonical Gamma Flip (matches backend oi/chain_metrics.py:_summarize_gex):
+// - Sort ascending by strike and skip near-zero wing strikes (|netGEX| < GEX_FLIP_EPS)
+//   so a 0 -> -eps transition at a deep-OTM put never triggers a fake flip.
+// - Accumulate netGEX across active strikes and linearly interpolate every
+//   true cumulative zero crossing.
+// - Select the crossing nearest `refPrice` (spot/ATM) when provided.
 function findGammaFlipStrike(arr, refPrice){
   if (!arr || arr.length < 2) return null;
 
+  const active = arr
+    .filter((g) => g && Number.isFinite(Number(g.strike)) && Math.abs(Number(g.netGEX || 0)) >= GEX_FLIP_EPS)
+    .slice()
+    .sort((a, b) => Number(a.strike) - Number(b.strike));
+  if (active.length < 2) return null;
+
   const crossings = [];
+  let cum = 0;
+  let prevStrike = null;
+  let prevCum = null;
 
-  for(let i=0;i<arr.length-1;i++){
-
-    const g1 = arr[i];
-    const g2 = arr[i+1];
-
-    const v1 = g1.netGEX || 0;
-    const v2 = g2.netGEX || 0;
-
-    if(Math.abs(v1) < GEX_FLIP_EPS){
-      crossings.push({ strike: g1.strike, netGEX: 0, between: false });
-      continue;
-    }
-
-    if(v1 * v2 < 0){
-
-      // Linear interpolation
-      const ratio = Math.abs(v1) / (Math.abs(v1)+Math.abs(v2));
-
-      const flipStrike =
-        g1.strike +
-        ratio * (g2.strike - g1.strike);
-
+  for (let i = 0; i < active.length; i++) {
+    const k = Number(active[i].strike);
+    const v = Number(active[i].netGEX || 0);
+    cum += v;
+    if (Math.abs(cum) < GEX_FLIP_EPS) continue;
+    if (prevStrike != null && prevCum != null && prevCum * cum < 0) {
+      const ratio = Math.abs(prevCum) / (Math.abs(prevCum) + Math.abs(cum));
       crossings.push({
-        strike: flipStrike,
-        netGEX:0,
-        between:true
+        strike: prevStrike + ratio * (k - prevStrike),
+        netGEX: 0,
+        between: true,
       });
     }
+    prevStrike = k;
+    prevCum = cum;
   }
 
   if (!crossings.length) return null;
-  if (refPrice == null) return crossings[0]; // old behavior when no reference given
+  if (refPrice == null || !Number.isFinite(Number(refPrice)) || Number(refPrice) <= 0) {
+    return crossings[0];
+  }
 
+  const ref = Number(refPrice);
   let best = crossings[0];
-  let bestDist = Math.abs(best.strike - refPrice);
-  for (let i = 1; i < crossings.length; i++){
-    const d = Math.abs(crossings[i].strike - refPrice);
-    if (d < bestDist){ bestDist = d; best = crossings[i]; }
+  let bestDist = Math.abs(best.strike - ref);
+  for (let i = 1; i < crossings.length; i++) {
+    const d = Math.abs(crossings[i].strike - ref);
+    if (d < bestDist) { bestDist = d; best = crossings[i]; }
   }
   return best;
 }
@@ -157,7 +162,8 @@ function spClass(s){
   s=s.toLowerCase();
   if(s.includes('long build')||s.includes('buying')||s.includes('lb'))return'sp-lb';
   if(s.includes('short cover')||s.includes('covering')||s.includes('sc'))return'sp-sc';
-  if(s.includes('short build')||s.includes('writing')||s.includes('unwind')||s.includes('sb'))return'sp-sb';
+  if(s.includes('unwind'))return'sp-lu';
+  if(s.includes('short build')||s.includes('writing')||s.includes('sb'))return'sp-sb';
   return'sp-n';
 }
 
@@ -211,7 +217,7 @@ function biasCls(b){
   return'badge-neutral';
 }
 
-function pcrCls(p){return p>1.3?'badge-bull':p<0.8?'badge-bear':'badge-neutral';}
+function pcrCls(p){return p>=1.2?'badge-bull':p<=0.8?'badge-bear':'badge-neutral';}
 
 // Parses "DD-MMM-YYYY" (e.g. "07-AUG-2026") into a sortable timestamp.
 // Falls back to Date.parse for any other format, and to +Infinity (sorts

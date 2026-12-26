@@ -265,8 +265,8 @@
    the dashboard's CE/PE convention everywhere else (chain table, OI
    Butterfly Bars, etc). */
 
-.sdt-report-body{display:flex!important;flex:1 1 auto;min-height:0;flex-direction:column;align-items:stretch;gap:0;padding:16px!important;overflow:auto;}
-.sdt-report-overview{display:grid;gap:14px;margin-bottom:14px;padding:16px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--bg-1);}
+.sdt-report-body{display:flex!important;flex:1 1 auto;min-height:0;flex-direction:column;align-items:stretch;gap:0;padding:16px 16px 24px!important;overflow:auto;overscroll-behavior:contain;}
+.sdt-report-overview{display:grid;flex:0 0 auto;gap:14px;margin-bottom:14px;padding:16px;border:1px solid var(--border);border-radius:var(--radius-md);background:var(--bg-1);}
 .sdt-report-intro{display:flex;align-items:center;justify-content:space-between;gap:16px;}
 .sdt-report-kicker{display:block;color:var(--text-tertiary);font-size:var(--fs-2xs);font-weight:700;letter-spacing:.08em;text-transform:uppercase;}
 .sdt-report-intro h2,.sdt-table-titlebar h2{margin:4px 0 2px;color:var(--text-primary);font-size:var(--fs-lg);font-weight:700;}
@@ -285,8 +285,8 @@
 .sdt-qualification-note{display:flex;align-items:center;gap:8px 16px;flex-wrap:wrap;padding-top:12px;border-top:1px solid var(--border);color:var(--text-tertiary);font-size:var(--fs-xs);line-height:1.4;}
 .sdt-qualification-note strong{margin-right:2px;color:var(--text-secondary);font-size:var(--fs-2xs);letter-spacing:.06em;text-transform:uppercase;}
 .sdt-qualification-note b{color:var(--text-primary);font-weight:650;}
-.sdt-table-titlebar{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;padding:2px 2px 0;margin:0 0 8px;}
-.sdt-table-wrap{width:100%;margin:0;}
+.sdt-table-titlebar{display:flex;flex:0 0 auto;align-items:flex-end;justify-content:space-between;gap:12px;padding:2px 2px 0;margin:0 0 8px;}
+.sdt-table-wrap{width:100%;margin:0;flex:0 0 auto;overflow-x:auto;overflow-y:visible;}
 .sdt-table-titlebar>span{padding-bottom:3px;color:var(--text-tertiary);font-size:var(--fs-xs);}
 
 .sdt-head{display:grid;align-items:start;column-gap:10px;padding: var(--space-3) var(--space-4);border-bottom:1px solid var(--border);background:var(--bg1);}
