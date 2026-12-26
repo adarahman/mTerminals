@@ -2,6 +2,55 @@
 
 ## Unreleased
 
+### Quantitative, Microstructure, Frontier & Bedrock Option-Chain Layers
+
+- **Quick-Win Signals (`oi.quant_signals`, `8c3e609`):** Added India VIX vs.
+  ATM straddle pricing (`vixStraddle`), round-number anchoring
+  (`roundNumberAnchors`), expiry-day 0DTE final-hour STT trap & deep-ITM
+  unwinding detector (`expirySttRisk`), and margin-call cascade signature
+  (`marginCascade`).
+- **Breeden-Litzenberger RND (`oi.rnd`, `2f140c7`):** Added smoothed implied
+  risk-neutral PDF extraction, skewness, excess kurtosis, tail-fatness,
+  bimodality detection, `P(>Spot)`, percentiles, and an inline SVG PDF chart in
+  the IV Surface modal.
+- **Live WS Depth & Microstructure (`tick_aggregator.py`, `oi.microstructure`, `b57c63e`):**
+  Forwarded normalized bid/ask/total depth on WS deltas, added
+  snapshot-approximated quote-rule/tick-rule aggressive volume, and added
+  chain-wide book imbalance and spread-widening summary.
+- **Dispersion & Microstructure Heuristics (`oi.dispersion`, `application.dispersion_cache`, `acfe9ea`):**
+  Added index-vs-heavyweight IV dispersion with non-blocking 120s constituent
+  refresh, implied correlation proxy, heuristic flush-window COB cluster
+  detection (`cobPrints`), one-sided liquidity-pull detection, and quote-churn
+  rate tracking.
+- **Decision Engine Advisory Wiring & Delta Buffer (`314e406`, `78888a9`):**
+  Retained rolling recent `cobPrints` (max 10) in `market-store.js` and added
+  non-mutating advisory `ActiveSignals` for STT trap, margin cascade, bimodal
+  RND, liquidity pull, VIX-straddle divergence, dispersion pin, high VPIN, PCA
+  regime shift, margin-relief wings, var-swap strip, and static arbitrage.
+- **Currency Top-Bar Layout Fix (`95fc706`):** Fixed `.currency-topbar`
+  flex/wrapping rules, populated `#expirySelect` on currency chain refresh,
+  removed duplicate caret icon, and enabled wrapping on `.gv-hub .metric-strip`.
+- **MCX Commodity Black-76 Parity (`fc6dbcc`, `6e0b512`, `6eafcb4`, `89185f1`):**
+  Wired RND (exact Black-76 with `q = r`), microstructure (including full depth
+  quantities), round-number anchoring, 3rd-order Greeks, SVI fit, var-swap
+  strip, rough-vol Hurst proxy, margin-relief wings, and tick friction scan into
+  `commodity_chain_analytics.py` and `commodity-prices.js`.
+- **Frontier Surface Modeling (`6e0b512`, `f6cadde`, `6eafcb4`, `fb2d864`):**
+  Added closed-form `Speed`/`Zomma`/`Color`/`Vomma`/`Ultima` Greeks in
+  `oi.pricing` + `oi.higher_order_greeks`, static butterfly/calendar arbitrage
+  scan, `StickyRegimeTracker`, 4-leg box-spread implied rate
+  (`oi.surface_checks`), Gatheral SVI calibration + `1/K²` var-swap strip
+  (`oi.svi`), and rolling SVD/PCA surface factors (`oi.surface_pca`).
+- **Bedrock Proxies & AF Helper (`89185f1`, `78888a9`):** Added
+  `oi.bedrock_metrics` covering rough-vol skew power-law Hurst proxy,
+  snapshot-approximated VPIN & Kyle's Lambda, SPAN margin-relief tail-wing
+  detector, `₹0.05` tick-friction scan, and NSE corporate-action Adjustment
+  Factor helper.
+- **Meta Hypothesis, Progressive Disclosure & Rate Config (`05a8b78`):** Added
+  `oi.meta_summary` (Primary Hypothesis + Goodhart `crowdedTrap` flag),
+  collapsed-by-default **Advanced Quant Lab** drawer in `volatility-view.js`,
+  and `RISK_FREE_RATE` env override in `oi.pricing`.
+
 ### Advanced Option Chain Analytics
 
 - **Synthetic Futures & Put-Call Parity:** Added

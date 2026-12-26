@@ -13,6 +13,16 @@
 | Theta | INR decay per day per lot in aggregate ATM displays |
 | Vega | INR change per volatility point per lot in aggregate ATM displays |
 | IV | annualized volatility in percentage points |
+| Speed | `dGamma / dSpot` (closed-form in `oi.pricing.bs_speed`) |
+| Zomma | `dGamma / dVol` (closed-form in `oi.pricing.bs_zomma`) |
+| Color | `dGamma / dT` per calendar day (closed-form in `oi.pricing.bs_color`) |
+| Vomma | `dVega / dVol` (closed-form in `oi.pricing.bs_vomma`) |
+| Ultima | `dVomma / dVol` (closed-form in `oi.pricing.bs_ultima`) |
+
+`ANNUAL_RISK_FREE_RATE` defaults to `0.07` and can be overridden via the
+`RISK_FREE_RATE` environment variable (decimal or percentage within `[0, 30%]`).
+All higher-order Greeks support arbitrary dividend yield `q` (including MCX
+Black-76 with `q = r`) and are summarized in `oi.higher_order_greeks`.
 
 Every set belongs to a symbol, expiry, strike, option side, observation time and
 source. Broker-supplied Greeks remain broker-supplied after parsing. Canonical
