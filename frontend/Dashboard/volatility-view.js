@@ -174,8 +174,95 @@ function _volIvRankHtml(d) {
       </div>
     </details>` : '';
 
+  // ── 10-Second Decision Matrix (pure presentation over existing fields) ──
+  const tenSecHtml = (() => {
+    const chainRows = Array.isArray(safeD.chain) ? safeD.chain : [];
+    const atmNum = hasNum(safeD.atm) ? Number(safeD.atm) : null;
+    const spotNum = hasNum(safeD.spot) ? Number(safeD.spot) : null;
+    let ceAtmDoi = null, peAtmDoi = null;
+    if (chainRows.length && atmNum != null) {
+      const sorted = chainRows.filter((r) => r && hasNum(r.strike)).sort((a, b) => Number(a.strike) - Number(b.strike));
+      const atmIdx = sorted.reduce((best, r, i) => (
+        Math.abs(Number(r.strike) - atmNum) < Math.abs(Number(sorted[best].strike) - atmNum) ? i : best
+      ), 0);
+      const band = sorted.slice(Math.max(0, atmIdx - 2), atmIdx + 3);
+      if (band.length) {
+        ceAtmDoi = band.reduce((s, r) => s + (hasNum(r.ceChgOI) ? Number(r.ceChgOI) : 0), 0);
+        peAtmDoi = band.reduce((s, r) => s + (hasNum(r.peChgOI) ? Number(r.peChgOI) : 0), 0);
+      }
+    }
+    const doiDiff = (ceAtmDoi != null && peAtmDoi != null) ? peAtmDoi - ceAtmDoi : null;
+    const doiTotalAbs = (ceAtmDoi != null && peAtmDoi != null) ? Math.abs(ceAtmDoi) + Math.abs(peAtmDoi) : 0;
+    const doiBalanced = doiDiff != null && doiTotalAbs > 0 ? Math.abs(doiDiff) / doiTotalAbs < 0.25 : false;
+    const doiUnwinding = (ceAtmDoi != null && ceAtmDoi < 0) || (peAtmDoi != null && peAtmDoi < 0);
+    const doiAdding = (ceAtmDoi != null && ceAtmDoi > 0) || (peAtmDoi != null && peAtmDoi > 0);
+    const doiLabel = ceAtmDoi == null ? '—' : `CE ${ceAtmDoi >= 0 ? '+' : '−'}${fmtK(Math.abs(ceAtmDoi))} / PE ${peAtmDoi >= 0 ? '+' : '−'}${fmtK(Math.abs(peAtmDoi))}`;
+
+    const ipc = safeD.ivPremiumContext && safeD.ivPremiumContext.available ? safeD.ivPremiumContext : null;
+    const ceIvChg = ipc && ipc.ce && hasNum(ipc.ce.ivChange) ? Number(ipc.ce.ivChange) : null;
+    const peIvChg = ipc && ipc.pe && hasNum(ipc.pe.ivChange) ? Number(ipc.pe.ivChange) : null;
+    const ivDirNum = ceIvChg != null && peIvChg != null ? (ceIvChg + peIvChg) / 2 : (hasVixPct ? Number(safeD.indiaVixChgPct) : null);
+    const ivRising = ivDirNum != null && ivDirNum > 0.2;
+    const ivFalling = ivDirNum != null && ivDirNum < -0.2;
+    const ivDirTxt = ivDirNum == null ? '—' : `${ivDirNum >= 0 ? '+' : ''}${fmtN(ivDirNum, 2)}% ${ivRising ? '↑' : ivFalling ? '↓' : '→'}`;
+
+    const ceWall = hasNum(safeD.ceWall) ? Number(safeD.ceWall) : null;
+    const peWall = hasNum(safeD.peWall) ? Number(safeD.peWall) : null;
+    const nearWall = spotNum != null && (
+      (ceWall != null && Math.abs(spotNum - ceWall) / spotNum <= 0.004)
+      || (peWall != null && Math.abs(spotNum - peWall) / spotNum <= 0.004)
+    );
+
+    const gammaLabel = flipStrike != null && spotNum != null
+      ? (spotNum >= flipStrike ? '+GEX Pin' : '−GEX Break')
+      : (totalGex != null ? (totalGex >= 0 ? '+GEX Pin' : '−GEX Break') : '—');
+    const gammaCls = gammaLabel.startsWith('+') ? 'bull' : gammaLabel.startsWith('−') ? 'bear' : '';
+
+    const ratios = safeD.volOiRatios && typeof safeD.volOiRatios === 'object' ? safeD.volOiRatios : {};
+    const atmRatio = atmNum != null ? ratios[String(atmNum)] : null;
+    const atmVolOi = atmRatio ? Math.max(Number(atmRatio.ce || 0), Number(atmRatio.pe || 0)) : null;
+    const avgSp = micro && (micro.ceAvgSpreadPct != null || micro.peAvgSpreadPct != null)
+      ? Math.max(Number(micro.ceAvgSpreadPct || 0), Number(micro.peAvgSpreadPct || 0))
+      : null;
+
+    let regime = 'Mixed / Wait';
+    let bias = 'No clean matrix alignment — wait for ΔOI + IV confirmation';
+    let cls = 'neutral';
+    if (doiUnwinding && ivRising && nearWall) {
+      regime = 'Short-Covering Squeeze';
+      bias = 'Favor directional debit spreads / momentum with the break';
+      cls = 'bear';
+    } else if (nearWall && doiAdding && !ivRising) {
+      regime = 'Strong Defense';
+      bias = 'Favor fade / reversal using OI wall as stop-loss';
+      cls = 'warn';
+    } else if (doiBalanced && ivFalling && gammaLabel.startsWith('+')) {
+      regime = 'Range / Pinning';
+      bias = 'Favor credit spreads / iron condors inside ±EM';
+      cls = 'bull';
+    } else if (em == null && ceAtmDoi == null && ivDirNum == null) {
+      return '';
+    }
+
+    return `<div class="gv-ten-sec tone-${cls}">
+      <div class="gv-ten-sec-head">
+        <span class="gv-hyp-label">10-Second Read</span>
+        <strong class="gv-ten-sec-regime">${escapeHtml(regime)}</strong>
+        <span class="gv-ten-sec-bias">${escapeHtml(bias)}</span>
+      </div>
+      <div class="gv-ten-sec-grid">
+        <div><span>ATM ±2 ΔOI</span><strong>${escapeHtml(doiLabel)}</strong></div>
+        <div><span>ATM Straddle</span><strong>${em ? `±${fmtN(em.move, 1)} (${em.movePct != null ? `${em.movePct.toFixed(2)}%` : '—'})` : '—'}</strong></div>
+        <div><span>IV Dir</span><strong>${escapeHtml(ivDirTxt)}</strong></div>
+        <div><span>Gamma Zone</span><strong class="${gammaCls}">${escapeHtml(gammaLabel)}</strong></div>
+        <div><span>Vol/OI · Spread</span><strong>${atmVolOi != null ? `${fmtN(atmVolOi, 2)}×` : '—'}${avgSp != null ? ` · ${fmtN(avgSp, 2)}%` : ''}</strong></div>
+      </div>
+    </div>`;
+  })();
+
   return `<div class="gv-hub">
     ${hypothesisHtml}
+    ${tenSecHtml}
     <div class="gv-group">
       <div class="gv-group-head">
         <span>Volatility Regime</span>

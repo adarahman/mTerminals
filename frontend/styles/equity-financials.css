@@ -1028,6 +1028,61 @@ body.commodity-mode[data-dashboard-destination="market"] .commodity-prices-conte
   gap: 10px;
   padding-top: 8px;
 }
+.gv-ten-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-2);
+  background: var(--bg-1, var(--bg-2));
+}
+.gv-ten-sec.tone-bull { border-color: color-mix(in srgb, var(--pos) 40%, var(--border)); }
+.gv-ten-sec.tone-bear { border-color: color-mix(in srgb, var(--neg) 40%, var(--border)); }
+.gv-ten-sec.tone-warn { border-color: color-mix(in srgb, var(--warn) 40%, var(--border)); }
+.gv-ten-sec-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 11px;
+}
+.gv-ten-sec-regime {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+.gv-ten-sec-bias {
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  margin-left: auto;
+}
+.gv-ten-sec-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+  gap: 6px;
+}
+.gv-ten-sec-grid > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.gv-ten-sec-grid span {
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-tertiary);
+}
+.gv-ten-sec-grid strong {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gv-ten-sec-grid strong.bull { color: var(--pos); }
+.gv-ten-sec-grid strong.bear { color: var(--neg); }
 /* Dealer Force Tri-Profile toggle bar in F&O Simulator */
 #sec-simulator .sim-chart-label {
   display: flex;
