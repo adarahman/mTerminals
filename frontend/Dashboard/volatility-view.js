@@ -111,6 +111,34 @@ function _volIvRankHtml(d) {
       </div>
     </div>` : '';
 
+  const hog = safeD.higherOrderGreeks && safeD.higherOrderGreeks.available ? safeD.higherOrderGreeks : null;
+  const arb = safeD.staticArbitrage && safeD.staticArbitrage.available ? safeD.staticArbitrage : null;
+  const sticky = safeD.stickyRegime && safeD.stickyRegime.available ? safeD.stickyRegime : null;
+  const box = safeD.boxSpreadRate && safeD.boxSpreadRate.available ? safeD.boxSpreadRate : null;
+  const svi = safeD.sviFit && safeD.sviFit.available ? safeD.sviFit : null;
+  const vsw = safeD.varSwapStrip && safeD.varSwapStrip.available ? safeD.varSwapStrip : null;
+  const pca = safeD.surfacePca && safeD.surfacePca.available ? safeD.surfacePca : null;
+  const hasFrontier = Boolean(hog || arb || sticky || box || svi || vsw || pca);
+  const frontierHtml = hasFrontier ? `
+    <div class="gv-group">
+      <div class="gv-group-head">
+        <span>Frontier Surface &amp; 3rd-Order Greeks</span>
+        ${sticky && sticky.regime ? `<span class="gv-regime-badge">${escapeHtml(String(sticky.regime))}</span>` : ''}
+      </div>
+      <div class="metric-strip">
+        ${hog ? `<div class="metric-cell" title="ATM Speed (dGamma/dSpot scaled per lot × spot)"><div class="k">Speed</div><div class="v">${fmtN(hog.atmSpeed, 4)}</div></div>` : ''}
+        ${hog ? `<div class="metric-cell" title="ATM Zomma (dGamma/dVol per 1% IV × lot)"><div class="k">Zomma</div><div class="v">${fmtN(hog.atmZomma, 4)}</div></div>` : ''}
+        ${hog ? `<div class="metric-cell" title="ATM Color (dGamma/dTime per day × lot)"><div class="k">Color / day</div><div class="v">${fmtN(hog.atmColor, 4)}</div></div>` : ''}
+        ${hog ? `<div class="metric-cell" title="ATM Vomma (dVega/dVol per 1%² × lot)"><div class="k">Vomma</div><div class="v">${fmtN(hog.atmVomma, 3)}</div></div>` : ''}
+        ${hog ? `<div class="metric-cell" title="ATM Ultima (dVomma/dVol × lot)"><div class="k">Ultima</div><div class="v">${fmtN(hog.atmUltima, 3)}</div></div>` : ''}
+        ${svi ? `<div class="metric-cell" title="${escapeHtml(`SVI ρ=${svi.params?.rho ?? '—'}, σ=${svi.params?.sigma ?? '—'}, RMSE=${svi.rmseIvPct}% IV, butterfly-safe=${svi.butterflySafe}`)}"><div class="k">SVI Fit RMSE</div><div class="v ${svi.butterflySafe ? 'bull' : 'bear'}">${fmtN(svi.rmseIvPct, 2)}% <small>${svi.butterflySafe ? 'OK' : 'arb'}</small></div></div>` : ''}
+        ${arb ? `<div class="metric-cell" title="${escapeHtml(`Butterfly violations: ${arb.butterflyCount}, Calendar inversions: ${arb.calendarCount}`)}"><div class="k">Static Arb</div><div class="v ${arb.status === 'Arbitrage Flag' ? 'bear' : 'bull'}">${arb.status === 'Arbitrage Flag' ? `${arb.butterflyCount}F/${arb.calendarCount}C` : 'Clean'}</div></div>` : ''}
+        ${box ? `<div class="metric-cell" title="${escapeHtml(`Implied box financing rate across ${box.pairsUsed} pairs (${box.priceBasis}) vs ${box.benchmarkRatePct}% benchmark`)}"><div class="k">Box Rate</div><div class="v">${fmtN(box.impliedRatePct, 2)}% <small>(${box.spreadBps >= 0 ? '+' : ''}${box.spreadBps}bp)</small></div></div>` : ''}
+        ${vsw ? `<div class="metric-cell" title="${escapeHtml(String(vsw.summary || ''))}"><div class="k">VarSwap Strip</div><div class="v ${vsw.active ? 'gv-pin-active' : ''}">${vsw.active ? 'ACTIVE' : 'Normal'} <small>(${Math.round(vsw.putBreadthPct)}/${Math.round(vsw.callBreadthPct)}%)</small></div></div>` : ''}
+        ${pca ? `<div class="metric-cell" title="${escapeHtml(`PCA Level/Slope/Curvature (${pca.samples} samples)${pca.pcaReady ? ` · PC1 ${pca.pc1VarPct}% / PC2 ${pca.pc2VarPct}% / PC3 ${pca.pc3VarPct}%` : ''}`)}"><div class="k">IV PCA${pca.regimeShift ? ' ⚠' : ''}</div><div class="v ${pca.regimeShift ? 'bear' : ''}">${pca.regimeShift ? `${escapeHtml(String(pca.dominantFactor))} shift` : `${fmtN(pca.level, 1)} / ${fmtN(pca.slope, 1)}`}</div></div>` : ''}
+      </div>
+    </div>` : '';
+
   return `<div class="gv-hub">
     <div class="gv-group">
       <div class="gv-group-head">
@@ -165,6 +193,7 @@ function _volIvRankHtml(d) {
       </div>
     </div>
     ${quantSignalsHtml}
+    ${frontierHtml}
   </div>`;
 }
 

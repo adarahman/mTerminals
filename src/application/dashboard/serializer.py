@@ -24,9 +24,11 @@ from oi.surface_checks import (
     scan_static_arbitrage,
 )
 from oi.svi import detect_variance_swap_strip, fit_svi_smile
+from oi.surface_pca import IvSurfacePcaTracker
 from oi.pricing import get_dividend_yield
 
 _STICKY_TRACKER = StickyRegimeTracker()
+_PCA_TRACKER = IvSurfacePcaTracker()
 
 _PREV_DEPTH_TOTALS: dict[str, dict[str, float]] = {}
 from infrastructure.json_writer import encode_json, write_encoded_json, write_json
@@ -673,6 +675,12 @@ def export_dashboard_json(
     payload["varSwapStrip"] = detect_variance_swap_strip(
         chain_rows,
         spot=payload["spot"],
+    )
+    payload["surfacePca"] = _PCA_TRACKER.update(
+        SYMBOL,
+        str(EXPIRY),
+        payload["spot"],
+        chain_rows,
     )
 
     # ── 11. ExpiryContext (current / near / monthly / far) ─────────────────

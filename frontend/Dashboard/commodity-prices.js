@@ -2395,6 +2395,15 @@ class CommodityPricesView {
       roundNumberAnchors: rawChain.round_number_anchors && rawChain.round_number_anchors.available
         ? rawChain.round_number_anchors
         : null,
+      higherOrderGreeks: rawChain.higher_order_greeks && rawChain.higher_order_greeks.available
+        ? rawChain.higher_order_greeks
+        : null,
+      sviFit: rawChain.svi_fit && rawChain.svi_fit.available
+        ? rawChain.svi_fit
+        : null,
+      varSwapStrip: rawChain.var_swap_strip && rawChain.var_swap_strip.available
+        ? rawChain.var_swap_strip
+        : null,
       straddle: (atmRow && Number.isFinite(Number(atmRow.ceLTP)) && Number.isFinite(Number(atmRow.peLTP)))
         ? Number((Number(atmRow.ceLTP) + Number(atmRow.peLTP)).toFixed(2))
         : undefined,
