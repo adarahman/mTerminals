@@ -23,6 +23,7 @@ from oi.surface_checks import (
     compute_box_spread_rate,
     scan_static_arbitrage,
 )
+from oi.svi import detect_variance_swap_strip, fit_svi_smile
 from oi.pricing import get_dividend_yield
 
 _STICKY_TRACKER = StickyRegimeTracker()
@@ -661,6 +662,17 @@ def export_dashboard_json(
         chain_rows,
         spot=payload["spot"],
         dte=_exact_dte,
+    )
+    payload["sviFit"] = fit_svi_smile(
+        chain_rows,
+        spot=payload["spot"],
+        dte=_exact_dte,
+        synthetic_future=payload.get("syntheticFuture"),
+        dividend_yield=get_dividend_yield(SYMBOL),
+    )
+    payload["varSwapStrip"] = detect_variance_swap_strip(
+        chain_rows,
+        spot=payload["spot"],
     )
 
     # ── 11. ExpiryContext (current / near / monthly / far) ─────────────────

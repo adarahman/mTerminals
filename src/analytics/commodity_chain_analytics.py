@@ -47,6 +47,7 @@ from oi.higher_order_greeks import compute_higher_order_greeks_summary
 from oi.microstructure import compute_chain_microstructure
 from oi.quant_signals import compute_round_number_anchoring
 from oi.rnd import compute_implied_distribution
+from oi.svi import detect_variance_swap_strip, fit_svi_smile
 
 
 def _finite_float(value: Any, default: float | None = None) -> float | None:
@@ -607,6 +608,15 @@ def build_commodity_chain_analytics(
         risk_free_rate=ANNUAL_RISK_FREE_RATE,
         dividend_yield=ANNUAL_RISK_FREE_RATE,
     )
+    svi_fit = fit_svi_smile(
+        grouped_rows,
+        spot=spot,
+        dte=dte,
+        synthetic_future=spot,
+        risk_free_rate=ANNUAL_RISK_FREE_RATE,
+        dividend_yield=ANNUAL_RISK_FREE_RATE,
+    )
+    var_swap_strip = detect_variance_swap_strip(grouped_rows, spot=spot)
     if implied_distribution.get("available") and implied_distribution.get("isBimodal"):
         modes = implied_distribution.get("modes") or []
         peaks_txt = " / ".join(
@@ -656,4 +666,6 @@ def build_commodity_chain_analytics(
         "microstructure": microstructure,
         "round_number_anchors": round_number_anchors,
         "higher_order_greeks": higher_order_greeks,
+        "svi_fit": svi_fit,
+        "var_swap_strip": var_swap_strip,
     }
