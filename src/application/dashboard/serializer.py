@@ -7,6 +7,12 @@ import numpy as np
 from oi.pricing import DEFAULT_BASE_IV
 from oi.capital_metrics import compute_chain_metrics
 from oi.chain_metrics import compute_expected_move, detect_unusual_vol_oi
+from oi.quant_signals import (
+    compute_expiry_stt_risk,
+    compute_margin_cascade_signal,
+    compute_round_number_anchoring,
+    compute_vix_straddle_comparison,
+)
 from infrastructure.json_writer import encode_json, write_encoded_json, write_json
 from application.payload_builders.signals import build_signals
 from application.payload_builders.common import (
@@ -562,6 +568,30 @@ def export_dashboard_json(
     vol_oi_ratios = build_vol_oi_ratios(chain_rows, lot_size=lot_size)
     payload["volOiRatios"] = vol_oi_ratios
     payload["ivTermStructure"] = build_iv_term_structure(payload, payload.get("chainMeta") or {})
+    _exact_dte = ctx_dict.get("dte", dte)
+    payload["vixStraddle"] = compute_vix_straddle_comparison(
+        spot=payload["spot"],
+        straddle=payload["straddle"],
+        india_vix=payload["indiaVix"],
+        dte=_exact_dte,
+        atm_iv=payload["atmIV"],
+    )
+    payload["roundNumberAnchors"] = compute_round_number_anchoring(
+        chain_rows,
+        spot=payload["spot"],
+        symbol=SYMBOL,
+    )
+    payload["expirySttRisk"] = compute_expiry_stt_risk(
+        chain_rows,
+        spot=payload["spot"],
+        dte=_exact_dte,
+        lot_size=lot_size,
+    )
+    payload["marginCascade"] = compute_margin_cascade_signal(
+        chain_rows,
+        spot=payload["spot"],
+        india_vix_chg_pct=payload["indiaVixChgPct"],
+    )
 
     # ── 11. ExpiryContext (current / near / monthly / far) ─────────────────
     apply_expiry_context(payload, expiry_dates, EXPIRY)

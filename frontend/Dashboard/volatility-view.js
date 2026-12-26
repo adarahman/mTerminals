@@ -77,6 +77,27 @@ function _volIvRankHtml(d) {
   const hasAnyGreek = [safeD.atmDelta, safeD.atmGamma, safeD.atmTheta, safeD.atmVega].some(hasNum);
   const atmLabel = hasNum(safeD.atm) ? ` · ATM ${fmtI(safeD.atm)}` : '';
 
+  const vs = safeD.vixStraddle && safeD.vixStraddle.available ? safeD.vixStraddle : null;
+  const rna = safeD.roundNumberAnchors && safeD.roundNumberAnchors.available ? safeD.roundNumberAnchors : null;
+  const stt = safeD.expirySttRisk && safeD.expirySttRisk.available ? safeD.expirySttRisk : null;
+  const mc = safeD.marginCascade && safeD.marginCascade.available ? safeD.marginCascade : null;
+  const hasQuantSignals = Boolean(vs || rna || stt || mc);
+  const quantSignalsHtml = hasQuantSignals ? `
+    <div class="gv-group">
+      <div class="gv-group-head">
+        <span>VIX vs. Straddle &amp; Expiry/Behavioral Signals</span>
+        ${vs && vs.regime ? `<span class="gv-regime-badge ${/rich/i.test(vs.regime) ? 'bear' : /cheap/i.test(vs.regime) ? 'bull' : ''}">${escapeHtml(String(vs.regime))}</span>` : ''}
+      </div>
+      <div class="metric-strip">
+        ${vs ? `<div class="metric-cell" title="${escapeHtml(String(vs.note || ''))}"><div class="k">Straddle IV / VIX</div><div class="v ${hasNum(vs.ivToVixRatio) && Number(vs.ivToVixRatio) >= 1.15 ? 'bear' : hasNum(vs.ivToVixRatio) && Number(vs.ivToVixRatio) <= 0.85 ? 'bull' : ''}">${fmtN(vs.ivToVixRatio, 2)}× <small>(${fmtN(vs.straddleImpliedIv, 1)}%)</small></div></div>` : ''}
+        ${vs ? `<div class="metric-cell" title="India VIX implied 1-day move (VIX / √252) vs live ATM straddle %"><div class="k">VIX 1d / Straddle</div><div class="v">${fmtN(vs.vixDailyPct, 2)}% <small>/ ${fmtN(vs.straddlePct, 2)}%</small></div></div>` : ''}
+        ${rna ? `<div class="metric-cell" title="${escapeHtml(`Nearest ${rna.nearestRoundTier || 'round'} strike (${rna.nearestRoundStrike}); round strikes hold ${rna.roundOiSharePct != null ? `${rna.roundOiSharePct}%` : '—'} of OI`)}"><div class="k">Round Anchor</div><div class="v ${rna.inMagnetZone ? 'gv-pin-active' : ''}">${fmtI(rna.nearestRoundStrike)} <small>(${rna.distancePts >= 0 ? '+' : ''}${fmtN(rna.distancePts, 0)})</small></div></div>` : ''}
+        ${rna && hasNum(rna.clusteringRatio) ? `<div class="metric-cell" title="Average OI at psychological round strikes divided by adjacent non-round strikes"><div class="k">Round OI Cluster</div><div class="v ${Number(rna.clusteringRatio) >= 1.3 ? 'gv-pin-active' : ''}">${fmtN(rna.clusteringRatio, 2)}×</div></div>` : ''}
+        ${stt && stt.isExpiryDay ? `<div class="metric-cell" title="${escapeHtml(String(stt.summary || ''))}"><div class="k">0DTE STT Trap</div><div class="v ${stt.severity === 'critical' || stt.severity === 'high' ? 'bear' : ''}">${escapeHtml(String(stt.severity || 'active').toUpperCase())}${stt.lastHourActive ? ' · ITM!' : ''}</div></div>` : ''}
+        ${mc ? `<div class="metric-cell" title="${escapeHtml(String(mc.summary || ''))}"><div class="k">Margin Cascade</div><div class="v ${mc.active ? 'bear' : mc.watch ? 'gv-pin-active' : 'bull'}">${mc.active ? `ALERT (${escapeHtml(String(mc.side))})` : mc.watch ? `Watch (${escapeHtml(String(mc.side))})` : 'Normal'}</div></div>` : ''}
+      </div>
+    </div>` : '';
+
   return `<div class="gv-hub">
     <div class="gv-group">
       <div class="gv-group-head">
@@ -130,6 +151,7 @@ function _volIvRankHtml(d) {
         <div class="metric-cell" title="Dominant |GEX| strike (highlighted within 2 DTE)"><div class="k">Gamma Pin</div><div class="v${pinActive ? ' gv-pin-active' : ''}">${pinStrike != null ? `${fmtI(pinStrike)}${pinActive ? ' · active' : ''}` : '—'}</div></div>
       </div>
     </div>
+    ${quantSignalsHtml}
   </div>`;
 }
 
