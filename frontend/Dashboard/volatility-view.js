@@ -82,11 +82,12 @@ function _volIvRankHtml(d) {
   const stt = safeD.expirySttRisk && safeD.expirySttRisk.available ? safeD.expirySttRisk : null;
   const mc = safeD.marginCascade && safeD.marginCascade.available ? safeD.marginCascade : null;
   const rnd = safeD.impliedDistribution && safeD.impliedDistribution.available ? safeD.impliedDistribution : null;
-  const hasQuantSignals = Boolean(vs || rna || stt || mc || rnd);
+  const micro = safeD.microstructure && safeD.microstructure.available ? safeD.microstructure : null;
+  const hasQuantSignals = Boolean(vs || rna || stt || mc || rnd || micro);
   const quantSignalsHtml = hasQuantSignals ? `
     <div class="gv-group">
       <div class="gv-group-head">
-        <span>VIX vs. Straddle, Implied Distribution &amp; Behavioral Signals</span>
+        <span>VIX vs. Straddle, Implied Distribution &amp; Microstructure</span>
         ${vs && vs.regime ? `<span class="gv-regime-badge ${/rich/i.test(vs.regime) ? 'bear' : /cheap/i.test(vs.regime) ? 'bull' : ''}">${escapeHtml(String(vs.regime))}</span>` : ''}
       </div>
       <div class="metric-strip">
@@ -94,6 +95,9 @@ function _volIvRankHtml(d) {
         ${vs ? `<div class="metric-cell" title="India VIX implied 1-day move (VIX / √252) vs live ATM straddle %"><div class="k">VIX 1d / Straddle</div><div class="v">${fmtN(vs.vixDailyPct, 2)}% <small>/ ${fmtN(vs.straddlePct, 2)}%</small></div></div>` : ''}
         ${rnd ? `<div class="metric-cell" title="${escapeHtml(`Breeden-Litzenberger RND (${rnd.strikesUsed} strikes, ${rnd.smoother}); P(>Spot)=${rnd.probAboveSpot}%, Ex.Kurt=${rnd.impliedExcessKurtosis}`)}"><div class="k">Implied Tails</div><div class="v ${rnd.isBimodal ? 'bear' : ''}">${rnd.isBimodal ? 'Bimodal' : escapeHtml(String(rnd.tailFatness || 'Normal'))} <small>(${rnd.impliedSkewness >= 0 ? '+' : ''}${fmtN(rnd.impliedSkewness, 2)} sk)</small></div></div>` : ''}
         ${rnd ? `<div class="metric-cell" title="Implied excess kurtosis and risk-neutral probability of finishing above spot"><div class="k">Kurt / P(&gt;Spot)</div><div class="v">${rnd.impliedExcessKurtosis >= 0 ? '+' : ''}${fmtN(rnd.impliedExcessKurtosis, 2)} <small>/ ${fmtN(rnd.probAboveSpot, 1)}%</small></div></div>` : ''}
+        ${micro ? `<div class="metric-cell" title="${escapeHtml(`${micro.summary || ''} (${micro.bias || ''})`)}"><div class="k">Book Imb (CE/PE)</div><div class="v">${micro.ceImbalance != null ? `${micro.ceImbalance >= 0 ? '+' : ''}${fmtN(micro.ceImbalance, 2)}` : '—'} <small>/ ${micro.peImbalance != null ? `${micro.peImbalance >= 0 ? '+' : ''}${fmtN(micro.peImbalance, 2)}` : '—'}</small></div></div>` : ''}
+        ${micro && (micro.ceAvgSpreadPct != null || micro.peAvgSpreadPct != null) ? `<div class="metric-cell" title="Average relative bid-ask spread across near-ATM strikes"><div class="k">Spread (CE/PE)</div><div class="v ${micro.spreadWidening ? 'bear' : ''}">${micro.ceAvgSpreadPct != null ? `${fmtN(micro.ceAvgSpreadPct, 2)}%` : '—'} <small>/ ${micro.peAvgSpreadPct != null ? `${fmtN(micro.peAvgSpreadPct, 2)}%` : '—'}</small></div></div>` : ''}
+        ${micro && micro.hasAggFlow ? `<div class="metric-cell" title="Snapshot-approximated quote-rule aggressive flow delta (Buy − Sell volume)"><div class="k">Agg Flow Δ (approx)</div><div class="v">CE ${fmtI(micro.ceAggDelta)} <small>/ PE ${fmtI(micro.peAggDelta)}</small></div></div>` : ''}
         ${rna ? `<div class="metric-cell" title="${escapeHtml(`Nearest ${rna.nearestRoundTier || 'round'} strike (${rna.nearestRoundStrike}); round strikes hold ${rna.roundOiSharePct != null ? `${rna.roundOiSharePct}%` : '—'} of OI`)}"><div class="k">Round Anchor</div><div class="v ${rna.inMagnetZone ? 'gv-pin-active' : ''}">${fmtI(rna.nearestRoundStrike)} <small>(${rna.distancePts >= 0 ? '+' : ''}${fmtN(rna.distancePts, 0)})</small></div></div>` : ''}
         ${rna && hasNum(rna.clusteringRatio) ? `<div class="metric-cell" title="Average OI at psychological round strikes divided by adjacent non-round strikes"><div class="k">Round OI Cluster</div><div class="v ${Number(rna.clusteringRatio) >= 1.3 ? 'gv-pin-active' : ''}">${fmtN(rna.clusteringRatio, 2)}×</div></div>` : ''}
         ${stt && stt.isExpiryDay ? `<div class="metric-cell" title="${escapeHtml(String(stt.summary || ''))}"><div class="k">0DTE STT Trap</div><div class="v ${stt.severity === 'critical' || stt.severity === 'high' ? 'bear' : ''}">${escapeHtml(String(stt.severity || 'active').toUpperCase())}${stt.lastHourActive ? ' · ITM!' : ''}</div></div>` : ''}

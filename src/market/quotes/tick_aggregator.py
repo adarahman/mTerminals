@@ -21,6 +21,8 @@ import asyncio
 import threading
 from logzero import logger
 
+from market.depth import extract_quote_depth
+
 
 class TickAggregator:
     """
@@ -73,6 +75,13 @@ class TickAggregator:
         # tick-to-tick quantity (unlike OI change), so this one is fine
         # as-is.
         self._prev_vol = {}
+        # Live snapshot-approximated microstructure state (per token).
+        # Retail broker WS feeds are throttled snapshots rather than true
+        # exchange tick-by-tick (TBT) streams, so aggressive buy/sell volume
+        # below is a Lee-Ready quote/tick-rule approximation on Δvol.
+        self._last_ltp = {}
+        self._last_quote = {}   # token -> (bid_price, ask_price)
+        self._agg_flow = {}     # token -> {"buy": int, "sell": int}
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = None
@@ -94,6 +103,9 @@ class TickAggregator:
             self._buffer.clear()
             self._spot_buffer = None
             self._prev_vol.clear()
+            self._last_ltp.clear()
+            self._last_quote.clear()
+            self._agg_flow.clear()
 
     def seed_session_baseline(self, baselines):
         """baselines: dict {token: baseline_oi}. Call once per market cycle
@@ -124,6 +136,9 @@ class TickAggregator:
         with self._lock:
             self._session_open_oi.clear()
             self._seeded_tokens.clear()
+            self._last_ltp.clear()
+            self._last_quote.clear()
+            self._agg_flow.clear()
 
     def on_tick(self, tick):
         """Pass directly: SmartTickStream(on_tick=aggregator.on_tick).
@@ -196,16 +211,74 @@ class TickAggregator:
             if ltp is not None:
                 row[f"{prefix}LTP"] = ltp
 
+            depth = extract_quote_depth(tick, limit=5)
+            bid_px = depth.get("bidPrice")
+            ask_px = depth.get("askPrice")
+            bid_qty = depth.get("bidQty")
+            ask_qty = depth.get("askQty")
+            tot_bid = depth.get("totalBidQty")
+            tot_ask = depth.get("totalAskQty")
+            if bid_px is not None:
+                row[f"{prefix}Bid"] = bid_px
+            if ask_px is not None:
+                row[f"{prefix}Ask"] = ask_px
+            if bid_qty is not None:
+                row[f"{prefix}BidQty"] = bid_qty
+            if ask_qty is not None:
+                row[f"{prefix}AskQty"] = ask_qty
+            if tot_bid is not None:
+                row[f"{prefix}TotalBidQty"] = tot_bid
+            if tot_ask is not None:
+                row[f"{prefix}TotalAskQty"] = tot_ask
+            if bid_px is not None and ask_px is not None and ask_px >= bid_px > 0:
+                self._last_quote[token] = (bid_px, ask_px)
+
+            prev_ltp = self._last_ltp.get(token)
             if new_vol is not None:
                 prev_vol = self._prev_vol.get(token)
                 row[f"{prefix}Vol"] = new_vol
                 if prev_vol is not None:
-                    row[f"{prefix}VolChg"] = new_vol - prev_vol  # matches chain-views.js's row.ceVolChg/peVolChg
+                    dvol = new_vol - prev_vol
+                    row[f"{prefix}VolChg"] = dvol  # matches chain-views.js's row.ceVolChg/peVolChg
+                    if dvol > 0 and ltp is not None:
+                        side = self._classify_aggressor(token, float(ltp), prev_ltp)
+                        if side is not None:
+                            bucket = self._agg_flow.setdefault(token, {"buy": 0, "sell": 0})
+                            bucket[side] += int(dvol)
+                            row[f"{prefix}AggBuyVol"] = bucket["buy"]
+                            row[f"{prefix}AggSellVol"] = bucket["sell"]
+                            row[f"{prefix}AggDelta"] = bucket["buy"] - bucket["sell"]
+                            row[f"{prefix}AggBasis"] = "snapshot_approx_quote_rule"
                 self._prev_vol[token] = new_vol
+
+            if ltp is not None:
+                self._last_ltp[token] = float(ltp)
 
             close = tick.get("closed_price")
             if close not in (None, 0) and ltp is not None:
                 row[f"{prefix}Chg"] = round(ltp - close, 2)
+
+    def _classify_aggressor(self, token: str, ltp: float, prev_ltp: float | None) -> str | None:
+        """Lee-Ready step-1 quote rule with tick-rule fallback (snapshot approx)."""
+        quote = self._last_quote.get(token)
+        if quote is not None:
+            bid_px, ask_px = quote
+            if ask_px >= bid_px > 0:
+                if ltp >= ask_px:
+                    return "buy"
+                if ltp <= bid_px:
+                    return "sell"
+                mid = (bid_px + ask_px) * 0.5
+                if ltp > mid:
+                    return "buy"
+                if ltp < mid:
+                    return "sell"
+        if prev_ltp is not None:
+            if ltp > prev_ltp:
+                return "buy"
+            if ltp < prev_ltp:
+                return "sell"
+        return None
 
     def start(self):
         self._thread = threading.Thread(target=self._flush_loop, daemon=True)
