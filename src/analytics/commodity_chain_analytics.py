@@ -43,6 +43,7 @@ from oi.footprint_score import (
 )
 from oi.oi_analysis import classify_buildup
 from oi.pricing import ANNUAL_RISK_FREE_RATE, DEFAULT_BASE_IV
+from oi.higher_order_greeks import compute_higher_order_greeks_summary
 from oi.microstructure import compute_chain_microstructure
 from oi.quant_signals import compute_round_number_anchoring
 from oi.rnd import compute_implied_distribution
@@ -597,6 +598,15 @@ def build_commodity_chain_analytics(
         spot=spot,
         symbol=str(chain.get("symbol") or ""),
     )
+    higher_order_greeks = compute_higher_order_greeks_summary(
+        grouped_rows,
+        spot=spot,
+        dte=dte,
+        lot_size=lot_size,
+        base_iv=base_iv_dec,
+        risk_free_rate=ANNUAL_RISK_FREE_RATE,
+        dividend_yield=ANNUAL_RISK_FREE_RATE,
+    )
     if implied_distribution.get("available") and implied_distribution.get("isBimodal"):
         modes = implied_distribution.get("modes") or []
         peaks_txt = " / ".join(
@@ -645,4 +655,5 @@ def build_commodity_chain_analytics(
         "implied_distribution": implied_distribution,
         "microstructure": microstructure,
         "round_number_anchors": round_number_anchors,
+        "higher_order_greeks": higher_order_greeks,
     }

@@ -17,6 +17,7 @@ from oi.rnd import compute_implied_distribution
 from oi.microstructure import compute_chain_microstructure, detect_liquidity_pull
 from oi.dispersion import compute_index_dispersion
 from application.dispersion_cache import get_cached_constituent_ivs
+from oi.higher_order_greeks import compute_higher_order_greeks_summary
 from oi.pricing import get_dividend_yield
 
 _PREV_DEPTH_TOTALS: dict[str, dict[str, float]] = {}
@@ -630,6 +631,14 @@ def export_dashboard_json(
     payload["dispersion"] = compute_index_dispersion(
         payload["atmIV"],
         constituent_ivs,
+    )
+    payload["higherOrderGreeks"] = compute_higher_order_greeks_summary(
+        chain_rows,
+        spot=payload["spot"],
+        dte=_exact_dte,
+        lot_size=lot_size,
+        base_iv=ctx_dict.get("base_iv", DEFAULT_BASE_IV),
+        dividend_yield=get_dividend_yield(SYMBOL),
     )
 
     # ── 11. ExpiryContext (current / near / monthly / far) ─────────────────

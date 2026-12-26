@@ -42,6 +42,7 @@ __all__ = [
     "bs_call", "bs_put",
     "bs_delta", "bs_gamma", "bs_vega", "bs_theta", "bs_rho",
     "bs_charm", "bs_vanna",
+    "bs_speed", "bs_zomma", "bs_color", "bs_vomma", "bs_ultima",
     "bs_greeks_vectorized",
     "get_iv_skew",
     "norm_pdf", "norm_cdf",
@@ -239,6 +240,73 @@ def bs_charm(S: float, K: float, T: float, r: float, sigma: float,
     if opt_type.upper() == "C":
         return -q * exp_qt * norm_cdf(d1) - common
     return q * exp_qt * norm_cdf(-d1) - common
+
+
+def bs_speed(S: float, K: float, T: float, r: float, sigma: float, q: float = 0.0) -> float:
+    """∂Gamma/∂Spot (same for calls and puts)."""
+    if T <= 0 or sigma <= 0 or S <= 0 or K <= 0:
+        return 0.0
+    sqrt_t = math.sqrt(T)
+    d1 = _d1(S, K, T, r, sigma, q)
+    gamma = math.exp(-q * T) * norm_pdf(d1) / (S * sigma * sqrt_t)
+    return -(gamma / S) * (d1 / (sigma * sqrt_t) + 1.0)
+
+
+def bs_zomma(S: float, K: float, T: float, r: float, sigma: float, q: float = 0.0) -> float:
+    """∂Gamma/∂vol (same for calls and puts; per unit vol, i.e. decimal σ)."""
+    if T <= 0 or sigma <= 0 or S <= 0 or K <= 0:
+        return 0.0
+    sqrt_t = math.sqrt(T)
+    d1 = _d1(S, K, T, r, sigma, q)
+    d2 = d1 - sigma * sqrt_t
+    gamma = math.exp(-q * T) * norm_pdf(d1) / (S * sigma * sqrt_t)
+    return gamma * (d1 * d2 - 1.0) / sigma
+
+
+def bs_color(S: float, K: float, T: float, r: float, sigma: float, q: float = 0.0) -> float:
+    """∂Gamma/∂calendar_time (per day; identical for calls and puts).
+
+    Returns ``-(dGamma/dT) / 365`` so negative values indicate gamma bleeding
+    as expiry approaches (consistent with theta convention).
+    """
+    if T <= 0 or sigma <= 0 or S <= 0 or K <= 0:
+        return 0.0
+    sqrt_t = math.sqrt(T)
+    d1 = _d1(S, K, T, r, sigma, q)
+    d2 = d1 - sigma * sqrt_t
+    exp_qt = math.exp(-q * T)
+    inner = (
+        2.0 * q * T
+        + 1.0
+        + d1 * (2.0 * (r - q) * T - d2 * sigma * sqrt_t) / (sigma * sqrt_t)
+    )
+    # dGamma/dT = -exp_qt * phi(d1) / (2*S*T*sigma*sqrt_t) * inner
+    # Using dGamma/dT per day directly so passing expiry closer matches sign.
+    dgamma_dt_year = -exp_qt * norm_pdf(d1) / (2.0 * S * T * sigma * sqrt_t) * inner
+    return dgamma_dt_year / 365.0
+
+
+def bs_vomma(S: float, K: float, T: float, r: float, sigma: float, q: float = 0.0) -> float:
+    """∂Vega/∂vol (Volga; per unit vol squared, identical for calls and puts)."""
+    if T <= 0 or sigma <= 0 or S <= 0 or K <= 0:
+        return 0.0
+    sqrt_t = math.sqrt(T)
+    d1 = _d1(S, K, T, r, sigma, q)
+    d2 = d1 - sigma * sqrt_t
+    vega_raw = S * math.exp(-q * T) * norm_pdf(d1) * sqrt_t
+    return vega_raw * d1 * d2 / sigma
+
+
+def bs_ultima(S: float, K: float, T: float, r: float, sigma: float, q: float = 0.0) -> float:
+    """∂Vomma/∂vol (3rd-order vol sensitivity; identical for calls and puts)."""
+    if T <= 0 or sigma <= 0 or S <= 0 or K <= 0:
+        return 0.0
+    sqrt_t = math.sqrt(T)
+    d1 = _d1(S, K, T, r, sigma, q)
+    d2 = d1 - sigma * sqrt_t
+    vega_raw = S * math.exp(-q * T) * norm_pdf(d1) * sqrt_t
+    d1d2 = d1 * d2
+    return -(vega_raw / (sigma * sigma)) * (d1d2 * (1.0 - d1d2) + d1 * d1 + d2 * d2)
 
 
 def bs_greeks_vectorized(spot, strikes, t, r, q, sigma, option_type):
