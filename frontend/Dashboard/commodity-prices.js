@@ -2386,6 +2386,15 @@ class CommodityPricesView {
             skewRegime: 'Unavailable',
           },
       ivTermStructure: Array.isArray(rawChain.iv_term_structure) ? rawChain.iv_term_structure : [],
+      impliedDistribution: rawChain.implied_distribution && rawChain.implied_distribution.available
+        ? rawChain.implied_distribution
+        : null,
+      microstructure: rawChain.microstructure && rawChain.microstructure.available
+        ? rawChain.microstructure
+        : null,
+      roundNumberAnchors: rawChain.round_number_anchors && rawChain.round_number_anchors.available
+        ? rawChain.round_number_anchors
+        : null,
       straddle: (atmRow && Number.isFinite(Number(atmRow.ceLTP)) && Number.isFinite(Number(atmRow.peLTP)))
         ? Number((Number(atmRow.ceLTP) + Number(atmRow.peLTP)).toFixed(2))
         : undefined,

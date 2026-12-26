@@ -42,7 +42,10 @@ from oi.footprint_score import (
     rank_footprint_strikes,
 )
 from oi.oi_analysis import classify_buildup
-from oi.pricing import DEFAULT_BASE_IV
+from oi.pricing import ANNUAL_RISK_FREE_RATE, DEFAULT_BASE_IV
+from oi.microstructure import compute_chain_microstructure
+from oi.quant_signals import compute_round_number_anchoring
+from oi.rnd import compute_implied_distribution
 
 
 def _finite_float(value: Any, default: float | None = None) -> float | None:
@@ -262,6 +265,10 @@ def _build_grouped_strike_rows(chain: dict) -> tuple[list[dict], dict[float, dic
         if isinstance(depth, dict):
             row[f"{side}Bid"] = _finite_float(depth.get("bidPrice"))
             row[f"{side}Ask"] = _finite_float(depth.get("askPrice"))
+            row[f"{side}BidQty"] = _finite_float(depth.get("bidQty"))
+            row[f"{side}AskQty"] = _finite_float(depth.get("askQty"))
+            row[f"{side}TotalBidQty"] = _finite_float(depth.get("totalBidQty"))
+            row[f"{side}TotalAskQty"] = _finite_float(depth.get("totalAskQty"))
 
     greeks_by_strike: dict[float, dict] = {}
     for g in chain.get("greeks") or []:
@@ -573,6 +580,37 @@ def build_commodity_chain_analytics(
         analysis=analysis,
     )
 
+    # Specialized quant layers applicable to MCX options-on-futures (Black-76).
+    # India VIX, NSE equity STT rules, and equity index dispersion are
+    # intentionally omitted because they do not apply to MCX contracts.
+    implied_distribution = compute_implied_distribution(
+        grouped_rows,
+        spot=spot,
+        dte=dte,
+        risk_free_rate=ANNUAL_RISK_FREE_RATE,
+        dividend_yield=ANNUAL_RISK_FREE_RATE,
+        synthetic_future=spot,
+    )
+    microstructure = compute_chain_microstructure(grouped_rows, spot=spot)
+    round_number_anchors = compute_round_number_anchoring(
+        grouped_rows,
+        spot=spot,
+        symbol=str(chain.get("symbol") or ""),
+    )
+    if implied_distribution.get("available") and implied_distribution.get("isBimodal"):
+        modes = implied_distribution.get("modes") or []
+        peaks_txt = " / ".join(
+            f"{m['strike']:g}" for m in modes[:2] if isinstance(m, dict) and m.get("strike") is not None
+        )
+        active_signals.append(
+            {
+                "id": "vol:rnd-bimodal",
+                "text": f"Bimodal implied distribution{f' (peaks {peaks_txt})' if peaks_txt else ''} — binary move priced in",
+                "severity": "warn",
+                "observedAt": datetime.now(timezone.utc).isoformat(),
+            }
+        )
+
     return {
         "vol_oi_ratios": vol_oi_ratios,
         "footprint_ranked": footprint_ranked,
@@ -604,4 +642,7 @@ def build_commodity_chain_analytics(
         "strategies": strategies,
         "suggested_strategy": suggested_strategy,
         "auto_strategy": auto_strategy,
+        "implied_distribution": implied_distribution,
+        "microstructure": microstructure,
+        "round_number_anchors": round_number_anchors,
     }
