@@ -19,9 +19,11 @@ from the provider socket thread back onto that loop safely.
 import time
 import asyncio
 import threading
+from collections import deque
 from logzero import logger
 
 from market.depth import extract_quote_depth
+from oi.microstructure import detect_cob_clusters
 
 
 class TickAggregator:
@@ -82,6 +84,9 @@ class TickAggregator:
         self._last_ltp = {}
         self._last_quote = {}   # token -> (bid_price, ask_price)
         self._agg_flow = {}     # token -> {"buy": int, "sell": int}
+        self._quote_updates = 0
+        self._churn_window_start = time.monotonic()
+        self._recent_cob = deque(maxlen=10)
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = None
@@ -106,6 +111,9 @@ class TickAggregator:
             self._last_ltp.clear()
             self._last_quote.clear()
             self._agg_flow.clear()
+            self._quote_updates = 0
+            self._churn_window_start = time.monotonic()
+            self._recent_cob.clear()
 
     def seed_session_baseline(self, baselines):
         """baselines: dict {token: baseline_oi}. Call once per market cycle
@@ -139,6 +147,9 @@ class TickAggregator:
             self._last_ltp.clear()
             self._last_quote.clear()
             self._agg_flow.clear()
+            self._quote_updates = 0
+            self._churn_window_start = time.monotonic()
+            self._recent_cob.clear()
 
     def on_tick(self, tick):
         """Pass directly: SmartTickStream(on_tick=aggregator.on_tick).
@@ -231,7 +242,10 @@ class TickAggregator:
             if tot_ask is not None:
                 row[f"{prefix}TotalAskQty"] = tot_ask
             if bid_px is not None and ask_px is not None and ask_px >= bid_px > 0:
+                prev_q = self._last_quote.get(token)
                 self._last_quote[token] = (bid_px, ask_px)
+                if prev_q != (bid_px, ask_px):
+                    self._quote_updates += 1
 
             prev_ltp = self._last_ltp.get(token)
             if new_vol is not None:
@@ -280,6 +294,21 @@ class TickAggregator:
                 return "sell"
         return None
 
+    def get_recent_cob_prints(self) -> list[dict]:
+        """Return recently detected heuristic multi-leg flush clusters."""
+        with self._lock:
+            return list(self._recent_cob)
+
+    def get_quote_churn_per_min(self) -> float:
+        """Approximate top-of-book quote-change rate per minute (snapshot approx)."""
+        with self._lock:
+            elapsed = max(time.monotonic() - self._churn_window_start, 1.0)
+            rate = (self._quote_updates / elapsed) * 60.0
+            if elapsed >= 60.0:
+                self._quote_updates = 0
+                self._churn_window_start = time.monotonic()
+            return round(rate, 1)
+
     def start(self):
         self._thread = threading.Thread(target=self._flush_loop, daemon=True)
         self._thread.start()
@@ -309,6 +338,11 @@ class TickAggregator:
                     "_key_field": "strike",
                     "changed": changed_rows,
                 }
+                cob_prints = detect_cob_clusters(changed_rows)
+                if cob_prints:
+                    with self._lock:
+                        self._recent_cob.extend(cob_prints)
+                    payload["cobPrints"] = cob_prints
 
             message = {"type": "delta", "payload": payload}
 

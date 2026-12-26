@@ -14,8 +14,12 @@ from oi.quant_signals import (
     compute_vix_straddle_comparison,
 )
 from oi.rnd import compute_implied_distribution
-from oi.microstructure import compute_chain_microstructure
+from oi.microstructure import compute_chain_microstructure, detect_liquidity_pull
+from oi.dispersion import compute_index_dispersion
+from application.dispersion_cache import get_cached_constituent_ivs
 from oi.pricing import get_dividend_yield
+
+_PREV_DEPTH_TOTALS: dict[str, dict[str, float]] = {}
 from infrastructure.json_writer import encode_json, write_encoded_json, write_json
 from application.payload_builders.signals import build_signals
 from application.payload_builders.common import (
@@ -602,9 +606,30 @@ def export_dashboard_json(
         dividend_yield=get_dividend_yield(SYMBOL),
         synthetic_future=payload.get("syntheticFuture"),
     )
-    payload["microstructure"] = compute_chain_microstructure(
+    micro = compute_chain_microstructure(
         chain_rows,
         spot=payload["spot"],
+    )
+    if micro.get("available") and micro.get("strikesWithDepth", 0) > 0:
+        curr_totals = {
+            "ceBid": float(micro.get("ceBidQtyTotal", 0)),
+            "ceAsk": float(micro.get("ceAskQtyTotal", 0)),
+            "peBid": float(micro.get("peBidQtyTotal", 0)),
+            "peAsk": float(micro.get("peAskQtyTotal", 0)),
+        }
+        prev_totals = _PREV_DEPTH_TOTALS.get(SYMBOL)
+        micro["liquidityPull"] = detect_liquidity_pull(prev_totals, curr_totals)
+        _PREV_DEPTH_TOTALS[SYMBOL] = curr_totals
+    else:
+        micro["liquidityPull"] = detect_liquidity_pull(None, None)
+    payload["microstructure"] = micro
+
+    constituent_ivs = ctx_dict.get("constituent_ivs")
+    if constituent_ivs is None:
+        constituent_ivs = get_cached_constituent_ivs(SYMBOL, contributors)
+    payload["dispersion"] = compute_index_dispersion(
+        payload["atmIV"],
+        constituent_ivs,
     )
 
     # ── 11. ExpiryContext (current / near / monthly / far) ─────────────────
