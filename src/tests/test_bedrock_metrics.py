@@ -4,6 +4,7 @@ import pytest
 
 from oi.bedrock_metrics import (
     FlowToxicityTracker,
+    compute_corporate_action_adjustment,
     compute_rough_vol_hurst,
     compute_tick_friction_scan,
     detect_margin_relief_wings,
@@ -61,3 +62,38 @@ def test_tick_friction_scan():
     assert res["highFrictionCount"] == 1
     assert res["tickBoundCount"] == 3  # 0.20/0.30 (2 ticks), 149.95/150.05 (2), 144.95/145.05 (2)
     assert res["worstLegs"][0]["strike"] == 23000.0
+
+
+def test_corporate_action_adjustment_nse_rules():
+    # Extraordinary dividend (>= 2%): 50 on 1000 -> AF = 0.95
+    div = compute_corporate_action_adjustment(
+        strike=1000.0, lot_size=100, base_price=1000.0, dividend=50.0
+    )
+    assert div["applicable"] is True
+    assert div["actionType"] == "extraordinary_dividend"
+    assert div["adjustmentFactor"] == pytest.approx(0.95, abs=1e-6)
+    assert div["adjustedStrike"] == 950.0
+    assert div["adjustedLotSize"] == 105
+
+    # Ordinary dividend (< 2%): no adjustment
+    ord_div = compute_corporate_action_adjustment(
+        strike=1000.0, lot_size=100, base_price=1000.0, dividend=10.0
+    )
+    assert ord_div["applicable"] is False
+    assert ord_div["adjustedStrike"] == 1000.0
+
+    # Bonus 1:1 -> AF = 0.5
+    bonus = compute_corporate_action_adjustment(
+        strike=1000.0, lot_size=100, bonus_ratio=(1, 1)
+    )
+    assert bonus["applicable"] is True
+    assert bonus["adjustedStrike"] == 500.0
+    assert bonus["adjustedLotSize"] == 200
+
+    # Split FV 10 -> 2 -> AF = 0.2
+    split = compute_corporate_action_adjustment(
+        strike=1000.0, lot_size=100, split_face_values=(10.0, 2.0)
+    )
+    assert split["applicable"] is True
+    assert split["adjustedStrike"] == 200.0
+    assert split["adjustedLotSize"] == 500

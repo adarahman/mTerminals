@@ -134,6 +134,64 @@ def emit_quant_advisory_signals(out: DecisionResult, quant_signals: dict) -> Non
             ActiveSignal(str(disp.get("summary") or "Dispersion pin regime active"), "info", 10, "vol:dispersion")
         )
 
+    tox = quant_signals.get("flowToxicity")
+    if isinstance(tox, dict) and tox.get("available") and tox.get("toxicityRegime") == "High Toxicity":
+        vpin_val = tox.get("vpin")
+        vpin_txt = f" ({vpin_val:.2f})" if isinstance(vpin_val, (int, float)) else ""
+        out.active_signals.append(
+            ActiveSignal(
+                f"High order-flow toxicity — VPIN{vpin_txt} (snapshot approx); watch for spread widening",
+                "warn",
+                5,
+                "flow:vpin-high",
+            )
+        )
+
+    pca = quant_signals.get("surfacePca")
+    if isinstance(pca, dict) and pca.get("available") and pca.get("regimeShift"):
+        factor = str(pca.get("dominantFactor") or "Surface")
+        out.active_signals.append(
+            ActiveSignal(
+                f"IV surface PCA regime shift — {factor} factor outlier (|z| ≥ 2)",
+                "warn",
+                7,
+                "vol:pca-shift",
+            )
+        )
+
+    mrw = quant_signals.get("marginReliefWings")
+    if isinstance(mrw, dict) and mrw.get("available") and mrw.get("active"):
+        out.active_signals.append(
+            ActiveSignal(
+                str(mrw.get("summary") or "Probable SPAN margin-relief tail-wing buying"),
+                "info",
+                10,
+                "risk:margin-relief-wings",
+            )
+        )
+
+    vsw = quant_signals.get("varSwapStrip")
+    if isinstance(vsw, dict) and vsw.get("available") and vsw.get("active"):
+        out.active_signals.append(
+            ActiveSignal(
+                str(vsw.get("summary") or "Uniform OTM wing demand (variance-swap strip proxy)"),
+                "info",
+                10,
+                "flow:varswap-strip",
+            )
+        )
+
+    arb = quant_signals.get("staticArbitrage")
+    if isinstance(arb, dict) and arb.get("available") and arb.get("status") == "Arbitrage Flag":
+        out.active_signals.append(
+            ActiveSignal(
+                f"Static arb flag: {arb.get('butterflyCount', 0)} butterfly / {arb.get('calendarCount', 0)} calendar inversion(s)",
+                "info",
+                11,
+                "vol:surface-arb",
+            )
+        )
+
 
 # ── Main engine ───────────────────────────────────────────────────────────────
 

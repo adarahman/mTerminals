@@ -26,6 +26,7 @@ __all__ = [
     "FlowToxicityTracker",
     "detect_margin_relief_wings",
     "compute_tick_friction_scan",
+    "compute_corporate_action_adjustment",
 ]
 
 
@@ -426,4 +427,75 @@ def compute_tick_friction_scan(
         "highFrictionCount": high_friction,
         "tickBoundCount": tick_bound,
         "worstLegs": worst[:5],
+    }
+
+
+# ---------------------------------------------------------------------------
+# 5. NSE Corporate Action Adjustment Factor Helper
+# ---------------------------------------------------------------------------
+
+def compute_corporate_action_adjustment(
+    *,
+    strike: float,
+    lot_size: int,
+    base_price: float | None = None,
+    dividend: float | None = None,
+    bonus_ratio: tuple[int, int] | None = None,
+    split_face_values: tuple[float, float] | None = None,
+) -> dict[str, Any]:
+    """Compute NSE F&O strike and lot-size adjustments via Adjustment Factor (AF).
+
+    - Extraordinary dividend (≥ 2% of ``base_price``): AF = (P - D) / P
+    - Bonus ``(new_shares, held_shares)``: AF = held / (held + new)
+    - Split ``(old_fv, new_fv)``: AF = new_fv / old_fv
+    """
+    strike_val = _num(strike, 0.0) or 0.0
+    lot_val = max(int(lot_size or 1), 1)
+    if strike_val <= 0.0:
+        return {
+            "applicable": False,
+            "actionType": "none",
+            "adjustmentFactor": 1.0,
+            "adjustedStrike": strike_val,
+            "adjustedLotSize": lot_val,
+            "note": "Invalid strike price.",
+        }
+
+    af = 1.0
+    action_type = "none"
+    note = "No qualifying NSE adjustment."
+
+    if split_face_values is not None:
+        old_fv, new_fv = float(split_face_values[0]), float(split_face_values[1])
+        if old_fv > 0.0 and 0.0 < new_fv < old_fv:
+            af = new_fv / old_fv
+            action_type = "split"
+            note = f"Split {old_fv:g} -> {new_fv:g}; AF = {af:.6f}."
+    elif bonus_ratio is not None:
+        new_shares, held_shares = float(bonus_ratio[0]), float(bonus_ratio[1])
+        if new_shares > 0.0 and held_shares > 0.0:
+            af = held_shares / (held_shares + new_shares)
+            action_type = "bonus"
+            note = f"Bonus {new_shares:g}:{held_shares:g}; AF = {af:.6f}."
+    elif dividend is not None and base_price is not None:
+        p = float(base_price)
+        d = float(dividend)
+        if p > 0.0 and d > 0.0:
+            if d >= 0.02 * p:
+                af = (p - d) / p
+                action_type = "extraordinary_dividend"
+                note = f"Dividend ₹{d:.2f} is {d / p * 100.0:.2f}% of ₹{p:.2f} (≥2% NSE threshold); AF = {af:.6f}."
+            else:
+                note = f"Ordinary dividend ₹{d:.2f} ({d / p * 100.0:.2f}% < 2% NSE threshold); no strike adjustment."
+
+    applicable = action_type != "none" and 0.0 < af < 1.0
+    adj_strike = round(strike_val * af, 2) if applicable else strike_val
+    adj_lot = int(round(lot_val / af)) if applicable else lot_val
+    return {
+        "applicable": applicable,
+        "actionType": action_type,
+        "adjustmentFactor": round(af, 6),
+        "adjustedStrike": adj_strike,
+        "adjustedLotSize": adj_lot,
+        "note": note,
     }

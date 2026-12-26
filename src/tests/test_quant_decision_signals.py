@@ -48,6 +48,32 @@ def test_emit_quant_advisory_signals_without_mutating_bias_or_confidence():
                 "regime": "Stocks Rich (Dispersion Pin)",
                 "summary": "Weighted stock IV 22.0% vs index IV 14.0%.",
             },
+            "flowToxicity": {
+                "available": True,
+                "vpin": 0.82,
+                "toxicityRegime": "High Toxicity",
+            },
+            "surfacePca": {
+                "available": True,
+                "regimeShift": True,
+                "dominantFactor": "Level",
+            },
+            "marginReliefWings": {
+                "available": True,
+                "active": True,
+                "summary": "Probable SPAN margin-relief wing buying",
+            },
+            "varSwapStrip": {
+                "available": True,
+                "active": True,
+                "summary": "Uniform OTM wing build",
+            },
+            "staticArbitrage": {
+                "available": True,
+                "status": "Arbitrage Flag",
+                "butterflyCount": 1,
+                "calendarCount": 0,
+            },
         },
     )
 
@@ -61,6 +87,11 @@ def test_emit_quant_advisory_signals_without_mutating_bias_or_confidence():
         "flow:liquidity-pull",
         "vol:vix-straddle",
         "vol:dispersion",
+        "flow:vpin-high",
+        "vol:pca-shift",
+        "risk:margin-relief-wings",
+        "flow:varswap-strip",
+        "vol:surface-arb",
     }
 
 

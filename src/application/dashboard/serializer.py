@@ -722,6 +722,11 @@ def export_dashboard_json(
                 "impliedDistribution": payload.get("impliedDistribution"),
                 "microstructure": payload.get("microstructure"),
                 "dispersion": payload.get("dispersion"),
+                "flowToxicity": payload.get("flowToxicity"),
+                "marginReliefWings": payload.get("marginReliefWings"),
+                "staticArbitrage": payload.get("staticArbitrage"),
+                "varSwapStrip": payload.get("varSwapStrip"),
+                "surfacePca": payload.get("surfacePca"),
             }
         except Exception:
             pass
