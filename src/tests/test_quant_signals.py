@@ -8,6 +8,7 @@ import pytest
 from oi.quant_signals import (
     compute_expiry_stt_risk,
     compute_margin_cascade_signal,
+    compute_physical_settlement_risk,
     compute_round_number_anchoring,
     compute_vix_straddle_comparison,
 )
@@ -110,3 +111,21 @@ def test_margin_cascade_signal_active_and_watch():
     assert watch["active"] is False
     assert watch["watch"] is True
     assert watch["severity"] == "watch"
+
+
+def test_physical_settlement_risk_stock_vs_index():
+    idx = compute_physical_settlement_risk(symbol="NIFTY", dte=0.5)
+    assert idx["isStockFno"] is False
+    assert idx["active"] is False
+
+    stk_crit = compute_physical_settlement_risk(symbol="RELIANCE", dte=0.5)
+    assert stk_crit["isStockFno"] is True
+    assert stk_crit["active"] is True
+    assert stk_crit["severity"] == "critical"
+
+    stk_watch = compute_physical_settlement_risk(symbol="HDFCBANK", dte=3.5)
+    assert stk_watch["active"] is True
+    assert stk_watch["severity"] == "watch"
+
+    stk_quiet = compute_physical_settlement_risk(symbol="INFY", dte=12.0)
+    assert stk_quiet["active"] is False

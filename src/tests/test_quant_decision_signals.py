@@ -74,6 +74,12 @@ def test_emit_quant_advisory_signals_without_mutating_bias_or_confidence():
                 "butterflyCount": 1,
                 "calendarCount": 0,
             },
+            "physicalSettlement": {
+                "available": True,
+                "active": True,
+                "severity": "critical",
+                "summary": "Physical settlement imminent for RELIANCE",
+            },
         },
     )
 
@@ -92,6 +98,7 @@ def test_emit_quant_advisory_signals_without_mutating_bias_or_confidence():
         "risk:margin-relief-wings",
         "flow:varswap-strip",
         "vol:surface-arb",
+        "expiry:physical-settlement",
     }
 
 

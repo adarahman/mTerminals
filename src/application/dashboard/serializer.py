@@ -10,6 +10,7 @@ from oi.chain_metrics import compute_expected_move, detect_unusual_vol_oi
 from oi.quant_signals import (
     compute_expiry_stt_risk,
     compute_margin_cascade_signal,
+    compute_physical_settlement_risk,
     compute_round_number_anchoring,
     compute_vix_straddle_comparison,
 )
@@ -702,6 +703,10 @@ def export_dashboard_json(
         spot=payload["spot"],
     )
     payload["tickFriction"] = compute_tick_friction_scan(chain_rows)
+    payload["physicalSettlement"] = compute_physical_settlement_risk(
+        symbol=SYMBOL,
+        dte=_exact_dte,
+    )
     payload["metaHypothesis"] = compute_meta_hypothesis(
         atm_iv=payload["atmIV"],
         hv30=payload["hv30"],
@@ -742,6 +747,7 @@ def export_dashboard_json(
                 "staticArbitrage": payload.get("staticArbitrage"),
                 "varSwapStrip": payload.get("varSwapStrip"),
                 "surfacePca": payload.get("surfacePca"),
+                "physicalSettlement": payload.get("physicalSettlement"),
             }
         except Exception:
             pass

@@ -30,6 +30,7 @@ __all__ = [
     "compute_round_number_anchoring",
     "compute_expiry_stt_risk",
     "compute_margin_cascade_signal",
+    "compute_physical_settlement_risk",
 ]
 
 _IST = ZoneInfo("Asia/Kolkata")
@@ -555,5 +556,62 @@ def compute_margin_cascade_signal(
         "ceUnwindPct": ce_unwind_pct,
         "peUnwindPct": pe_unwind_pct,
         "unwindingStrikes": unwinding_strikes,
+        "summary": summary,
+    }
+
+
+# ---------------------------------------------------------------------------
+# 5. NSE Single-Stock Physical Settlement Expiry-Week Alert
+# ---------------------------------------------------------------------------
+
+_INDEX_SYMBOLS = frozenset({
+    "NIFTY", "NIFTY50", "NIFTY 50",
+    "BANKNIFTY", "NIFTYBANK", "NIFTY BANK",
+    "FINNIFTY", "NIFTY FIN SERVICE",
+    "MIDCPNIFTY", "NIFTY MIDCAP SELECT",
+    "NIFTYNXT50", "NIFTY NEXT 50",
+    "SENSEX", "BANKEX", "SENSEX50",
+})
+
+
+def compute_physical_settlement_risk(
+    *,
+    symbol: str,
+    dte: float,
+) -> dict[str, Any]:
+    """Flag single-stock NSE F&O contracts entering physical settlement week."""
+    sym = (symbol or "").strip().upper()
+    dte_val = max(_num(dte, 0.0) or 0.0, 0.0)
+    is_stock_fno = bool(sym) and sym not in _INDEX_SYMBOLS and sym not in STRIKE_INTERVALS
+
+    if not is_stock_fno:
+        return {
+            "available": True,
+            "isStockFno": False,
+            "active": False,
+            "severity": "none",
+            "dte": round(dte_val, 2),
+            "summary": "Cash-settled index contract (no physical delivery).",
+        }
+
+    if dte_val <= 1.0:
+        severity, active = "critical", True
+        summary = f"Physical settlement imminent for {sym} ({dte_val:.1f}d left) — square off ITM stock options or hold full delivery margin."
+    elif dte_val <= 2.0:
+        severity, active = "high", True
+        summary = f"Physical settlement high-risk window for {sym} ({dte_val:.1f}d left) — expect delivery-margin unwinding."
+    elif dte_val <= 4.0:
+        severity, active = "watch", True
+        summary = f"Monthly physical-settlement week for {sym} ({dte_val:.1f}d left) — monitor ITM delivery margin."
+    else:
+        severity, active = "none", False
+        summary = f"Outside {sym} physical-settlement week ({dte_val:.1f}d to expiry)."
+
+    return {
+        "available": True,
+        "isStockFno": True,
+        "active": active,
+        "severity": severity,
+        "dte": round(dte_val, 2),
         "summary": summary,
     }

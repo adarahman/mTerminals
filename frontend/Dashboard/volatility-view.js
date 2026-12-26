@@ -80,13 +80,14 @@ function _volIvRankHtml(d) {
   const vs = safeD.vixStraddle && safeD.vixStraddle.available ? safeD.vixStraddle : null;
   const rna = safeD.roundNumberAnchors && safeD.roundNumberAnchors.available ? safeD.roundNumberAnchors : null;
   const stt = safeD.expirySttRisk && safeD.expirySttRisk.available ? safeD.expirySttRisk : null;
+  const ps = safeD.physicalSettlement && safeD.physicalSettlement.available && safeD.physicalSettlement.active ? safeD.physicalSettlement : null;
   const mc = safeD.marginCascade && safeD.marginCascade.available ? safeD.marginCascade : null;
   const rnd = safeD.impliedDistribution && safeD.impliedDistribution.available ? safeD.impliedDistribution : null;
   const micro = safeD.microstructure && safeD.microstructure.available ? safeD.microstructure : null;
   const disp = safeD.dispersion && safeD.dispersion.available ? safeD.dispersion : null;
   const liqPull = micro && micro.liquidityPull && micro.liquidityPull.active ? micro.liquidityPull : null;
   const cobPrints = Array.isArray(safeD.cobPrints) ? safeD.cobPrints : [];
-  const hasQuantSignals = Boolean(vs || rna || stt || mc || rnd || micro || disp || cobPrints.length);
+  const hasQuantSignals = Boolean(vs || rna || stt || ps || mc || rnd || micro || disp || cobPrints.length);
   const quantSignalsHtml = hasQuantSignals ? `
     <div class="gv-group">
       <div class="gv-group-head">
@@ -107,6 +108,7 @@ function _volIvRankHtml(d) {
         ${rna ? `<div class="metric-cell" title="${escapeHtml(`Nearest ${rna.nearestRoundTier || 'round'} strike (${rna.nearestRoundStrike}); round strikes hold ${rna.roundOiSharePct != null ? `${rna.roundOiSharePct}%` : '—'} of OI`)}"><div class="k">Round Anchor</div><div class="v ${rna.inMagnetZone ? 'gv-pin-active' : ''}">${fmtI(rna.nearestRoundStrike)} <small>(${rna.distancePts >= 0 ? '+' : ''}${fmtN(rna.distancePts, 0)})</small></div></div>` : ''}
         ${rna && hasNum(rna.clusteringRatio) ? `<div class="metric-cell" title="Average OI at psychological round strikes divided by adjacent non-round strikes"><div class="k">Round OI Cluster</div><div class="v ${Number(rna.clusteringRatio) >= 1.3 ? 'gv-pin-active' : ''}">${fmtN(rna.clusteringRatio, 2)}×</div></div>` : ''}
         ${stt && stt.isExpiryDay ? `<div class="metric-cell" title="${escapeHtml(String(stt.summary || ''))}"><div class="k">0DTE STT Trap</div><div class="v ${stt.severity === 'critical' || stt.severity === 'high' ? 'bear' : ''}">${escapeHtml(String(stt.severity || 'active').toUpperCase())}${stt.lastHourActive ? ' · ITM!' : ''}</div></div>` : ''}
+        ${ps ? `<div class="metric-cell" title="${escapeHtml(String(ps.summary || ''))}"><div class="k">Phys. Settle</div><div class="v ${ps.severity === 'critical' || ps.severity === 'high' ? 'bear' : 'gv-pin-active'}">${escapeHtml(String(ps.severity || 'watch').toUpperCase())} <small>(${fmtN(ps.dte, 1)}d)</small></div></div>` : ''}
         ${mc ? `<div class="metric-cell" title="${escapeHtml(String(mc.summary || ''))}"><div class="k">Margin Cascade</div><div class="v ${mc.active ? 'bear' : mc.watch ? 'gv-pin-active' : 'bull'}">${mc.active ? `ALERT (${escapeHtml(String(mc.side))})` : mc.watch ? `Watch (${escapeHtml(String(mc.side))})` : 'Normal'}</div></div>` : ''}
       </div>
     </div>` : '';

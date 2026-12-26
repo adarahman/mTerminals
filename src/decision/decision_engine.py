@@ -192,6 +192,19 @@ def emit_quant_advisory_signals(out: DecisionResult, quant_signals: dict) -> Non
             )
         )
 
+    ps = quant_signals.get("physicalSettlement")
+    if isinstance(ps, dict) and ps.get("available") and ps.get("active"):
+        sev = "warn" if ps.get("severity") in {"critical", "high"} else "info"
+        prio = 2 if ps.get("severity") == "critical" else (4 if ps.get("severity") == "high" else 9)
+        out.active_signals.append(
+            ActiveSignal(
+                str(ps.get("summary") or "Stock physical settlement week active"),
+                sev,
+                prio,
+                "expiry:physical-settlement",
+            )
+        )
+
 
 # ── Main engine ───────────────────────────────────────────────────────────────
 
