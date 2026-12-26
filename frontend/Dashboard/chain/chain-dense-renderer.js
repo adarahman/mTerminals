@@ -49,7 +49,9 @@ ChainDenseView.prototype.updateHeader = function(payload) {
 ChainDenseView.prototype.renderExpiryOptions = function(payload) {
     const sel = getExpirySelectNode();
     if (!sel) return;
-    const rawDates = payload.expiryDates || [payload.expiry];
+    const rawDates = (Array.isArray(payload.expiryDates) && payload.expiryDates.length)
+      ? payload.expiryDates
+      : (payload.expiry ? [payload.expiry] : []);
     const dates = (typeof sortExpiryDates === "function") ? sortExpiryDates(rawDates) : rawDates;
     const chainStore = payload.chains || {};
     const activeExpiry = payload.expiry || "";

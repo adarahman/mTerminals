@@ -285,9 +285,15 @@ class CurrencyRatesView {
       if (typeof app.chain.patchTopBarAndDecision === 'function') {
         app.chain.patchTopBarAndDecision(projected);
       }
+      if (typeof window.renderExpiryOptions === 'function' && (projected.expiryDates.length || projected.expiry)) {
+        window.renderExpiryOptions(projected);
+      }
       return;
     }
     app.chain.renderDashboard(current);
+    if (typeof window.renderExpiryOptions === 'function' && (projected.expiryDates.length || projected.expiry)) {
+      window.renderExpiryOptions(projected);
+    }
     this._renderedTopBarKey = key;
   }
 

@@ -519,7 +519,8 @@
     grid-template-columns: minmax(0, 1.18fr) minmax(0, 0.96fr) minmax(0, 0.86fr);
   }
 }
-.equity-topbar .topbar-instrument-grid {
+.equity-topbar .topbar-instrument-grid,
+.currency-topbar .topbar-instrument-grid {
   flex-wrap: wrap;
   gap: 8px 12px;
   align-items: flex-start;
@@ -530,9 +531,63 @@
   max-width: 300px;
   gap: 5px;
 }
-.equity-topbar .spot-block {
+.currency-topbar .instrument-picker-stack {
+  flex: 0 1 165px;
+  min-width: 130px;
+  max-width: 220px;
+  gap: 4px;
+}
+.equity-topbar .spot-block,
+.currency-topbar .spot-block {
   flex: 1 1 165px;
   min-width: 155px;
+}
+.currency-topbar .spot-row {
+  max-width: 100%;
+  flex-wrap: wrap;
+}
+.currency-topbar .fno-symbol-intro {
+  flex: 1 0 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-top: 1px solid rgba(148, 163, 184, 0.14);
+  padding-top: 6px;
+}
+.currency-topbar .topbar-expiry-row {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  white-space: nowrap;
+}
+.currency-topbar .topbar-expiry-row #expiry-slot,
+.currency-topbar .topbar-expiry-row #expiry-slot select {
+  white-space: nowrap;
+  max-width: 220px;
+}
+.currency-topbar .topbar-expiry-row #expiry-slot select {
+  width: auto;
+  min-width: 118px;
+  padding: 0 2px 0 0;
+  background-image: none;
+  line-height: 1.4;
+}
+.currency-topbar .instrument-picker-stack .active-symbol-pill {
+  width: 100%;
+  min-height: 56px;
+  height: auto;
+  padding: 6px 10px;
+  gap: 2px;
+  box-sizing: border-box;
+}
+.currency-topbar .instrument-picker-stack .symbol-select {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  padding-right: 22px;
+  font-size: var(--fs-md);
+  line-height: 1.2;
 }
 .equity-topbar .instrument-picker-stack .active-symbol-pill {
   grid-template-rows: auto auto auto;
@@ -833,6 +888,14 @@ body.commodity-mode[data-dashboard-destination="market"] .commodity-prices-conte
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.gv-hub .metric-strip {
+  flex-wrap: wrap;
+  margin-top: 0;
+}
+.gv-hub .metric-cell {
+  flex: 1 1 112px;
+  min-width: 96px;
 }
 .gv-group {
   display: flex;

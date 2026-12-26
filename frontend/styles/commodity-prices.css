@@ -71,7 +71,7 @@ body.currency-mode #dashboard{display:block!important;}
 .equity-topbar .spot-block,.currency-topbar .spot-block{align-self:start;margin:0;}
 /* Let the headline quote column flex to the active header track so VIX/lot
    meta rows wrap inside the card at 1280px instead of clipping horizontally. */
-.equity-topbar .spot-block,.commodity-topbar .commodity-topbar-quote{width:auto;min-width:0;max-width:100%;flex:1 1 0%;box-sizing:border-box;}
+.equity-topbar .spot-block,.currency-topbar .spot-block,.commodity-topbar .commodity-topbar-quote{width:auto;min-width:0;max-width:100%;flex:1 1 0%;box-sizing:border-box;}
 .commodity-topbar-price-row{display:flex;align-items:baseline;gap:8px;}
 .commodity-topbar-contract-row{display:flex;flex-wrap:wrap;align-items:baseline;column-gap:10px;row-gap:2px;white-space:normal;max-width:100%;}
 .commodity-topbar-lot{color:var(--text-tertiary);font-size:var(--fs-2xs);white-space:nowrap;flex:0 0 auto;}
