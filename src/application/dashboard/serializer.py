@@ -25,10 +25,17 @@ from oi.surface_checks import (
 )
 from oi.svi import detect_variance_swap_strip, fit_svi_smile
 from oi.surface_pca import IvSurfacePcaTracker
+from oi.bedrock_metrics import (
+    FlowToxicityTracker,
+    compute_rough_vol_hurst,
+    compute_tick_friction_scan,
+    detect_margin_relief_wings,
+)
 from oi.pricing import get_dividend_yield
 
 _STICKY_TRACKER = StickyRegimeTracker()
 _PCA_TRACKER = IvSurfacePcaTracker()
+_TOXICITY_TRACKER = FlowToxicityTracker()
 
 _PREV_DEPTH_TOTALS: dict[str, dict[str, float]] = {}
 from infrastructure.json_writer import encode_json, write_encoded_json, write_json
@@ -682,6 +689,18 @@ def export_dashboard_json(
         payload["spot"],
         chain_rows,
     )
+    payload["roughVol"] = compute_rough_vol_hurst(payload.get("ivTermStructure"))
+    payload["flowToxicity"] = _TOXICITY_TRACKER.update_and_score(
+        SYMBOL,
+        str(EXPIRY),
+        payload["spot"],
+        chain_rows,
+    )
+    payload["marginReliefWings"] = detect_margin_relief_wings(
+        chain_rows,
+        spot=payload["spot"],
+    )
+    payload["tickFriction"] = compute_tick_friction_scan(chain_rows)
 
     # ── 11. ExpiryContext (current / near / monthly / far) ─────────────────
     apply_expiry_context(payload, expiry_dates, EXPIRY)

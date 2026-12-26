@@ -48,6 +48,11 @@ from oi.microstructure import compute_chain_microstructure
 from oi.quant_signals import compute_round_number_anchoring
 from oi.rnd import compute_implied_distribution
 from oi.svi import detect_variance_swap_strip, fit_svi_smile
+from oi.bedrock_metrics import (
+    compute_rough_vol_hurst,
+    compute_tick_friction_scan,
+    detect_margin_relief_wings,
+)
 
 
 def _finite_float(value: Any, default: float | None = None) -> float | None:
@@ -617,6 +622,9 @@ def build_commodity_chain_analytics(
         dividend_yield=ANNUAL_RISK_FREE_RATE,
     )
     var_swap_strip = detect_variance_swap_strip(grouped_rows, spot=spot)
+    rough_vol = compute_rough_vol_hurst(iv_term_structure)
+    margin_relief_wings = detect_margin_relief_wings(grouped_rows, spot=spot)
+    tick_friction = compute_tick_friction_scan(grouped_rows)
     if implied_distribution.get("available") and implied_distribution.get("isBimodal"):
         modes = implied_distribution.get("modes") or []
         peaks_txt = " / ".join(
@@ -668,4 +676,7 @@ def build_commodity_chain_analytics(
         "higher_order_greeks": higher_order_greeks,
         "svi_fit": svi_fit,
         "var_swap_strip": var_swap_strip,
+        "rough_vol": rough_vol,
+        "margin_relief_wings": margin_relief_wings,
+        "tick_friction": tick_friction,
     }

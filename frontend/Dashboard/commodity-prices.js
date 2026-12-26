@@ -2404,6 +2404,15 @@ class CommodityPricesView {
       varSwapStrip: rawChain.var_swap_strip && rawChain.var_swap_strip.available
         ? rawChain.var_swap_strip
         : null,
+      roughVol: rawChain.rough_vol && rawChain.rough_vol.available
+        ? rawChain.rough_vol
+        : null,
+      marginReliefWings: rawChain.margin_relief_wings && rawChain.margin_relief_wings.available
+        ? rawChain.margin_relief_wings
+        : null,
+      tickFriction: rawChain.tick_friction && rawChain.tick_friction.available
+        ? rawChain.tick_friction
+        : null,
       straddle: (atmRow && Number.isFinite(Number(atmRow.ceLTP)) && Number.isFinite(Number(atmRow.peLTP)))
         ? Number((Number(atmRow.ceLTP) + Number(atmRow.peLTP)).toFixed(2))
         : undefined,

@@ -118,11 +118,15 @@ function _volIvRankHtml(d) {
   const svi = safeD.sviFit && safeD.sviFit.available ? safeD.sviFit : null;
   const vsw = safeD.varSwapStrip && safeD.varSwapStrip.available ? safeD.varSwapStrip : null;
   const pca = safeD.surfacePca && safeD.surfacePca.available ? safeD.surfacePca : null;
-  const hasFrontier = Boolean(hog || arb || sticky || box || svi || vsw || pca);
+  const rv = safeD.roughVol && safeD.roughVol.available ? safeD.roughVol : null;
+  const tox = safeD.flowToxicity && safeD.flowToxicity.available ? safeD.flowToxicity : null;
+  const mrw = safeD.marginReliefWings && safeD.marginReliefWings.available ? safeD.marginReliefWings : null;
+  const tf = safeD.tickFriction && safeD.tickFriction.available ? safeD.tickFriction : null;
+  const hasFrontier = Boolean(hog || arb || sticky || box || svi || vsw || pca || rv || tox || mrw || tf);
   const frontierHtml = hasFrontier ? `
     <div class="gv-group">
       <div class="gv-group-head">
-        <span>Frontier Surface &amp; 3rd-Order Greeks</span>
+        <span>Frontier Surface, 3rd-Order Greeks &amp; Bedrock Proxies</span>
         ${sticky && sticky.regime ? `<span class="gv-regime-badge">${escapeHtml(String(sticky.regime))}</span>` : ''}
       </div>
       <div class="metric-strip">
@@ -136,6 +140,10 @@ function _volIvRankHtml(d) {
         ${box ? `<div class="metric-cell" title="${escapeHtml(`Implied box financing rate across ${box.pairsUsed} pairs (${box.priceBasis}) vs ${box.benchmarkRatePct}% benchmark`)}"><div class="k">Box Rate</div><div class="v">${fmtN(box.impliedRatePct, 2)}% <small>(${box.spreadBps >= 0 ? '+' : ''}${box.spreadBps}bp)</small></div></div>` : ''}
         ${vsw ? `<div class="metric-cell" title="${escapeHtml(String(vsw.summary || ''))}"><div class="k">VarSwap Strip</div><div class="v ${vsw.active ? 'gv-pin-active' : ''}">${vsw.active ? 'ACTIVE' : 'Normal'} <small>(${Math.round(vsw.putBreadthPct)}/${Math.round(vsw.callBreadthPct)}%)</small></div></div>` : ''}
         ${pca ? `<div class="metric-cell" title="${escapeHtml(`PCA Level/Slope/Curvature (${pca.samples} samples)${pca.pcaReady ? ` · PC1 ${pca.pc1VarPct}% / PC2 ${pca.pc2VarPct}% / PC3 ${pca.pc3VarPct}%` : ''}`)}"><div class="k">IV PCA${pca.regimeShift ? ' ⚠' : ''}</div><div class="v ${pca.regimeShift ? 'bear' : ''}">${pca.regimeShift ? `${escapeHtml(String(pca.dominantFactor))} shift` : `${fmtN(pca.level, 1)} / ${fmtN(pca.slope, 1)}`}</div></div>` : ''}
+        ${rv ? `<div class="metric-cell" title="${escapeHtml(`Skew power law α=${rv.skewPowerLawExp} (${rv.skewBasis}, ${rv.expiriesUsed} expiries) — ${rv.regime}`)}"><div class="k">Hurst Proxy</div><div class="v ${rv.hurstProxy <= 0.25 ? 'gv-pin-active' : ''}">H ${fmtN(rv.hurstProxy, 2)} <small>(α ${rv.skewPowerLawExp >= 0 ? '+' : ''}${fmtN(rv.skewPowerLawExp, 2)})</small></div></div>` : ''}
+        ${tox ? `<div class="metric-cell" title="${escapeHtml(`Snapshot-approx VPIN (${tox.bucketsReady} buckets), Kyle's λ=${tox.kylesLambda ?? '—'} pts/1k vol`)}"><div class="k">VPIN (approx)</div><div class="v ${tox.toxicityRegime === 'High Toxicity' ? 'bear' : tox.toxicityRegime === 'Elevated' ? 'gv-pin-active' : ''}">${tox.vpin != null ? fmtN(tox.vpin, 2) : '—'} <small>${escapeHtml(String(tox.toxicityRegime))}</small></div></div>` : ''}
+        ${mrw ? `<div class="metric-cell" title="${escapeHtml(String(mrw.summary || ''))}"><div class="k">Margin-Relief Wings</div><div class="v ${mrw.active ? 'gv-pin-active' : ''}">${mrw.active ? `${mrw.wingCount} active` : 'None'}</div></div>` : ''}
+        ${tf ? `<div class="metric-cell" title="${escapeHtml(`₹${tf.tickSize} tick floor median ${tf.medianTickFloorPct}%; ${tf.tickBoundCount} tight 1–2 tick legs`)}"><div class="k">Tick Friction</div><div class="v ${tf.highFrictionCount > 0 ? 'gv-pin-active' : ''}">${tf.highFrictionCount} <small>≥5% (${fmtN(tf.medianTickFloorPct, 2)}%)</small></div></div>` : ''}
       </div>
     </div>` : '';
 
