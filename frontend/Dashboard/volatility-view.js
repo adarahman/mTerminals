@@ -81,16 +81,19 @@ function _volIvRankHtml(d) {
   const rna = safeD.roundNumberAnchors && safeD.roundNumberAnchors.available ? safeD.roundNumberAnchors : null;
   const stt = safeD.expirySttRisk && safeD.expirySttRisk.available ? safeD.expirySttRisk : null;
   const mc = safeD.marginCascade && safeD.marginCascade.available ? safeD.marginCascade : null;
-  const hasQuantSignals = Boolean(vs || rna || stt || mc);
+  const rnd = safeD.impliedDistribution && safeD.impliedDistribution.available ? safeD.impliedDistribution : null;
+  const hasQuantSignals = Boolean(vs || rna || stt || mc || rnd);
   const quantSignalsHtml = hasQuantSignals ? `
     <div class="gv-group">
       <div class="gv-group-head">
-        <span>VIX vs. Straddle &amp; Expiry/Behavioral Signals</span>
+        <span>VIX vs. Straddle, Implied Distribution &amp; Behavioral Signals</span>
         ${vs && vs.regime ? `<span class="gv-regime-badge ${/rich/i.test(vs.regime) ? 'bear' : /cheap/i.test(vs.regime) ? 'bull' : ''}">${escapeHtml(String(vs.regime))}</span>` : ''}
       </div>
       <div class="metric-strip">
         ${vs ? `<div class="metric-cell" title="${escapeHtml(String(vs.note || ''))}"><div class="k">Straddle IV / VIX</div><div class="v ${hasNum(vs.ivToVixRatio) && Number(vs.ivToVixRatio) >= 1.15 ? 'bear' : hasNum(vs.ivToVixRatio) && Number(vs.ivToVixRatio) <= 0.85 ? 'bull' : ''}">${fmtN(vs.ivToVixRatio, 2)}× <small>(${fmtN(vs.straddleImpliedIv, 1)}%)</small></div></div>` : ''}
         ${vs ? `<div class="metric-cell" title="India VIX implied 1-day move (VIX / √252) vs live ATM straddle %"><div class="k">VIX 1d / Straddle</div><div class="v">${fmtN(vs.vixDailyPct, 2)}% <small>/ ${fmtN(vs.straddlePct, 2)}%</small></div></div>` : ''}
+        ${rnd ? `<div class="metric-cell" title="${escapeHtml(`Breeden-Litzenberger RND (${rnd.strikesUsed} strikes, ${rnd.smoother}); P(>Spot)=${rnd.probAboveSpot}%, Ex.Kurt=${rnd.impliedExcessKurtosis}`)}"><div class="k">Implied Tails</div><div class="v ${rnd.isBimodal ? 'bear' : ''}">${rnd.isBimodal ? 'Bimodal' : escapeHtml(String(rnd.tailFatness || 'Normal'))} <small>(${rnd.impliedSkewness >= 0 ? '+' : ''}${fmtN(rnd.impliedSkewness, 2)} sk)</small></div></div>` : ''}
+        ${rnd ? `<div class="metric-cell" title="Implied excess kurtosis and risk-neutral probability of finishing above spot"><div class="k">Kurt / P(&gt;Spot)</div><div class="v">${rnd.impliedExcessKurtosis >= 0 ? '+' : ''}${fmtN(rnd.impliedExcessKurtosis, 2)} <small>/ ${fmtN(rnd.probAboveSpot, 1)}%</small></div></div>` : ''}
         ${rna ? `<div class="metric-cell" title="${escapeHtml(`Nearest ${rna.nearestRoundTier || 'round'} strike (${rna.nearestRoundStrike}); round strikes hold ${rna.roundOiSharePct != null ? `${rna.roundOiSharePct}%` : '—'} of OI`)}"><div class="k">Round Anchor</div><div class="v ${rna.inMagnetZone ? 'gv-pin-active' : ''}">${fmtI(rna.nearestRoundStrike)} <small>(${rna.distancePts >= 0 ? '+' : ''}${fmtN(rna.distancePts, 0)})</small></div></div>` : ''}
         ${rna && hasNum(rna.clusteringRatio) ? `<div class="metric-cell" title="Average OI at psychological round strikes divided by adjacent non-round strikes"><div class="k">Round OI Cluster</div><div class="v ${Number(rna.clusteringRatio) >= 1.3 ? 'gv-pin-active' : ''}">${fmtN(rna.clusteringRatio, 2)}×</div></div>` : ''}
         ${stt && stt.isExpiryDay ? `<div class="metric-cell" title="${escapeHtml(String(stt.summary || ''))}"><div class="k">0DTE STT Trap</div><div class="v ${stt.severity === 'critical' || stt.severity === 'high' ? 'bear' : ''}">${escapeHtml(String(stt.severity || 'active').toUpperCase())}${stt.lastHourActive ? ' · ITM!' : ''}</div></div>` : ''}

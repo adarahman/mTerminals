@@ -13,6 +13,8 @@ from oi.quant_signals import (
     compute_round_number_anchoring,
     compute_vix_straddle_comparison,
 )
+from oi.rnd import compute_implied_distribution
+from oi.pricing import get_dividend_yield
 from infrastructure.json_writer import encode_json, write_encoded_json, write_json
 from application.payload_builders.signals import build_signals
 from application.payload_builders.common import (
@@ -591,6 +593,13 @@ def export_dashboard_json(
         chain_rows,
         spot=payload["spot"],
         india_vix_chg_pct=payload["indiaVixChgPct"],
+    )
+    payload["impliedDistribution"] = compute_implied_distribution(
+        chain_rows,
+        spot=payload["spot"],
+        dte=_exact_dte,
+        dividend_yield=get_dividend_yield(SYMBOL),
+        synthetic_future=payload.get("syntheticFuture"),
     )
 
     # ── 11. ExpiryContext (current / near / monthly / far) ─────────────────

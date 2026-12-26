@@ -2534,6 +2534,58 @@ ChainView.prototype.buildIvSurfaceHtml = function(d, chain, atm) {
   const wingSkewStr = skewM.wingSkew25d != null ? `${skewM.wingSkew25d > 0 ? '+' : ''}${fmtN(skewM.wingSkew25d, 2)}% (${escapeHtml(skewM.skewRegime || '')})` : '—';
   const smileSlopeStr = skewM.smileSlope != null ? `${skewM.smileSlope > 0 ? '+' : ''}${fmtN(skewM.smileSlope, 2)}%` : '—';
 
+  // ── 3. Breeden-Litzenberger Implied Probability Density (RND) ──
+  const buildRndHtml = () => {
+    const rnd = d.impliedDistribution && d.impliedDistribution.available ? d.impliedDistribution : null;
+    if (!rnd || !Array.isArray(rnd.points) || rnd.points.length < 5) return '';
+    const pts = rnd.points.filter((p) => p && Number.isFinite(Number(p.strike)) && Number.isFinite(Number(p.density)));
+    if (pts.length < 5) return '';
+    const W = 420, H = 96, L = 38, R = 14, T = 10, B = 20;
+    const pw = W - L - R, ph = H - T - B;
+    const ks = pts.map((p) => Number(p.strike));
+    const ds = pts.map((p) => Math.max(0, Number(p.density)));
+    const minK = Math.min(...ks), maxK = Math.max(...ks);
+    const kSpan = (maxK - minK) || 1;
+    const maxD = Math.max(...ds, 1e-8);
+    const xK = (k) => L + ((k - minK) / kSpan) * pw;
+    const yD = (v) => T + ph - (v / maxD) * ph;
+    const linePts = pts.map((p) => `${xK(Number(p.strike)).toFixed(1)},${yD(Math.max(0, Number(p.density))).toFixed(1)}`);
+    const areaPts = [`${xK(ks[0]).toFixed(1)},${(T + ph).toFixed(1)}`, ...linePts, `${xK(ks[ks.length - 1]).toFixed(1)},${(T + ph).toFixed(1)}`];
+    const spotNum = Number(d.spot || 0);
+    const spotX = (spotNum >= minK && spotNum <= maxK) ? xK(spotNum) : null;
+    const modeDots = (Array.isArray(rnd.modes) ? rnd.modes : []).map((m) => {
+      const mk = Number(m.strike), md = Number(m.density);
+      if (!Number.isFinite(mk) || !Number.isFinite(md) || mk < minK || mk > maxK) return '';
+      return `<circle cx="${xK(mk).toFixed(1)}" cy="${yD(md).toFixed(1)}" r="3" fill="${rnd.isBimodal ? 'var(--neg)' : 'var(--pos)'}" />`;
+    }).join('');
+    const midK = ks[Math.floor(ks.length / 2)];
+    const modeBadge = rnd.isBimodal
+      ? '<span class="iv-term-badge bear">Bimodal</span>'
+      : `<span class="iv-term-badge">${escapeHtml(String(rnd.tailFatness || 'RND'))}</span>`;
+    return `<div class="iv-smile-card">
+      <div class="iv-subhead">
+        <span>Implied PDF (Breeden-Litzenberger)</span>
+        ${modeBadge}
+      </div>
+      <svg viewBox="0 0 ${W} ${H}" class="iv-term-svg" role="img" aria-label="Breeden-Litzenberger risk-neutral probability density">
+        <line x1="${L}" y1="${T + ph}" x2="${W - R}" y2="${T + ph}" stroke="var(--border)" />
+        <text x="${L}" y="${H - 5}" text-anchor="start" fill="var(--text-tertiary)" font-size="8.5">${fmtI(minK)}</text>
+        <text x="${xK(midK).toFixed(1)}" y="${H - 5}" text-anchor="middle" fill="var(--text-tertiary)" font-size="8.5">${fmtI(midK)}</text>
+        <text x="${W - R}" y="${H - 5}" text-anchor="end" fill="var(--text-tertiary)" font-size="8.5">${fmtI(maxK)}</text>
+        ${spotX != null ? `<line x1="${spotX.toFixed(1)}" y1="${T}" x2="${spotX.toFixed(1)}" y2="${T + ph}" stroke="var(--warn)" stroke-width="1" stroke-dasharray="3 3" />` : ''}
+        <polygon points="${areaPts.join(' ')}" fill="rgba(18,184,134,0.14)" />
+        <polyline points="${linePts.join(' ')}" fill="none" stroke="var(--pos)" stroke-width="1.8" />
+        ${modeDots}
+      </svg>
+      <div class="iv-term-rows" style="display:flex;flex-wrap:wrap;gap:10px;font-size:0.7rem;color:var(--text-secondary);padding-top:4px;">
+        <span>Skew <strong>${rnd.impliedSkewness > 0 ? '+' : ''}${fmtN(rnd.impliedSkewness, 2)}</strong></span>
+        <span>Ex. Kurt <strong>${rnd.impliedExcessKurtosis > 0 ? '+' : ''}${fmtN(rnd.impliedExcessKurtosis, 2)}</strong></span>
+        <span>P(&gt;Spot) <strong>${fmtN(rnd.probAboveSpot, 1)}%</strong></span>
+        <span>1σ <strong>±${fmtN(rnd.impliedStd, 0)}</strong></span>
+      </div>
+    </div>`;
+  };
+
   return `<div class="iv-surface-plot">
     <div class="iv-analytics-strip">
       <div class="iv-smile-card">
@@ -2544,6 +2596,7 @@ ChainView.prototype.buildIvSurfaceHtml = function(d, chain, atm) {
         ${buildSmileSvg()}
       </div>
       ${buildTermHtml()}
+      ${buildRndHtml()}
     </div>
     <div class="iv-surface-table-pane">
       ${headerHtml}<div class="iv-surface-rows">${rowsHtml}</div>
