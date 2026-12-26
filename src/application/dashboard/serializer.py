@@ -18,7 +18,14 @@ from oi.microstructure import compute_chain_microstructure, detect_liquidity_pul
 from oi.dispersion import compute_index_dispersion
 from application.dispersion_cache import get_cached_constituent_ivs
 from oi.higher_order_greeks import compute_higher_order_greeks_summary
+from oi.surface_checks import (
+    StickyRegimeTracker,
+    compute_box_spread_rate,
+    scan_static_arbitrage,
+)
 from oi.pricing import get_dividend_yield
+
+_STICKY_TRACKER = StickyRegimeTracker()
 
 _PREV_DEPTH_TOTALS: dict[str, dict[str, float]] = {}
 from infrastructure.json_writer import encode_json, write_encoded_json, write_json
@@ -639,6 +646,21 @@ def export_dashboard_json(
         lot_size=lot_size,
         base_iv=ctx_dict.get("base_iv", DEFAULT_BASE_IV),
         dividend_yield=get_dividend_yield(SYMBOL),
+    )
+    payload["staticArbitrage"] = scan_static_arbitrage(
+        chain_rows,
+        iv_term_structure=payload.get("ivTermStructure"),
+    )
+    payload["stickyRegime"] = _STICKY_TRACKER.update_and_classify(
+        SYMBOL,
+        str(EXPIRY),
+        payload["spot"],
+        chain_rows,
+    )
+    payload["boxSpreadRate"] = compute_box_spread_rate(
+        chain_rows,
+        spot=payload["spot"],
+        dte=_exact_dte,
     )
 
     # ── 11. ExpiryContext (current / near / monthly / far) ─────────────────
