@@ -148,6 +148,8 @@ class DecisionResult:
     price_action_confirmation: dict[str, Any] = field(default_factory=dict)
     # Volume-weighted option-premium confirmation is separate from OI velocity.
     volume_price_confirmation: dict[str, Any] = field(default_factory=dict)
+    # Explicit 3-of-4 institutional pre-trade alignment checklist (advisory).
+    pre_trade_checklist: dict[str, Any] = field(default_factory=dict)
     conflict_flag: bool = False
     action: str = ""
     action_type: str = "WAIT"
@@ -205,6 +207,7 @@ class DecisionResult:
             "confidenceBasis": self.confidence_basis,
             "priceActionConfirmation": self.price_action_confirmation,
             "volumePriceConfirmation": self.volume_price_confirmation,
+            "preTradeChecklist": self.pre_trade_checklist,
             "conflictFlag": self.conflict_flag,
             "action": self.action,
             "actionType": self.action_type,

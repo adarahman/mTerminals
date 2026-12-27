@@ -310,8 +310,8 @@ function _volIvRankHtml(d) {
       <div class="metric-strip">
         <div class="metric-cell" title="Net Gamma Exposure (₹B)"><div class="k">Total GEX</div><div class="v ${exposureCls(totalGex)}">${totalGex != null ? `${fmtSigned(totalGex, 3, 'B')}` : '—'}</div></div>
         <div class="metric-cell" title="Cumulative GEX zero-crossing strike"><div class="k">γ Flip</div><div class="v">${flipStrike != null ? fmtI(flipStrike) : '—'}</div></div>
-        <div class="metric-cell" title="Aggregate Vanna Exposure (OI × Vanna × Lot × Spot, ₹B)"><div class="k">VEX (Vanna)</div><div class="v ${exposureCls(totalVex)}">${totalVex != null ? fmtSigned(totalVex, 3, 'B') : '—'}</div></div>
-        <div class="metric-cell" title="Aggregate Charm Exposure (OI × Charm × Lot × Spot, ₹B)"><div class="k">CEX (Charm)</div><div class="v ${exposureCls(totalCex)}">${totalCex != null ? fmtSigned(totalCex, 3, 'B') : '—'}</div></div>
+        <div class="metric-cell" title="Aggregate Vanna Exposure per 1% IV move (OI × Vanna × 0.01 × Spot, ₹B)"><div class="k">VEX (per 1% IV)</div><div class="v ${exposureCls(totalVex)}">${totalVex != null ? fmtSigned(totalVex, 3, 'B') : '—'}</div></div>
+        <div class="metric-cell" title="Aggregate Charm Exposure per calendar day (OI × Charm ÷ 365 × Spot, ₹B)"><div class="k">CEX (per day)</div><div class="v ${exposureCls(totalCex)}">${totalCex != null ? fmtSigned(totalCex, 3, 'B') : '—'}</div></div>
         <div class="metric-cell" title="Dominant |GEX| strike (highlighted within 2 DTE)"><div class="k">Gamma Pin</div><div class="v${pinActive ? ' gv-pin-active' : ''}">${pinStrike != null ? `${fmtI(pinStrike)}${pinActive ? ' · active' : ''}` : '—'}</div></div>
       </div>
     </div>

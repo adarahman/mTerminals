@@ -181,10 +181,12 @@ class MarketBreadthView {
   exploreSymbol(symbol) {
     const clean = String(symbol || '').trim().toUpperCase();
     if (!clean) return;
-    if (window.equityStockView && typeof window.equityStockView.select === 'function') {
+    if (window.dashboardInstrumentMode === 'stock' && window.equityStockView && typeof window.equityStockView.select === 'function') {
       window.equityStockView.select(clean);
     } else if (typeof window.switchActiveIndex === 'function') {
       window.switchActiveIndex(clean);
+    } else if (window.equityStockView && typeof window.equityStockView.select === 'function') {
+      window.equityStockView.select(clean);
     }
     if (typeof window.scrollTo === 'function') {
       try { window.scrollTo({ top: 0, behavior: 'smooth' }); }

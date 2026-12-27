@@ -1435,7 +1435,17 @@ ChainView.prototype.renderDecisionBoxHtml = function(d, opts) {
       ? `<div class="dec-confirm-row" title="Conversion/Reversal spread: Synthetic Futures minus Actual Futures${convIsAnom ? ' — elevated parity discrepancy (arb / dividend / borrow pressure)' : ''}"><span>Conv / Rev (Syn−Fut)</span><strong style="color:${convIsAnom ? 'var(--warn)' : 'var(--text-primary)'};">${convSpreadNum >= 0 ? '+' : '−'}${fmtN(Math.abs(convSpreadNum), 2)}${convIsAnom ? ' ⚠' : ''}</strong></div>`
       : '';
 
+    const preTrade = dec && dec.preTradeChecklist && typeof dec.preTradeChecklist === 'object' ? dec.preTradeChecklist : null;
+    const preTradeChecks = preTrade && Array.isArray(preTrade.checks) ? preTrade.checks : [];
+    const preTradeTip = preTradeChecks
+      .map((c) => `${c.passed ? '✓' : '○'} ${c.label}: ${c.detail || ''}`)
+      .join(' · ');
+    const preTradeRowHtml = preTrade && Number.isFinite(Number(preTrade.passedCount))
+      ? `<div class="dec-confirm-row" title="${escapeHtml(preTradeTip || '3-of-4 institutional alignment checklist')}"><span>Pre-Trade Checklist</span><strong style="color:${preTrade.aligned ? 'var(--pos)' : (Number(preTrade.passedCount) >= 2 ? 'var(--warn)' : 'var(--text-primary)')};">${Number(preTrade.passedCount)}/${Number(preTrade.totalCount || 4)}${preTrade.aligned ? ' ✓' : ''}</strong></div>`
+      : '';
+
     const confirmationCardRows = [
+      preTradeRowHtml,
       `<div class="dec-confirm-row" title="${escapeHtml((priceAction?.evidence || []).join(' · ') || priceAction?.keyLevelState || '')}"><span>Price action</span><strong style="color:${paColor};">${escapeHtml(paStateText)}</strong></div>`,
       `<div class="dec-confirm-row" title="${escapeHtml(volumePriceDetail)}"><span>Volume + price</span><strong style="color:${vpColor};">${escapeHtml(vpStateText)}</strong></div>`,
       `<div class="dec-confirm-row" title="${escapeHtml(coiBoTitle)}"><span>COI Breakout (15m)</span><strong style="color:${coiBoColor};">${escapeHtml(coiBoLabel)}</strong></div>`,

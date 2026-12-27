@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+### Institutional Option-Chain Refinement, Checklist & Risk Normalization
+
+- **Persistent Daily IV/HV Store (`oi.vol_history`):** Added
+  `runtime/cache/daily_vol_history.json` persistence (up to 252 daily ATM IV &
+  spot rows per symbol) wired into `AnalyticsSnapshotService` and
+  `build_engine_result`, plus real `HV30` computation from cached
+  `runtime/cache/market_history/*_EQ_CASH_1D_*.json` bars so live snapshots no
+  longer fall back to `ivRank=35.0` / `hv30=0.85×IV` / `ivPercentile=None`.
+- **Event Calendar & Spread-Backed Risk Meters (`oi.event_calendar`, `risk.risk_meters`):**
+  Added optional `runtime/cache/market_events.json` lookup for proactive Vega /
+  event-crush alerts (`event:upcoming-vega-crush`) and upgraded `Liquidity Risk`
+  and `Event Risk` meters to incorporate live near-ATM bid-ask spreads and
+  imminent scheduled events (retaining lot-size / DTE fallbacks when absent).
+- **Pre-Trade Checklist & Vol/OI Churn (`decision.signal_builder`, `oi.chain_metrics`, `chain-template.js`):**
+  Added explicit advisory `preTradeChecklist` (3-of-4 alignment: Price Action,
+  OI Shift unwind+build, Futures OI Expansion excluding short covering, and
+  Volatility Confirmation), `detect_vol_oi_churn()` (`flow:vol-oi-churn`
+  advisory for high Vol/OI with flat ΔOI), and `oi:wall-migration-call/put`
+  compromise warnings, plus a compact Pre-Trade Checklist row in the UI
+  confirmation card.
+- **VEX/CEX Unit Normalization & FII/Pro Advisories (`oi.chain_metrics`, `decision.decision_engine`, `volatility-view.js`):**
+  Fixed double `lot_size` scaling when `_build_greeks_table` reads pre-scaled
+  `master` OI via explicit `oi_includes_lot_size=True`, normalized `netVEX`
+  per 1% IV (`× 0.01`) and `netCEX` per calendar day (`÷ 365`), updated UI
+  labels/tooltips, and wired `fiiDiiSentiment` advisories
+  (`fii:participant-divergence`, `fii:retail-trap-watch`) for FII/Pro vs.
+  Client positioning conflicts.
+- **Scenario P&L Strategy Sync (`scenario-analysis-view.js`, `strategy-view.js`):**
+  Updated the Scenario P&L card to evaluate the currently selected strategy's
+  shifted legs (lot-adjusted ₹ P&L reusing `_legPnl`) across `−3%…+3%`, falling
+  back to the 1-unit long ATM straddle only when no strategy legs exist.
+- **Regression Coverage:** Added `src/tests/test_option_chain_gaps.py` and
+  updated `frontend/tools/test-scenario-contracts.mjs`.
+
 ### Quantitative, Microstructure, Frontier & Bedrock Option-Chain Layers
 
 - **Quick-Win Signals (`oi.quant_signals`, `8c3e609`):** Added India VIX vs.

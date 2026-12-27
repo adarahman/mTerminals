@@ -33,6 +33,7 @@ from oi.bedrock_metrics import (
     detect_margin_relief_wings,
 )
 from oi.meta_summary import compute_meta_hypothesis
+from oi.event_calendar import get_upcoming_events
 from oi.pricing import get_dividend_yield
 
 _STICKY_TRACKER = StickyRegimeTracker()
@@ -707,6 +708,7 @@ def export_dashboard_json(
         symbol=SYMBOL,
         dte=_exact_dte,
     )
+    payload["upcomingEvents"] = get_upcoming_events(SYMBOL)
     payload["metaHypothesis"] = compute_meta_hypothesis(
         atm_iv=payload["atmIV"],
         hv30=payload["hv30"],
@@ -748,6 +750,9 @@ def export_dashboard_json(
                 "varSwapStrip": payload.get("varSwapStrip"),
                 "surfacePca": payload.get("surfacePca"),
                 "physicalSettlement": payload.get("physicalSettlement"),
+                "oiMigration": payload.get("oiMigration"),
+                "upcomingEvents": payload.get("upcomingEvents"),
+                "fiiDiiSentiment": payload.get("fiiDiiSentiment"),
             }
         except Exception:
             pass

@@ -515,15 +515,34 @@ class UiControls {
 
     // Hidden workspaces/segments skip live-tick patching; sync newly revealed
     // containers immediately so switching tabs never shows stale data.
-    if((next === 'market' || next === 'analytics') && !this._restoringUiState){
-      if(window.dashboardInstrumentMode === 'commodity' && window.commodityPrices && next === 'market'){
-        const pulseSection = document.querySelector('#commodity-dashboard-slot [data-market-segment="pulse"]');
-        if(pulseSection && !pulseSection.hidden && typeof window.commodityPrices._renderSharedMarketPulse === 'function'){
-          window.commodityPrices._renderSharedMarketPulse();
+    if(!this._restoringUiState){
+      if(next === 'home'){
+        const activeMode = window.dashboardInstrumentMode || 'equity';
+        const hasLiveData = typeof _data !== 'undefined' && Boolean(_data);
+        const grid = document.querySelector?.('#dashboard > .market-header-grid');
+        if(activeMode === 'equity' && hasLiveData){
+          if(!grid || grid.dataset?.fnoCashOnly === 'true'){
+            if(typeof window.renderDashboard === 'function') window.renderDashboard(_data);
+            else if(typeof app !== 'undefined' && app.chain && typeof app.chain.renderDashboard === 'function') app.chain.renderDashboard(_data);
+          }else{
+            if(typeof window._rerenderChainPanels === 'function') window._rerenderChainPanels();
+            window.fnoHomeView?._loadTabContent?.(_data);
+          }
+        }else if(activeMode === 'stock' && window.equityStockView){
+          if(window.equityStockView.activeTab === 'overview'){
+            window.equityStockView._loadEquityChart?.(window.equityStockView.symbol);
+          }
         }
-      }
-      if(typeof window._rerenderChainPanels === 'function' && typeof _data !== 'undefined' && _data){
-        window._rerenderChainPanels();
+      }else if(next === 'market' || next === 'analytics'){
+        if(window.dashboardInstrumentMode === 'commodity' && window.commodityPrices && next === 'market'){
+          const pulseSection = document.querySelector('#commodity-dashboard-slot [data-market-segment="pulse"]');
+          if(pulseSection && !pulseSection.hidden && typeof window.commodityPrices._renderSharedMarketPulse === 'function'){
+            window.commodityPrices._renderSharedMarketPulse();
+          }
+        }
+        if(typeof window._rerenderChainPanels === 'function' && typeof _data !== 'undefined' && _data){
+          window._rerenderChainPanels();
+        }
       }
     }
   });

@@ -80,6 +80,8 @@ from oi.chain_metrics import (
 )
 from oi.futures_oi_tracker import get_tracker as _get_futures_oi_tracker
 from oi.oi_analysis import build_master_table_nse, get_oi_velocity, get_strike_step
+from oi.vol_history import compute_realized_hv, load_daily_spot_closes
+from oi.event_calendar import get_upcoming_events
 
 # Black-Scholes pricing/Greeks primitives — moved to oi/pricing.py (Step 4a
 # of the v3 migration plan). engine.py keeps only what OptionChainEngine,
@@ -443,7 +445,8 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
                           near_expiry: str = "",
                           far_expiry: str = "",
                           india_vix: float = 0.0,
-                          india_vix_chg_pct: float = 0.0) -> EngineResult:
+                          india_vix_chg_pct: float = 0.0,
+                          df_iv_history: "pd.DataFrame | None" = None) -> EngineResult:
     """One computation pass. Call this once per refresh; every render_*.py
     function reads its inputs off the returned EngineResult instead of
     recomputing them."""
@@ -496,7 +499,9 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
     window = _atm_window(df_clean, atm, strike_step, n_strikes_each_side)
 
     # ── Greeks table (full chain — window is kept as a compatibility alias) ──
-    greeks_table = _build_greeks_table(master, spot, base_iv, dte, lot_size, q=q)
+    greeks_table = _build_greeks_table(
+        master, spot, base_iv, dte, lot_size, q=q, oi_includes_lot_size=True
+    )
     gex_summary = _summarize_gex(greeks_table, dte=dte, spot=spot)
     iv_skew_metrics = compute_iv_skew_metrics(
         df_clean, greeks_table=greeks_table, spot=spot, atm_strike=atm
@@ -683,9 +688,27 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
     )
 
     # ── strategies / scenario P&L / risk meters / smart money ──────────────
-    # AFTER:
-    iv_rank, hv30 = _compute_iv_rank_hv30(df_full_history, base_iv, atm)
-    iv_percentile = compute_iv_percentile(df_full_history, atm)
+    # Prefer persistent daily ATM IV / spot history when provided; fall back
+    # to the legacy df_full_history frame for unit tests/offline callers.
+    iv_hist = (
+        df_iv_history
+        if (df_iv_history is not None and not getattr(df_iv_history, "empty", True))
+        else df_full_history
+    )
+    iv_rank, hv30 = _compute_iv_rank_hv30(iv_hist, base_iv, atm)
+    iv_percentile = compute_iv_percentile(iv_hist, atm)
+    # When the IV history frame does not yet contain 5+ distinct daily spot
+    # closes, compute real HV30 from the cached *_EQ_CASH_1D_*.json bars.
+    has_spot_series = (
+        iv_hist is not None
+        and not getattr(iv_hist, "empty", True)
+        and "Spot" in iv_hist.columns
+        and iv_hist["Spot"].dropna().nunique() >= 5
+    )
+    if not has_spot_series:
+        realized_hv = compute_realized_hv(load_daily_spot_closes(symbol))
+        if realized_hv is not None:
+            hv30 = realized_hv
 
     # Trap detection now runs BEFORE scoring (previously it only ran at the
     # very end, inline in the return statement below, which meant the score
@@ -704,7 +727,36 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
         bias=bias, trap_str=trap_result["trap_str"], trade_grade=trap_result["trade_grade"],
     )
     scenario_pnl = _build_scenario_pnl(spot, atm_delta, lot_size)
-    risk_meters = _build_risk_meters(atm_delta, atm_gamma, base_iv, atm_theta, lot_size, dte, total_pcr)
+    avg_spread_pct = None
+    spreads = []
+    if (
+        df_clean is not None
+        and not df_clean.empty
+        and "StrikePrice" in df_clean.columns
+    ):
+        near_df = df_clean[(df_clean["StrikePrice"] - spot).abs() <= spot * 0.03]
+        for bid_col, ask_col in (("CE_BidPrice", "CE_AskPrice"), ("PE_BidPrice", "PE_AskPrice")):
+            if bid_col in near_df.columns and ask_col in near_df.columns:
+                bids = pd.to_numeric(near_df[bid_col], errors="coerce")
+                asks = pd.to_numeric(near_df[ask_col], errors="coerce")
+                valid = (bids > 0) & (asks >= bids)
+                if valid.any():
+                    mids = (bids[valid] + asks[valid]) * 0.5
+                    spreads.extend(((asks[valid] - bids[valid]) / mids * 100.0).tolist())
+    if spreads:
+        avg_spread_pct = sum(spreads) / len(spreads)
+    upcoming_events = get_upcoming_events(symbol)
+    risk_meters = _build_risk_meters(
+        atm_delta,
+        atm_gamma,
+        base_iv,
+        atm_theta,
+        lot_size,
+        dte,
+        total_pcr,
+        spread_pct=avg_spread_pct,
+        upcoming_event_active=bool(upcoming_events.get("active")),
+    )
     smart_money_top = _build_smart_money_top(df_clean)
     vol_oi_ratios = _build_vol_oi_ratios(df_clean)
     volume_pcr = compute_volume_pcr(df_clean)

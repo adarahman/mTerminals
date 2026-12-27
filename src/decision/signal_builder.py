@@ -522,7 +522,12 @@ def verdict_pcr(
             "info", 25, "pcr:intraday-drift"))
 
 
-def verdict_iv(base_iv: float, iv_rank: float, out: DecisionResult):
+def verdict_iv(
+    base_iv: float,
+    iv_rank: float,
+    out: DecisionResult,
+    iv_percentile: float | None = None,
+):
     iv_pct = base_iv * 100
     if   iv_rank >= T.IV_EXTREME: regime = "Extreme · premium sellers have a strong structural edge"
     elif iv_rank >= T.IV_HIGH:    regime = "Elevated · credit strategies favoured"
@@ -531,6 +536,185 @@ def verdict_iv(base_iv: float, iv_rank: float, out: DecisionResult):
     else:                          regime = "Low · buy options cheaply; avoid selling"
     out.verdicts["atmIV"]  = f"{iv_pct:.1f}% ATM IV"
     out.verdicts["ivRank"] = f"IV Rank {iv_rank:.0f} — {regime}"
+    if iv_percentile is not None:
+        if iv_percentile >= 80.0:
+            pct_regime = "High (>80%) · favor credit / defined-risk spreads"
+        elif iv_percentile <= 20.0:
+            pct_regime = "Compressed (<20%) · favor debit structures"
+        else:
+            pct_regime = "Normal range"
+        out.verdicts["ivPercentile"] = f"IV Percentile {iv_percentile:.0f}% — {pct_regime}"
+
+
+def build_pre_trade_checklist(
+    *,
+    bias: str,
+    action_type: str = "WAIT",
+    price_action: dict | None = None,
+    coi_breakout: dict | None = None,
+    oi_migration: dict | None = None,
+    oi_score: float = 0.0,
+    market_regime: dict | None = None,
+    fut_signal: str = "",
+    iv_premium_context: dict | None = None,
+    iv_rank: float | None = None,
+    iv_percentile: float | None = None,
+    india_vix_chg_pct: float | None = None,
+) -> dict:
+    """Evaluate the 3-of-4 institutional pre-trade alignment checklist.
+
+    Advisory summary only — never mutates bias, confidence, or execution gates.
+    Checks:
+      1. Price Action (aligned 15m/session move or key-level breakout/rejection)
+      2. OI Shift (unwinding on losing side + build on winning side)
+      3. Futures Confirmation (OI expanding in the move's direction, not just covering)
+      4. Volatility Confirmation (IV expanding for buyers; elevated/contracting for sellers)
+    """
+    bias_up = str(bias or "NEUTRAL").strip().upper()
+    direction = bias_up if bias_up in {"BULLISH", "BEARISH"} else "NEUTRAL"
+
+    # 1. Price Action
+    pa = price_action if isinstance(price_action, dict) else {}
+    pa_avail = bool(pa.get("available"))
+    pa_state = str(pa.get("state") or "")
+    pa_level = str(pa.get("keyLevelState") or "")
+    pa_ext = pa.get("extendedMovePct")
+    pa_key_aligned = (
+        (direction == "BULLISH" and pa_level == "above_resistance")
+        or (direction == "BEARISH" and pa_level == "below_support")
+    )
+    pa_passed = direction != "NEUTRAL" and (pa_state == "confirms" or pa_key_aligned)
+    if direction == "NEUTRAL":
+        pa_detail = "No directional bias yet"
+    elif not pa_avail:
+        pa_detail = "Insufficient price history"
+    elif pa_passed:
+        ext_txt = f" (15m {pa_ext:+.2f}%)" if isinstance(pa_ext, (int, float)) else ""
+        pa_detail = f"Aligned ({pa_level.replace('_', ' ')}){ext_txt}"
+    else:
+        pa_detail = f"{pa_state.replace('_', ' ') or 'unconfirmed'} ({pa_level.replace('_', ' ')})"
+
+    # 2. OI Shift (unwinding losing side + adding winning side)
+    coi = coi_breakout if isinstance(coi_breakout, dict) else {}
+    coi_state = str(coi.get("state") or "")
+    mig = oi_migration if isinstance(oi_migration, dict) else {}
+    call_mig = mig.get("call") if isinstance(mig.get("call"), dict) else None
+    put_mig = mig.get("put") if isinstance(mig.get("put"), dict) else None
+    oi_avail = bool(coi.get("available") or mig.get("available") or oi_score != 0.0)
+    if direction == "BULLISH":
+        coi_ok = coi_state == "BULLISH_COI_BREAKOUT"
+        mig_ok = bool(
+            (call_mig and call_mig.get("direction") == "UP")
+            or (put_mig and put_mig.get("direction") == "UP")
+        )
+        vel_ok = float(oi_score or 0.0) >= 0.15
+        oi_passed = coi_ok or mig_ok or vel_ok
+        oi_detail = (
+            "15m CE unwind + PE build" if coi_ok
+            else "OI wall migrating up" if mig_ok
+            else f"5m OI velocity bullish ({oi_score:+.2f})" if vel_ok
+            else "No bullish OI unwind + build confirmation"
+        )
+    elif direction == "BEARISH":
+        coi_ok = coi_state == "BEARISH_COI_BREAKOUT"
+        mig_ok = bool(
+            (call_mig and call_mig.get("direction") == "DOWN")
+            or (put_mig and put_mig.get("direction") == "DOWN")
+        )
+        vel_ok = float(oi_score or 0.0) <= -0.15
+        oi_passed = coi_ok or mig_ok or vel_ok
+        oi_detail = (
+            "15m PE unwind + CE build" if coi_ok
+            else "OI wall migrating down" if mig_ok
+            else f"5m OI velocity bearish ({oi_score:+.2f})" if vel_ok
+            else "No bearish OI unwind + build confirmation"
+        )
+    else:
+        oi_passed = False
+        oi_detail = "No directional bias yet"
+
+    # 3. Futures OI Expansion (exclude pure short covering / long unwinding)
+    reg_raw = str((market_regime or {}).get("regime") or fut_signal or "").strip()
+    reg_norm = _normalize_fut_signal(reg_raw)
+    fut_avail = bool(reg_norm and reg_norm != "indeterminate")
+    if direction == "BULLISH":
+        fut_passed = "long buildup" in reg_norm
+        fut_detail = (
+            "Futures Long Build-up (OI expanding)" if fut_passed
+            else f"{reg_raw} — not fresh OI expansion" if fut_avail
+            else "Futures OI regime unavailable"
+        )
+    elif direction == "BEARISH":
+        fut_passed = "short buildup" in reg_norm
+        fut_detail = (
+            "Futures Short Build-up (OI expanding)" if fut_passed
+            else f"{reg_raw} — not fresh OI expansion" if fut_avail
+            else "Futures OI regime unavailable"
+        )
+    else:
+        fut_passed = False
+        fut_detail = f"{reg_raw} (neutral bias)" if fut_avail else "Futures OI regime unavailable"
+
+    # 4. Volatility Confirmation
+    act_up = str(action_type or "WAIT").strip().upper()
+    seller_mode = act_up in {"SELL_CE", "SELL_PE", "CONDOR", "STRADDLE"}
+    ipc = iv_premium_context if isinstance(iv_premium_context, dict) and iv_premium_context.get("available") else None
+    iv_changes = []
+    if ipc:
+        for leg_key in ("ce", "pe"):
+            leg = ipc.get(leg_key)
+            if isinstance(leg, dict) and isinstance(leg.get("ivChange"), (int, float)):
+                iv_changes.append(float(leg["ivChange"]))
+    avg_iv_chg = (sum(iv_changes) / len(iv_changes)) if iv_changes else None
+    vix_chg = float(india_vix_chg_pct) if isinstance(india_vix_chg_pct, (int, float)) else None
+    iv_ref = float(iv_percentile) if isinstance(iv_percentile, (int, float)) else (
+        float(iv_rank) if isinstance(iv_rank, (int, float)) else None
+    )
+    iv_ref_label = "IV Pct" if isinstance(iv_percentile, (int, float)) else "IV Rank"
+    vol_avail = avg_iv_chg is not None or vix_chg is not None or iv_ref is not None
+
+    if seller_mode:
+        elevated = iv_ref is not None and iv_ref >= 65.0
+        contracting = (avg_iv_chg is not None and avg_iv_chg <= -0.05) or (vix_chg is not None and vix_chg <= -0.5)
+        vol_passed = elevated or contracting
+        if elevated:
+            vol_detail = f"Elevated vol ({iv_ref_label} {iv_ref:.0f}) favors selling"
+        elif contracting:
+            vol_detail = "IV contracting — favors premium sellers"
+        else:
+            vol_detail = "Vol neither elevated nor contracting for sellers"
+    elif direction != "NEUTRAL":
+        expanding = (avg_iv_chg is not None and avg_iv_chg >= 0.05) or (vix_chg is not None and vix_chg >= 0.5)
+        compressed = iv_ref is not None and iv_ref <= 30.0
+        vol_passed = expanding or compressed
+        if expanding:
+            chg_val = f"ΔIV {avg_iv_chg:+.2f}%" if avg_iv_chg is not None else f"VIX {vix_chg:+.2f}%"
+            vol_detail = f"IV expanding ({chg_val}) confirms breakout"
+        elif compressed:
+            vol_detail = f"Compressed vol ({iv_ref_label} {iv_ref:.0f}) favors debit entry"
+        else:
+            vol_detail = "IV not expanding on move"
+    else:
+        vol_passed = False
+        vol_detail = "No directional bias yet"
+
+    checks = [
+        {"key": "price_action", "label": "Price Action", "passed": bool(pa_passed), "available": pa_avail, "detail": pa_detail},
+        {"key": "oi_shift", "label": "OI Shift (Unwind + Build)", "passed": bool(oi_passed), "available": oi_avail, "detail": oi_detail},
+        {"key": "futures_confirmation", "label": "Futures OI Expansion", "passed": bool(fut_passed), "available": fut_avail, "detail": fut_detail},
+        {"key": "volatility_confirmation", "label": "Volatility Confirmation", "passed": bool(vol_passed), "available": vol_avail, "detail": vol_detail},
+    ]
+    passed_count = sum(1 for c in checks if c["passed"])
+    available_count = sum(1 for c in checks if c["available"])
+    return {
+        "passedCount": passed_count,
+        "totalCount": 4,
+        "availableCount": available_count,
+        "required": 3,
+        "aligned": passed_count >= 3,
+        "direction": direction,
+        "checks": checks,
+    }
 
 
 def verdict_dte(dte: int, out: DecisionResult):

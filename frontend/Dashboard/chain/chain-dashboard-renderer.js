@@ -1015,6 +1015,8 @@ class FnoHomeView {
         const hm = breadthSlot.querySelector?.('.mb-heatmap-details');
         if (hm && hm.tagName === 'DETAILS') hm.open = true;
       }
+    } else if (breadthSlot && activeCtx !== 'market' && breadthSlot.dataset?.breadthFilter) {
+      delete breadthSlot.dataset.breadthFilter;
     }
     this.patchEquityMetrics(sym);
     if (tab === 'technical' && activeSub === 'matrix') {

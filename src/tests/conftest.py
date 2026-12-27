@@ -54,6 +54,7 @@ def _isolate_snapshot_databases(tmp_path_factory):
             sys.path.insert(0, p)
 
     from backtest import short_horizon_recorder, snapshot_logger
+    from oi import event_calendar, vol_history
     from server import commodity_prices_api
 
     db_dir = tmp_path_factory.mktemp("pytest_snapshot_dbs")
@@ -65,15 +66,23 @@ def _isolate_snapshot_databases(tmp_path_factory):
     old_sh_db = short_horizon_recorder.DB_PATH
     old_comm_oi_path = commodity_prices_api._COMMODITY_OI_HISTORY_PATH
     old_comm_quote_path = commodity_prices_api._COMMODITY_QUOTE_METRICS_PATH
+    old_vol_path = vol_history.VOL_HISTORY_PATH
+    old_event_path = event_calendar.EVENT_CALENDAR_PATH
 
     snapshot_logger.DB_PATH = decision_db
     snapshot_logger.MARKET_HISTORY_DB_PATH = market_db
     short_horizon_recorder.DB_PATH = decision_db
     commodity_prices_api._COMMODITY_OI_HISTORY_PATH = db_dir / "commodity_oi_history.parquet"
     commodity_prices_api._COMMODITY_QUOTE_METRICS_PATH = db_dir / "commodity_quote_metrics.parquet"
+    vol_history.VOL_HISTORY_PATH = str(db_dir / "daily_vol_history.json")
+    event_calendar.EVENT_CALENDAR_PATH = str(db_dir / "market_events.json")
+    vol_history.reset_vol_history_cache()
     try:
         yield
     finally:
+        vol_history.reset_vol_history_cache()
+        vol_history.VOL_HISTORY_PATH = old_vol_path
+        event_calendar.EVENT_CALENDAR_PATH = old_event_path
         commodity_prices_api._COMMODITY_API_INSTANCES.clear()
         commodity_prices_api._COMMODITY_OI_HISTORY_PATH = old_comm_oi_path
         commodity_prices_api._COMMODITY_QUOTE_METRICS_PATH = old_comm_quote_path

@@ -47,6 +47,7 @@ __all__ = [
     "compute_expected_move",
     "compute_iv_percentile",
     "detect_unusual_vol_oi",
+    "detect_vol_oi_churn",
 ]
 
 
@@ -612,7 +613,8 @@ def compute_iv_skew_metrics(
 
 def _build_greeks_table(df: pd.DataFrame, spot: float, base_iv: float,
                           dte: int, lot_size: int,
-                          use_live_iv: bool = True, q: float = 0.0) -> pd.DataFrame:
+                          use_live_iv: bool = True, q: float = 0.0,
+                          oi_includes_lot_size: bool = False) -> pd.DataFrame:
     """Per-strike CE/PE Greeks + Net GEX over the full master chain, computed once.
 
     UPGRADE (was: single synthetic skew IV fed into both legs, so
@@ -665,10 +667,15 @@ def _build_greeks_table(df: pd.DataFrame, spot: float, base_iv: float,
 
     c_d, c_g, c_t, c_v, _c_r, c_ch, c_vn = bs_greeks_vectorized(spot, strikes_arr, t_arr, r_param, q, ce_iv_arr, "CE")
     p_d, p_g, p_t, p_v, _p_r, p_ch, p_vn = bs_greeks_vectorized(spot, strikes_arr, t_arr, r_param, q, pe_iv_arr, "PE")
-    scale = lot_size * spot / 1_000_000_000
+    # Callers pass `oi_includes_lot_size=True` when df comes from `master`
+    # (build_master_table_nse already multiplies OI by lot_size).
+    oi_lot_factor = 1.0 if oi_includes_lot_size else float(lot_size)
+    scale = oi_lot_factor * spot / 1_000_000_000
     gex_arr = (ce_oi_arr * c_g - pe_oi_arr * p_g) * scale
-    vex_arr = (ce_oi_arr * c_vn - pe_oi_arr * p_vn) * scale
-    cex_arr = (ce_oi_arr * c_ch - pe_oi_arr * p_ch) * scale
+    # bs_vanna is dDelta/dVol per 1.0 (100% vol); scale by 0.01 for per-1% IV move.
+    vex_arr = (ce_oi_arr * c_vn - pe_oi_arr * p_vn) * scale * 0.01
+    # bs_charm is dDelta/dT per year; divide by 365 for per-calendar-day decay.
+    cex_arr = (ce_oi_arr * c_ch - pe_oi_arr * p_ch) * scale / 365.0
 
     return pd.DataFrame({
         'Strike': df[strike_col].to_numpy(),
@@ -839,17 +846,25 @@ def _compute_iv_rank_hv30(
 
     iv_rank = _iv_stub
     try:
-        if strike_col in df_history.columns and iv_col in df_history.columns:
-            atm_rows = df_history[df_history[strike_col] == atm_strike]
+        if iv_col in df_history.columns:
+            atm_rows = (
+                df_history[df_history[strike_col] == atm_strike]
+                if strike_col in df_history.columns
+                else df_history
+            )
             if not atm_rows.empty:
                 iv_series = (
-                    atm_rows[iv_col].dropna().astype(float).tail(iv_rank_window)
+                    pd.to_numeric(atm_rows[iv_col], errors="coerce")
+                    .dropna()
+                    .astype(float)
+                    .tail(iv_rank_window)
                 )
-                if iv_series.max() < 2.0:
+                iv_series = iv_series[iv_series > 0]
+                if not iv_series.empty and iv_series.max() < 2.0:
                     iv_series = iv_series * 100.0
                 if len(iv_series) >= 2:
-                    iv_lo  = iv_series.min()
-                    iv_hi  = iv_series.max()
+                    iv_lo = iv_series.min()
+                    iv_hi = iv_series.max()
                     iv_now = iv_series.iloc[-1]
                     if iv_hi > iv_lo:
                         iv_rank = round((iv_now - iv_lo) / (iv_hi - iv_lo) * 100.0, 1)
@@ -889,10 +904,14 @@ def compute_iv_percentile(
     """
     if df_history is None or not isinstance(df_history, pd.DataFrame) or df_history.empty:
         return None
-    if strike_col not in df_history.columns or iv_col not in df_history.columns:
+    if iv_col not in df_history.columns:
         return None
     try:
-        atm_rows = df_history[df_history[strike_col] == atm_strike]
+        atm_rows = (
+            df_history[df_history[strike_col] == atm_strike]
+            if strike_col in df_history.columns
+            else df_history
+        )
         if atm_rows.empty:
             return None
         iv_series = pd.to_numeric(atm_rows[iv_col], errors="coerce").dropna().tail(window)
@@ -943,6 +962,49 @@ def detect_unusual_vol_oi(
                     "volume": vol,
                 })
     hits.sort(key=lambda item: (item["ratio"], item["volume"]), reverse=True)
+    return hits[:top_n]
+
+
+def detect_vol_oi_churn(
+    chain_rows: list[dict] | None,
+    *,
+    min_vol_oi_ratio: float = 1.5,
+    min_volume: int = 1000,
+    max_oi_chg_pct: float = 5.0,
+    top_n: int = 4,
+) -> list[dict]:
+    """Identify high-volume, low-ΔOI strikes dominated by intraday churn.
+
+    Complements ``detect_unusual_vol_oi``: high turnover paired with flat net
+    open interest suggests scalpers recycling the same contracts rather than
+    fresh institutional commitment.
+    """
+    if not chain_rows:
+        return []
+    hits: list[dict] = []
+    for row in chain_rows:
+        if not isinstance(row, dict):
+            continue
+        strike_num = _safe_num(row.get("strike"), 0.0)
+        if strike_num <= 0:
+            continue
+        for side, prefix in (("CE", "ce"), ("PE", "pe")):
+            oi = _safe_num(row.get(f"{prefix}OI"), 0.0)
+            vol = int(_safe_num(row.get(f"{prefix}Vol"), 0.0))
+            chg_oi = _safe_num(row.get(f"{prefix}ChgOI"), float("nan"))
+            if oi <= 0 or vol < min_volume or not math.isfinite(chg_oi):
+                continue
+            vol_oi = vol / oi
+            oi_chg_pct = abs(chg_oi) / oi * 100.0
+            if vol_oi >= min_vol_oi_ratio and oi_chg_pct <= max_oi_chg_pct:
+                hits.append({
+                    "strike": int(strike_num) if strike_num.is_integer() else round(strike_num, 2),
+                    "type": side,
+                    "volOiRatio": round(vol_oi, 2),
+                    "oiChgPct": round(oi_chg_pct, 2),
+                    "volume": vol,
+                })
+    hits.sort(key=lambda item: (item["volOiRatio"], item["volume"]), reverse=True)
     return hits[:top_n]
 
 

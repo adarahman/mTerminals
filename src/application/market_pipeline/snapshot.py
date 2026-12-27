@@ -17,6 +17,7 @@ from oi.oi_analysis import (
     compute_dte,
     read_last_json_snapshot,
 )
+from oi.vol_history import load_daily_vol_history, record_daily_vol_sample
 
 
 class AnalyticsSnapshotService:
@@ -112,6 +113,16 @@ class AnalyticsSnapshotService:
         resolved_lot_size = self._lot_sizes.get(runtime_config.symbol, None)
         if resolved_lot_size is None:
             resolved_lot_size = clean_frame.attrs.get("lot_size") or 65
+        df_iv_history = None
+        if not clean_frame.empty and "StrikePrice" in clean_frame.columns and "CE_IV" in clean_frame.columns:
+            atm_idx_live = (clean_frame["StrikePrice"] - spot).abs().idxmin()
+            live_atm_iv = clean_frame.loc[atm_idx_live, "CE_IV"]
+            record_daily_vol_sample(
+                runtime_config.symbol,
+                spot=spot,
+                atm_iv=live_atm_iv,
+            )
+            df_iv_history = load_daily_vol_history(runtime_config.symbol)
         engine_started = self._clock()
         engine_result = self._engine_builder(
             df=frame,
@@ -128,6 +139,7 @@ class AnalyticsSnapshotService:
             india_vix_chg_pct=market_data["india_vix_chg_pct"],
             near_expiry=near_expiry,
             far_expiry=far_expiry,
+            df_iv_history=df_iv_history,
         )
         timings["engine"] = round(self._clock() - engine_started, 4)
         context = engine_result.to_ctx_dict()

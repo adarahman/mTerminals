@@ -277,6 +277,19 @@ class StrategyView {
 
   _drawPayoffOnCanvas('strat-payoff-canvas');
 
+  // Keep Scenario P&L card synchronized with the currently selected strategy & strike offset.
+  this.activePayoff = {
+    symbol: _data.symbol || '',
+    name: s.name || 'Strategy',
+    legs: shiftedLegs,
+    lotSize,
+    selectedStrike,
+    spot,
+  };
+  if (typeof window !== 'undefined' && typeof window.refreshScenarioPnlCard === 'function') {
+    window.refreshScenarioPnlCard(_data);
+  }
+
   // ── LEG PILLS ──
   const legsEl = document.getElementById('strat-legs-row');
   if(legsEl){

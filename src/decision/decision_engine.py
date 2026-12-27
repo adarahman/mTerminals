@@ -35,13 +35,14 @@ import logging
 
 from core.domain import ActiveSignal, DecisionResult
 from decision.types import T
-from oi.chain_metrics import assess_chain_quality, detect_unusual_vol_oi
+from oi.chain_metrics import assess_chain_quality, detect_unusual_vol_oi, detect_vol_oi_churn
 from decision.signal_builder import (
     score_pcr, score_capital_flow, score_engine_bias, score_futures,
     score_vix, score_iv_crush, score_max_pain, score_oi_velocity,
     score_walls, score_smart_money,
     has_oi_price_evidence,
     verdict_pcr, verdict_iv, verdict_dte,
+    build_pre_trade_checklist,
     _expiry_short_covering_alert,
     _price_action_confirmation,
     _volume_price_confirmation,
@@ -204,6 +205,86 @@ def emit_quant_advisory_signals(out: DecisionResult, quant_signals: dict) -> Non
                 "expiry:physical-settlement",
             )
         )
+
+    mig = quant_signals.get("oiMigration")
+    if isinstance(mig, dict) and mig.get("available"):
+        window_min = mig.get("windowMinutes") or 15
+        call_mig = mig.get("call")
+        if isinstance(call_mig, dict) and call_mig.get("direction") == "UP":
+            out.active_signals.append(
+                ActiveSignal(
+                    f"Call wall migrating up ({window_min}m): {call_mig.get('fromStrike')}→{call_mig.get('toStrike')} — old resistance compromised",
+                    "warn",
+                    6,
+                    "oi:wall-migration-call",
+                )
+            )
+        put_mig = mig.get("put")
+        if isinstance(put_mig, dict) and put_mig.get("direction") == "DOWN":
+            out.active_signals.append(
+                ActiveSignal(
+                    f"Put wall migrating down ({window_min}m): {put_mig.get('fromStrike')}→{put_mig.get('toStrike')} — old support compromised",
+                    "warn",
+                    6,
+                    "oi:wall-migration-put",
+                )
+            )
+
+    ev = quant_signals.get("upcomingEvents")
+    if isinstance(ev, dict) and ev.get("available") and ev.get("active"):
+        out.active_signals.append(
+            ActiveSignal(
+                str(ev.get("summary") or "Upcoming macro/earnings event — elevated Vega crush risk"),
+                "warn",
+                3,
+                "event:upcoming-vega-crush",
+            )
+        )
+
+    fii_sent = quant_signals.get("fiiDiiSentiment")
+    if isinstance(fii_sent, dict) and fii_sent:
+        fii_fut = fii_sent.get("fii_index_fut_net")
+        pro_fut = fii_sent.get("pro_index_fut_net")
+        fii_put = fii_sent.get("fii_opt_index_put_net")
+        retail_put = fii_sent.get("retail_opt_index_put_net")
+        src_date = str(fii_sent.get("source_date") or "").strip()
+        date_tag = f" ({src_date})" if src_date else ""
+        bias_up = str(out.bias or "").strip().upper()
+
+        if isinstance(fii_fut, (int, float)) and isinstance(pro_fut, (int, float)):
+            if bias_up == "BULLISH" and fii_fut <= -50_000 and pro_fut <= 0:
+                out.active_signals.append(
+                    ActiveSignal(
+                        f"Participant divergence{date_tag}: chain leans bullish while FII idx fut net {int(fii_fut):+,} & Pro {int(pro_fut):+,}",
+                        "warn",
+                        6,
+                        "fii:participant-divergence",
+                    )
+                )
+            elif bias_up == "BEARISH" and fii_fut >= 50_000 and pro_fut >= 0:
+                out.active_signals.append(
+                    ActiveSignal(
+                        f"Participant divergence{date_tag}: chain leans bearish while FII idx fut net {int(fii_fut):+,} & Pro {int(pro_fut):+,}",
+                        "warn",
+                        6,
+                        "fii:participant-divergence",
+                    )
+                )
+
+        if (
+            isinstance(retail_put, (int, float))
+            and isinstance(fii_put, (int, float))
+            and retail_put <= -100_000
+            and fii_put >= 100_000
+        ):
+            out.active_signals.append(
+                ActiveSignal(
+                    f"Retail trap watch{date_tag}: Client net short {int(abs(retail_put)):,} idx puts vs FII net long {int(fii_put):,} — verify put walls before trusting support",
+                    "info",
+                    9,
+                    "fii:retail-trap-watch",
+                )
+            )
 
 
 # ── Main engine ───────────────────────────────────────────────────────────────
@@ -728,7 +809,39 @@ class DecisionEngine:
 
         quant_signals = getattr(er, "quant_signals", None) or ctx_dict.get("quant_signals") or {}
         if isinstance(quant_signals, dict):
+            if "oiMigration" not in quant_signals:
+                oi_mig = getattr(er, "oi_migration", None) or ctx_dict.get("oi_migration")
+                if isinstance(oi_mig, dict):
+                    quant_signals = {**quant_signals, "oiMigration": oi_mig}
             emit_quant_advisory_signals(out, quant_signals)
+
+        churn_strikes = detect_vol_oi_churn(getattr(er, "chain_rows", None))
+        out._debug["churn_strikes"] = churn_strikes
+        if churn_strikes:
+            top_churn = churn_strikes[0]
+            out.active_signals.append(
+                ActiveSignal(
+                    f"Churn alert: {top_churn['type']} {top_churn['strike']:g} Vol/OI {top_churn['volOiRatio']:.1f}× with only {top_churn['oiChgPct']:.1f}% ΔOI (scalper turnover)",
+                    "info",
+                    11,
+                    "flow:vol-oi-churn",
+                )
+            )
+
+        out.pre_trade_checklist = build_pre_trade_checklist(
+            bias=out.bias,
+            action_type=out.action_type,
+            price_action=out.price_action_confirmation,
+            coi_breakout=coi_breakout,
+            oi_migration=getattr(er, "oi_migration", None) or ctx_dict.get("oi_migration"),
+            oi_score=oi_score,
+            market_regime=getattr(er, "market_regime", None),
+            fut_signal=fut_signal,
+            iv_premium_context=getattr(er, "iv_premium_context", None) or ctx_dict.get("iv_premium_context"),
+            iv_rank=iv_rank,
+            iv_percentile=getattr(er, "iv_percentile", None),
+            india_vix_chg_pct=getattr(er, "india_vix_chg_pct", None),
+        )
 
         auto_legs = (out.auto_strategy or {}).get("legs") or []
         illiquid_legs = [
@@ -766,7 +879,7 @@ class DecisionEngine:
 
         # ── Verdicts (supporting detail) ──────────────────────────────────────
         verdict_pcr(total_pcr, oi_chg_pcr, out, effective_pcr=eff_pcr)
-        verdict_iv(base_iv, iv_rank, out)
+        verdict_iv(base_iv, iv_rank, out, iv_percentile=getattr(er, "iv_percentile", None))
         verdict_dte(dte, out)
 
         out.trade_grade = str(getattr(er, "trade_grade", "") or "")
