@@ -15,9 +15,9 @@ def _request(origin, remote):
 ALLOWED = build_allowed_origins("127.0.0.1", 5500)
 
 
-def test_file_dashboard_origin_is_allowed_from_loopback():
-    assert origin_allowed(_request("null", "127.0.0.1"), ALLOWED)
-    assert origin_allowed(_request("null", "::1"), ALLOWED)
+def test_null_origin_is_rejected_from_loopback():
+    assert not origin_allowed(_request("null", "127.0.0.1"), ALLOWED)
+    assert not origin_allowed(_request("null", "::1"), ALLOWED)
 
 
 def test_null_origin_is_rejected_from_remote_peer():

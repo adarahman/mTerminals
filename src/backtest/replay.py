@@ -507,6 +507,10 @@ async def run_backtest(
         # Historical snapshots are intentionally old in wall-clock terms;
         # replay already binds all other gates to the simulated tick clock.
         enforce_freshness=False,
+        # Replay models signal outcomes, including short-option strategies;
+        # live AutoExecutor keeps these disabled without a hedge workflow.
+        allow_short_options=True,
+        unknown_state_path=None,
         now_fn=lambda: _clock["ts"].timestamp(),
         today_fn=lambda: _clock["ts"].strftime("%Y-%m-%d"),
     )

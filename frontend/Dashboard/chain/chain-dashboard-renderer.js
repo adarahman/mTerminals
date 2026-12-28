@@ -1938,8 +1938,8 @@ ChainView.prototype.buildStratSimulatorHtml = function(d) {
           <div class="sim-chart-label"><span id="sim-gex-title">Live Net GEX Profile (₹B)</span> &#8593; <span id="sim-gex-scope" style="text-transform:none;font-weight:500;color:var(--text-tertiary);letter-spacing:0;font-size:10px;">(Live Baseline)</span>
             <span class="sim-force-bar" role="group" aria-label="Dealer force mode" onclick="event.stopPropagation()">
               <button type="button" class="sim-force-pill is-active" data-force-mode="gex" aria-pressed="true" onclick="event.stopPropagation();app.simulator.setSimForceMode('gex')">GEX</button>
-              <button type="button" class="sim-force-pill" data-force-mode="vex" aria-pressed="false" onclick="event.stopPropagation();app.simulator.setSimForceMode('vex')">VEX</button>
-              <button type="button" class="sim-force-pill" data-force-mode="cex" aria-pressed="false" onclick="event.stopPropagation();app.simulator.setSimForceMode('cex')">CEX</button>
+              <button type="button" class="sim-force-pill" data-force-mode="vex" aria-pressed="false" title="Vanna exposure per 1% IV move" onclick="event.stopPropagation();app.simulator.setSimForceMode('vex')">VEX</button>
+              <button type="button" class="sim-force-pill" data-force-mode="cex" aria-pressed="false" title="Charm exposure per calendar day" onclick="event.stopPropagation();app.simulator.setSimForceMode('cex')">CEX</button>
               <button type="button" class="sim-force-pill" data-force-mode="all" aria-pressed="false" onclick="event.stopPropagation();app.simulator.setSimForceMode('all')">All</button>
             </span>
             <span class="sim-force-legend" aria-hidden="true"><span><i class="sim-force-dot" style="background:#26a69a;"></i>GEX</span><span><i class="sim-force-dot" style="background:#a855f7;"></i>VEX</span><span><i class="sim-force-dot" style="background:#f59e0b;"></i>CEX/Cum</span></span>

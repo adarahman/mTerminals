@@ -36,6 +36,7 @@ def peer_is_loopback(request) -> bool:
 
 def origin_allowed(request, allowed_origins: Iterable[str]) -> bool:
     origin = request.headers.get("Origin")
-    if origin is None or origin == "null":
+    # "null" is rejected: any website can send it from a sandboxed iframe.
+    if origin is None:
         return peer_is_loopback(request)
     return origin in allowed_origins

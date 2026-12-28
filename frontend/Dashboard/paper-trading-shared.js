@@ -715,7 +715,9 @@ function ptToggleLiveMode(){
       ptToast('Live orders are disabled by the server. Enable LIVE_TRADING_ENABLED and restart the trading service.', 'err');
       return;
     }
-    if(serverStatus && (serverStatus.killSwitchActive || serverStatus.accountGuard?.tripped)){
+    if(serverStatus && serverStatus.exitOnly){
+      ptToast('Loss guard tripped: only orders that close a position will be accepted.', 'err');
+    } else if(serverStatus && (serverStatus.killSwitchActive || serverStatus.accountGuard?.tripped)){
       const reason = serverStatus.accountGuard?.trip_reason || 'kill switch is active';
       ptToast('Live mode blocked — ' + reason, 'err');
       return;

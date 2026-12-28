@@ -897,6 +897,23 @@ body.commodity-mode[data-dashboard-destination="market"] .commodity-prices-conte
   flex: 1 1 112px;
   min-width: 96px;
 }
+.gv-core-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  align-items: start;
+}
+.gv-core-grid .gv-group {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-1);
+}
+.gv-core-grid .gv-group:first-child {
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
 .gv-group {
   display: flex;
   flex-direction: column;
@@ -919,6 +936,12 @@ body.commodity-mode[data-dashboard-destination="market"] .commodity-prices-conte
   text-transform: uppercase;
   color: var(--text-tertiary);
 }
+.gv-evidence-note {
+  padding: 4px 2px 0;
+  color: var(--text-tertiary);
+  font-size: 10px;
+  line-height: 1.4;
+}
 .gv-regime-badge {
   font-size: 10px;
   font-weight: 600;
@@ -929,6 +952,11 @@ body.commodity-mode[data-dashboard-destination="market"] .commodity-prices-conte
   border: 1px solid var(--border);
   background: var(--bg-2);
   color: var(--text-secondary);
+}
+@media (max-width: 760px) {
+  .gv-core-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 .gv-regime-badge.bull {
   color: var(--pos);

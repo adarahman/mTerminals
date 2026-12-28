@@ -300,6 +300,8 @@ class EngineResult:
     trap_warn: str
 
     # derived structures
+    iv_rank_samples: int = 0
+    iv_rank_valid: bool = False
     iv_percentile: "float | None" = None
     india_vix_chg_pct: float = 0.0  # VIX's own % change vs prev close
     strategies: list = field(default_factory=list)
@@ -396,6 +398,8 @@ class EngineResult:
             "trap_str": self.trap_str, "skew_warn": self.skew_warn,
             "atm_skew": self.atm_skew, "ce_premium": self.ce_premium,
             "pe_premium": self.pe_premium, "iv_rank": self.iv_rank,
+            "iv_rank_samples": self.iv_rank_samples,
+            "iv_rank_valid": self.iv_rank_valid,
             "iv_percentile": self.iv_percentile,
             "hv30": self.hv30, "trap_warn": self.trap_warn,
             "n_str": 10,
@@ -697,6 +701,24 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
     )
     iv_rank, hv30 = _compute_iv_rank_hv30(iv_hist, base_iv, atm)
     iv_percentile = compute_iv_percentile(iv_hist, atm)
+    iv_sample_frame = iv_hist
+    if (
+        iv_sample_frame is not None
+        and not getattr(iv_sample_frame, "empty", True)
+        and "StrikePrice" in iv_sample_frame.columns
+    ):
+        iv_sample_frame = iv_sample_frame[iv_sample_frame["StrikePrice"] == atm]
+    iv_rank_samples = 0
+    iv_rank_valid = False
+    if (
+        iv_sample_frame is not None
+        and not getattr(iv_sample_frame, "empty", True)
+        and "CE_IV" in iv_sample_frame.columns
+    ):
+        iv_samples = pd.to_numeric(iv_sample_frame["CE_IV"], errors="coerce")
+        iv_samples = iv_samples[iv_samples > 0]
+        iv_rank_samples = int(iv_samples.count())
+        iv_rank_valid = iv_rank_samples >= 2 and iv_samples.nunique() > 1
     # When the IV history frame does not yet contain 5+ distinct daily spot
     # closes, compute real HV30 from the cached *_EQ_CASH_1D_*.json bars.
     has_spot_series = (
@@ -812,7 +834,9 @@ def build_engine_result(df: pd.DataFrame, df_clean: pd.DataFrame,
         ce_wall=ce_wall, pe_wall=pe_wall,
         atm_delta=atm_delta, atm_theta=atm_theta, atm_gamma=atm_gamma, atm_vega=atm_vega,
         ce_premium=ce_premium, pe_premium=pe_premium,
-        iv_rank=iv_rank, iv_percentile=iv_percentile, hv30=hv30, india_vix=india_vix, vix_regime=vix_regime,
+        iv_rank=iv_rank, iv_rank_samples=iv_rank_samples,
+        iv_rank_valid=iv_rank_valid,
+        iv_percentile=iv_percentile, hv30=hv30, india_vix=india_vix, vix_regime=vix_regime,
         india_vix_chg_pct=india_vix_chg_pct,
         basis=basis, fut_signal=fut_signal, pcr_sentiment=pcr_sentiment, bias=bias,
         is_up=day_change >= 0, spot_change=day_change, spot_chg_pct=day_chg_pct,

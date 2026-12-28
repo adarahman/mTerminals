@@ -11,13 +11,15 @@ from __future__ import annotations
 import json
 import math
 import os
+import sqlite3
 import threading
 import time
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from backtest.snapshot_logger import MARKET_HISTORY_DB_PATH
 from infrastructure.paths import CACHE_DIR
 
 __all__ = [
@@ -35,10 +37,12 @@ _MIN_SAVE_INTERVAL_SECONDS = 300.0  # throttle disk rewrites during live polling
 
 VOL_HISTORY_PATH = os.path.join(CACHE_DIR, "daily_vol_history.json")
 MARKET_HISTORY_DIR = os.path.join(CACHE_DIR, "market_history")
+OPTION_SNAPSHOT_DB_PATH = MARKET_HISTORY_DB_PATH
 
 _LOCK = threading.Lock()
 _CACHE: dict[str, dict] = {}
 _LAST_SAVE_AT: dict[str, float] = {}
+_BOOTSTRAPPED_SYMBOLS: set[str] = set()
 
 
 def _normalize_iv_pct(raw_iv: float | None) -> float | None:
@@ -64,6 +68,16 @@ def _normalize_spot(raw_spot: float | None) -> float | None:
     if not math.isfinite(val) or val <= 0.0:
         return None
     return round(val, 2)
+
+
+def _expiry_date(raw_expiry: str) -> date | None:
+    value = str(raw_expiry or "").strip()
+    for fmt in ("%d-%b-%Y", "%Y-%m-%d"):
+        try:
+            return datetime.strptime(value, fmt).date()
+        except ValueError:
+            continue
+    return None
 
 
 def _load_file(path: str) -> dict:
@@ -93,6 +107,86 @@ def _save_file(path: str, data: dict) -> None:
     _LAST_SAVE_AT[path] = time.monotonic()
 
 
+def _bootstrap_daily_history(symbol: str, path: str, store: dict) -> None:
+    """Seed a new daily IV file from the existing option snapshot archive.
+
+    The live file grows one daily sample at a time. Without a seed, IV Rank
+    stays at its fallback value until multiple sessions have elapsed even
+    though the application already has historical ATM IV snapshots locally.
+    This import runs once per symbol and preserves live-file rows when dates
+    overlap.
+    """
+    if path != VOL_HISTORY_PATH or symbol in _BOOTSTRAPPED_SYMBOLS:
+        return
+    if not os.path.isfile(OPTION_SNAPSHOT_DB_PATH):
+        return
+    try:
+        with sqlite3.connect(OPTION_SNAPSHOT_DB_PATH, timeout=0.25) as conn:
+            daily_snapshots = conn.execute(
+                "SELECT substr(snapshot_time, 1, 10) AS trade_date, "
+                "MAX(snapshot_time) AS latest_time "
+                "FROM market_decision_snapshots WHERE symbol = ? "
+                "GROUP BY trade_date ORDER BY trade_date DESC LIMIT ?",
+                (symbol, _MAX_DAYS_PER_SYMBOL),
+            ).fetchall()
+            historical: dict[str, dict] = {}
+            for trade_date, snapshot_time in daily_snapshots:
+                snapshots = conn.execute(
+                    "SELECT expiry, spot FROM market_decision_snapshots "
+                    "WHERE symbol = ? AND snapshot_time = ?",
+                    (symbol, snapshot_time),
+                ).fetchall()
+                if not snapshots:
+                    continue
+                session_date = date.fromisoformat(str(trade_date))
+                expiries = [
+                    (expiry_day, expiry, spot)
+                    for expiry, spot in snapshots
+                    if spot is not None
+                    and (expiry_day := _expiry_date(expiry)) is not None
+                    and expiry_day >= session_date
+                ]
+                if not expiries:
+                    continue
+                _, expiry, spot = min(expiries, key=lambda item: item[0])
+                atm_row = conn.execute(
+                    "SELECT ce_iv, spot FROM option_price_snapshots "
+                    "WHERE symbol = ? AND expiry = ? AND snapshot_time = ? "
+                    "AND ce_iv IS NOT NULL AND ce_iv > 0 "
+                    "ORDER BY ABS(strike - ?) LIMIT 1",
+                    (symbol, expiry, snapshot_time, float(spot)),
+                ).fetchone()
+                if not atm_row:
+                    continue
+                iv_pct = _normalize_iv_pct(atm_row[0])
+                spot_value = _normalize_spot(atm_row[1])
+                if iv_pct is not None:
+                    historical[str(trade_date)] = {
+                        "date": str(trade_date),
+                        "spot": spot_value,
+                        "atm_iv": iv_pct,
+                    }
+    except (OSError, sqlite3.Error, TypeError, ValueError):
+        return
+
+    _BOOTSTRAPPED_SYMBOLS.add(symbol)
+    if not historical:
+        return
+    by_date = {
+        str(item.get("date")): dict(item)
+        for item in (store.get(symbol) or [])
+        if isinstance(item, dict) and item.get("date")
+    }
+    for trade_date, item in historical.items():
+        by_date.setdefault(trade_date, item)
+    store[symbol] = [by_date[key] for key in sorted(by_date)][-_MAX_DAYS_PER_SYMBOL:]
+    _CACHE[path] = store
+    try:
+        _save_file(path, store)
+    except OSError:
+        pass
+
+
 def record_daily_vol_sample(
     symbol: str,
     *,
@@ -120,6 +214,7 @@ def record_daily_vol_sample(
 
     with _LOCK:
         store = _load_file(path)
+        _bootstrap_daily_history(sym, path, store)
         entries = list(store.get(sym) or [])
         by_date = {
             str(item.get("date")): dict(item)
@@ -157,8 +252,13 @@ def load_daily_vol_history(
     *,
     persist_path: str | None = None,
     window: int = _MAX_DAYS_PER_SYMBOL,
+    lookback_days: int | None = None,
 ) -> pd.DataFrame:
-    """Return daily ATM IV/spot history formatted for chain_metrics helpers."""
+    """Return daily ATM IV/spot history formatted for chain_metrics helpers.
+
+    ``window`` caps the number of observations. ``lookback_days`` optionally
+    limits those observations to a rolling calendar-day window.
+    """
     sym = str(symbol or "").strip().upper()
     if not sym:
         return pd.DataFrame(columns=["date", "Spot", "CE_IV"])
@@ -177,7 +277,11 @@ def load_daily_vol_history(
         for item in entries[-max(1, int(window)):]
         if isinstance(item, dict)
     ]
-    return pd.DataFrame(rows, columns=["date", "Spot", "CE_IV"])
+    frame = pd.DataFrame(rows, columns=["date", "Spot", "CE_IV"])
+    if lookback_days is not None:
+        cutoff = (datetime.now(_IST).date() - timedelta(days=max(1, int(lookback_days)) - 1)).isoformat()
+        frame = frame[frame["date"].astype(str) >= cutoff]
+    return frame.reset_index(drop=True)
 
 
 def load_daily_spot_closes(
@@ -237,3 +341,4 @@ def reset_vol_history_cache() -> None:
     with _LOCK:
         _CACHE.clear()
         _LAST_SAVE_AT.clear()
+        _BOOTSTRAPPED_SYMBOLS.clear()

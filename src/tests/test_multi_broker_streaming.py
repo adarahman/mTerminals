@@ -216,6 +216,7 @@ def test_index_quote_loop_follows_switched_market_data_provider():
         position_reconcile_seconds=10,
         trading_supervisor=SimpleNamespace(
             publish_reconciliation_alert=noop_coro,
+            refresh_risk=lambda _positions: None,
             build_status=lambda: {},
         ),
         auto_executor=SimpleNamespace(maybe_execute=noop_coro),

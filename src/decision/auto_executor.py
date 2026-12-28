@@ -25,24 +25,23 @@ true for an auto-executed order to reach the real broker. Same
 double-opt-in pattern as the rest of the live-trading config.
 
 Scope of v1 — deliberately narrow:
-  - Only single-leg action_types are auto-executed: BUY_CE, BUY_PE,
-    SELL_CE, SELL_PE. Multi-leg suggestions (SPREAD_BEAR, SPREAD_BULL,
+  - Only long single-leg action_types are auto-executed: BUY_CE, BUY_PE.
+    Naked short actions (SELL_CE, SELL_PE) and multi-leg suggestions
+    (SPREAD_BEAR, SPREAD_BULL,
     STRADDLE, STRANGLE, CONDOR) are surfaced in `auto_strategy` for the
     dashboard to show, but this module does not attempt to auto-execute
     them — a multi-leg order needs atomic multi-order submission with
     its own partial-fill handling, which doesn't exist yet. Same
     refuse-rather-than-guess posture as lot_sizes.py.
-  - Cooldown and per-day trade-count state are IN-MEMORY, not persisted
-    (unlike risk/account_guard.py's SQLite state). A server restart
-    resets them. The persisted account-level guard (daily loss, exposure,
-    drawdown streak) is the actual backstop that survives a restart;
-    cooldown/trade-count here are a secondary throttle on top of it, not
-    the primary safety mechanism.
+  - Cooldown and per-day attempt-count state are IN-MEMORY and reset on
+    restart. Unknown broker outcomes are persisted and block the symbol
+    across restarts until explicitly reconciled and cleared.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import time
@@ -51,6 +50,7 @@ from datetime import datetime
 from typing import Awaitable, Callable, Optional
 
 from decision.types import T
+from infrastructure.paths import CACHE_DIR
 
 logger = logging.getLogger(__name__)
 
@@ -67,6 +67,7 @@ AUTO_TRADE_QTY_LOTS = int(os.environ.get("AUTO_TRADE_QTY_LOTS", "1"))
 # needed and would just grow forever across a long-running process.
 AUTO_TRADE_HISTORY_MAX = int(os.environ.get("AUTO_TRADE_HISTORY_MAX", "200"))
 AUTO_DECISION_MAX_AGE_SECONDS = int(os.environ.get("AUTO_DECISION_MAX_AGE_SECONDS", "30"))
+AUTO_UNKNOWN_STATE_PATH = os.path.join(CACHE_DIR, "auto_executor_unknown.json")
 
 # action_type -> (instrument_type, side). WAIT and every multi-leg
 # action_type are intentionally absent — see module docstring.
@@ -105,6 +106,8 @@ class AutoExecutor:
         qty_lots: int = AUTO_TRADE_QTY_LOTS,
         max_decision_age_seconds: int = AUTO_DECISION_MAX_AGE_SECONDS,
         enforce_freshness: bool = True,
+        allow_short_options: bool = False,
+        unknown_state_path: str | None = AUTO_UNKNOWN_STATE_PATH,
         now_fn: Callable[[], float] = time.time,
         today_fn: Callable[[], str] = lambda: time.strftime("%Y-%m-%d"),
     ):
@@ -117,6 +120,8 @@ class AutoExecutor:
         self.qty_lots = qty_lots
         self.max_decision_age_seconds = max_decision_age_seconds
         self.enforce_freshness = enforce_freshness
+        self.allow_short_options = allow_short_options
+        self.unknown_state_path = unknown_state_path
         # Pluggable clock, defaulting to the real wall clock — every live
         # call site (server/app.py) never passes these, so production
         # behavior is unchanged. backtest/replay.py injects functions
@@ -134,6 +139,10 @@ class AutoExecutor:
         self._last_execution_ts: dict[str, float] = {}
         self._trade_count_today: dict[str, int] = {}
         self._count_day: Optional[str] = None
+        # If submission raises or returns an ambiguous result, the broker may
+        # have accepted it despite the missing response. Never retry that
+        # symbol automatically in this process until the operator reconciles.
+        self._unknown_outcome: dict[str, str] = self._load_unknown_outcomes()
 
         # Last evaluate() outcome per symbol, purely for status reporting
         # (e.g. the frontend's algo status panel) — evaluate()/maybe_execute()
@@ -159,14 +168,60 @@ class AutoExecutor:
         # the first tick is still awaiting its broker response.
         self._execution_lock = asyncio.Lock()
 
+    def _load_unknown_outcomes(self) -> dict[str, str]:
+        if not self.unknown_state_path:
+            return {}
+        try:
+            with open(self.unknown_state_path, encoding="utf-8") as handle:
+                raw = json.load(handle)
+            if isinstance(raw, dict):
+                return {
+                    str(symbol): str(reason)
+                    for symbol, reason in raw.items()
+                    if symbol and reason
+                }
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, TypeError) as exc:
+            return {"*": f"unknown-outcome state unreadable: {exc}"}
+        return {}
+
+    def _save_unknown_outcomes(self) -> None:
+        if not self.unknown_state_path:
+            return
+        path = self.unknown_state_path
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        temporary = f"{path}.tmp"
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(self._unknown_outcome, handle, sort_keys=True)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+
+    def clear_unknown_outcome(self, symbol: str) -> bool:
+        """Clear a symbol pause only after its broker order has been reconciled."""
+        key = str(symbol or "").strip().upper()
+        if key not in self._unknown_outcome:
+            return False
+        self._unknown_outcome.pop(key, None)
+        self._save_unknown_outcomes()
+        return True
+
+    def _pause_unknown(self, symbol: str, reason: str) -> None:
+        self._unknown_outcome[symbol] = str(reason)
+        try:
+            self._save_unknown_outcomes()
+        except OSError as exc:
+            logger.critical(
+                "[auto_executor] unable to persist unknown outcome pause for %s: %s",
+                symbol,
+                exc,
+            )
+
     def _record_history(self, symbol: str, outcome: "ExecutionDecision", status: str, detail: str):
-        """status is 'executed' (submit_order_fn succeeded — the order
-        actually reached the broker) or 'rejected' (submit_order_fn raised,
-        e.g. a downstream account_guard/kill-switch/resolve failure that
-        happened AFTER evaluate() cleared — see _submit_auto_order's own
-        comment on why that distinction now exists). detail is the
-        rejection exception's message for 'rejected', or the same
-        cleared-reason evaluate() already produced for 'executed'."""
+        """Record executed, rejected, or unknown submission outcomes."""
         self._history.insert(0, {
             "ts": self._now_fn(),
             "symbol": symbol,
@@ -225,8 +280,21 @@ class AutoExecutor:
                 return ExecutionDecision(False, f"stale decision — age {age:.0f}s exceeds {self.max_decision_age_seconds}s")
 
         action_type = decision.get("actionType", "WAIT")
+        if action_type in ("SELL_CE", "SELL_PE") and not self.allow_short_options:
+            return ExecutionDecision(
+                False,
+                "unhedged short option actions are disabled in auto-execution",
+            )
         if action_type not in _SINGLE_LEG_ACTIONS:
             return ExecutionDecision(False, f"action_type '{action_type}' not auto-executable (WAIT or multi-leg — v1 scope)")
+
+        unknown = self._unknown_outcome.get(symbol) or self._unknown_outcome.get("*")
+        if unknown:
+            return ExecutionDecision(
+                False,
+                f"auto-execution paused for {symbol}: prior order outcome is unknown; "
+                f"reconcile broker orders before enabling it again ({unknown})",
+            )
 
         if decision.get("conflictFlag"):
             return ExecutionDecision(False, "conflict_flag set — sub-signals disagree")
@@ -278,7 +346,9 @@ class AutoExecutor:
             "qty_lots": self.qty_lots,
             "max_decision_age_seconds": self.max_decision_age_seconds,
             "enforce_freshness": self.enforce_freshness,
-            "trades_today": self._trade_count_today.get(symbol, 0),
+            "attempts_today": self._trade_count_today.get(symbol, 0),
+            "unknown_outcome": self._unknown_outcome.get(symbol),
+            "attempts_today": self._trade_count_today.get(symbol, 0),
             "last_execution_ts": self._last_execution_ts.get(symbol),
             "last_decision_should_execute": last.should_execute if last else None,
             "last_decision_reason": last.reason if last else None,
@@ -306,19 +376,42 @@ class AutoExecutor:
         if not outcome.should_execute:
             return outcome
 
+        # Count and cool down every attempt, including a definite rejection.
+        # Otherwise a persistent broker failure can consume every market tick.
+        attempt_ts = self._now_fn()
+        self._last_execution_ts[symbol] = attempt_ts
+        self._trade_count_today[symbol] = self._trade_count_today.get(symbol, 0) + 1
         try:
-            await self.submit_order_fn(
+            result = await self.submit_order_fn(
                 symbol, outcome.instrument_type, expiry, outcome.strike,
                 outcome.side, self.qty_lots,
             )
-            self._last_execution_ts[symbol] = self._now_fn()
-            self._trade_count_today[symbol] = self._trade_count_today.get(symbol, 0) + 1
+            status = result.get("status") if isinstance(result, dict) else "placed"
+            if status == "rejected":
+                reason = str(result.get("reason") or "order rejected")
+                self._record_history(symbol, outcome, "rejected", reason)
+                failed = ExecutionDecision(False, f"submission rejected: {reason}")
+                self._last_decision[symbol] = failed
+                return failed
+            if status != "placed":
+                reason = str(
+                    (result or {}).get("reason") if isinstance(result, dict)
+                    else f"unexpected submission status {status!r}"
+                )
+                self._pause_unknown(symbol, reason)
+                self._record_history(symbol, outcome, "unknown", reason)
+                failed = ExecutionDecision(False, f"submission outcome unknown: {reason}")
+                self._last_decision[symbol] = failed
+                return failed
             self._record_history(symbol, outcome, "executed", outcome.reason)
             logger.info(f"[auto_executor] EXECUTED {symbol} {outcome.side} {outcome.instrument_type} "
                         f"{outcome.strike} — {outcome.reason}")
         except Exception as e:
-            self._record_history(symbol, outcome, "rejected", str(e))
+            self._pause_unknown(symbol, str(e))
+            self._record_history(symbol, outcome, "unknown", str(e))
             logger.error(f"[auto_executor] submit_order_fn raised for {symbol}: {e}")
-            return ExecutionDecision(False, f"submission failed: {e}")
+            failed = ExecutionDecision(False, f"submission outcome unknown: {e}")
+            self._last_decision[symbol] = failed
+            return failed
 
         return outcome

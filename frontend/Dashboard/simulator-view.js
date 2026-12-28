@@ -197,9 +197,9 @@ class SimulatorView {
     };
     var forceMode = this.simForceMode || 'gex';
     var forceTitle = forceMode === 'vex'
-      ? 'Vanna Exposure (VEX)'
+      ? 'Vanna Exposure per 1% IV move (VEX)'
       : forceMode === 'cex'
-        ? 'Charm Exposure (CEX)'
+        ? 'Charm Exposure per calendar day (CEX)'
         : forceMode === 'all'
           ? 'Dealer Force Tri-Profile (GEX · VEX · CEX)'
           : 'Net GEX Profile';
@@ -681,8 +681,8 @@ class SimulatorView {
     if (annot && idx >= 0 && idx < gexData.length) {
       var gp = gexData[idx];
       annot.style.display = 'block';
-      var vexLine = gp.netVEX != null ? '<br>VEX: ' + fmtN(gp.netVEX, 3) + 'B' : '';
-      var cexLine = gp.netCEX != null ? '<br>CEX: ' + fmtN(gp.netCEX, 3) + 'B' : '';
+      var vexLine = gp.netVEX != null ? '<br>VEX / 1% IV: ' + fmtN(gp.netVEX, 3) + 'B' : '';
+      var cexLine = gp.netCEX != null ? '<br>CEX / day: ' + fmtN(gp.netCEX, 3) + 'B' : '';
       var cumLine = activeMode !== 'all' ? '<br>Cum ' + activeMode.toUpperCase() + ': ' + fmtN(cumVals[idx], 2) + 'B' : '';
       annot.innerHTML = '<strong>Strike ' + _fmtSimStrike(gp.strike) + '</strong>'
         + '<br>GEX: ' + fmtN(gp.netGEX, 2) + 'B'

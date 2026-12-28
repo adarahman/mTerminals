@@ -477,6 +477,9 @@ class HttpRouteHandlers:
         rows = await self._broker_book(adapter.get_positions, f"Positions ({key})")
         if isinstance(rows, web.Response):
             return rows
+        get_orders = getattr(adapter, "get_order_book", None)
+        orders = await self._broker_book(get_orders, f"Protective orders ({key})") if callable(get_orders) else None
+        order_book_available = isinstance(orders, list)
         if is_primary:
             self._seed_paper_price_book(rows, self._broker_num)
         # Realised P&L lives on the squared-off rows we filter out below —
@@ -531,12 +534,26 @@ class HttpRouteHandlers:
                 "expiry": row.get("expirydate") or "",
                 "lot_size": self._broker_num(row.get("lotsize") or row.get("marketlot")),
             })
+        from risk.exit_coverage import protective_exit_coverage
+
+        for position in positions:
+            if position["closed"]:
+                position["exit_coverage"] = {
+                    "status": "closed", "protected_qty": 0, "unprotected_qty": 0,
+                }
+            else:
+                position["exit_coverage"] = protective_exit_coverage(
+                    position,
+                    orders if order_book_available else None,
+                    order_book_available=order_book_available,
+                )
         return web.json_response({
             "broker": key,
             "is_primary": is_primary,
             "positions": positions,
             "count": len(positions),
             "realised_total": round(realised_total, 2),
+            "exit_coverage_available": order_book_available,
         })
 
     async def broker_account(self, request):

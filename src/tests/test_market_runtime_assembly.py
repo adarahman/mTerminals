@@ -14,6 +14,9 @@ class _Supervisor:
     async def publish_reconciliation_alert(self, *_args):
         pass
 
+    def refresh_risk(self, _positions):
+        pass
+
     def build_status(self):
         return {"enabled": False}
 

@@ -197,8 +197,8 @@ function buildAlgoStatusHtml(status){
 
   const execDetail = `
     <div class="algo-section-title">Auto-executor (${escapeHtml(status.symbol || '—')})</div>
-    <div class="algo-row"><span class="algo-label">Trades today</span>
-      <span>${escapeHtml(exec.trades_today ?? 0)}</span>
+    <div class="algo-row"><span class="algo-label">Attempts today</span>
+      <span>${escapeHtml(exec.attempts_today ?? exec.trades_today ?? 0)}</span>
       <span class="algo-limit">cap ${escapeHtml(exec.max_trades_per_symbol_per_day ?? '—')}/day</span>
     </div>
     <div class="algo-row"><span class="algo-label">Confidence floor</span>
@@ -210,6 +210,7 @@ function buildAlgoStatusHtml(status){
     <div class="algo-row"><span class="algo-label">Last execution</span>
       <span class="algo-limit">${escapeHtml(_algoFmtAgo(exec.last_execution_ts))}</span>
     </div>
+    ${exec.unknown_outcome ? `<div class="algo-last-decision algo-neg">Auto paused: broker outcome unknown. Reconcile orders before clearing this hold. ${ptEscAttr(exec.unknown_outcome)}</div>` : ''}
     <div class="algo-last-decision ${exec.last_decision_should_execute ? 'algo-pos' : ''}">
       ${exec.last_decision_reason ? '“' + ptEscAttr(exec.last_decision_reason) + '”' : 'No decision evaluated yet.'}
     </div>

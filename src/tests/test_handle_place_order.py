@@ -36,7 +36,7 @@ class _FakeGuard:
     def check_new_order(self, qty_lots, current_open_lots):
         return self.allow_new_order, self.exposure_reason
 
-    def update_pnl(self, pnl):
+    def update_pnl(self, pnl, **_kwargs):
         self.update_pnl_calls.append(pnl)
 
 
@@ -320,6 +320,12 @@ def test_successful_live_order_places_with_resolved_token_and_correct_quantity(r
     assert placed["args"][4] == 2 * lot_size           # quantity = qty_lots * lot_size
 
 
+def test_live_order_preserves_carryforward_product_type(resolvable):
+    m, placed = resolvable
+    _run(m._ORDER_SUBMISSION.handle(_order_payload(product_type="CARRYFORWARD")))
+    assert placed["kwargs"]["product_type"] == "CARRYFORWARD"
+
+
 def test_successful_live_order_updates_guard_pnl_from_post_fill_positions(resolvable, monkeypatch):
     m, placed = resolvable
     guard = _FakeGuard()
@@ -327,7 +333,7 @@ def test_successful_live_order_updates_guard_pnl_from_post_fill_positions(resolv
     monkeypatch.setattr(m._LIVE_ORDERS, "_get_positions", lambda: [{"netqty": "0", "pnl": "250.0"}])
     _run(m._ORDER_SUBMISSION.handle(_order_payload()))
     assert "args" in placed
-    assert guard.update_pnl_calls == [250.0]
+    assert guard.update_pnl_calls == [250.0, 250.0]
 
 
 def test_broker_exception_during_placement_is_caught_not_raised(resolvable, monkeypatch):
@@ -341,7 +347,7 @@ def test_broker_exception_during_placement_is_caught_not_raised(resolvable, monk
     monkeypatch.setattr(m._LIVE_ORDERS, "_guard", guard)
     # Should not raise, and should still attempt the post-fill P&L refresh.
     _run(m._ORDER_SUBMISSION.handle(_order_payload()))
-    assert guard.update_pnl_calls == [0.0]  # empty position book -> pnl_from_positions([]) == 0.0
+    assert guard.update_pnl_calls == [0.0, 0.0]  # empty position book -> pnl_from_positions([]) == 0.0
 
 
 def test_buy_and_sell_sides_map_to_correct_transaction_type(resolvable):
@@ -424,14 +430,19 @@ def test_concurrent_orders_cannot_race_exposure_cap(resolvable, monkeypatch):
 # ── Paper trading path (live=False or confirmed=False) ──────────────────
 
 @pytest.mark.parametrize("overrides", [{"live": False, "confirmed": True}, {"live": True, "confirmed": False}, {}])
-def test_anything_short_of_live_and_confirmed_uses_paper_engine(resolvable, monkeypatch, overrides):
-    m, placed = resolvable
+def test_anything_short_of_live_and_confirmed_uses_paper_engine(ws_server_live, monkeypatch, overrides):
+    m = ws_server_live
     calls = {}
+    broker_calls = {}
+    monkeypatch.setattr(
+        m._LIVE_ORDERS, "_place_order",
+        lambda *a, **k: broker_calls.setdefault("called", True),
+    )
     monkeypatch.setattr(
         m.PT_ENGINE, "place_order",
         lambda *a, **k: (calls.setdefault("called", True), _StubFilledOrder())[1],
     )
     payload = _order_payload(**{**{"live": False, "confirmed": False}, **overrides})
     _run(m._ORDER_SUBMISSION.handle(payload))
-    assert "args" not in placed, "must never reach the real broker without explicit live+confirmed"
+    assert "called" not in broker_calls, "must never reach the real broker without explicit live+confirmed"
     assert calls.get("called") is True

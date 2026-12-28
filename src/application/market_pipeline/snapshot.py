@@ -122,7 +122,10 @@ class AnalyticsSnapshotService:
                 spot=spot,
                 atm_iv=live_atm_iv,
             )
-            df_iv_history = load_daily_vol_history(runtime_config.symbol)
+            df_iv_history = load_daily_vol_history(
+                runtime_config.symbol,
+                lookback_days=45,
+            )
         engine_started = self._clock()
         engine_result = self._engine_builder(
             df=frame,

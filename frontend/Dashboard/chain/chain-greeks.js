@@ -189,8 +189,8 @@ ChainView.prototype.renderGreeksGex = function(view, dataOverride) {
     theta:{ceKey:'cTheta',peKey:'pTheta',label:'Theta/day',ceClr:'var(--red)',peClr:'var(--red)',fmt:v=>fmtN(v,2)},
     vega:{ceKey:'cVega',peKey:'pVega',label:'Vega/1%',ceClr:'var(--green)',peClr:'var(--green)',fmt:v=>fmtN(v,2)},
     capital:{ceKey:'cePremiumLocked',peKey:'pePremiumLocked',label:'Premium ₹',ceClr:'var(--red)',peClr:'var(--green)',fmt:v=>'₹'+fmtK(v),fromChain:true},
-    vex:{netKey:'netVEX',label:'Net VEX',fmt:v=>fmtN(v,3)+'B',singleNet:true},
-    cex:{netKey:'netCEX',label:'Net CEX',fmt:v=>fmtN(v,3)+'B',singleNet:true},
+    vex:{netKey:'netVEX',label:'Net VEX / 1% IV',fmt:v=>fmtN(v,3)+'B',singleNet:true},
+    cex:{netKey:'netCEX',label:'Net CEX / day',fmt:v=>fmtN(v,3)+'B',singleNet:true},
   };
   const f=fieldMap[view]||fieldMap.delta;
   const valSource = f.fromChain ? chainByStrike : null;
@@ -242,8 +242,8 @@ ChainView.prototype.renderGreeksGex = function(view, dataOverride) {
   const deltaSpotPts = hasSpot ? (simSpot - spot) : 0;
   // Gamma hedge flow proxy (₹B): netGEX is ₹B per 1pt move -> totalGEX * ΔS
   const gammaHedgeFlowB = hasSpot ? totalGEX * deltaSpotPts : 0;
-  // Vanna hedge flow proxy (₹B): netVEX is per 100 vol pts -> totalVEX * (ΔIV / 100)
-  const vannaHedgeFlowB = totalVEX * (ivShockPts / 100);
+  // Vanna hedge flow proxy (₹B): netVEX is per 1 IV point (1% absolute IV move).
+  const vannaHedgeFlowB = totalVEX * ivShockPts;
   const projectedFlowB = gammaHedgeFlowB + vannaHedgeFlowB;
 
   const spotValEl = $i('grk-spot-shock-val');
@@ -293,8 +293,8 @@ ChainView.prototype.renderGreeksGex = function(view, dataOverride) {
     <div class="grk-kpi"><div class="k">Spot</div><div class="v">${hasSpot ? fmtN(spot, 1) : '—'}</div></div>
     <div class="grk-kpi"><div class="k">γ Flip</div><div class="v info">${flipStrikeVal != null ? `${fmtI(flipStrikeVal)}${flipDistPct != null ? ` (${flipDistPct > 0 ? '+' : ''}${flipDistPct.toFixed(2)}%)` : ''}` : '—'}</div></div>
     <div class="grk-kpi" title="${gexScopeTitle}"><div class="k">${gexScopeLabel}</div><div class="v ${totalGEX >= 0 ? 'info' : 'neg'}">${totalGEX >= 0 ? '+' : ''}${fmtN(totalGEX, 3)}B</div></div>
-    <div class="grk-kpi"><div class="k">VEX (Vanna)</div><div class="v ${totalVEX >= 0 ? 'pos' : 'neg'}">${totalVEX >= 0 ? '+' : ''}${fmtN(totalVEX, 3)}B</div></div>
-    <div class="grk-kpi"><div class="k">CEX (Charm)</div><div class="v ${totalCEX >= 0 ? 'pos' : 'neg'}">${totalCEX >= 0 ? '+' : ''}${fmtN(totalCEX, 3)}B</div></div>
+    <div class="grk-kpi" title="Vanna exposure for a 1 percentage-point IV move"><div class="k">VEX / 1% IV</div><div class="v ${totalVEX >= 0 ? 'pos' : 'neg'}">${totalVEX >= 0 ? '+' : ''}${fmtN(totalVEX, 3)}B</div></div>
+    <div class="grk-kpi" title="Charm exposure for one calendar day"><div class="k">CEX / day</div><div class="v ${totalCEX >= 0 ? 'pos' : 'neg'}">${totalCEX >= 0 ? '+' : ''}${fmtN(totalCEX, 3)}B</div></div>
     <div class="grk-kpi"><div class="k">Gamma Pin</div><div class="v ${pinActive ? 'warn' : ''}">${pinStrike != null ? `${fmtI(pinStrike)}${pinActive ? ' · live' : ''}` : '—'}</div></div>
     <div class="grk-kpi"><div class="k">Expected Move</div><div class="v">${em ? `±${fmtN(em.move, 1)} (${em.movePct != null ? em.movePct.toFixed(2) : '—'}%)` : '—'}</div></div>
     <div class="grk-kpi"><div class="k">IV vs HV30</div><div class="v ${ivVsHv == null ? '' : ivVsHv >= 0 ? 'neg' : 'pos'}">${ivVsHv == null ? '—' : `${ivVsHv > 0 ? '+' : ''}${fmtN(ivVsHv, 2)}% ${ivVsHv >= 0 ? 'rich' : 'cheap'}`}</div></div>
@@ -442,8 +442,8 @@ ChainView.prototype.renderGreeksGex = function(view, dataOverride) {
       <span title="${gexScopeTitle}">${summaryGex != null ? 'Total GEX' : 'Total (visible)'}: <strong style="color:${sClr(totalGEX)};">${fmtN(totalGEX,3)}B</strong>${summaryGex != null && Math.abs(visibleGEX - totalGEX) >= 0.001 ? ` <small style="color:var(--text-tertiary);">(vis ${fmtN(visibleGEX,3)}B)</small>` : ''}</span>
       <span style="color:${totalGEX>=0?'var(--info)':'var(--neg)'};">${totalGEX>=0?'Dealer long γ — dampens':'Dealer short γ — amplifies'}</span>
       ${flipStrikeVal!=null?`<span>Flip: <strong>${fmtI(flipStrikeVal)}</strong></span>`:''}
-      <span title="Aggregate Vanna Exposure (OI × Vanna × Lot × Spot)">VEX: <strong style="color:${sClr(totalVEX)};">${fmtN(totalVEX,3)}B</strong></span>
-      <span title="Aggregate Charm Exposure (OI × Charm × Lot × Spot)">CEX: <strong style="color:${sClr(totalCEX)};">${fmtN(totalCEX,3)}B</strong></span>
+      <span title="Aggregate Vanna Exposure per 1% IV move (OI × Vanna × 0.01 × Spot)">VEX: <strong style="color:${sClr(totalVEX)};">${fmtN(totalVEX,3)}B</strong></span>
+      <span title="Aggregate Charm Exposure per calendar day (OI × Charm ÷ 365 × Spot)">CEX: <strong style="color:${sClr(totalCEX)};">${fmtN(totalCEX,3)}B</strong></span>
       ${pinActive?`<span title="Dominant |GEX| gamma-pin strike (active within 2 DTE)">Pin: <strong style="color:var(--warn);">${fmtI(pinStrike)}</strong></span>`:''}
       <span>View: <strong>${institutionalView}</strong></span>
       <span style="color:var(--text-tertiary);font-size:10px;">Click any strike for Detail Report · What-If uses 1st-order Γ/Vanna sensitivity</span>

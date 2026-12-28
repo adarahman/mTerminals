@@ -330,12 +330,15 @@ class OrderSubmissionService:
                 "side": side,
                 "order_type": "MARKET",
                 "qty_lots": qty_lots,
+                "auto_executor": True,
                 "client_order_id": self._client_order_id(),
                 "live": True,
                 "confirmed": True,
             }
         )
         status = (result or {}).get("status")
+        if status == "rejected":
+            return result
         if status != "placed":
             reason = (result or {}).get("reason") or (
                 f"unexpected status {status!r} from order submission"

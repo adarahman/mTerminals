@@ -1,5 +1,5 @@
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from collections.abc import Callable, Iterable
 
 import pandas as pd
@@ -122,7 +122,7 @@ def _fetch_futures_exact_date_upstox(
             return None
         if isinstance(raw, (int, float)):
             try:
-                return datetime.utcfromtimestamp(raw / 1000)
+                return datetime.fromtimestamp(raw / 1000, tz=timezone.utc).replace(tzinfo=None)
             except (OverflowError, OSError, ValueError):
                 return None
         try:
@@ -180,7 +180,7 @@ def _fetch_futures_exact_date_upstox(
 
     exp_raw = fut.get("expiry")
     if isinstance(exp_raw, (int, float)):
-        exp_str = datetime.utcfromtimestamp(exp_raw / 1000).strftime("%d-%b-%Y")
+        exp_str = datetime.fromtimestamp(exp_raw / 1000, tz=timezone.utc).strftime("%d-%b-%Y")
     else:
         exp_str = str(exp_raw)
 

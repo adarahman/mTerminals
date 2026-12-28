@@ -52,6 +52,27 @@ function _volIvRankHtml(d) {
   const vixNum = hasVix ? Number(safeD.indiaVix) : null;
   const regimeLabel = vixRegimeRaw || (vixNum == null ? '' : vixNum < 13 ? 'Low · Sell-premium' : vixNum < 18 ? 'Normal' : vixNum < 22 ? 'Elevated' : 'High');
   const regimeCls = /low|complacency/i.test(regimeLabel) ? 'bull' : /high|elevated|panic/i.test(regimeLabel) ? 'bear' : '';
+  const fmtSigned = (v, digits = 2, suffix = '') => `${Number(v) > 0 ? '+' : ''}${fmtN(v, digits)}${suffix}`;
+  const synDetails = safeD.syntheticFutureDetails && typeof safeD.syntheticFutureDetails === 'object' ? safeD.syntheticFutureDetails : null;
+  const synPx = hasNum(safeD.syntheticFuture) ? Number(safeD.syntheticFuture) : null;
+  const futPx = hasNum(safeD.future) ? Number(safeD.future) : null;
+  const parityGap = synPx != null && futPx != null ? synPx - futPx : null;
+  const micro = safeD.microstructure && safeD.microstructure.available ? safeD.microstructure : null;
+  const snapshotAge = (() => {
+    const ts = Date.parse(safeD.lastUpdated || '');
+    return Number.isFinite(ts) ? Math.max(0, Math.round((Date.now() - ts) / 1000)) : null;
+  })();
+  const evidenceHtml = `
+    <div class="gv-group gv-evidence-group">
+      <div class="gv-group-head"><span>Flow &amp; Parity Evidence</span><span class="gv-regime-badge">Snapshot signals</span></div>
+      <div class="metric-strip">
+        <div class="metric-cell" title="ATM synthetic future minus the displayed futures reference. Carry, expiry, quote quality, and feed timing affect this spread; it is not a standalone directional trigger."><div class="k">Parity Gap</div><div class="v ${parityGap == null ? '' : Math.abs(parityGap) >= Math.max(5, (synPx || 1) * 0.0002) ? (parityGap > 0 ? 'bull' : 'bear') : ''}">${parityGap == null ? '—' : fmtSigned(parityGap, 2, ' pts')} <small>${synDetails ? `${escapeHtml(String(synDetails.priceBasis || 'quote'))} · ${fmtI(synDetails.strikesUsed || 0)} strikes` : 'unavailable'}</small></div></div>
+        <div class="metric-cell" title="Displayed bid/ask quantity imbalance is a book snapshot. It does not identify which side initiated trades."><div class="k">Book Imbalance</div><div class="v">${micro ? `${micro.ceImbalance == null ? '—' : fmtSigned(micro.ceImbalance, 2)} CE <small>/ ${micro.peImbalance == null ? '—' : fmtSigned(micro.peImbalance, 2)} PE</small>` : 'Unavailable'}</div></div>
+        <div class="metric-cell" title="Trade-by-trade aggressor delta requires timestamped executions matched to contemporaneous quotes. It is not inferred from displayed depth."><div class="k">Aggressor Delta</div><div class="v">${micro && micro.hasAggFlow ? `Approx. · CE ${fmtI(micro.ceAggDelta)} / PE ${fmtI(micro.peAggDelta)}` : 'Unavailable'} <small>${micro && micro.hasAggFlow ? 'quote-rule estimate' : 'no trade prints'}</small></div></div>
+        <div class="metric-cell" title="Age of the latest dashboard snapshot, not an exchange-level quote timestamp."><div class="k">Snapshot Age</div><div class="v">${snapshotAge == null ? '—' : `${fmtI(snapshotAge)}s`}</div></div>
+      </div>
+      <div class="gv-evidence-note">Treat parity gaps and book imbalance as corroborating evidence. Quote snapshots do not establish trade direction; check liquidity and freshness before acting.</div>
+    </div>`;
 
   const termPts = Array.isArray(safeD.ivTermStructure)
     ? safeD.ivTermStructure.filter((pt) => pt && hasNum(pt.atmIV))
@@ -72,7 +93,6 @@ function _volIvRankHtml(d) {
     </div>`;
   }
 
-  const fmtSigned = (v, digits = 2, suffix = '') => `${Number(v) > 0 ? '+' : ''}${fmtN(v, digits)}${suffix}`;
   const exposureCls = (v) => (v == null ? '' : v >= 0 ? 'bull' : 'bear');
   const hasAnyGreek = [safeD.atmDelta, safeD.atmGamma, safeD.atmTheta, safeD.atmVega].some(hasNum);
   const atmLabel = hasNum(safeD.atm) ? ` · ATM ${fmtI(safeD.atm)}` : '';
@@ -83,7 +103,6 @@ function _volIvRankHtml(d) {
   const ps = safeD.physicalSettlement && safeD.physicalSettlement.available && safeD.physicalSettlement.active ? safeD.physicalSettlement : null;
   const mc = safeD.marginCascade && safeD.marginCascade.available ? safeD.marginCascade : null;
   const rnd = safeD.impliedDistribution && safeD.impliedDistribution.available ? safeD.impliedDistribution : null;
-  const micro = safeD.microstructure && safeD.microstructure.available ? safeD.microstructure : null;
   const disp = safeD.dispersion && safeD.dispersion.available ? safeD.dispersion : null;
   const liqPull = micro && micro.liquidityPull && micro.liquidityPull.active ? micro.liquidityPull : null;
   const cobPrints = Array.isArray(safeD.cobPrints) ? safeD.cobPrints : [];
@@ -263,6 +282,8 @@ function _volIvRankHtml(d) {
   return `<div class="gv-hub">
     ${hypothesisHtml}
     ${tenSecHtml}
+    ${evidenceHtml}
+    <div class="gv-core-grid">
     <div class="gv-group">
       <div class="gv-group-head">
         <span>Volatility Regime</span>
@@ -273,7 +294,7 @@ function _volIvRankHtml(d) {
         <div class="metric-cell"><div class="k">ATM IV</div><div class="v">${hasIv ? `${fmtN(safeD.atmIV, 2)}%` : '—'}</div></div>
         <div class="metric-cell"><div class="k">HV (30d)</div><div class="v">${hasHv ? `${fmtN(safeD.hv30, 2)}%` : '—'}</div></div>
         <div class="metric-cell"><div class="k">IV vs HV</div><div class="v ${ivVsHv == null ? '' : ivVsHv >= 0 ? 'bear' : 'bull'}">${ivVsHv == null ? '—' : `${fmtSigned(ivVsHv, 2, '%')} ${richCheap}`}</div></div>
-        <div class="metric-cell"><div class="k">IV Rank</div><div class="v">${hasRank ? `${Math.round(Number(safeD.ivRank))}/100` : '—'}</div></div>
+        <div class="metric-cell" title="IV Rank compares current ATM implied volatility with daily observations from the last 45 calendar days. It appears after at least two distinct IV observations; saved history continues accumulating up to 252 sessions."><div class="k">IV Rank (45d)</div><div class="v">${hasRank ? `${Math.round(Number(safeD.ivRank))}/100` : 'Insufficient history'}${Number(safeD.ivRankSamples) > 0 ? ` <small>${Number(safeD.ivRankSamples)} samples</small>` : ''}</div></div>
         <div class="metric-cell" title="True IV Percentile: % of prior ATM observations with lower IV"><div class="k">IV Percentile</div><div class="v">${hasIvp ? `${Math.round(Number(safeD.ivPercentile))}%` : '—'}</div></div>
         ${em ? `<div class="metric-cell" title="${escapeHtml(`${em.basis === 'straddle' ? 'ATM straddle' : '1σ IV'} expected move: ${fmtN(em.lower, 2)} – ${fmtN(em.upper, 2)}`)}"><div class="k">Expected Move</div><div class="v gv-em-val">±${fmtN(em.move, 2)}${em.movePct != null ? ` (${em.movePct.toFixed(2)}%)` : ''}</div></div>` : ''}
       </div>
@@ -314,6 +335,7 @@ function _volIvRankHtml(d) {
         <div class="metric-cell" title="Aggregate Charm Exposure per calendar day (OI × Charm ÷ 365 × Spot, ₹B)"><div class="k">CEX (per day)</div><div class="v ${exposureCls(totalCex)}">${totalCex != null ? fmtSigned(totalCex, 3, 'B') : '—'}</div></div>
         <div class="metric-cell" title="Dominant |GEX| strike (highlighted within 2 DTE)"><div class="k">Gamma Pin</div><div class="v${pinActive ? ' gv-pin-active' : ''}">${pinStrike != null ? `${fmtI(pinStrike)}${pinActive ? ' · active' : ''}` : '—'}</div></div>
       </div>
+    </div>
     </div>
     ${quantLabHtml}
   </div>`;

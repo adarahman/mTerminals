@@ -473,19 +473,22 @@ class ControlHandler(BaseHTTPRequestHandler):
         return path in {"/health", "/metrics"} or path.startswith("/api/")
 
     def _request_origin_valid(self) -> tuple[bool, str]:
-        host = urlsplit(f"//{self.headers.get('Host', '')}")
-        expected_port = self.server.server_port
-        if host.hostname not in LOOPBACK_HOSTS or (host.port or 80) != expected_port:
+        try:
+            host = urlsplit(f"//{self.headers.get('Host', '')}")
+            expected_port = self.server.server_port
+            if host.hostname not in LOOPBACK_HOSTS or (host.port or 80) != expected_port:
+                return False, "Requests must target the local control server."
+            origin = self.headers.get("Origin")
+            if origin:
+                parsed_origin = urlsplit(origin)
+                if (
+                    parsed_origin.scheme != "http"
+                    or parsed_origin.hostname not in LOOPBACK_HOSTS
+                    or (parsed_origin.port or 80) != expected_port
+                ):
+                    return False, "Cross-origin control requests are not allowed."
+        except ValueError:
             return False, "Requests must target the local control server."
-        origin = self.headers.get("Origin")
-        if origin:
-            parsed_origin = urlsplit(origin)
-            if (
-                parsed_origin.scheme != "http"
-                or parsed_origin.hostname not in LOOPBACK_HOSTS
-                or (parsed_origin.port or 80) != expected_port
-            ):
-                return False, "Cross-origin control requests are not allowed."
         return True, ""
 
     def _proxy_http(self, method: str, body: bytes | None = None) -> None:
@@ -554,6 +557,10 @@ class ControlHandler(BaseHTTPRequestHandler):
             self.close_connection = True
 
     def do_GET(self) -> None:  # noqa: N802 - stdlib handler contract
+        ok, reason = self._request_origin_valid()
+        if not ok:
+            self._json(HTTPStatus.FORBIDDEN, {"error": reason})
+            return
         path = urlsplit(self.path).path
         if path in WEBSOCKET_PROXY_PATHS and self.headers.get("Upgrade", "").lower() == "websocket":
             self._proxy_websocket()

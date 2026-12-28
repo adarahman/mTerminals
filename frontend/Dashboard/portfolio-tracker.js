@@ -83,7 +83,9 @@ function ptMountPortfolioPanel(){
           <th aria-sort="none"><button type="button" class="pt-live-sort" data-live-pos-sort="avg_sell_price">Avg sell</button></th>
           <th aria-sort="none"><button type="button" class="pt-live-sort" data-live-pos-sort="ltp">LTP</button></th>
           <th aria-sort="none"><button type="button" class="pt-live-sort" data-live-pos-sort="pnl">P&amp;L</button></th>
-          <th aria-sort="none" title="Estimated charges for executed trades matching this contract"><button type="button" class="pt-live-sort" data-live-pos-sort="charges">Est. chg</button></th><th></th>
+          <th aria-sort="none" title="Estimated charges for executed trades matching this contract"><button type="button" class="pt-live-sort" data-live-pos-sort="charges">Est. chg</button></th>
+          <th title="Matching active stop-order quantity from the broker order-book snapshot">Stop cover</th>
+          <th></th>
         </tr></thead><tbody></tbody></table>
         </div>
       </details>
@@ -1076,7 +1078,7 @@ async function ptRefreshBrokerPositions(){
       renderPaperTradingPanel(AppState.wsState);
     }
   }catch(e){
-    setHtmlIfChanged(tbody, '<tr><td colspan="9" style="text-align:center;opacity:.6">'
+    setHtmlIfChanged(tbody, '<tr><td colspan="10" style="text-align:center;opacity:.6">'
       +ptEscAttr('Positions unavailable: ' + (e && e.message || e))+'</td></tr>');
   }
 }
@@ -1243,6 +1245,17 @@ function ptSquareOffBrokerPosition(index, orderType, limitPrice){
     ptToast('This live contract type cannot be exited from the portfolio yet', 'err');
     return false;
   }
+  const rawProduct = String(p.product || p.producttype || p.productType || '').trim().toUpperCase();
+  const productType = ({
+    I: 'INTRADAY', MIS: 'INTRADAY', INTRADAY: 'INTRADAY',
+    D: 'DELIVERY', CNC: 'DELIVERY', DELIVERY: 'DELIVERY',
+    NRML: 'CARRYFORWARD', CARRYFORWARD: 'CARRYFORWARD',
+    MTF: 'MARGIN', MARGIN: 'MARGIN',
+  })[rawProduct];
+  if(!productType){
+    ptToast('Cannot safely exit: broker position has no recognized product type', 'err');
+    return false;
+  }
   const type = String(orderType || 'MARKET').toUpperCase();
   const price = type === 'LIMIT' ? Number(limitPrice) : null;
   if(!['MARKET','LIMIT'].includes(type) || (type === 'LIMIT' && (!Number.isFinite(price) || price <= 0))){
@@ -1258,6 +1271,7 @@ function ptSquareOffBrokerPosition(index, orderType, limitPrice){
     qty_lots: units / lotSize,
     order_type: type,
     limit_price: price,
+    product_type: productType,
     forceLive: true,
   });
 }
@@ -1361,18 +1375,30 @@ function ptRenderBrokerPositions(positions, realisedTotal){
       ? ' <span style="font-size:11px;opacity:.68;" title="'+ptFmtN(liveLots,0)+' lot'+(liveLots===1?'':'s')+'">('+ptFmtN(liveLots,0)+'L)</span>'
       : '';
     const symKey = String(p.symbol || '').toUpperCase();
+    const coverage = p.exit_coverage && typeof p.exit_coverage === 'object' ? p.exit_coverage : null;
+    const coverageStatus = coverage ? String(coverage.status || 'unverified') : 'unverified';
+    const coverageText = coverageStatus === 'covered' ? 'Covered'
+      : coverageStatus === 'partial' ? `Partial ${ptFmtN(coverage.protected_qty, 0)}/${ptFmtN(Math.abs(qty), 0)}`
+      : coverageStatus === 'unprotected' ? 'No stop'
+      : coverageStatus === 'closed' ? 'Closed' : 'Unverified';
+    const coverageClass = coverageStatus === 'covered' ? 'pt-pos'
+      : coverageStatus === 'unprotected' ? 'pt-neg' : '';
+    const coverageTitle = coverageStatus === 'unverified'
+      ? 'Could not verify matching stop orders in the broker order book.'
+      : 'Active matching stop quantity: ' + (coverage && coverage.protected_qty != null ? ptFmtN(coverage.protected_qty, 0) : 'not verified');
     return '<tr data-live-pos-symbol="'+ptEscAttr(symKey)+'"'+(closed?' style="opacity:.55"':'')+'><td class="pt-live-contract-cell" title="'+ptEscAttr(c.sym)+'"><div class="pt-live-contract-name">'+ptEscAttr(c.desc)+'</div>'
       +'<div class="pt-live-contract-symbol">'+ptEscAttr(c.sym)
       +(p.exchange ? ' · '+ptEscAttr(String(p.exchange)) : '')+'</div></td>'
       +'<td><span class="pt-side-badge '+sideCls+'">'+sideTxt+'</span></td>'
       +'<td title="'+(liveLots!=null?(ptFmtN(liveLots,0)+' lots'):'')+'">'+(closed?'—':((qty>0?'+':'')+ptFmtN(qty,0)+liveLotsSub))+'</td><td>'+ptFmtN(p.avg_buy_price,2)+'</td><td>'+ptFmtN(p.avg_sell_price,2)+'</td><td>'+ptFmtN(p.ltp,2)+'</td>'
       +'<td class="'+pnlCls+'" title="'+(closed?'Realised':'Unrealised')+' P&L">'
-      +(pnl==null?'—':ptFmtN(pnl,2))+'</td><td class="pt-neg" title="Estimated charges on executed trades for this contract">'+(_ptBrokerPositionCharges.has(String(p.symbol||'').toUpperCase())?'−'+ptFmtN(_ptBrokerPositionCharges.get(String(p.symbol||'').toUpperCase()),2):'—')+'</td><td>'
+      +(pnl==null?'—':ptFmtN(pnl,2))+'</td><td class="pt-neg" title="Estimated charges on executed trades for this contract">'+(_ptBrokerPositionCharges.has(String(p.symbol||'').toUpperCase())?'−'+ptFmtN(_ptBrokerPositionCharges.get(String(p.symbol||'').toUpperCase()),2):'—')+'</td>'
+      +'<td class="'+coverageClass+'" title="'+ptEscAttr(coverageTitle)+'">'+ptEscAttr(coverageText)+'</td><td>'
       +'<div style="display:flex;gap:4px;align-items:center;justify-content:center;flex-wrap:nowrap">'
       +'<button type="button" data-live-pos-order-index="'+list.indexOf(p)+'" class="pt-live-order-action pt-row-order-btn" style="flex-shrink:0" title="Open Order Entry prefilled for this contract">Order</button>'
       +(closed?'':('<select data-live-exit-type="'+list.indexOf(p)+'" style="width:64px;flex-shrink:0;font-size:11px"><option value="MARKET">Market</option><option value="LIMIT">Limit</option></select><input data-live-exit-price="'+list.indexOf(p)+'" type="number" min="0.05" step="0.05" placeholder="Price" disabled style="width:62px;flex-shrink:0;font-size:11px"><button type="button" data-live-exit-index="'+list.indexOf(p)+'" '+(canExit?'':'disabled')+' title="'+(canExit?'Review and place a confirmed Market or Limit exit order':'Contract or lot size could not be resolved safely')+'" style="flex-shrink:0;padding:4px 8px;border:0;border-radius:4px;background:var(--neg,#e74c3c);color:#fff;font-size:11px;font-weight:800;cursor:'+(canExit?'pointer':'default')+';opacity:'+(canExit?'1':'.4')+'">Exit</button>'))
       +'</div></td></tr>';
-  }).join('') || '<tr><td colspan="9" style="text-align:center;opacity:.5">No positions</td></tr>';
+  }).join('') || '<tr><td colspan="10" style="text-align:center;opacity:.5">No positions</td></tr>';
   setHtmlIfChanged(tbody, rows);
   if(savedExitDrafts.size){
     tbody.querySelectorAll('tr[data-live-pos-symbol]').forEach(tr => {

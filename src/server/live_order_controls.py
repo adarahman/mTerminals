@@ -12,22 +12,32 @@ class LiveOrderControls:
         self._store = order_store
         self._results_max = results_max
         self._timestamps: list[float] = []
+        self._auto_timestamps: list[float] = []
         self._submit_lock = threading.Lock()
         self._results: dict = {}
         self._gate: asyncio.Lock | None = None
         self._gate_loop = None
 
-    def rate_limit_allows(self, maximum: int, count: int = 1) -> bool:
-        """Consume `count` slots from a sliding 60-second submission window."""
+    def rate_limit_allows(
+        self, maximum: int, count: int = 1, *, auto: bool = False,
+        auto_maximum: int = 1,
+    ) -> bool:
+        """Consume slots from separate manual and automated windows.
+
+        Automated orders have their own small cap and cannot consume the
+        manual window used by user-initiated orders and exits.
+        """
         if count < 1:
             return True
         now = time.monotonic()
         cutoff = now - 60
-        while self._timestamps and self._timestamps[0] < cutoff:
-            self._timestamps.pop(0)
-        if len(self._timestamps) + count > maximum:
+        timestamps = self._auto_timestamps if auto else self._timestamps
+        while timestamps and timestamps[0] < cutoff:
+            timestamps.pop(0)
+        limit = auto_maximum if auto else maximum
+        if len(timestamps) + count > limit:
             return False
-        self._timestamps.extend([now] * count)
+        timestamps.extend([now] * count)
         return True
 
     def completed_order(self, client_order_id):

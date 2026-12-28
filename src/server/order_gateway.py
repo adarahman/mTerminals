@@ -92,6 +92,9 @@ class LiveOrderGateway:
         self.kill_switch_file = kill_switch_file
         self.max_lots_per_order = max_lots_per_order
         self.max_orders_per_minute = max_orders_per_minute
+        self.max_auto_orders_per_minute = max(
+            1, int(os.environ.get("AUTO_MAX_ORDERS_PER_MINUTE", "1"))
+        )
         self.max_slice_lots = max_slice_lots if (max_slice_lots and max_slice_lots > 0) else None
         self._lot_sizes = lot_sizes
         self._guard = account_guard
@@ -112,11 +115,56 @@ class LiveOrderGateway:
     def kill_switch_active(self) -> bool:
         return os.path.exists(self.kill_switch_file)
 
-    def rate_limit_allows(self, count: int = 1) -> bool:
+    def exit_only(self) -> bool:
+        """True when the loss guard is the only thing stopping orders, so
+        closing orders may pass. A manual or reconciliation kill switch
+        still blocks everything."""
+        if not self.enabled or not self._guard.is_tripped()[0]:
+            return False
+        try:
+            with open(self.kill_switch_file, encoding="utf-8") as handle:
+                return handle.read().startswith("auto-tripped by account_guard:")
+        except FileNotFoundError:
+            return True
+        except (OSError, UnicodeError):
+            return False
+
+    def _only_reduces(self, intent: OrderIntent, tradingsymbol: str) -> bool:
+        """True if this order, plus orders already pending on the same side,
+        cannot exceed the open INTRADAY position. Fails closed."""
+        sign = 1 if intent.side == "BUY" else -1
+        try:
+            net = sum(
+                int(float(row["netqty"]))
+                for row in self._get_positions()
+                if row.get("tradingsymbol") == tradingsymbol
+                and row.get("producttype") == "INTRADAY"
+            )
+            pending = 0
+            for row in self._get_order_book():
+                status = str(row.get("orderstatus") or "").strip().lower()
+                if (
+                    row.get("tradingsymbol") == tradingsymbol
+                    and row.get("transactiontype") == intent.side
+                    and status not in ("complete", "rejected", "cancelled")
+                ):
+                    pending += int(float(row.get("unfilledshares") or row["quantity"]))
+            quantity = intent.qty_lots * int(self._lot_sizes[intent.symbol])
+        except Exception as exc:
+            self._log(f"[live-trading] could not verify a closing order: {exc}")
+            return False
+        return net * sign < 0 and quantity + pending <= abs(net)
+
+    def rate_limit_allows(self, count: int = 1, *, auto: bool = False) -> bool:
         """Sliding 60s window cap, independent of the broker's own quota —
         a tighter self-imposed ceiling limiting the blast radius of a
         runaway client/bug, not an attempt to maximize throughput."""
-        return self._controls.rate_limit_allows(self.max_orders_per_minute, count=count)
+        return self._controls.rate_limit_allows(
+            self.max_orders_per_minute,
+            count=count,
+            auto=auto,
+            auto_maximum=self.max_auto_orders_per_minute,
+        )
 
     def completed_order(self, client_order_id):
         """A previously completed live submission, if any."""
@@ -147,18 +195,26 @@ class LiveOrderGateway:
         slice_cap = intent.slice_lots if intent.slice_lots is not None else self.max_slice_lots
         return split_order_lots(intent.qty_lots, slice_cap)
 
-    def _policy_rejection(self, intent: OrderIntent, *, rate_limit_count: int = 1) -> Optional[str]:
+    def _policy_rejection(
+        self, intent: OrderIntent, *, rate_limit_count: int = 1,
+        closing: bool = False,
+    ) -> Optional[str]:
         if not self.enabled:
             return "live trading disabled on server"
-        if self.kill_switch_active():
+        if self.kill_switch_active() and not closing:
             return "live trading kill switch active"
         if not 1 <= intent.qty_lots <= self.max_lots_per_order:
             return (
                 f"qty_lots {intent.qty_lots} outside allowed range "
                 f"(1-{self.max_lots_per_order})"
             )
-        if rate_limit_count > 0 and not self.rate_limit_allows(count=rate_limit_count):
-            return f"rate limit exceeded ({self.max_orders_per_minute}/min)"
+        is_auto = bool(intent.raw.get("auto_executor"))
+        if rate_limit_count > 0 and not self.rate_limit_allows(
+            count=rate_limit_count, auto=is_auto
+        ):
+            limit = self.max_auto_orders_per_minute if is_auto else self.max_orders_per_minute
+            label = "automated " if is_auto else ""
+            return f"{label}rate limit exceeded ({limit}/min)"
         # LOT_SIZES is a dict-like resolver: indexing an unseen symbol
         # asks the current broker instrument master for its lot size and
         # caches the verified result. Membership checks bypass __missing__
@@ -175,7 +231,7 @@ class LiveOrderGateway:
             except (KeyError, TypeError, ValueError, RuntimeError):
                 return f"no verified lot size for {intent.symbol} — refusing to guess on a live order"
         tripped, trip_reason = self._guard.is_tripped()
-        if tripped:
+        if tripped and not closing:
             return f"account risk guard tripped: {trip_reason}"
         return None
 
@@ -218,6 +274,8 @@ class LiveOrderGateway:
             "order_type": intent.order_type,
             "price": intent.limit_price or 0.0,
         }
+        if intent.product_type is not None:
+            submit_kwargs["product_type"] = intent.product_type
         if intent.order_type in ("SL", "SL-M") and intent.trigger_price is not None:
             submit_kwargs["trigger_price"] = intent.trigger_price
 
@@ -315,6 +373,14 @@ class LiveOrderGateway:
             "slices": slices,
         }
 
+    def _check_loss_limit(self, positions) -> str | None:
+        """Re-evaluate the daily loss limit on a fresh position book."""
+        pnl = pnl_from_positions(positions)
+        if pnl is None:
+            return "could not verify current P&L"
+        self._guard.update_pnl(pnl, count_drawdown=False)
+        return None
+
     async def place_live_order(
         self,
         intent: OrderIntent,
@@ -340,8 +406,17 @@ class LiveOrderGateway:
                 "duplicate": True,
             }
         chunks = self._slice_plan(intent)
+        closing = False
+        if reason is None and self.exit_only():
+            instrument, _ = self._resolve_instrument(intent)
+            if instrument is not None:
+                closing = await asyncio.to_thread(
+                    self._only_reduces, intent, instrument.trading_symbol
+                )
         if reason is None:
-            reason = self._policy_rejection(intent, rate_limit_count=len(chunks))
+            reason = self._policy_rejection(
+                intent, rate_limit_count=len(chunks), closing=closing
+            )
         if reason is not None:
             self._log(
                 f"[live-trading] REJECTED: {reason} — {symbol} {side} {qty_lots} lot(s)"
@@ -365,7 +440,20 @@ class LiveOrderGateway:
         # with the submission below.
         try:
             live_positions = await asyncio.to_thread(self._get_positions)
-            projected_open_lots = projected_open_lots_from_positions(
+            pnl_reason = self._check_loss_limit(live_positions)
+            if intent.raw.get("auto_executor") and any(
+                str(row.get("tradingsymbol") or "").strip().upper()
+                == str(tradingsymbol).strip().upper()
+                and self._position_net_quantity(row) != 0
+                for row in live_positions
+                if isinstance(row, dict)
+            ):
+                await broadcast_portfolio(current_prices)
+                return {
+                    "status": "rejected",
+                    "reason": "auto-entry blocked: this contract already has an open broker position",
+                }
+            projected_open_lots = None if pnl_reason else projected_open_lots_from_positions(
                 live_positions,
                 self._lot_sizes,
                 tradingsymbol,
@@ -377,7 +465,10 @@ class LiveOrderGateway:
                 f"[account_guard] could not fetch position book for exposure check: {e}"
             )
             projected_open_lots = None
-        allowed, exposure_reason = self._guard.check_new_order(0, projected_open_lots)
+        allowed, exposure_reason = (
+            (True, None) if closing
+            else self._guard.check_new_order(0, projected_open_lots)
+        )
         if not allowed:
             self._log(
                 f"[live-trading] REJECTED: {exposure_reason} — {symbol} {side} {qty_lots} lot(s)"
@@ -396,6 +487,14 @@ class LiveOrderGateway:
         finally:
             await self._post_fill(broadcast_portfolio, broadcast_alert, current_prices)
         return result
+
+    @staticmethod
+    def _position_net_quantity(row: dict) -> int | None:
+        value = row.get("netqty", row.get("netQty", row.get("quantity", 0)))
+        try:
+            return int(float(value or 0))
+        except (TypeError, ValueError):
+            return None
 
     async def place_live_basket(
         self,
@@ -454,7 +553,8 @@ class LiveOrderGateway:
 
         try:
             live_positions = await asyncio.to_thread(self._get_positions)
-            projected_open_lots = projected_open_lots_for_basket(
+            pnl_reason = self._check_loss_limit(live_positions)
+            projected_open_lots = None if pnl_reason else projected_open_lots_for_basket(
                 live_positions,
                 self._lot_sizes,
                 basket_exposure_orders,

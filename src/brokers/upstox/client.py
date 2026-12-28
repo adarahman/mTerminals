@@ -72,7 +72,7 @@ import os
 import threading
 import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlencode
@@ -482,7 +482,7 @@ def _row_expiry_date(row: dict) -> Optional[str]:
         return None
     if isinstance(raw, (int, float)):
         try:
-            return datetime.utcfromtimestamp(raw / 1000).strftime("%Y-%m-%d")
+            return datetime.fromtimestamp(raw / 1000, tz=timezone.utc).strftime("%Y-%m-%d")
         except (OverflowError, OSError, ValueError):
             return None
     return str(raw)

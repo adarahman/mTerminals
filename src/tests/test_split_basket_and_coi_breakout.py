@@ -41,7 +41,7 @@ class _FakeGuard:
     def check_new_order(self, qty_lots, current_open_lots):
         return self.allow, self.reason
 
-    def update_pnl(self, pnl):
+    def update_pnl(self, pnl, **_kwargs):
         self.pnl_updates.append(pnl)
 
 

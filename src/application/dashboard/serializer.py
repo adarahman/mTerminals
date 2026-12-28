@@ -492,7 +492,12 @@ def export_dashboard_json(
         "atmPeIV":       atm_pe_iv,
         "atmSkew":       _r(ctx_dict.get("atm_skew", 0.0), 2),
         "ivSkewMetrics": format_iv_skew_metrics(ctx_dict.get("iv_skew_metrics")),
-        "ivRank":        _r(ctx_dict.get("iv_rank",  35.0), 2),
+        "ivRank":        (
+            _nullable_r(ctx_dict.get("iv_rank"), 2)
+            if "iv_rank_valid" in ctx_dict and not ctx_dict.get("iv_rank_valid")
+            else _r(ctx_dict.get("iv_rank", 35.0), 2)
+        ),
+        "ivRankSamples": _to_int(ctx_dict.get("iv_rank_samples", 0)),
         "ivPercentile":  _nullable_r(ctx_dict.get("iv_percentile"), 1),
         "unusualActivity": detect_unusual_vol_oi(ctx_dict.get("vol_oi_ratios")),
         "hv30":          _r(ctx_dict.get("hv30",     15.0), 1),

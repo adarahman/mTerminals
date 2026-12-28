@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from collections.abc import Awaitable, Callable
 
-from risk.account_guard import open_lots_from_positions
+from risk.account_guard import open_lots_from_positions, pnl_from_positions
 
 
 class LiveTradingSupervisor:
@@ -46,6 +46,12 @@ class LiveTradingSupervisor:
         self._report = report
         self._clock = clock
 
+    def refresh_risk(self, positions) -> None:
+        """Apply the daily loss limit to a periodically fetched position book."""
+        self._account_guard.update_pnl(
+            pnl_from_positions(positions), count_drawdown=False
+        )
+
     def build_status(self) -> dict:
         guard_status = self._account_guard.get_status()
         positions = self._cached_positions()
@@ -68,6 +74,7 @@ class LiveTradingSupervisor:
             "broker": self._broker_label(),
             "liveTradingEnabled": self._live_trading_enabled,
             "killSwitchActive": self._live_orders.kill_switch_active(),
+            "exitOnly": getattr(self._live_orders, "exit_only", lambda: False)(),
             "maxLotsPerOrder": self._max_lots_per_order,
             "maxOrdersPerMinute": self._max_orders_per_minute,
             "accountGuard": guard_status,

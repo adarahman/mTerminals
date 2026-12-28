@@ -135,6 +135,7 @@ def build_market_runtime(
         ),
         broadcast_alert=trading_supervisor.publish_reconciliation_alert,
         poll_seconds=position_reconcile_seconds,
+        on_positions=trading_supervisor.refresh_risk,
         report=report,
     )
     algo_status = AlgoStatusLoop(

@@ -1704,6 +1704,10 @@ def get_order_book():
     a placed order actually filled, rather than assuming placeOrder's
     immediate return means it executed (it only means it was ACCEPTED)."""
     result = _session.call("orderBook")
+    # An error response must never read as an empty account.
+    if not isinstance(result, dict) or not result.get("status"):
+        message = result.get("message") if isinstance(result, dict) else None
+        raise BrokerError(f"order book unavailable: {message or 'no response'}")
     return result.get("data") or []
 
 
@@ -1764,6 +1768,10 @@ def modify_order(order_id: str, *, quantity: int, price: float):
 def get_positions():
     """Live open positions on the AngelOne account."""
     result = _session.call("position")
+    # An error response must never read as an empty account.
+    if not isinstance(result, dict) or not result.get("status"):
+        message = result.get("message") if isinstance(result, dict) else None
+        raise BrokerError(f"position book unavailable: {message or 'no response'}")
     return result.get("data") or []
 
 

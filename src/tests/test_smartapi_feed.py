@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 from server.feeds.smartapi import (
     FeedState,
@@ -53,7 +53,7 @@ def _resolved(option="101", index="26000"):
 def test_smartapi_feed_resolver_uses_token_only_chain_lookup():
     class MarketData:
         def list_expiries(self, *_args, **_kwargs):
-            return ["25DEC2026"]
+            return [(date.today() + timedelta(days=30)).strftime("%d%b%Y").upper()]
 
         def get_atm_chain_tokens(self, *_args, **_kwargs):
             return {

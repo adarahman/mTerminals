@@ -22,7 +22,7 @@ from datetime import datetime
 from typing import Any, Mapping, Sequence
 from zoneinfo import ZoneInfo
 
-from execution.charges import NSE_OPTIONS_CHARGE_RATES
+from market.charges import NSE_OPTIONS_CHARGE_RATES
 from market.instruments.strike_intervals import STRIKE_INTERVALS
 
 __all__ = [
@@ -314,7 +314,7 @@ def compute_expiry_stt_risk(
     """Detect expiry-day last-hour STT exercise risk and deep-ITM liquidation.
 
     On NSE index options, exercised ITM long contracts attract STT (Budget 2026
-    revision: 0.15% in ``execution.charges.NSE_OPTIONS_CHARGE_RATES``), so the
+    revision: 0.15% in ``market.charges.NSE_OPTIONS_CHARGE_RATES``), so the
     final hour of expiry (14:30–15:30 IST) often sees sharp unwinding waves in
     deep-ITM strikes.
     """

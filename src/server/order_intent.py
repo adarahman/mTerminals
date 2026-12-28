@@ -19,6 +19,7 @@ class OrderIntent:
     raw: dict
     trigger_price: float | None = None
     slice_lots: int | None = None
+    product_type: str | None = None
 
     @property
     def wants_live(self) -> bool:
@@ -85,6 +86,7 @@ def parse_order_intent(payload: dict) -> OrderIntent:
         raw=payload,
         trigger_price=_finite_optional_number(payload.get("trigger_price")),
         slice_lots=slice_lots if has_slice else None,
+        product_type=(str(payload.get("product_type") or "").strip().upper() or None),
     )
 
 
@@ -98,6 +100,10 @@ def validate_order_intent(intent: OrderIntent) -> str | None:
         return f"unsupported instrument_type {intent.instrument_type}"
     if intent.order_type not in ("MARKET", "LIMIT", "SL", "SL-M"):
         return f"unsupported order_type {intent.order_type}"
+    if intent.product_type is not None and intent.product_type not in (
+        "INTRADAY", "DELIVERY", "MARGIN", "CARRYFORWARD"
+    ):
+        return f"unsupported product_type {intent.product_type}"
     if intent.qty_lots < 1:
         return "qty_lots must be a positive whole number"
     if intent.slice_lots is not None and (

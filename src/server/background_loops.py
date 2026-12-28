@@ -259,7 +259,9 @@ class ReconciliationLoop:
         broadcast_alert: Callable[[object, str], Awaitable[None]],
         poll_seconds: float,
         report: Callable[[str], None] = print,
+        on_positions: Callable[[object], None] | None = None,
     ) -> None:
+        self._on_positions = on_positions
         self._get_order_book = get_order_book
         self._get_positions = get_positions
         self._reconciler = reconciler
@@ -276,9 +278,12 @@ class ReconciliationLoop:
 
     async def tick(self) -> None:
         try:
-            orders = await asyncio.to_thread(self._get_order_book)
+            # Positions first: an order-book failure must not skip the loss check.
             positions = await asyncio.to_thread(self._get_positions)
             self._set_last_positions(positions)
+            if self._on_positions is not None:
+                self._on_positions(positions)
+            orders = await asyncio.to_thread(self._get_order_book)
             result = self._reconciler.check(orders, positions, self._lot_sizes)
             if result.clean:
                 self._report("[position_reconciler] periodic check: clean")

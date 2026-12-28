@@ -1,6 +1,6 @@
 """Broker-neutral market-data adapter for Upstox."""
 import logging
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from math import isfinite
 from typing import Optional
 from zoneinfo import ZoneInfo
@@ -258,7 +258,7 @@ class UpstoxMarketData:
                 return None
             if isinstance(raw, (int, float)):
                 try:
-                    return datetime.utcfromtimestamp(raw / 1000)
+                    return datetime.fromtimestamp(raw / 1000, tz=timezone.utc).replace(tzinfo=None)
                 except (OverflowError, OSError, ValueError):
                     return None
             for fmt in ("%Y-%m-%d", "%d-%b-%Y", "%d%b%Y"):
@@ -338,7 +338,7 @@ class UpstoxMarketData:
 
         exp_raw = fut.get("expiry")
         if isinstance(exp_raw, (int, float)):
-            exp_str = datetime.utcfromtimestamp(exp_raw / 1000).strftime("%d-%b-%Y")
+            exp_str = datetime.fromtimestamp(exp_raw / 1000, tz=timezone.utc).strftime("%d-%b-%Y")
         else:
             exp_str = str(exp_raw)
 

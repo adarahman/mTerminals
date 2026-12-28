@@ -68,6 +68,9 @@ DB_PATH = os.path.join(CACHE_DIR, "live_risk_guard.db")
 LIVE_MAX_DAILY_LOSS_RUPEES = float(os.environ.get("LIVE_MAX_DAILY_LOSS_RUPEES", "5000"))
 LIVE_MAX_OPEN_LOTS = int(os.environ.get("LIVE_MAX_OPEN_LOTS", "5"))
 LIVE_MAX_CONSECUTIVE_DRAWDOWNS = int(os.environ.get("LIVE_MAX_CONSECUTIVE_DRAWDOWNS", "3"))
+LIVE_EXTERNAL_SYNC_MAX_AGE_SECONDS = max(
+    1, int(os.environ.get("LIVE_EXTERNAL_SYNC_MAX_AGE_SECONDS", "900"))
+)
 
 _lock = threading.Lock()
 
@@ -192,12 +195,42 @@ class LiveAccountRiskGuard:
         ]
 
     def get_external_summary(self) -> dict:
-        """Return today's synced external/split-broker P&L and open lots."""
+        """Return today's external broker data and its freshness state.
+
+        Stale snapshots remain visible for diagnosis, but their positive P&L
+        is excluded from the risk calculation so an old gain cannot hide a
+        current loss. New live orders are blocked while any broker snapshot
+        is stale or has an invalid timestamp.
+        """
         rows = self._load_external_rows()
+        now = datetime.now().astimezone()
+        stale_brokers = []
+        guard_pnl = 0.0
+        for row in rows:
+            try:
+                updated = datetime.fromisoformat(row["updated_at"])
+                if updated.tzinfo is None:
+                    updated = updated.astimezone()
+                age = (now - updated).total_seconds()
+                if age < -60:
+                    raise ValueError("timestamp is in the future")
+                row["age_seconds"] = max(0, int(age))
+                row["stale"] = age > LIVE_EXTERNAL_SYNC_MAX_AGE_SECONDS
+            except (TypeError, ValueError):
+                row["age_seconds"] = None
+                row["stale"] = True
+            if row["stale"]:
+                stale_brokers.append(row["broker"])
+                guard_pnl += min(row["pnl"], 0.0)
+            else:
+                guard_pnl += row["pnl"]
         return {
             "external_pnl": round(sum(row["pnl"] for row in rows), 2),
             "external_open_lots": sum(row["open_lots"] for row in rows),
             "external_brokers": rows,
+            "external_data_stale": bool(stale_brokers),
+            "stale_external_brokers": stale_brokers,
+            "guard_external_pnl": round(guard_pnl, 2),
         }
 
     def update_external_broker(
@@ -255,6 +288,9 @@ class LiveAccountRiskGuard:
             "external_pnl": ext["external_pnl"],
             "external_open_lots": ext["external_open_lots"],
             "external_brokers": ext["external_brokers"],
+            "external_data_stale": ext["external_data_stale"],
+            "stale_external_brokers": ext["stale_external_brokers"],
+            "external_sync_max_age_seconds": LIVE_EXTERNAL_SYNC_MAX_AGE_SECONDS,
         }
 
     def check_new_order(self, qty_lots: int, current_open_lots: int) -> tuple[bool, str | None]:
@@ -272,14 +308,23 @@ class LiveAccountRiskGuard:
                 # Broker position book couldn't be parsed — fail closed,
                 # same posture as lot_sizes.py's refusal to guess.
                 return False, "could not verify current open exposure — refusing to size a new live order blind"
-            ext_lots = self.get_external_summary()["external_open_lots"]
+            ext = self.get_external_summary()
+            if ext["external_data_stale"]:
+                brokers = ", ".join(ext["stale_external_brokers"])
+                return False, (
+                    f"external broker risk data is stale for {brokers}; "
+                    "sync positions and P&L before placing live orders"
+                )
+            ext_lots = ext["external_open_lots"]
             effective_open = current_open_lots + ext_lots
             if effective_open + qty_lots > LIVE_MAX_OPEN_LOTS:
                 return False, (f"would exceed max open exposure "
                                 f"({effective_open}+{qty_lots} > {LIVE_MAX_OPEN_LOTS} lots)")
             return True, None
 
-    def _evaluate_combined_pnl_locked(self, primary_broker_pnl: float) -> None:
+    def _evaluate_combined_pnl_locked(
+        self, primary_broker_pnl: float, *, count_drawdown: bool = True
+    ) -> None:
         today = _today_str()
         with sqlite3.connect(self.db_path) as conn:
             conn.execute(
@@ -287,18 +332,21 @@ class LiveAccountRiskGuard:
                 "ON CONFLICT(trading_date) DO UPDATE SET broker_pnl=excluded.broker_pnl",
                 (today, float(primary_broker_pnl)),
             )
-        ext_pnl = self.get_external_summary()["external_pnl"]
+        ext_pnl = self.get_external_summary()["guard_external_pnl"]
         combined_pnl = float(primary_broker_pnl) + ext_pnl
 
         state = self._load()
         if state.tripped:
             return  # already tripped today; nothing further to do
 
-        if combined_pnl < state.last_pnl:
-            state.consecutive_drawdowns += 1
-        else:
-            state.consecutive_drawdowns = 0
-        state.last_pnl = combined_pnl
+        # Timer and pre-order checks enforce the loss limit only. Counting
+        # them would trip the streak on a few falling ticks.
+        if count_drawdown:
+            if combined_pnl < state.last_pnl:
+                state.consecutive_drawdowns += 1
+            else:
+                state.consecutive_drawdowns = 0
+            state.last_pnl = combined_pnl
         state.peak_pnl = max(state.peak_pnl, combined_pnl)
 
         reason = None
@@ -317,7 +365,7 @@ class LiveAccountRiskGuard:
         else:
             self._save(state)
 
-    def update_pnl(self, total_daily_pnl: float | None):
+    def update_pnl(self, total_daily_pnl: float | None, *, count_drawdown: bool = True):
         """Call after every live order fills, with the account's CURRENT
         total daily P&L pulled fresh from the broker's position book (see
         pnl_from_positions()). Updates the drawdown-streak counter and
@@ -333,7 +381,9 @@ class LiveAccountRiskGuard:
             return
 
         with _lock:
-            self._evaluate_combined_pnl_locked(total_daily_pnl)
+            self._evaluate_combined_pnl_locked(
+                total_daily_pnl, count_drawdown=count_drawdown
+            )
 
     def _trip_kill_switch(self, reason: str):
         try:

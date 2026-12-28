@@ -19,7 +19,7 @@ class _FakeGuard:
 
 def _good_decision(**overrides):
     d = {
-        "actionType": "SELL_CE",
+        "actionType": "BUY_CE",
         "conflictFlag": False,
         "executeRecommended": True,
         "confidence": 70,
@@ -40,6 +40,7 @@ def _executor(**kwargs):
     kwargs.setdefault("min_confidence", 40)
     kwargs.setdefault("cooldown_seconds", 300)
     kwargs.setdefault("max_trades_per_symbol_per_day", 10)
+    kwargs.setdefault("unknown_state_path", None)
     return AutoExecutor(**kwargs)
 
 
@@ -55,7 +56,7 @@ def test_clears_on_a_clean_single_leg_decision():
     outcome = ex.evaluate(_good_decision(), "NIFTY")
     assert outcome.should_execute is True
     assert outcome.instrument_type == "CE"
-    assert outcome.side == "SELL"
+    assert outcome.side == "BUY"
     assert outcome.strike == 24000
 
 
@@ -173,9 +174,20 @@ def test_action_type_maps_to_correct_side_and_instrument():
     }
     for action_type, (instrument, side) in cases.items():
         outcome = ex.evaluate(_good_decision(actionType=action_type), "NIFTY")
-        assert outcome.should_execute is True
-        assert outcome.instrument_type == instrument
-        assert outcome.side == side
+        if side == "SELL":
+            assert not outcome.should_execute
+            assert "unhedged short" in outcome.reason
+        else:
+            assert outcome.should_execute is True
+            assert outcome.instrument_type == instrument
+            assert outcome.side == side
+
+
+@pytest.mark.parametrize("action_type", ["SELL_CE", "SELL_PE"])
+def test_auto_executor_blocks_unhedged_short_options(action_type):
+    outcome = _executor().evaluate(_good_decision(actionType=action_type), "NIFTY")
+    assert not outcome.should_execute
+    assert "unhedged short" in outcome.reason
 
 
 # ── maybe_execute() — the async submit path ─────────────────────────────
@@ -190,7 +202,7 @@ def test_maybe_execute_calls_submit_fn_and_updates_state():
     outcome = asyncio.run(ex.maybe_execute(_good_decision(), "NIFTY", "28AUG2026"))
 
     assert outcome.should_execute is True
-    assert calls == [("NIFTY", "CE", "28AUG2026", 24000, "SELL", 2)]
+    assert calls == [("NIFTY", "CE", "28AUG2026", 24000, "BUY", 2)]
     assert "NIFTY" in ex._last_execution_ts
     assert ex._trade_count_today["NIFTY"] == 1
 
@@ -206,15 +218,63 @@ def test_maybe_execute_does_not_update_state_when_gated():
 
 
 def test_maybe_execute_handles_submit_failure_gracefully():
+    attempts = []
+
     async def failing_submit(*a, **k):
+        attempts.append((a, k))
         raise RuntimeError("broker unreachable")
 
-    ex = _executor(submit_order_fn=failing_submit)
-    outcome = asyncio.run(ex.maybe_execute(_good_decision(), "NIFTY", "28AUG2026"))
+    ex = _executor(submit_order_fn=failing_submit, cooldown_seconds=0)
+    async def repeated_ticks():
+        return [
+            await ex.maybe_execute(_good_decision(), "NIFTY", "28AUG2026")
+            for _ in range(5)
+        ]
+
+    outcomes = asyncio.run(repeated_ticks())
+    outcome = outcomes[0]
     assert outcome.should_execute is False
-    assert "submission failed" in outcome.reason
-    # state should not advance on a failed submission
-    assert "NIFTY" not in ex._last_execution_ts
+    assert "outcome unknown" in outcome.reason
+    assert len(attempts) == 1
+    assert "NIFTY" in ex._last_execution_ts
+    assert ex._trade_count_today["NIFTY"] == 1
+    assert all("outcome unknown" in item.reason or "paused" in item.reason for item in outcomes)
+
+
+def test_unknown_submission_pause_survives_executor_restart(tmp_path):
+    state_path = str(tmp_path / "auto-unknown.json")
+
+    async def failing_submit(*_args, **_kwargs):
+        raise TimeoutError("broker response timed out")
+
+    first = _executor(submit_order_fn=failing_submit, unknown_state_path=state_path)
+    result = asyncio.run(first.maybe_execute(_good_decision(), "NIFTY", "28AUG2026"))
+    assert "outcome unknown" in result.reason
+
+    restarted = _executor(unknown_state_path=state_path)
+    blocked = restarted.evaluate(_good_decision(), "NIFTY")
+    assert not blocked.should_execute
+    assert "prior order outcome is unknown" in blocked.reason
+    assert restarted.clear_unknown_outcome("NIFTY") is True
+    assert _executor(unknown_state_path=state_path).evaluate(
+        _good_decision(), "NIFTY"
+    ).should_execute
+
+
+def test_definite_rejection_starts_cooldown_and_counts_attempt():
+    calls = []
+
+    async def reject(*_args, **_kwargs):
+        calls.append(True)
+        return {"status": "rejected", "reason": "risk gate"}
+
+    ex = _executor(submit_order_fn=reject, cooldown_seconds=300)
+    first = asyncio.run(ex.maybe_execute(_good_decision(), "NIFTY", "28AUG2026"))
+    second = asyncio.run(ex.maybe_execute(_good_decision(), "NIFTY", "28AUG2026"))
+    assert not first.should_execute and "rejected" in first.reason
+    assert not second.should_execute and "cooldown" in second.reason
+    assert len(calls) == 1
+    assert ex._trade_count_today["NIFTY"] == 1
 
 
 def test_concurrent_ticks_cannot_submit_the_same_signal_twice():
